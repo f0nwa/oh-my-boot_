@@ -35,6 +35,12 @@ func RenderDnsmasqWithHosts(c Config, hostsPath string) (string, error) {
 	uefiBootFile := "ipxeboot/x86_64-sb/ipxe-shim.efi"
 	if c.Mode == "full" {
 		fmt.Fprintf(&b, "dhcp-range=%s,%s,12h\n", c.DHCPStart, c.DHCPEnd)
+		if gw := c.EffectiveDHCPGateway(); gw != "" {
+			fmt.Fprintf(&b, "dhcp-option=3,%s\n", gw)
+		}
+		if len(c.DHCPDNS) > 0 {
+			fmt.Fprintf(&b, "dhcp-option=6,%s\n", strings.Join(c.DHCPDNS, ","))
+		}
 		renderUEFIDriverOffers(&b, c, uefiBootFile)
 		fmt.Fprintf(&b, "dhcp-boot=tag:!ipxe,tag:!efi64,ipxeboot/x86_64/undionly.kpxe,,%s\n", c.ServerIP)
 	} else {

@@ -49,3 +49,68 @@ func TestRenderDnsmasqProxyNeverAllocatesLeases(t *testing.T) {
 		t.Fatalf("proxy mode allocated leases:\n%s", text)
 	}
 }
+
+func TestRenderDnsmasqFullModeGatewayDNSAndNAT(t *testing.T) {
+	base := Config{
+		Mode:      "full",
+		Interface: "ens19",
+		ServerIP:  "10.30.0.10",
+		Subnet:    "10.30.0.0/24",
+		DHCPStart: "10.30.0.100",
+		DHCPEnd:   "10.30.0.120",
+		BootURL:   "http://10.30.0.10:8080/boot/menu.ipxe",
+		TFTPRoot:  "/srv/omb/tftp",
+	}
+
+	// Custom gateway + DNS without NAT.
+	custom := base
+	custom.DHCPGateway = "10.30.0.1"
+	custom.DHCPDNS = []string{"77.88.8.8", "8.8.8.8"}
+	out, err := RenderDnsmasq(custom)
+	if err != nil {
+		t.Fatalf("custom gateway/DNS rejected: %v", err)
+	}
+	for _, want := range []string{"dhcp-option=3,10.30.0.1\n", "dhcp-option=6,77.88.8.8,8.8.8.8\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in dnsmasq config:\n%s", want, out)
+		}
+	}
+
+	// NAT enabled automatically advertises ServerIP as option 3.
+	natCfg := base
+	natCfg.NATEnabled = true
+	natCfg.NATInterface = "ens18"
+	natCfg.DHCPDNS = []string{"77.88.8.8"}
+	out, err = RenderDnsmasq(natCfg)
+	if err != nil {
+		t.Fatalf("NAT config rejected: %v", err)
+	}
+	if !strings.Contains(out, "dhcp-option=3,10.30.0.10\n") || !strings.Contains(out, "dhcp-option=6,77.88.8.8\n") {
+		t.Fatalf("unexpected NAT dnsmasq output:\n%s", out)
+	}
+
+	// Validation rejects invalid combinations.
+	invalidCases := []struct {
+		name string
+		mod  func(*Config)
+	}{
+		{"gateway outside subnet", func(c *Config) { c.DHCPGateway = "192.168.1.1" }},
+		{"gateway broadcast", func(c *Config) { c.DHCPGateway = "10.30.0.255" }},
+		{"nat same interface", func(c *Config) { c.NATEnabled = true; c.NATInterface = "ens19" }},
+		{"nat loopback", func(c *Config) { c.NATEnabled = true; c.NATInterface = "lo" }},
+		{"nat missing interface", func(c *Config) { c.NATEnabled = true }},
+		{"nat uplink without enabled", func(c *Config) { c.NATInterface = "ens18" }},
+		{"nat mismatched gateway", func(c *Config) { c.NATEnabled = true; c.NATInterface = "ens18"; c.DHCPGateway = "10.30.0.1" }},
+		{"invalid dns", func(c *Config) { c.DHCPDNS = []string{"not-an-ip"} }},
+		{"loopback dns", func(c *Config) { c.DHCPDNS = []string{"127.0.0.1"} }},
+		{"too many dns", func(c *Config) { c.DHCPDNS = []string{"1.1.1.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "77.88.8.8"} }},
+		{"proxy with nat", func(c *Config) { c.Mode = "proxy"; c.DHCPStart = ""; c.DHCPEnd = ""; c.NATEnabled = true; c.NATInterface = "ens18" }},
+	}
+	for _, tc := range invalidCases {
+		cfg := base
+		tc.mod(&cfg)
+		if err := Validate(cfg); err == nil {
+			t.Fatalf("%s: expected validation error, got nil", tc.name)
+		}
+	}
+}

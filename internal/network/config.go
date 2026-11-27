@@ -20,6 +20,7 @@ const (
 )
 
 const maxAllowedClientSubnets = 64
+const maxDHCPDNS = 4
 
 type Config struct {
 	ReuseFirmwareNetwork bool     `json:"reuse_firmware_network,omitempty"`
@@ -32,12 +33,53 @@ type Config struct {
 	AllowedClientSubnets []string `json:"allowed_client_subnets,omitempty"`
 	DHCPStart            string   `json:"dhcp_start"`
 	DHCPEnd              string   `json:"dhcp_end"`
+	DHCPGateway          string   `json:"dhcp_gateway,omitempty"`
+	DHCPDNS              []string `json:"dhcp_dns,omitempty"`
+	NATEnabled           bool     `json:"nat_enabled,omitempty"`
+	NATInterface         string   `json:"nat_interface,omitempty"`
 	BootURL              string   `json:"boot_url"`
 	TFTPRoot             string   `json:"tftp_root"`
 	// WinPE wait for the installation share; zero means the default.
 	WinPETimeoutSeconds int    `json:"winpe_timeout_seconds,omitempty"`
 	WinPERetrySeconds   int    `json:"winpe_retry_seconds,omitempty"`
 	WinPEExitAction     string `json:"winpe_exit_action,omitempty"`
+}
+
+// EffectiveDHCPGateway returns the router IPv4 address advertised via DHCP
+// option 3 in full mode, or empty string when clients should stay isolated.
+func (c Config) EffectiveDHCPGateway() string {
+	if c.Mode != "full" {
+		return ""
+	}
+	if c.NATEnabled {
+		return c.ServerIP
+	}
+	return strings.TrimSpace(c.DHCPGateway)
+}
+
+// ParseDHCPDNS splits raw user input (whitespace, commas, or semicolons) into
+// deduplicated canonical IPv4 addresses.
+func ParseDHCPDNS(raw string) ([]string, error) {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ',' || r == ';'
+	})
+	if len(fields) > maxDHCPDNS {
+		return nil, fmt.Errorf("too many DNS servers (max %d)", maxDHCPDNS)
+	}
+	var out []string
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		addr, err := netip.ParseAddr(f)
+		if err != nil || !addr.Is4() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() {
+			return nil, fmt.Errorf("invalid IPv4 DNS server %q", f)
+		}
+		s := addr.String()
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // EffectiveClientAccess returns the normalized client access policy mode.
@@ -154,6 +196,9 @@ func Validate(c Config) error {
 		if c.DHCPStart != "" || c.DHCPEnd != "" {
 			return fmt.Errorf("proxy mode cannot allocate DHCP leases")
 		}
+		if c.DHCPGateway != "" || len(c.DHCPDNS) > 0 || c.NATEnabled || c.NATInterface != "" {
+			return fmt.Errorf("proxy mode cannot configure DHCP gateway, DNS, or NAT")
+		}
 		return nil
 	}
 	start, startErr := netip.ParseAddr(c.DHCPStart)
@@ -167,6 +212,49 @@ func Validate(c Config) error {
 	}
 	if startN <= serverN && serverN <= endN {
 		return fmt.Errorf("DHCP range contains server IP")
+	}
+	if err := validateDHCPRoutingAndNAT(c, prefix, first, last); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateDHCPRoutingAndNAT(c Config, prefix netip.Prefix, first, last uint32) error {
+	if len(c.DHCPDNS) > maxDHCPDNS {
+		return fmt.Errorf("too many DNS servers (max %d)", maxDHCPDNS)
+	}
+	seenDNS := make(map[string]bool, len(c.DHCPDNS))
+	for _, raw := range c.DHCPDNS {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || !addr.Is4() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() {
+			return fmt.Errorf("invalid IPv4 DNS server %q", raw)
+		}
+		if seenDNS[addr.String()] {
+			return fmt.Errorf("duplicate DNS server %q", raw)
+		}
+		seenDNS[addr.String()] = true
+	}
+	if c.NATEnabled {
+		if !interfaceName.MatchString(c.NATInterface) || c.NATInterface == "lo" || c.NATInterface == c.Interface {
+			return fmt.Errorf("NAT requires a valid uplink interface different from the PXE interface")
+		}
+		if gw := strings.TrimSpace(c.DHCPGateway); gw != "" && gw != c.ServerIP {
+			return fmt.Errorf("NAT gateway must match the PXE server IP")
+		}
+		return nil
+	}
+	if c.NATInterface != "" {
+		return fmt.Errorf("NAT uplink interface requires NAT to be enabled")
+	}
+	if gw := strings.TrimSpace(c.DHCPGateway); gw != "" {
+		addr, err := netip.ParseAddr(gw)
+		if err != nil || !addr.Is4() || !prefix.Contains(addr) {
+			return fmt.Errorf("DHCP gateway must be an IPv4 address inside the PXE subnet")
+		}
+		n := asUint32(addr)
+		if n < first || n > last {
+			return fmt.Errorf("DHCP gateway cannot be a network or broadcast address")
+		}
 	}
 	return nil
 }

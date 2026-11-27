@@ -11,10 +11,17 @@
 
   var pollTimer = null;
   var tickTimer = null;
+  var hasSignature = bar.hasAttribute('data-initial-sig');
   var lastSignature = bar.getAttribute('data-initial-sig') || '';
   var activeStartedAtMs = 0;
   var activeElapsedBase = 0;
   var activeTimerEl = null;
+  var ssrTimer = mainEl ? mainEl.querySelector('[data-prepare-timer]') : null;
+  if (ssrTimer) {
+    activeTimerEl = ssrTimer;
+    activeElapsedBase = parseInt(ssrTimer.getAttribute('data-elapsed-sec'), 10) || 0;
+    activeStartedAtMs = Date.now();
+  }
 
   function formatDuration(sec) {
     sec = Math.max(0, Math.floor(sec || 0));
@@ -72,9 +79,10 @@
     var hasAny = !!(active || queue.length || recent.length);
 
     var sig = signatureOf(snap);
-    if (lastSignature && sig !== lastSignature) {
+    if (hasSignature && sig !== lastSignature) {
       document.dispatchEvent(new CustomEvent('omb:refresh'));
     }
+    hasSignature = true;
     lastSignature = sig;
 
     bar.hidden = !hasAny;

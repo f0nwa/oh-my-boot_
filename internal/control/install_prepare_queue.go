@@ -73,6 +73,20 @@ func (s InstallPrepareSnapshot) RunningInstallationID() int64 {
 	return s.Active.InstallationID
 }
 
+func (s InstallPrepareSnapshot) Signature() string {
+	parts := make([]string, 0, 1+len(s.Queue)+len(s.Recent))
+	if s.Active != nil {
+		parts = append(parts, "a:"+s.Active.ID+":"+s.Active.Stage)
+	}
+	for _, j := range s.Queue {
+		parts = append(parts, "q:"+j.ID)
+	}
+	for _, j := range s.Recent {
+		parts = append(parts, "r:"+j.ID+":"+j.State)
+	}
+	return strings.Join(parts, "|")
+}
+
 type installPrepareEntry struct {
 	job    InstallPrepareJob
 	runner func(ctx context.Context, setStage func(string)) error

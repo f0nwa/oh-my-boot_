@@ -59,18 +59,44 @@ func draftItemIndex(d *MenuDraft, key string) int {
 	return -1
 }
 
+func parentMenuFolder(folder string) string {
+	folder = strings.TrimSpace(folder)
+	if folder == "" || folder == defaultMenuFolder {
+		return ""
+	}
+	if idx := strings.LastIndex(folder, "/"); idx >= 0 {
+		return folder[:idx]
+	}
+	return ""
+}
+
 func (s *Server) menuItemMove(w http.ResponseWriter, r *http.Request) {
-	s.editDraft(w, r, "menu.draft.move", "Порядок изменён", func(d *MenuDraft) error {
+	dir := r.FormValue("dir")
+	msg := "Порядок изменён"
+	if dir == "parent" {
+		msg = "Пункт перемещён"
+	}
+	s.editDraft(w, r, "menu.draft.move", msg, func(d *MenuDraft) error {
 		i := draftItemIndex(d, r.PathValue("key"))
 		if i < 0 {
 			return errItemNotInMenu
 		}
-		j := i + 1
-		if r.FormValue("dir") == "up" {
-			j = i - 1
+		if dir == "parent" {
+			if d.Items[i].Folder != "" && d.Items[i].Folder != defaultMenuFolder {
+				d.Items[i].Folder = parentMenuFolder(d.Items[i].Folder)
+			}
+			return nil
 		}
-		if j >= 0 && j < len(d.Items) {
-			d.Items[i], d.Items[j] = d.Items[j], d.Items[i]
+		folder := d.Items[i].Folder
+		step := 1
+		if dir == "up" {
+			step = -1
+		}
+		for j := i + step; j >= 0 && j < len(d.Items); j += step {
+			if d.Items[j].Folder == folder {
+				d.Items[i], d.Items[j] = d.Items[j], d.Items[i]
+				break
+			}
 		}
 		return nil
 	})
@@ -184,12 +210,17 @@ func (s *Server) menuSetDefault(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// menuOrder sets the draft's item order from the keys sent in their new order.
-// The keys must be exactly the draft's items.
+// menuOrder sets the draft's item order (and optionally folders) from the keys
+// sent in their new order. The keys must be exactly the draft's items.
 func (s *Server) menuOrder(w http.ResponseWriter, r *http.Request) {
 	s.editDraft(w, r, "menu.draft.order", "Порядок изменён", func(d *MenuDraft) error {
 		keys := r.Form["key"]
 		if len(keys) != len(d.Items) {
+			return draftError("Порядок не совпадает с пунктами меню")
+		}
+		folders := r.Form["folder"]
+		hasFolders := len(folders) > 0
+		if hasFolders && len(folders) != len(keys) {
 			return draftError("Порядок не совпадает с пунктами меню")
 		}
 		byKey := map[string]MenuDraftItem{}
@@ -197,12 +228,22 @@ func (s *Server) menuOrder(w http.ResponseWriter, r *http.Request) {
 			byKey[menuDraftItemKey(item)] = item
 		}
 		ordered := make([]MenuDraftItem, 0, len(keys))
-		for _, key := range keys {
+		for idx, key := range keys {
 			item, ok := byKey[key]
 			if !ok {
 				return draftError("Порядок не совпадает с пунктами меню")
 			}
 			delete(byKey, key)
+			if hasFolders {
+				folder := strings.TrimSpace(folders[idx])
+				if !isASCII(folder) {
+					return draftError("Каталог в меню — только латиница, цифры и простые знаки")
+				}
+				if validateMenuFolder(folder) != nil {
+					return draftError("Недопустимый каталог в меню")
+				}
+				item.Folder = folder
+			}
 			ordered = append(ordered, item)
 		}
 		d.Items = ordered

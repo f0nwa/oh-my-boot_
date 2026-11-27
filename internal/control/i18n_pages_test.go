@@ -32,11 +32,15 @@ var wipesTrue, wipesFalse = true, false
 func samplePageData(lang string) pageData {
 	data := samplePageDataBase(lang)
 	data.Preview = &menuPreview{
-		Title: "oh my boot_ / Windows",
-		Rows:  []previewRow{{Text: ".. Back", Href: "/menu?screen=menu_root"}, {Text: "Windows 11", Href: "/menu?item=install_1002", Selected: true}, {Text: "Ready", Href: "/menu?item=install_2005", Hint: "!! WIPES DISK", Danger: true}},
-		Lines: []previewLine{{Text: "Diagnostics", Key: "diagnostics", Href: "/menu?item=diagnostics", Mark: "·", Fixed: true}, {Text: "Windows", Href: "/menu?screen=folder_1", Mark: "▾", Folder: true}, {Text: "Windows 11", Key: "install_1002", Parent: "folder_1", Href: "/menu?item=install_1002", Pad: "  ", Mark: "·", Selected: true, Movable: true},
-			{Text: "Lab", Key: "install_2003", Parent: "folder_1", Href: "/menu?item=install_2003", Pad: "  ", Mark: "·", Added: true, Broken: true, ShowKey: true, Movable: true}},
-		Removed: []string{"VirtIO"}, Key: "install_1002", Position: 1, Count: 2,
+		Title:       "oh my boot_ / Windows",
+		ScreenLabel: "folder_1",
+		ScreenPath:  "Windows",
+		ParentHref:  "/menu?screen=menu_root",
+		Breadcrumbs: []menuBreadcrumb{{Label: "Главное меню", Href: "/menu?screen=menu_root"}, {Label: "Windows", Href: "/menu?screen=folder_1", Current: true}},
+		Rows:        []previewRow{{Text: ".. Back", Href: "/menu?screen=menu_root"}, {Text: "Windows 11", Href: "/menu?item=install_1002", Selected: true}, {Text: "Ready", Href: "/menu?item=install_2005", Hint: "!! WIPES DISK", Danger: true}},
+		Lines:       []previewLine{{Text: "Diagnostics", Key: "diagnostics", Href: "/menu?item=diagnostics", Mark: "·", Fixed: true}, {Text: "Windows", Href: "/menu?screen=folder_1", FolderPath: "Windows", Mark: "▾", Folder: true}, {Text: "Windows 11", Key: "install_1002", Parent: "folder_1", ParentFolder: "Windows", Href: "/menu?item=install_1002", Pad: "    ", Mark: "·", Selected: true, Movable: true},
+			{Text: "Lab", Key: "install_2003", Parent: "folder_1", ParentFolder: "Windows", Href: "/menu?item=install_2003", Pad: "    ", Mark: "·", Added: true, Broken: true, ShowKey: true, Movable: true}},
+		Removed: []string{"VirtIO"}, Key: "install_1002", Position: 1, Count: 2, HasFolder: true, ParentFolder: "",
 	}
 	data.Preview.Item = &data.DraftRows[0]
 	data.Preview.Install = &data.Installations[1]

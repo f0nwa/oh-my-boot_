@@ -244,8 +244,9 @@ td form{margin:0}
 .row-actions{white-space:nowrap}.row-actions details{white-space:normal;margin:6px 0 0}.row-actions button{min-width:28px;padding:0 8px}
 .cell-input{border-color:transparent;background:transparent;min-height:30px;padding:4px 8px;margin-left:-8px;max-width:100%}
 .cell-input:hover{border-color:var(--line-strong)}.cell-input:focus{background:var(--panel)}
-.drag-handle{cursor:grab;border:0;background:transparent;color:var(--faint);min-width:28px;padding:0 6px;margin:0 0 0 4px;letter-spacing:-2px}
+.drag-handle{cursor:grab;border:0;background:transparent;color:var(--faint);min-width:28px;padding:0 6px;margin:0 0 0 4px;letter-spacing:-2px;-webkit-user-select:none;user-select:none;touch-action:none}
 .drag-handle:hover{color:var(--text);background:var(--chip)}
+.drag-handle:active{cursor:grabbing}
 tr.dragging{opacity:.5;background:var(--chip)}
 #menu-items td{vertical-align:middle}
 tr.row-changed{background:var(--draft-bg)!important;box-shadow:inset 3px 0 0 var(--accent)}
@@ -369,26 +370,54 @@ td small{display:block}
 /* Menu editor: structure, machine screen, selected item */
 .menu-autoboot input[type=number]{max-width:120px}
 .menu-editor{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:space-between;margin-bottom:22px}
-.menu-tree{flex:1 1 240px;max-width:300px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:8px;display:flex;flex-direction:column;gap:6px}
-.tree-list{display:flex;flex-direction:column;gap:1px}
-.tree-line{display:flex;align-items:center;border-radius:6px}
+.menu-tree{flex:1 1 240px;max-width:300px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:8px;display:flex;flex-direction:column;gap:4px}
+.tree-sep{height:1px;background:var(--line);margin:2px 4px}
+.tree-list{display:flex;flex-direction:column;gap:2px;position:relative}
+.tree-line{position:relative;display:flex;align-items:center;border-radius:6px;transition:background .1s ease}
 .tree-line:hover{background:var(--chip)}
 .tree-line.active{background:var(--chip);box-shadow:inset 0 0 0 1px var(--accent)}
+.tree-line.screen-active{background:var(--chip)}
+.tree-line.screen-active::before{content:"";position:absolute;left:3px;top:6px;bottom:6px;width:2.5px;border-radius:2px;background:var(--accent)}
 .tree-link{flex:1;display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;text-decoration:none;min-width:0}
 .tree-pad{white-space:pre;font-family:var(--mono)}
 .tree-mark{color:var(--faint);width:12px;font-family:var(--mono);font-size:12px;flex:none}
 .tree-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-text small{margin-left:4px}
-.tree-folder .tree-text{font-weight:600}.tree-off .tree-text{color:var(--faint)}
+.tree-folder .tree-text,.tree-root-node .tree-text{font-weight:600}
+.tree-root-node .tree-mark{color:var(--accent-ink)}
+.tree-fixed .tree-text{color:var(--text-2)}
+.tree-off .tree-text{color:var(--faint)}
 .tree-default .tree-text,.tree-default-label{color:var(--accent-ink)}
 .tree-line .dot{margin-right:0}
 .tree-removed{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;color:var(--faint)}
 .tree-removed .tree-text{text-decoration:line-through}
 .tree-line .drag-handle{margin:0 2px 0 0;min-height:28px}
-.tree-line.dragging{opacity:.5}
+.tree-line.dragging{opacity:.38}
+.tree-line.drop-before::after,.tree-line.drop-after::after{content:"";position:absolute;left:8px;right:8px;height:2px;background:var(--accent);border-radius:2px;pointer-events:none;z-index:5;box-shadow:0 0 0 1px var(--bg)}
+.tree-line.drop-before::after{top:-2px}
+.tree-line.drop-after::after{bottom:-2px}
+.tree-line.drop-before .drop-dot,.tree-line.drop-after .drop-dot{position:absolute;left:5px;width:7px;height:7px;border-radius:50%;background:var(--accent);pointer-events:none;z-index:6;box-shadow:0 0 0 1.5px var(--panel)}
+.tree-line.drop-before .drop-dot{top:-4.5px}
+.tree-line.drop-after .drop-dot{bottom:-4.5px}
+.tree-line.drop-into{background:var(--draft-bg)!important;box-shadow:inset 0 0 0 1.5px var(--accent)!important}
+.drop-pill{display:none;flex:none;font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:var(--accent);color:var(--on-accent);margin-right:6px;white-space:nowrap}
+.tree-line.drop-into .drop-pill{display:inline-flex}
+.tree-line.drop-invalid{opacity:.45;cursor:not-allowed}
 .tree-add{margin-top:2px;border-style:dashed;color:var(--text-2)}
 .screen-frame{flex:999 1 520px;min-width:0;max-width:1080px;margin:0}
 .new-install-side .screen-frame{flex:none}
+.screen-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;padding:4px 10px;margin-bottom:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.breadcrumbs{min-width:0}
+.breadcrumbs>ol{display:flex;align-items:center;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0;font-size:12.5px}
+.breadcrumbs>ol>li{display:inline-flex;align-items:center;gap:4px}
+.breadcrumbs>ol>li+li::before{content:"/" / "";color:var(--faint);user-select:none}
+.crumb{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:5px;color:var(--text-2);text-decoration:none}
+.crumb:hover{background:var(--chip);color:var(--text)}
+.crumb:focus-visible{position:relative;z-index:1}
+.crumb.current{color:var(--text);font-weight:600}
+.crumb.current:hover{background:transparent}
+.screen-nav .btn-sm{flex:none}
+@media (forced-colors:active){.tree-line.drop-before::after,.tree-line.drop-after::after,.tree-line.drop-before .drop-dot,.tree-line.drop-after .drop-dot{background:Highlight}.crumb[aria-current="page"]{text-decoration:underline}}
 .screen-caption{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;padding:0 2px 8px}
 /* The machine screen stays dark in both themes: it is the machine's screen, not the interface. */
 /* The machine's screen as iPXE's framebuffer console draws it on UEFI with

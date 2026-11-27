@@ -168,3 +168,62 @@ func TestStoragesPageRendersHashIndexTaskRow(t *testing.T) {
 		t.Fatalf("expected SHA-256 indexing controls and live status in #storage-recovery-dialog")
 	}
 }
+
+func TestImagesPagePreRendersActiveHashIndexBarOnReload(t *testing.T) {
+	now := time.Now()
+	imgClient := &hashIndexTestImages{
+		fakeImagesAPI: &fakeImagesAPI{
+			settings: images.DefaultCatalogSettings(),
+			catalog: images.Catalog{
+				Storages: []images.Storage{{ID: 1, Name: "DSM", Kind: "smb", Root: "/mnt/omb-smb/dsm", State: "ready"}},
+				Images: []images.Image{
+					{StorageID: 1, Path: "Win11_24H2.iso", Kind: "iso", Size: 5_000_000_000, Modified: now, Present: true},
+				},
+			},
+		},
+		status: images.HashIndexStatus{
+			Enabled:      true,
+			RateMBps:     50,
+			State:        "running",
+			TotalCount:   10,
+			IndexedCount: 7,
+			PendingCount: 3,
+			Current: &images.HashIndexCurrent{
+				StorageID:   1,
+				StorageName: "DSM",
+				Path:        "Win11_24H2.iso",
+				Size:        5_000_000_000,
+				BytesDone:   2_400_000_000,
+				Percent:     48,
+				SpeedBPS:    50 * 1024 * 1024,
+			},
+		},
+	}
+	s, _, _ := recoveryServer("admin")
+	s.Images = imgClient
+
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, accountRequest(http.MethodGet, "/images", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /images = %d", res.Code)
+	}
+	body := res.Body.String()
+
+	barStart := strings.Index(body, `id="hash-index-bar"`)
+	if barStart < 0 {
+		t.Fatalf("missing #hash-index-bar")
+	}
+	barTagEnd := strings.Index(body[barStart:], ">")
+	if barTagEnd < 0 {
+		t.Fatalf("malformed #hash-index-bar tag")
+	}
+	barOpenTag := body[barStart : barStart+barTagEnd]
+	if strings.Contains(barOpenTag, "hidden") {
+		t.Fatalf("expected #hash-index-bar to be visible in SSR when indexing is active, got tag: %s", barOpenTag)
+	}
+	for _, want := range []string{"7 / 10", "Win11_24H2.iso", "48%", `style="width:48%"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected SSR /images to contain %q so page reload does not reset progress bar", want)
+		}
+	}
+}

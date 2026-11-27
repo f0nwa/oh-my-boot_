@@ -69,7 +69,7 @@ func NewServer(repo APIRepository) *Server {
 
 func (s *Server) isStorageBusy(storageID int64) bool {
 	s.mu.Lock()
-	busy := s.active[storageID] || s.uploads[storageID]
+	busy := s.uploads[storageID]
 	s.mu.Unlock()
 	if busy {
 		return true

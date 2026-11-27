@@ -400,7 +400,7 @@ func (s Store) UpdateSettings(ctx context.Context, settings CatalogSettings) (Ca
 	return updated, nil
 }
 
-// HashIndexCounts returns total, indexed, and pending present images across ready storages.
+// HashIndexCounts returns total, indexed, and pending present images across active storages.
 func (s Store) HashIndexCounts(ctx context.Context) (HashIndexCounts, error) {
 	var c HashIndexCounts
 	err := s.Pool.QueryRow(ctx, `
@@ -409,7 +409,7 @@ func (s Store) HashIndexCounts(ctx context.Context) (HashIndexCounts, error) {
 			COUNT(*) FILTER (WHERE i.sha256 <> '' AND i.sha256_size_bytes = i.size_bytes AND i.sha256_modified_at = i.modified_at)::int AS indexed
 		FROM images i
 		JOIN storages st ON st.id = i.storage_id
-		WHERE i.present = TRUE AND st.state = 'ready'
+		WHERE i.present = TRUE AND st.state IN ('ready', 'scanning')
 	`).Scan(&c.Total, &c.Indexed)
 	if err != nil {
 		return HashIndexCounts{}, err
@@ -421,7 +421,7 @@ func (s Store) HashIndexCounts(ctx context.Context) (HashIndexCounts, error) {
 	return c, nil
 }
 
-// HashIndexCandidates returns present images on ready storages missing an up-to-date SHA-256,
+// HashIndexCandidates returns present images on active storages missing an up-to-date SHA-256,
 // prioritized by local storages first and smaller files first.
 func (s Store) HashIndexCandidates(ctx context.Context) ([]HashIndexCandidate, error) {
 	rows, err := s.Pool.Query(ctx, `
@@ -429,7 +429,7 @@ func (s Store) HashIndexCandidates(ctx context.Context) ([]HashIndexCandidate, e
 		FROM images i
 		JOIN storages st ON st.id = i.storage_id
 		WHERE i.present = TRUE
-		  AND st.state = 'ready'
+		  AND st.state IN ('ready', 'scanning')
 		  AND (i.sha256 = '' OR i.sha256_size_bytes IS DISTINCT FROM i.size_bytes OR i.sha256_modified_at IS DISTINCT FROM i.modified_at)
 		ORDER BY CASE WHEN st.kind = 'local' THEN 0 ELSE 1 END, i.size_bytes ASC, i.storage_id ASC, i.path ASC
 	`)

@@ -213,3 +213,132 @@ func TestHTTPSettingsAndHashIndexStatus(t *testing.T) {
 		t.Fatalf("unexpected hash index status: %+v", status)
 	}
 }
+
+func TestHashIndexerSubMicrosecondModTimeFromPostgres(t *testing.T) {
+	root := t.TempDir()
+	payload := []byte("windows-xp-sp3-iso-payload")
+	isoPath := filepath.Join(root, "xp.iso")
+	if err := os.WriteFile(isoPath, payload, 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Exact nanosecond timestamp pattern observed on NFS/SMB storages (non-zero sub-microsecond ns).
+	withNanos := time.Date(2026, 11, 19, 22, 55, 49, 653350090, time.UTC)
+	if err := os.Chtimes(isoPath, withNanos, withNanos); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(isoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ModTime().Nanosecond()%1000 == 0 {
+		t.Skip("filesystem does not preserve sub-microsecond mtime")
+	}
+
+	// PostgreSQL TIMESTAMPTZ stores microsecond precision (truncating Nanosecond()/1000).
+	pgModified := st.ModTime().UTC().Truncate(time.Microsecond)
+	repo := newFakeHashRepo(CatalogSettings{
+		RescanEnabled:         true,
+		RescanIntervalMinutes: 2,
+		HashIndexEnabled:      true,
+		HashIndexRateMBps:     0,
+	}, []HashIndexCandidate{
+		{
+			StorageID:   22,
+			StorageName: "NFS",
+			StorageKind: "nfs",
+			StorageRoot: root,
+			Path:        "xp.iso",
+			Size:        st.Size(),
+			Modified:    pgModified,
+		},
+	})
+
+	indexer := NewHashIndexer(repo, nil)
+	didWork, paused := indexer.step(context.Background())
+	if !didWork || paused {
+		t.Fatalf("step with sub-microsecond mtime: got didWork=%v paused=%v, want true/false", didWork, paused)
+	}
+	want := sha256.Sum256(payload)
+	if got := repo.saved["xp.iso"]; got != hex.EncodeToString(want[:]) {
+		t.Fatalf("xp.iso sha256 = %q, want %x", got, want)
+	}
+}
+
+func TestServerScanDoesNotAbortHashIndexer(t *testing.T) {
+	repo := &httpRepository{}
+	repo.settings = DefaultCatalogSettings()
+	srv := NewServer(repo)
+
+	// Periodic or manual directory scan (s.active) must NOT mark storage busy for HashIndexer,
+	// otherwise a 2-minute periodic rescan cancels multi-GB SHA-256 calculations back to 0%.
+	srv.mu.Lock()
+	srv.active[6] = true
+	srv.mu.Unlock()
+	if srv.isStorageBusy(6) {
+		t.Fatalf("isStorageBusy(6) = true during directory scan, want false")
+	}
+
+	// Active ISO/WIM upload MUST still mark storage busy so HashIndexer yields bandwidth.
+	srv.mu.Lock()
+	delete(srv.active, 6)
+	srv.uploads[6] = true
+	srv.mu.Unlock()
+	if !srv.isStorageBusy(6) {
+		t.Fatalf("isStorageBusy(6) = false during active upload, want true")
+	}
+}
+
+func TestHashIndexerSkipsBrokenCandidateWithoutPollSleep(t *testing.T) {
+	root := t.TempDir()
+	payload := []byte("valid-iso-after-broken")
+	validPath := filepath.Join(root, "valid.iso")
+	if err := os.WriteFile(validPath, payload, 0644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(validPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := newFakeHashRepo(CatalogSettings{
+		RescanEnabled:         true,
+		RescanIntervalMinutes: 30,
+		HashIndexEnabled:      true,
+		HashIndexRateMBps:     0,
+	}, []HashIndexCandidate{
+		{StorageID: 1, StorageName: "Local", StorageKind: "local", StorageRoot: root, Path: "missing.iso", Size: 100, Modified: st.ModTime()},
+		{StorageID: 1, StorageName: "Local", StorageKind: "local", StorageRoot: root, Path: "valid.iso", Size: st.Size(), Modified: st.ModTime()},
+	})
+
+	indexer := NewHashIndexer(repo, nil)
+	indexer.PollInterval = 10 * time.Second
+	indexer.InterFilePause = 0
+
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		indexer.Run(ctx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		repo.mu.Lock()
+		got := repo.saved["valid.iso"]
+		repo.mu.Unlock()
+		if got != "" {
+			cancel()
+			<-done
+			want := sha256.Sum256(payload)
+			if got != hex.EncodeToString(want[:]) {
+				t.Fatalf("valid.iso sha256 = %q, want %x", got, want)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	t.Fatalf("valid.iso was not hashed promptly after missing.iso failed (slept PollInterval)")
+}

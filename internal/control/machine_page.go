@@ -32,18 +32,21 @@ type machineStep struct {
 	// problem marks a boot file this step failed to deliver.
 	problem string
 
-	bootWIM bool
+	bootWIM      bool
+	ubuntuStage  string
+	ubuntuDetail string
 }
 
 // bootSession is one boot attempt of a machine: its steps in time order and
 // how far it got.
 type bootSession struct {
-	Start, End time.Time
-	Steps      []machineStep
-	Choice     string
-	Outcome    string // loader_failed, loader_rejected, dhcp_only, loader, menu, choice, files, stuck, winpe, winpe_left, copy, copy_broken, copied
-	CopyRead   int64  // install image read by Setup
-	Problem    string // with files_failed: "missing:boot.wim" or "cut:boot.wim"
+	Start, End   time.Time
+	Steps        []machineStep
+	Choice       string
+	Outcome      string // loader_failed, loader_rejected, dhcp_only, loader, menu, choice, files, stuck, winpe, winpe_left, copy, copy_broken, copied, ubuntu_install, ubuntu_done, ubuntu_failed
+	CopyRead     int64  // install image read by Setup
+	Problem      string // with files_failed: "missing:boot.wim" or "cut:boot.wim"
+	UbuntuDetail string // detail/error reported by Ubuntu Subiquity/Curtin
 	// Download is the boot file being sent now; only the latest boot has it.
 	Download  *boot.Transfer
 	bootWIMAt time.Time
@@ -78,6 +81,12 @@ func (b bootSession) OutcomeLabel() string {
 		return "Связь прервалась во время копирования"
 	case "files_failed":
 		return "Файл установки не получен"
+	case "ubuntu_install":
+		return "Устанавливается Ubuntu"
+	case "ubuntu_done":
+		return "Ubuntu установлена, перезагрузка"
+	case "ubuntu_failed":
+		return "Ошибка установки Ubuntu"
 	}
 	return "Получила файлы установки"
 }
@@ -90,7 +99,7 @@ func (b bootSession) ProblemFile() string { return problemFile(b.Problem) }
 // OK reports whether the attempt reached the installation files.
 func (b bootSession) OK() bool {
 	switch b.Outcome {
-	case "files", "winpe", "copy", "copied":
+	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done":
 		return true
 	}
 	return false
@@ -98,13 +107,13 @@ func (b bootSession) OK() bool {
 
 // Failed reports whether the attempt hit an error rather than just stopping.
 func (b bootSession) Failed() bool {
-	return b.Outcome == "loader_failed" || b.Outcome == "loader_rejected" || b.Outcome == "files_failed" || b.Outcome == "stuck" || b.Outcome == "winpe_left" || b.Outcome == "copy_broken"
+	return b.Outcome == "loader_failed" || b.Outcome == "loader_rejected" || b.Outcome == "files_failed" || b.Outcome == "stuck" || b.Outcome == "winpe_left" || b.Outcome == "copy_broken" || b.Outcome == "ubuntu_failed"
 }
 
 // Installing reports whether Setup took over, after which the machine no
 // longer reports itself.
 func (b bootSession) Installing() bool {
-	return b.Outcome == "winpe" || b.Outcome == "copy" || b.Outcome == "copied"
+	return b.Outcome == "winpe" || b.Outcome == "copy" || b.Outcome == "copied" || b.Outcome == "ubuntu_install" || b.Outcome == "ubuntu_done"
 }
 
 // machineSessions builds the boot attempts of one MAC from the HTTP and
@@ -150,6 +159,12 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			}
 			continue
 		}
+		if e.Kind == "ubuntu_install" {
+			if info, ok := parseUbuntuReportEvent(e); ok {
+				steps = append(steps, ubuntuStep(e, info))
+			}
+			continue
+		}
 		problem := fileProblem(e)
 		step := machineStep{At: e.At, Stage: "Файлы", Text: "Файл загрузки", Raw: e.Path, bootWIM: isBootWIM(e) && problem == "", Size: e.Size, Bytes: e.Bytes}
 		switch problem {
@@ -182,6 +197,17 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 	var sessions []bootSession
 	var progress bootProgress
 	for _, step := range steps {
+		if step.ubuntuStage != "" {
+			if len(sessions) == 0 {
+				sessions = append(sessions, bootSession{Start: step.At})
+				progress = bootProgress{}
+			}
+			progress.addUbuntu(step.ubuntuStage)
+			current := &sessions[len(sessions)-1]
+			current.Steps = append(current.Steps, step)
+			current.End = step.At
+			continue
+		}
 		stage := stepStage(step)
 		if len(sessions) == 0 || step.At.Sub(sessions[len(sessions)-1].End) > bootSessionGap || progress.restartedBy(stage) {
 			sessions = append(sessions, bootSession{Start: step.At})
@@ -229,6 +255,11 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				problems[fileName(step.Raw)] = step.problem
 			}
 			switch {
+			case step.ubuntuStage != "":
+				progress.addUbuntu(step.ubuntuStage)
+				if step.ubuntuDetail != "" {
+					session.UbuntuDetail = step.ubuntuDetail
+				}
 			case step.Stage == "Установка":
 				// counted from the share sessions below
 			case step.problem != "":
@@ -269,7 +300,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		}
 		sort.Strings(failed)
 		progress.addInstall(installState[i])
-		session.Outcome = map[string]string{"choice": "choice", "files": "files", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied"}[progress.stage()]
+		session.Outcome = map[string]string{"choice": "choice", "files": "files", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed"}[progress.stage()]
 		if progress.shimOnly() && now.Sub(shimAt) > shimRejectAfter {
 			session.Outcome = "loader_rejected"
 		}

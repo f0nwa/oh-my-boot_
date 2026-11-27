@@ -86,20 +86,20 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		done = 5
 	case "files_failed":
 		done, failed = 5, 5
-	case "files", "winpe", "copy":
+	case "files", "winpe", "copy", "ubuntu_install":
 		done = 6
-	case "stuck", "winpe_left", "copy_broken":
+	case "stuck", "winpe_left", "copy_broken", "ubuntu_failed":
 		done, failed = 6, 6
-	case "copied":
+	case "copied", "ubuntu_done":
 		done = 7
 	}
 	// A boot file still on its way: the choice is made but not yet loaded.
 	if row.Download != nil && row.Stage == "files" {
 		done = 5
 	}
-	// While Setup holds the share, the machine is busy even if the last
-	// boot request was long ago.
-	installing := row.Stage == "winpe" || row.Stage == "copy"
+	// While Setup holds the share or Ubuntu Autoinstall is running, the
+	// machine is busy even if the last boot request was minutes ago.
+	installing := row.Stage == "winpe" || row.Stage == "copy" || row.Stage == "ubuntu_install"
 	steps := make([]trailStep, len(trailLabels))
 	for i, label := range trailLabels {
 		step := trailStep{Label: label, State: "none"}
@@ -139,7 +139,10 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		steps[5].File, steps[5].Sub = fileName(row.Download.Path), ""
 		steps[5].Bytes, steps[5].Total = row.Download.Bytes, row.Download.Size
 	}
-	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась"}[row.Stage]
+	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась", "ubuntu_done": "Ubuntu установлена, перезагрузка", "ubuntu_failed": "ошибка установки"}[row.Stage]
+	if row.Stage == "ubuntu_install" {
+		steps[6].Sub = ubuntuPhaseTrailLabel(row.UbuntuPhase)
+	}
 	if row.Stage == "copy" || row.Stage == "copied" || row.Stage == "copy_broken" {
 		steps[6].Bytes = row.CopyRead
 	}
@@ -367,10 +370,11 @@ func nowSessionAlerts(rows []machineRow) []nowAlert {
 func fillNowMachines(view *nowView, rows []machineRow, now time.Time) {
 	for _, row := range rows {
 		hasActive := row.ActiveSMB != nil || row.ActiveHTTP != nil
-		live := !row.DHCPIgnored && (now.Sub(row.LastSeen) <= liveWindow || hasActive)
+		ubuntuLive := row.Stage == "ubuntu_install" && now.Sub(row.LastSeen) <= ubuntuInstallLiveWindow
+		live := !row.DHCPIgnored && (now.Sub(row.LastSeen) <= liveWindow || hasActive || ubuntuLive)
 		day := now.Sub(row.LastSeen) <= 24*time.Hour || hasActive
 		stale := (row.ActiveSMB != nil && row.ActiveSMB.Stale) || (row.ActiveHTTP != nil && row.ActiveHTTP.Stale)
-		bad := row.Stage == "loader_failed" || row.Stage == "loader_rejected" || row.Stage == "files_failed" || row.Stage == "stuck" || row.Stage == "copy_broken" || stale || (row.DHCPFlood && !row.DHCPIgnored)
+		bad := row.Stage == "loader_failed" || row.Stage == "loader_rejected" || row.Stage == "files_failed" || row.Stage == "stuck" || row.Stage == "copy_broken" || row.Stage == "ubuntu_failed" || stale || (row.DHCPFlood && !row.DHCPIgnored)
 		machine := nowMachine{machineRow: row, Trail: machineTrail(row, live), When: ago(now, row.LastSeen), Live: live, Bad: bad}
 		if view.Last == nil && !row.DHCPIgnored {
 			last := machine

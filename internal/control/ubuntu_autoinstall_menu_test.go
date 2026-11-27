@@ -180,12 +180,20 @@ func assertSeedAvailable(t *testing.T, h *autoinstallMenuBoot, id int64, f Ubunt
 		r.RemoteAddr = "10.30.0.25:1234"
 		w := httptest.NewRecorder()
 		h.public.ServeHTTP(w, r)
-		want := string(f.UserData)
 		if name == "meta-data" {
-			want = fmt.Sprintf("instance-id: omb-installation-%d-%s\n", id, f.SHA256)
+			want := fmt.Sprintf("instance-id: omb-installation-%d-%s\n", id, f.SHA256)
+			if w.Code != http.StatusOK || w.Body.String() != want || w.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("seed %d/%s status=%d body=%s", id, name, w.Code, w.Body.String())
+			}
+			continue
 		}
-		if w.Code != http.StatusOK || w.Body.String() != want || w.Header().Get("Cache-Control") != "no-store" {
-			t.Errorf("seed %d/%s status=%d body=%s", id, name, w.Code, w.Body.String())
+		body := w.Body.String()
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(body, "#cloud-config\n") || !strings.Contains(body, "http://example.com/boot/ubuntu-report") {
+			t.Errorf("seed %d/%s status=%d body=%s", id, name, w.Code, body)
+		}
+		onDisk, err := os.ReadFile(filepath.Join(h.root, "ubuntu-autoinstall", fmt.Sprint(id), f.SHA256, "user-data"))
+		if err != nil || string(onDisk) != string(f.UserData) {
+			t.Errorf("staged user-data on disk altered for %d: err=%v", id, err)
 		}
 	}
 }

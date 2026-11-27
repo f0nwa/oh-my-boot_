@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -118,10 +119,15 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, openedInfo.Size(), cancelWriterDeadline(w))
-			http.ServeContent(w, r, "ubuntu-desktop.iso", openedInfo.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
+			sw := &statusWriter{ResponseWriter: w}
+			http.ServeContent(sw, r, "ubuntu-desktop.iso", openedInfo.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
 			transfers.finish(id)
 			if record != nil {
-				record(Event{Kind: "iso", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
+				event := Event{Kind: "iso", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+				if r.Method == http.MethodGet {
+					event.Size = openedInfo.Size()
+				}
+				record(event)
 			}
 		})
 	}
@@ -182,6 +188,8 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			record(Event{Kind: "hello", Path: helloPath(helloQuery(r.URL.RawQuery)), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
 		}
 	})
+	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
+	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -266,6 +274,24 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		info, err := file.Stat()
 		if err != nil || !info.Mode().IsRegular() {
 			notFound()
+			return
+		}
+		if autoinstall && strings.HasSuffix(name, "/user-data") {
+			raw, readErr := io.ReadAll(io.LimitReader(file, MaxAutoinstallUserDataSize+1))
+			if readErr != nil || len(raw) > MaxAutoinstallUserDataSize {
+				notFound()
+				return
+			}
+			body := injectUbuntuReporting(raw, r.Host)
+			sw := &statusWriter{ResponseWriter: w}
+			http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
+			if record != nil {
+				event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+				if r.Method == http.MethodGet {
+					event.Size = int64(len(body))
+				}
+				record(event)
+			}
 			return
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))

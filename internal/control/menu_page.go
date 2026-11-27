@@ -70,14 +70,14 @@ func (s *Server) menuPage(w http.ResponseWriter, r *http.Request) {
 	// The draft bar on this page follows the same read as the page itself.
 	data.Info.Draft = summarizeChanges(data.Changes)
 	data.Info.Draft.Active = data.ActiveVersion
-	key, screen := r.URL.Query().Get("item"), r.URL.Query().Get("screen")
+	key, screen, folderQuery := r.URL.Query().Get("item"), r.URL.Query().Get("screen"), strings.TrimSpace(r.URL.Query().Get("folder"))
 	if !menuItemKey.MatchString(key) && key != "diagnostics" && key != "local" && key != "autoboot" {
 		key = ""
 	}
 	if !menuScreenLabel.MatchString(screen) {
 		screen = ""
 	}
-	data.Preview = buildMenuPreview(draft, data.Changes, data.DraftRows, installs, profiles, answers, configs, key, screen, sources)
+	data.Preview = buildMenuPreview(draft, data.Changes, data.DraftRows, installs, profiles, answers, configs, key, screen, folderQuery, sources)
 	data.Preview.Version = formatPreviewMenuVersion(data.ActiveVersion, len(data.Changes) > 0)
 	render(w, "menu", data)
 }

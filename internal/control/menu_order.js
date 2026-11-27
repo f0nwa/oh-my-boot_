@@ -1,71 +1,380 @@
-// Drag menu items by their ⋮⋮ handle (or move them with the arrow keys on the
-// handle) to change the order of the draft. Items move only among the lines of
-// the same screen; the new order is saved and the page reloads.
+// Drag menu items and folders by their ⋮⋮ handle (or reorder with arrow keys
+// on the handle). Visual drop indicators mark exact insertion points without
+// mutating DOM during dragover; drop saves keys and folders atomically.
 (function () {
   var list = document.getElementById("menu-items");
   if (!list) return;
   var csrf = list.dataset.csrf;
-  var dragged = null;
+  var rootNode = document.querySelector("[data-drop-root]");
+  var errorEl = document.getElementById("menu-order-error");
+  var en = document.documentElement.lang === "en";
+  var dragState = null;
+  var dropTarget = null;
+  var saving = false;
 
-  function keys() {
-    return Array.prototype.map.call(list.querySelectorAll("[data-key]"), function (line) { return line.dataset.key; });
+  function showError(msg) {
+    if (!errorEl) return;
+    errorEl.textContent = msg || "";
+    errorEl.hidden = !msg;
   }
-  function save(before) {
-    var after = keys();
-    if (after.join(",") === before.join(",")) return;
+
+  function readItems() {
+    return Array.prototype.map.call(list.querySelectorAll("[data-key]"), function (line) {
+      return { key: line.dataset.key, folder: line.dataset.parentFolder || "" };
+    });
+  }
+
+  function serialize(items) {
+    return items.map(function (it) { return it.key + "\x00" + it.folder; }).join("\x01");
+  }
+
+  function parentPath(path) {
+    if (!path) return "";
+    var idx = path.lastIndexOf("/");
+    return idx < 0 ? "" : path.slice(0, idx);
+  }
+
+  function folderDepth(path) {
+    return path ? path.split("/").length : 0;
+  }
+
+  function isDescendantOrSelf(srcFolder, dstFolder) {
+    return dstFolder === srcFolder || dstFolder.indexOf(srcFolder + "/") === 0;
+  }
+
+  function maxSubtreeDepth(items, folderPath) {
+    var maxD = 1;
+    items.forEach(function (it) {
+      if (it.folder === folderPath) {
+        if (1 > maxD) maxD = 1;
+      } else if (it.folder.indexOf(folderPath + "/") === 0) {
+        var rel = it.folder.slice(folderPath.length + 1).split("/").length + 1;
+        if (rel > maxD) maxD = rel;
+      }
+    });
+    return maxD;
+  }
+
+  function clearDropIndicators() {
+    var marked = document.querySelectorAll(".menu-tree .drop-before, .menu-tree .drop-after, .menu-tree .drop-into, .menu-tree .drop-invalid");
+    marked.forEach(function (el) {
+      el.classList.remove("drop-before", "drop-after", "drop-into", "drop-invalid");
+    });
+    dropTarget = null;
+  }
+
+  function saveOrder(before, after, redirectURL) {
+    if (saving) return;
+    if (serialize(before) === serialize(after)) return;
+    saving = true;
+    showError("");
     var data = new URLSearchParams();
     data.append("csrf", csrf);
-    after.forEach(function (key) { data.append("key", key); });
-    fetch("/menu/order", { method: "POST", body: data, credentials: "same-origin" }).then(function () { location.reload(); });
+    after.forEach(function (it) {
+      data.append("key", it.key);
+      data.append("folder", it.folder);
+    });
+    fetch("/menu/order", { method: "POST", body: data, credentials: "same-origin" })
+      .then(function (res) {
+        if (!res.ok) {
+          return res.text().then(function (txt) {
+            throw new Error((txt || "").trim() || (en ? "Failed to save menu order" : "Не удалось сохранить порядок меню"));
+          });
+        }
+        if (redirectURL) {
+          location.href = redirectURL;
+        } else {
+          location.reload();
+        }
+      })
+      .catch(function (err) {
+        saving = false;
+        showError(err && err.message ? err.message : (en ? "Failed to save menu order" : "Не удалось сохранить порядок меню"));
+      });
   }
-  function sibling(line, up) {
-    var next = up ? line.previousElementSibling : line.nextElementSibling;
-    // Skip folders and the items of deeper screens between two siblings.
-    while (next && next.dataset.parent !== line.dataset.parent) {
-      next = up ? next.previousElementSibling : next.nextElementSibling;
+
+  function moveItemByKeyboard(line, up) {
+    var key = line.dataset.key;
+    var folder = line.dataset.parentFolder || "";
+    var before = readItems();
+    var after = before.map(function (it) { return { key: it.key, folder: it.folder }; });
+    var sameIdx = [];
+    after.forEach(function (it, idx) {
+      if (it.folder === folder) sameIdx.push(idx);
+    });
+    var pos = -1;
+    for (var i = 0; i < sameIdx.length; i++) {
+      if (after[sameIdx[i]].key === key) { pos = i; break; }
     }
-    return next;
+    var targetPos = pos + (up ? -1 : 1);
+    if (pos < 0 || targetPos < 0 || targetPos >= sameIdx.length) return;
+    var a = sameIdx[pos], b = sameIdx[targetPos];
+    var tmp = after[a];
+    after[a] = after[b];
+    after[b] = tmp;
+    saveOrder(before, after, "/menu?item=" + encodeURIComponent(key));
+  }
+
+  function moveFolderByKeyboard(line, up) {
+    var src = line.dataset.folderPath;
+    var parent = line.dataset.parentFolder || "";
+    var siblingFolders = [];
+    list.querySelectorAll("[data-folder-path]").forEach(function (el) {
+      if ((el.dataset.parentFolder || "") === parent) {
+        siblingFolders.push(el.dataset.folderPath);
+      }
+    });
+    var pos = siblingFolders.indexOf(src);
+    var targetPos = pos + (up ? -1 : 1);
+    if (pos < 0 || targetPos < 0 || targetPos >= siblingFolders.length) return;
+    var targetFolder = siblingFolders[targetPos];
+    var before = readItems();
+    var after = reorderFolderBlock(before, src, up ? "folder-before" : "folder-after", targetFolder);
+    saveOrder(before, after.items, "/menu?folder=" + encodeURIComponent(after.newPrefix));
+  }
+
+  function reorderFolderBlock(items, src, mode, targetFolder) {
+    var baseName = src.split("/").pop();
+    var belongs = function (it) { return it.folder === src || it.folder.indexOf(src + "/") === 0; };
+    var movedBlock = [];
+    var rest = [];
+    items.forEach(function (it) {
+      var copy = { key: it.key, folder: it.folder };
+      if (belongs(it)) movedBlock.push(copy);
+      else rest.push(copy);
+    });
+
+    var newPrefix = src;
+    if (mode === "into-root") {
+      newPrefix = baseName;
+    } else if (mode === "folder-into") {
+      newPrefix = targetFolder + "/" + baseName;
+    } else {
+      var targetParent = parentPath(targetFolder);
+      newPrefix = targetParent ? targetParent + "/" + baseName : baseName;
+    }
+
+    movedBlock.forEach(function (it) {
+      if (it.folder === src) it.folder = newPrefix;
+      else it.folder = newPrefix + it.folder.slice(src.length);
+    });
+
+    var isTarget = function (it) {
+      return it.folder === targetFolder || it.folder.indexOf(targetFolder + "/") === 0;
+    };
+    if (mode === "folder-before") {
+      var firstIdx = -1;
+      for (var i = 0; i < rest.length; i++) {
+        if (isTarget(rest[i])) { firstIdx = i; break; }
+      }
+      var insertAt = firstIdx >= 0 ? firstIdx : rest.length;
+      rest.splice.apply(rest, [insertAt, 0].concat(movedBlock));
+    } else if (mode === "folder-after") {
+      var lastIdx = -1;
+      for (var j = 0; j < rest.length; j++) {
+        if (isTarget(rest[j])) lastIdx = j;
+      }
+      var afterAt = lastIdx >= 0 ? lastIdx + 1 : rest.length;
+      rest.splice.apply(rest, [afterAt, 0].concat(movedBlock));
+    } else {
+      rest = rest.concat(movedBlock);
+    }
+    return { items: rest, newPrefix: newPrefix };
   }
 
   list.querySelectorAll(".drag-handle").forEach(function (handle) {
-    var line = handle.closest("[data-key]");
+    var line = handle.closest("[data-key], [data-folder-path]");
+    if (!line) return;
     handle.addEventListener("pointerdown", function () { line.draggable = true; });
+    handle.addEventListener("pointerup", function () { if (!dragState) line.draggable = false; });
+    handle.addEventListener("pointercancel", function () { if (!dragState) line.draggable = false; });
     handle.addEventListener("keydown", function (event) {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
-      var before = keys();
-      var other = sibling(line, event.key === "ArrowUp");
-      if (!other) return;
-      if (event.key === "ArrowUp") list.insertBefore(line, other); else list.insertBefore(line, other.nextElementSibling);
-      handle.focus();
-      save(before);
+      if (line.dataset.key) {
+        moveItemByKeyboard(line, event.key === "ArrowUp");
+      } else if (line.dataset.folderPath) {
+        moveFolderByKeyboard(line, event.key === "ArrowUp");
+      }
     });
   });
 
-  var start = [];
+  function resetDrag() {
+    if (dragState && dragState.el) {
+      dragState.el.classList.remove("dragging");
+      dragState.el.draggable = false;
+    }
+    clearDropIndicators();
+    dragState = null;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && dragState) {
+      resetDrag();
+    }
+  });
+
   list.addEventListener("dragstart", function (event) {
-    dragged = event.target.closest("[data-key]");
-    if (!dragged) return;
-    start = keys();
-    dragged.classList.add("dragging");
+    var line = event.target.closest("[data-key], [data-folder-path]");
+    if (!line) return;
+    showError("");
+    if (line.dataset.key) {
+      dragState = { type: "item", key: line.dataset.key, folder: line.dataset.parentFolder || "", el: line };
+      event.dataTransfer.setData("text/plain", line.dataset.key);
+    } else if (line.dataset.folderPath) {
+      dragState = { type: "folder", folderPath: line.dataset.folderPath, parentFolder: line.dataset.parentFolder || "", el: line };
+      event.dataTransfer.setData("text/plain", "folder:" + line.dataset.folderPath);
+    } else {
+      return;
+    }
+    line.classList.add("dragging");
     event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", dragged.dataset.key);
   });
+
   list.addEventListener("dragover", function (event) {
-    if (!dragged) return;
-    var line = event.target.closest("[data-key]");
-    if (!line || line === dragged || line.dataset.parent !== dragged.dataset.parent) return;
-    event.preventDefault();
-    var box = line.getBoundingClientRect();
-    list.insertBefore(dragged, event.clientY < box.top + box.height / 2 ? line : line.nextElementSibling);
+    if (!dragState) return;
+    var line = event.target.closest(".tree-line");
+    if (!line || line.classList.contains("tree-fixed")) {
+      clearDropIndicators();
+      return;
+    }
+    var targetKey = line.dataset.key;
+    var targetFolderPath = line.dataset.folderPath;
+
+    if (dragState.type === "item") {
+      if (targetKey) {
+        if (targetKey === dragState.key) {
+          clearDropIndicators();
+          return;
+        }
+        event.preventDefault();
+        var box = line.getBoundingClientRect();
+        var mode = event.clientY < box.top + box.height / 2 ? "before" : "after";
+        clearDropIndicators();
+        line.classList.add(mode === "before" ? "drop-before" : "drop-after");
+        dropTarget = { mode: mode, targetKey: targetKey, targetFolder: line.dataset.parentFolder || "", el: line };
+      } else if (targetFolderPath) {
+        event.preventDefault();
+        clearDropIndicators();
+        line.classList.add("drop-into");
+        dropTarget = { mode: "into-folder", targetFolder: targetFolderPath, el: line };
+      } else {
+        clearDropIndicators();
+      }
+      return;
+    }
+
+    if (dragState.type === "folder") {
+      if (!targetFolderPath) {
+        clearDropIndicators();
+        return;
+      }
+      if (isDescendantOrSelf(dragState.folderPath, targetFolderPath)) {
+        clearDropIndicators();
+        line.classList.add("drop-invalid");
+        return;
+      }
+      var fBox = line.getBoundingClientRect();
+      var relY = fBox.height > 0 ? (event.clientY - fBox.top) / fBox.height : 0.5;
+      var items = readItems();
+      var subDepth = maxSubtreeDepth(items, dragState.folderPath);
+      clearDropIndicators();
+      if (relY < 0.28) {
+        if (folderDepth(parentPath(targetFolderPath)) + subDepth > 5) {
+          line.classList.add("drop-invalid");
+          return;
+        }
+        event.preventDefault();
+        line.classList.add("drop-before");
+        dropTarget = { mode: "folder-before", targetFolder: targetFolderPath, el: line };
+      } else if (relY > 0.72) {
+        if (folderDepth(parentPath(targetFolderPath)) + subDepth > 5) {
+          line.classList.add("drop-invalid");
+          return;
+        }
+        event.preventDefault();
+        line.classList.add("drop-after");
+        dropTarget = { mode: "folder-after", targetFolder: targetFolderPath, el: line };
+      } else {
+        if (folderDepth(targetFolderPath) + subDepth > 5) {
+          line.classList.add("drop-invalid");
+          return;
+        }
+        event.preventDefault();
+        line.classList.add("drop-into");
+        dropTarget = { mode: "folder-into", targetFolder: targetFolderPath, el: line };
+      }
+    }
   });
-  list.addEventListener("drop", function (event) { event.preventDefault(); });
+
+  function applyDrop() {
+    if (!dragState || !dropTarget) {
+      resetDrag();
+      return;
+    }
+    var state = dragState;
+    var target = dropTarget;
+    resetDrag();
+
+    var before = readItems();
+    var after = before.map(function (it) { return { key: it.key, folder: it.folder }; });
+
+    if (state.type === "item") {
+      var idx = -1;
+      for (var i = 0; i < after.length; i++) {
+        if (after[i].key === state.key) { idx = i; break; }
+      }
+      if (idx < 0) return;
+      var moved = after.splice(idx, 1)[0];
+      if (target.mode === "before" || target.mode === "after") {
+        moved.folder = target.targetFolder;
+        var tIdx = -1;
+        for (var j = 0; j < after.length; j++) {
+          if (after[j].key === target.targetKey) { tIdx = j; break; }
+        }
+        if (tIdx < 0) tIdx = after.length;
+        else if (target.mode === "after") tIdx++;
+        after.splice(tIdx, 0, moved);
+      } else if (target.mode === "into-folder") {
+        moved.folder = target.targetFolder;
+        after.push(moved);
+      } else if (target.mode === "into-root") {
+        moved.folder = "";
+        after.push(moved);
+      }
+      saveOrder(before, after, "/menu?item=" + encodeURIComponent(state.key));
+      return;
+    }
+
+    if (state.type === "folder") {
+      var res = reorderFolderBlock(after, state.folderPath, target.mode, target.targetFolder);
+      saveOrder(before, res.items, "/menu?folder=" + encodeURIComponent(res.newPrefix));
+    }
+  }
+
+  list.addEventListener("drop", function (event) {
+    if (!dragState) return;
+    event.preventDefault();
+    applyDrop();
+  });
+
+  if (rootNode) {
+    rootNode.addEventListener("dragover", function (event) {
+      if (!dragState) return;
+      event.preventDefault();
+      clearDropIndicators();
+      rootNode.classList.add("drop-into");
+      dropTarget = { mode: "into-root", targetFolder: "", el: rootNode };
+    });
+    rootNode.addEventListener("drop", function (event) {
+      if (!dragState) return;
+      event.preventDefault();
+      applyDrop();
+    });
+  }
+
   list.addEventListener("dragend", function () {
-    if (!dragged) return;
-    dragged.classList.remove("dragging");
-    dragged.draggable = false;
-    dragged = null;
-    save(start);
+    resetDrag();
   });
 })();
 

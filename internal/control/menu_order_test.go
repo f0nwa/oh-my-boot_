@@ -67,3 +67,171 @@ func TestRestoreFromMenuPageStaysOnMenu(t *testing.T) {
 		t.Fatalf("status=%d location=%q draft=%+v", res.Code, res.Header().Get("Location"), store.draft)
 	}
 }
+
+func TestMenuOrderUpdatesFoldersAndOrderAtomically(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{
+			{InstallationID: 1017, Title: "Win11", Folder: "Windows/Workstations"},
+			{InstallationID: 2031, Title: "Ubuntu", Folder: "Linux"},
+			{InstallationID: 3001, Title: "Strelec", Folder: ""},
+		},
+	}
+	s, published := draftServer(t, store)
+	res := menuPost(t, s, "/menu/order", url.Values{
+		"key":    {"install_2031", "install_3001", "install_1017"},
+		"folder": {"", "Linux", "Windows"},
+	})
+	var got []string
+	for _, item := range store.draft.Items {
+		got = append(got, menuDraftItemKey(item)+"|"+item.Title+"|"+item.Folder)
+	}
+	want := "install_2031|Ubuntu|,install_3001|Strelec|Linux,install_1017|Win11|Windows"
+	if res.Code != http.StatusSeeOther || strings.Join(got, ",") != want || len(*published) != 0 {
+		t.Fatalf("status=%d got=%v want=%s body=%s", res.Code, got, want, res.Body.String())
+	}
+}
+
+func TestMenuOrderRejectsInvalidFolders(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{
+			{InstallationID: 1017, Title: "A", Folder: "Windows"},
+			{InstallationID: 2031, Title: "B", Folder: "Linux"},
+		},
+	}
+	s, _ := draftServer(t, store)
+	cases := []struct {
+		name    string
+		folders []string
+	}{
+		{name: "length mismatch", folders: []string{"Windows"}},
+		{name: "non-ascii", folders: []string{"Каталог", "Linux"}},
+		{name: "dotdot", folders: []string{"Windows/../Linux", "Linux"}},
+		{name: "too deep", folders: []string{"A/B/C/D/E/F", "Linux"}},
+	}
+	for _, tc := range cases {
+		res := menuPost(t, s, "/menu/order", url.Values{
+			"key":    {"install_2031", "install_1017"},
+			"folder": tc.folders,
+		})
+		if res.Code < 400 {
+			t.Fatalf("%s: expected 4xx, got %d", tc.name, res.Code)
+		}
+		if store.draft.Items[0].InstallationID != 1017 || store.draft.Items[0].Folder != "Windows" {
+			t.Fatalf("%s: draft mutated on error: %+v", tc.name, store.draft.Items)
+		}
+	}
+}
+
+func TestMenuItemMoveUpDownAmongSameFolderSiblings(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{
+			{InstallationID: 1001, Title: "Win1", Folder: "Windows"},
+			{InstallationID: 2001, Title: "Ubu1", Folder: "Linux"},
+			{InstallationID: 1002, Title: "Win2", Folder: "Windows"},
+			{InstallationID: 3001, Title: "Root1", Folder: ""},
+		},
+	}
+	s, _ := draftServer(t, store)
+
+	// Moving Win2 up must swap with Win1 (skipping Ubu1 in Linux).
+	res := menuPost(t, s, "/menu/items/install_1002/move", url.Values{"dir": {"up"}})
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("up status=%d body=%s", res.Code, res.Body.String())
+	}
+	if store.draft.Items[0].InstallationID != 1002 || store.draft.Items[1].InstallationID != 2001 || store.draft.Items[2].InstallationID != 1001 {
+		t.Fatalf("after up: %+v", store.draft.Items)
+	}
+
+	// Moving Win2 up again at the top of Windows must be a no-op.
+	res = menuPost(t, s, "/menu/items/install_1002/move", url.Values{"dir": {"up"}})
+	if res.Code != http.StatusSeeOther || store.draft.Items[0].InstallationID != 1002 {
+		t.Fatalf("second up: status=%d items=%+v", res.Code, store.draft.Items)
+	}
+
+	// Moving Win2 down swaps back with Win1 (skipping Ubu1).
+	res = menuPost(t, s, "/menu/items/install_1002/move", url.Values{"dir": {"down"}})
+	if res.Code != http.StatusSeeOther || store.draft.Items[0].InstallationID != 1001 || store.draft.Items[2].InstallationID != 1002 {
+		t.Fatalf("down: status=%d items=%+v", res.Code, store.draft.Items)
+	}
+}
+
+func TestMenuItemMoveParentMovesOneLevelUpAndToRoot(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{
+			{InstallationID: 1001, Title: "Win11", Folder: "Windows/Workstations"},
+		},
+	}
+	s, _ := draftServer(t, store)
+
+	res := menuPost(t, s, "/menu/items/install_1001/move", url.Values{"dir": {"parent"}})
+	if res.Code != http.StatusSeeOther || store.draft.Items[0].Folder != "Windows" {
+		t.Fatalf("first parent move: status=%d folder=%q", res.Code, store.draft.Items[0].Folder)
+	}
+
+	res = menuPost(t, s, "/menu/items/install_1001/move", url.Values{"dir": {"parent"}})
+	if res.Code != http.StatusSeeOther || store.draft.Items[0].Folder != "" {
+		t.Fatalf("second parent move: status=%d folder=%q", res.Code, store.draft.Items[0].Folder)
+	}
+
+	// Already in root: remains empty without error.
+	res = menuPost(t, s, "/menu/items/install_1001/move", url.Values{"dir": {"parent"}})
+	if res.Code != http.StatusSeeOther || store.draft.Items[0].Folder != "" {
+		t.Fatalf("root parent move: status=%d folder=%q", res.Code, store.draft.Items[0].Folder)
+	}
+}
+
+func TestMenuPageFolderQueryAndNavigationControls(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.profiles = []WindowsProfile{
+		{ID: 1, WindowsProfileSource: WindowsProfileSource{Title: "Win11", Folder: "Windows/Workstations"}, State: "ready", InstallFile: "install.wim"},
+		{ID: 2, WindowsProfileSource: WindowsProfileSource{Title: "Win10", Folder: "Windows/Workstations"}, State: "ready", InstallFile: "install.wim"},
+		{ID: 3, WindowsProfileSource: WindowsProfileSource{Title: "Linux1", Folder: "Linux"}, State: "ready", InstallFile: "install.wim"},
+	}
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{
+			{InstallationID: 1001, Title: "Win11", Folder: "Windows/Workstations"},
+			{InstallationID: 1003, Title: "Linux1", Folder: "Linux"},
+			{InstallationID: 1002, Title: "Win10", Folder: "Windows/Workstations"},
+		},
+	}
+	s, _ := draftServer(t, store)
+
+	// GET /menu?folder=Windows/Workstations opens that folder screen with breadcrumbs, up button, root node and folder handles.
+	body := libraryGet(t, s, "/menu?folder=Windows/Workstations")
+	for _, want := range []string{
+		`data-drop-root="1"`,
+		`data-folder-path="Windows"`,
+		`data-folder-path="Windows/Workstations"`,
+		`data-parent-folder="Windows/Workstations"`,
+		`class="screen-nav"`,
+		`class="breadcrumbs"`,
+		`Workstations</a></li>`,
+		`На уровень выше</a>`,
+		`oh my boot_ / Windows / Workstations`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("GET /menu?folder=Windows/Workstations missing %q", want)
+		}
+	}
+
+	// Selecting item in Windows/Workstations shows folder-scoped position (1 / 2) and parent move button.
+	itemBody := libraryGet(t, s, "/menu?item=install_1001")
+	for _, want := range []string{
+		`пункт 1 / 2`,
+		`name="dir" value="parent"`,
+		`↑ В «Windows»`,
+	} {
+		if !strings.Contains(itemBody, want) {
+			t.Fatalf("GET /menu?item=install_1001 missing %q", want)
+		}
+	}
+}

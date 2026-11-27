@@ -2673,4 +2673,12 @@ var englishMessages = map[string]string{
 	"Ошибка проверки install.wim «%s»":                                                                       "install.wim inspection failed: %s",
 	" с":                                                                                                     "s",
 	"%d мин %d с":                                                                                            "%dm %ds",
+	"Пункт перемещён":                                                                                        "Item moved",
+	"→ в корень":                                                                                             "→ to root",
+	"→ в каталог":                                                                                            "→ into folder",
+	"Перетащить каталог":                                                                                     "Drag folder",
+	"Путь в меню":                                                                                            "Menu path",
+	"На уровень выше":                                                                                        "Up one level",
+	"↑ В":                                                                                                    "↑ To",
+	"↑ В Главное меню":                                                                                       "↑ To Main menu",
 }

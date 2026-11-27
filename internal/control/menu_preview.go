@@ -138,35 +138,52 @@ type previewRow struct {
 	Gap              bool
 }
 
+// menuBreadcrumb is one step of the breadcrumb trail above the screen preview.
+type menuBreadcrumb struct {
+	Label   string
+	Href    string
+	Current bool
+}
+
 // previewLine is one line of the structure column.
 type previewLine struct {
 	Text, Key, Href, Pad, Mark string
-	// Parent is the screen the line sits on; items move only among siblings.
-	Parent                  string
+	// Parent is the screen the line sits on; ParentFolder is its folder path ("" for root).
+	Parent, ParentFolder    string
+	// FolderPath is the full folder path (e.g. "Windows/Workstations") for folder lines.
+	FolderPath              string
 	Folder, Fixed           bool
 	Selected, Added, Broken bool
+	// ScreenActive marks the currently open folder when no specific item is selected.
+	ScreenActive bool
 	// Off marks a built-in item whose automatic action or visibility is disabled.
 	Off bool
 	// ShowKey adds the item key when two lines would read the same.
 	ShowKey bool
-	// Movable lines are draft items that can be dragged among siblings.
+	// Movable lines are draft items that can be dragged.
 	Movable bool
 }
 
 // menuPreview is what the menu page shows around the screen preview.
 type menuPreview struct {
-	Title    string
-	Version  string
-	Rows     []previewRow
-	Lines    []previewLine
-	Removed  []string
-	Error    string
-	Key      string
-	Item     *menuDraftRow
-	Install  *installationRow
-	Builtin  string
-	Position int
-	Count    int
+	Title        string
+	Version      string
+	ScreenLabel  string
+	ScreenPath   string
+	ParentHref   string
+	Breadcrumbs  []menuBreadcrumb
+	Rows         []previewRow
+	Lines        []previewLine
+	Removed      []string
+	Error        string
+	Key          string
+	Item         *menuDraftRow
+	Install      *installationRow
+	Builtin      string
+	Position     int
+	Count        int
+	ParentFolder string
+	HasFolder    bool
 }
 
 func formatPreviewMenuVersion(activeVersion int64, dirty bool) string {
@@ -184,12 +201,28 @@ const previewBaseURL = "http://preview.invalid"
 // buildMenuPreview renders the draft the way iPXE will show it: the screen
 // that holds the selected item (or the one asked for), the whole structure,
 // and the selected item's details.
-func buildMenuPreview(draft MenuDraft, changes []MenuChange, rows []menuDraftRow, installs []installationRow, profiles []WindowsProfile, answers []WindowsAnswerVariant, configs []DriverConfig, key, screenLabel string, sources InstallationMenuSources) *menuPreview {
+func buildMenuPreview(draft MenuDraft, changes []MenuChange, rows []menuDraftRow, installs []installationRow, profiles []WindowsProfile, answers []WindowsAnswerVariant, configs []DriverConfig, key, screenLabel, folderQuery string, sources InstallationMenuSources) *menuPreview {
 	preview := &menuPreview{Key: key, Count: len(draft.Items)}
 	for i := range rows {
 		if menuDraftItemKey(rows[i].Item) == key {
-			preview.Item, preview.Position = &rows[i], i+1
+			preview.Item = &rows[i]
+			break
 		}
+	}
+	if preview.Item != nil {
+		folder := preview.Item.Folder
+		preview.HasFolder = folder != ""
+		preview.ParentFolder = parentMenuFolder(folder)
+		pos, count := 0, 0
+		for i := range rows {
+			if rows[i].Folder == folder {
+				count++
+				if menuDraftItemKey(rows[i].Item) == key {
+					pos = count
+				}
+			}
+		}
+		preview.Position, preview.Count = pos, count
 	}
 	installByKey := map[string]installationRow{}
 	for _, row := range installs {
@@ -236,6 +269,32 @@ func buildMenuPreview(draft MenuDraft, changes []MenuChange, rows []menuDraftRow
 		}
 		return preview
 	}
+	screenPaths, labelByPath := map[string]string{}, map[string]string{}
+	byLabel := map[string]menuScreen{}
+	for _, s := range screens {
+		byLabel[s.Label] = s
+	}
+	var mapPaths func(label, path string)
+	mapPaths = func(label, path string) {
+		screenPaths[label] = path
+		labelByPath[path] = label
+		for _, item := range byLabel[label].Items {
+			if item.Folder {
+				childPath := item.Text
+				if path != "" {
+					childPath = path + "/" + item.Text
+				}
+				mapPaths(item.Target, childPath)
+			}
+		}
+	}
+	mapPaths(screens[0].Label, "")
+
+	if screenLabel == "" && folderQuery != "" {
+		if lbl, ok := labelByPath[folderQuery]; ok {
+			screenLabel = lbl
+		}
+	}
 	if screenLabel == "" {
 		screenLabel = screenFor(screens, key)
 	}
@@ -246,6 +305,36 @@ func buildMenuPreview(draft MenuDraft, changes []MenuChange, rows []menuDraftRow
 		}
 	}
 	preview.Title = screen.Title
+	preview.ScreenLabel = screen.Label
+	preview.ScreenPath = screenPaths[screen.Label]
+	if screen.Parent != "" {
+		preview.ParentHref = "/menu?screen=" + screen.Parent
+	}
+	preview.Breadcrumbs = append(preview.Breadcrumbs, menuBreadcrumb{
+		Label:   "Главное меню",
+		Href:    "/menu?screen=" + screens[0].Label,
+		Current: preview.ScreenPath == "",
+	})
+	if preview.ScreenPath != "" {
+		segs := strings.Split(preview.ScreenPath, "/")
+		acc := ""
+		for idx, seg := range segs {
+			if acc == "" {
+				acc = seg
+			} else {
+				acc += "/" + seg
+			}
+			href := "/menu?screen=" + screens[0].Label
+			if lbl, ok := labelByPath[acc]; ok {
+				href = "/menu?screen=" + lbl
+			}
+			preview.Breadcrumbs = append(preview.Breadcrumbs, menuBreadcrumb{
+				Label:   seg,
+				Href:    href,
+				Current: idx == len(segs)-1,
+			})
+		}
+	}
 	for _, item := range screen.Items {
 		if item.Gap {
 			// Blank lines that only push the key line down stay out of the
@@ -302,11 +391,25 @@ func buildMenuPreview(draft MenuDraft, changes []MenuChange, rows []menuDraftRow
 		if shortcut != "" && line.Key == shortcut && line.Parent == screens[0].Label {
 			continue
 		}
-		out := previewLine{Text: line.Text, Key: line.Key, Parent: line.Parent, Pad: strings.Repeat("  ", line.Depth), Folder: line.Folder, Fixed: line.Fixed, Added: added[line.Key], Broken: broken[line.Key], Selected: key != "" && line.Key == key, ShowKey: !line.Folder && titles[line.Text] > 1}
+		out := previewLine{
+			Text:         line.Text,
+			Key:          line.Key,
+			Parent:       line.Parent,
+			ParentFolder: screenPaths[line.Parent],
+			Pad:          strings.Repeat("  ", line.Depth+1),
+			Folder:       line.Folder,
+			Fixed:        line.Fixed,
+			Added:        added[line.Key],
+			Broken:       broken[line.Key],
+			Selected:     key != "" && line.Key == key,
+			ShowKey:      !line.Folder && titles[line.Text] > 1,
+		}
 		out.Movable = menuItemKey.MatchString(line.Key)
 		out.Off = line.Key == "local" && !draft.LocalTimerOn() || line.Key == "diagnostics" && !draft.DiagnosticsOn()
 		if line.Folder {
 			out.Href, out.Mark = "/menu?screen="+line.Label, "▾"
+			out.FolderPath = screenPaths[line.Label]
+			out.ScreenActive = key == "" && line.Label == screen.Label
 		} else {
 			out.Href, out.Mark = "/menu?item="+line.Key, "·"
 		}

@@ -19,7 +19,7 @@ func Menu(baseURL string) ([]byte, error) {
 		"choose target || goto local\n" +
 		"goto ${target}\n" +
 		":diagnostics\n" +
-		"echo Oh My Boot network boot is ready\n" +
+		"echo oh my boot_ network boot is ready\n" +
 		"sleep 3\n" +
 		"goto local\n" +
 		":local\n" +

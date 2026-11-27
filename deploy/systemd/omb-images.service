@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot ISO catalog
+Description=oh my boot_ ISO catalog
 After=network-online.target postgresql.service
 Wants=network-online.target
 

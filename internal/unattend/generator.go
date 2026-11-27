@@ -81,7 +81,7 @@ var modifiers = []func(*modifierContext){
 	timeZoneModifier,
 	appLockerModifier,
 	scriptModifier,
-	importedScriptsModifier, // Oh My Boot extension
+	importedScriptsModifier, // oh my boot_ extension
 	specializeModifier,
 	userOnceModifier,
 	defaultUserModifier,

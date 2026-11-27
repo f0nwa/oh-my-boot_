@@ -51,7 +51,7 @@ func TestSystemTimeStateParsesTimedatectlAndChronySources(t *testing.T) {
 	if err := os.MkdirAll(chronyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := "# Managed by Oh My Boot\nserver ntp1.corp.local iburst prefer\nserver 192.168.10.1 iburst prefer\n"
+	content := "# Managed by oh my boot_\nserver ntp1.corp.local iburst prefer\nserver 192.168.10.1 iburst prefer\n"
 	if err := os.WriteFile(filepath.Join(chronyDir, "omb.sources"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestSystemTimeStateParsesTimesyncdDropIn(t *testing.T) {
 	if err := os.MkdirAll(tsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tsDir, "omb.conf"), []byte("# Managed by Oh My Boot\n[Time]\nNTP=10.0.0.1 ntp.internal\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tsDir, "omb.conf"), []byte("# Managed by oh my boot_\n[Time]\nNTP=10.0.0.1 ntp.internal\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runner := &fakeSystemTimeRunner{
@@ -208,7 +208,7 @@ func TestSystemTimeApplyChronyWritesAndClearsSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("omb.sources not written: %v", err)
 	}
-	wantFile := "# Managed by Oh My Boot\nserver ntp.corp.local iburst prefer\nserver 192.168.10.1 iburst prefer\n"
+	wantFile := "# Managed by oh my boot_\nserver ntp.corp.local iburst prefer\nserver 192.168.10.1 iburst prefer\n"
 	if string(data) != wantFile {
 		t.Fatalf("omb.sources = %q, want %q", string(data), wantFile)
 	}
@@ -278,7 +278,7 @@ func TestSystemTimeApplyTimesyncdWritesDropIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("omb.conf not written: %v", err)
 	}
-	want := "# Managed by Oh My Boot\n[Time]\nNTP=10.20.0.1 ntp.corp.local\n"
+	want := "# Managed by oh my boot_\n[Time]\nNTP=10.20.0.1 ntp.corp.local\n"
 	if string(data) != want {
 		t.Fatalf("omb.conf = %q, want %q", string(data), want)
 	}

@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot network agent
+Description=oh my boot_ network agent
 After=network.target
 
 [Service]

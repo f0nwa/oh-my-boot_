@@ -149,7 +149,7 @@ func (m *NATManager) Sync(ctx context.Context, c network.Config) error {
 		if err := os.MkdirAll(filepath.Dir(sysctlPath), 0o755); err != nil {
 			return fmt.Errorf("create sysctl.d directory: %w", err)
 		}
-		if err := writeAtomic(sysctlPath, []byte("# Managed by Oh My Boot PXE NAT\nnet.ipv4.ip_forward = 1\n"), 0o644); err != nil {
+		if err := writeAtomic(sysctlPath, []byte("# Managed by oh my boot_ PXE NAT\nnet.ipv4.ip_forward = 1\n"), 0o644); err != nil {
 			return fmt.Errorf("write sysctl NAT config: %w", err)
 		}
 		if err := os.WriteFile(ipForwardPath, []byte("1\n"), 0o644); err != nil {

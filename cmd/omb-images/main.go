@@ -82,7 +82,7 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(timeout)
 	}()
-	log.Printf("Oh My Boot: Images local API listening on %s", *socket)
+	log.Printf("oh my boot_: Images local API listening on %s", *socket)
 	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

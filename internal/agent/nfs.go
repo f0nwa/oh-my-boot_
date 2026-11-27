@@ -135,7 +135,7 @@ func (m *NFSManager) mountUploadUnit(ctx context.Context, req NFSMountRequest) e
 		return err
 	}
 
-	unitContent := renderNFSUnit("Oh My Boot NFS ISO upload "+req.Key, source, target, options)
+	unitContent := renderNFSUnit("oh my boot_ NFS ISO upload "+req.Key, source, target, options)
 	if err := writeAtomic(unitPath, []byte(unitContent), 0644); err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func (m *NFSManager) Mount(ctx context.Context, req NFSMountRequest) (NFSMountRe
 		return NFSMountResult{}, err
 	}
 
-	unitContent := renderNFSUnit("Oh My Boot NFS ISO storage "+req.Key, source, target, options)
+	unitContent := renderNFSUnit("oh my boot_ NFS ISO storage "+req.Key, source, target, options)
 	if err := writeAtomic(unitPath, []byte(unitContent), 0644); err != nil {
 		return NFSMountResult{}, err
 	}

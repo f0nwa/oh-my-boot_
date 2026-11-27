@@ -264,7 +264,7 @@ func (m *SystemTimeManager) writeManagedServers(backend string, servers []string
 		target = filepath.Join(m.chronyDir(), chronyOMBFile)
 		if len(servers) > 0 {
 			var b strings.Builder
-			b.WriteString("# Managed by Oh My Boot\n")
+			b.WriteString("# Managed by oh my boot_\n")
 			for _, host := range servers {
 				b.WriteString("server ")
 				b.WriteString(host)
@@ -275,7 +275,7 @@ func (m *SystemTimeManager) writeManagedServers(backend string, servers []string
 	case "timesyncd":
 		target = filepath.Join(m.timesyncdDir(), timesyncdOMBFile)
 		if len(servers) > 0 {
-			content = "# Managed by Oh My Boot\n[Time]\nNTP=" + strings.Join(servers, " ") + "\n"
+			content = "# Managed by oh my boot_\n[Time]\nNTP=" + strings.Join(servers, " ") + "\n"
 		}
 	default:
 		return ErrNTPBackendUnavailable

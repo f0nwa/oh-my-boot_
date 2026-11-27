@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot dedicated dnsmasq
+Description=oh my boot_ dedicated dnsmasq
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/omb/dnsmasq.conf

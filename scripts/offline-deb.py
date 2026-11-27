@@ -467,7 +467,7 @@ def build_package(
         "Priority: optional\nMaintainer: OMB maintainers <omb@example.invalid>\n"
         f"Depends: {DEPENDENCIES}\nX-OMB-Commit: {commit}\n"
         f"X-OMB-Channel: {channel}\n"
-        "Description: Oh My Boot network boot server\n"
+        "Description: oh my boot_ network boot server\n"
         " Server binaries, systemd units and inputs for OMB site provisioning.\n",
         encoding="utf-8",
     )

@@ -1,4 +1,4 @@
-// Oh My Boot — журнал сетевой загрузки (/events)
+// oh my boot_ — журнал сетевой загрузки (/events)
 (() => {
   function setupModalBackdrop(dlg) {
     if (!dlg || dlg.dataset.backdropInitialized) return;

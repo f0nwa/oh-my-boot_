@@ -1,4 +1,4 @@
-Oh My Boot: USB stick to enable the Microsoft UEFI CA key
+oh my boot_: USB stick to enable the Microsoft UEFI CA key
 ============================================================
 
 What it does

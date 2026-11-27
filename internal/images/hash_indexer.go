@@ -208,9 +208,11 @@ func (h *HashIndexer) step(ctx context.Context) (didWork bool, paused bool) {
 	}
 
 	now := time.Now()
-	var selected *HashIndexCandidate
 	skippedBusy := false
 	for i := range candidates {
+		if ctx.Err() != nil || !h.enabled.Load() {
+			return false, false
+		}
 		c := &candidates[i]
 		if h.IsStorageBusy != nil && h.IsStorageBusy(c.StorageID) {
 			skippedBusy = true
@@ -219,29 +221,38 @@ func (h *HashIndexer) step(ctx context.Context) (didWork bool, paused bool) {
 		if h.inBackoff(c.StorageID, c.Path, now) {
 			continue
 		}
-		selected = c
-		break
-	}
-	if selected == nil {
-		if skippedBusy {
-			h.setState(settings, counts, "paused", nil)
-			return false, true
+		err := h.hashCandidate(ctx, settings, counts, *c)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				if ctx.Err() != nil || !h.enabled.Load() {
+					return false, false
+				}
+				if h.IsStorageBusy != nil && h.IsStorageBusy(c.StorageID) {
+					skippedBusy = true
+					continue
+				}
+				return false, false
+			}
+			log.Printf("Images hash indexer: %s/%s: %v", c.StorageName, c.Path, err)
+			now = time.Now()
+			h.markBackoff(c.StorageID, c.Path, now)
+			continue
 		}
-		h.setState(settings, counts, "idle", nil)
-		return false, false
+		h.clearBackoff(c.StorageID, c.Path)
+		return true, false
 	}
+	if skippedBusy {
+		h.setState(settings, counts, "paused", nil)
+		return false, true
+	}
+	h.setState(settings, counts, "idle", nil)
+	return false, false
+}
 
-	err = h.hashCandidate(ctx, settings, counts, *selected)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return false, false
-		}
-		log.Printf("Images hash indexer: %s/%s: %v", selected.StorageName, selected.Path, err)
-		h.markBackoff(selected.StorageID, selected.Path, time.Now())
-		return false, false
-	}
-	h.clearBackoff(selected.StorageID, selected.Path)
-	return true, false
+// sameCatalogModTime compares filesystem mtime against PostgreSQL TIMESTAMPTZ,
+// which stores microsecond resolution (truncating sub-microsecond nanoseconds).
+func sameCatalogModTime(a, b time.Time) bool {
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
 }
 
 func (h *HashIndexer) hashCandidate(ctx context.Context, settings CatalogSettings, counts HashIndexCounts, cand HashIndexCandidate) error {
@@ -253,7 +264,7 @@ func (h *HashIndexer) hashCandidate(ctx context.Context, settings CatalogSetting
 	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
 		return fmt.Errorf("not a regular file")
 	}
-	if before.Size() != cand.Size || !before.ModTime().Equal(cand.Modified) {
+	if before.Size() != cand.Size || !sameCatalogModTime(before.ModTime(), cand.Modified) {
 		// File changed since last scan; skip silently until next scan updates catalog.
 		return fmt.Errorf("file metadata changed since scan")
 	}

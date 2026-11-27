@@ -66,8 +66,9 @@
   var pausedLabel = bar.getAttribute('data-paused-label') || (isEn ? 'Paused during active transfer' : 'Пауза на время загрузки или сканирования');
 
   var timer = null;
-  var wasActive = false;
-  var lastIndexed = -1;
+  var wasActive = bar.getAttribute('data-initial-active') === '1' || !bar.hidden;
+  var initIndexed = parseInt(bar.getAttribute('data-initial-indexed') || '-1', 10);
+  var lastIndexed = isNaN(initIndexed) ? -1 : initIndexed;
 
   function schedule(ms) {
     clearTimeout(timer);
@@ -153,5 +154,9 @@
     else clearTimeout(timer);
   });
 
-  poll();
+  if (initIndexed >= 0) {
+    schedule(wasActive ? 2000 : 15000);
+  } else {
+    poll();
+  }
 })();

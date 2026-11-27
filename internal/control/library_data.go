@@ -258,9 +258,18 @@ func (s *Server) imagesLibraryData(r *http.Request) pageData {
 	data.ImageTabCounts = map[string]int{}
 	data.HashIndexEnabled = true
 	if s.Images != nil {
-		if settings, err := s.Images.CatalogSettings(r.Context()); err == nil {
-			data.HashIndexEnabled = settings.HashIndexEnabled
-			data.HashIndexRateMBps = settings.HashIndexRateMBps
+		if client, ok := s.Images.(hashIndexStatusClient); ok {
+			if st, err := client.HashIndexStatus(r.Context()); err == nil {
+				data.HashIndexStatus = st
+				data.HashIndexEnabled = st.Enabled
+				data.HashIndexRateMBps = st.RateMBps
+			}
+		}
+		if data.HashIndexStatus.State == "" {
+			if settings, err := s.Images.CatalogSettings(r.Context()); err == nil {
+				data.HashIndexEnabled = settings.HashIndexEnabled
+				data.HashIndexRateMBps = settings.HashIndexRateMBps
+			}
 		}
 	}
 	catalog := s.loadLibraryCatalog(r.Context(), &data)

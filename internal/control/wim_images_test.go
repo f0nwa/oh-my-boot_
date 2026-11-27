@@ -499,11 +499,13 @@ func TestWIMInspectAndRenameHandlers(t *testing.T) {
 	}
 
 	resBoot := wimPost(t, s, "/images/boot/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/boot.wim"}})
+	waitQueues(t, s)
 	if resBoot.Code != http.StatusSeeOther || len(store.bootImages) != 1 || store.bootImages[0].State != "ready" || !store.bootImages[0].HasSetupExe {
 		t.Fatalf("boot inspect failed: status=%d imgs=%+v body=%s", resBoot.Code, store.bootImages, resBoot.Body.String())
 	}
 
 	resInst := wimPost(t, s, "/images/install/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/install.esd"}})
+	waitQueues(t, s)
 	if resInst.Code != http.StatusSeeOther || len(store.installImages) != 1 || store.installImages[0].State != "ready" || store.installImages[0].InstallFile != "install.esd" {
 		t.Fatalf("install inspect failed: status=%d imgs=%+v body=%s", resInst.Code, store.installImages, resInst.Body.String())
 	}
@@ -519,11 +521,16 @@ func TestWIMInspectAndRenameHandlers(t *testing.T) {
 		t.Fatalf("install rename failed: status=%d imgs=%+v body=%s", resRenameInst.Code, store.installImages, resRenameInst.Body.String())
 	}
 
-	// Invalid WIM type from agent returns 422 and marks error.
+	// Invalid WIM type from agent records error in background queue and store.
 	api.prepareInstallErr = errors.New("invalid Windows WIM image type: pure WinPE")
 	resBad := wimPost(t, s, "/images/install/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/install.esd"}})
-	if resBad.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for invalid WIM type, got %d body=%s", resBad.Code, resBad.Body.String())
+	waitQueues(t, s)
+	if resBad.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect on queued invalid WIM inspect, got %d body=%s", resBad.Code, resBad.Body.String())
+	}
+	snap := s.imageInspectManager().Snapshot("ru")
+	if len(snap.Recent) == 0 || snap.Recent[0].State != "error" || !strings.Contains(snap.Recent[0].Error, "boot.wim") {
+		t.Fatalf("expected invalid WIM error in inspect queue, got %+v", snap.Recent)
 	}
 }
 

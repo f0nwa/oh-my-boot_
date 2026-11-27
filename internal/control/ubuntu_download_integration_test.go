@@ -28,6 +28,7 @@ func TestUbuntuImageToPublishedMenuWithPostgres(t *testing.T) {
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("inspect: %d %s", res.Code, res.Body.String())
 	}
+	waitQueues(t, server)
 	profiles, err := store.BootProfiles(ctx)
 	if err != nil || len(profiles) != 1 || profiles[0].UbuntuState != "verified" {
 		t.Fatalf("profiles=%+v err=%v", profiles, err)
@@ -36,6 +37,7 @@ func TestUbuntuImageToPublishedMenuWithPostgres(t *testing.T) {
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d %s", res.Code, res.Body.String())
 	}
+	waitQueues(t, server)
 	entries, err := store.Installations(ctx)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("entries=%+v err=%v", entries, err)

@@ -682,7 +682,7 @@
     if (submitBtn) {
       submitBtn.dataset.submitting = "1";
       submitBtn.disabled = true;
-      submitBtn.textContent = en ? "Preparing…" : "Подготавливается…";
+      submitBtn.textContent = en ? "Saving…" : "Сохранение…";
     }
   });
   update();

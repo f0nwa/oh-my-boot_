@@ -161,6 +161,7 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 
 func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Info: requestInfo(r), Error: pageError(r), Message: r.URL.Query().Get("message")}
+	data.ImageInspectStatus = s.imageInspectManager().Snapshot(requestLang(r))
 	profiles, answers, _, err := s.menuSources(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -753,18 +754,21 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
 	s.InvalidateResourceAuthorsCache()
-	// The menu lock is released before slow systemd/WIM work; a saved failed
-	// entry remains editable and retryable, and publishing still checks readiness.
+	// The menu lock is released before queueing slow systemd/WIM work; preparation
+	// runs in a background queue so the user can close the tab immediately.
 	s.draftMu.Unlock()
 	locked = false
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(22 * time.Minute))
-	problem := s.prepareDownload(r.Context(), item, requestInfo(r).User.ID)
 	message := "Загрузка создана"
 	if editID > 0 {
 		message = "Загрузка сохранена"
 	}
-	if problem != nil {
-		message = "Загрузка сохранена. Подготовка не завершена; подробности в строке загрузки."
+	if s.needsDownloadPreparation(r.Context(), item) {
+		s.enqueueDownloadPreparation(item, requestInfo(r).User)
+		if editID > 0 {
+			message = "Загрузка сохранена. Подготовка поставлена в очередь — окно можно закрыть."
+		} else {
+			message = "Загрузка создана. Подготовка поставлена в очередь — окно можно закрыть."
+		}
 	}
 	http.Redirect(w, r, "/installations?message="+url.QueryEscape(message), http.StatusSeeOther)
 }

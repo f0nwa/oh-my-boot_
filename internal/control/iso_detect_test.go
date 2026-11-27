@@ -41,6 +41,7 @@ func TestLibraryCreatesDownloadByContent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, base, _ := downloadsServer(t)
+			base.inspections = nil
 			store := &ubuntuInspectStore{newInstallStore: base.newInstallStore}
 			s.Store = store
 			s.UbuntuISO = &genericISOAgent{kind: tc.kind, err: tc.err}
@@ -49,8 +50,20 @@ func TestLibraryCreatesDownloadByContent(t *testing.T) {
 				t.Fatal("ISO list should offer a single generic action")
 			}
 			res := menuPost(t, s, "/images/iso/inspect", url.Values{"storage_id": {"7"}, "path": {"Windows-new.iso"}})
-			if res.Code != tc.status || !strings.Contains(res.Header().Get("Location"), tc.location) || store.creates != tc.creates {
-				t.Fatalf("status=%d location=%s creates=%d body=%s", res.Code, res.Header().Get("Location"), store.creates, res.Body.String())
+			if res.Code != http.StatusSeeOther {
+				t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+			}
+			waitQueues(t, s)
+			if store.creates != tc.creates {
+				t.Fatalf("creates=%d want=%d", store.creates, tc.creates)
+			}
+			snap := s.imageInspectManager().Snapshot("ru")
+			if tc.err != nil {
+				if len(snap.Recent) == 0 || snap.Recent[0].State != "error" {
+					t.Fatalf("expected error in inspect queue, got %+v", snap.Recent)
+				}
+			} else if len(snap.Recent) == 0 || !strings.Contains(snap.Recent[0].ResultURL, tc.location) {
+				t.Fatalf("expected result URL containing %q, got %+v", tc.location, snap.Recent)
 			}
 		})
 	}
@@ -72,6 +85,7 @@ func TestInspectISOModeInspectStaysOnImagesAndStoresMetadata(t *testing.T) {
 		"mode":       {"inspect"},
 		"return_to":  {"/images?show=free"},
 	})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 	}

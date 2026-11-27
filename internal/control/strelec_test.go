@@ -18,6 +18,7 @@ func TestStrelecISOCanBeChosenAsServiceBootSource(t *testing.T) {
 		t.Fatal("Strelec is still rejected as unsupported")
 	}
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:WinPE11_10_Sergei_Strelec_x64.iso"}, "title": {"Strelec"}, "folder": {"Tools"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(store.installations) != 1 || prep.calls != 1 {
 		t.Fatalf("status=%d entries=%+v preparations=%d", res.Code, store.installations, prep.calls)
 	}
@@ -30,6 +31,7 @@ func TestStrelecMenuInjectsNativePXEAndNeverWindowsSetup(t *testing.T) {
 	s, store, _ := downloadsServer(t)
 	setTestInspection(s, store, "Strelec.iso", "strelec")
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Strelec.iso"}, "title": {"Strelec"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", res.Code)
 	}
@@ -72,6 +74,7 @@ func TestStrelecCanBePublishedAndRestoredWithSourceProtection(t *testing.T) {
 	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Strelec.iso"}, "title": {"Strelec"}}); res.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", res.Code)
 	}
+	waitQueues(t, s)
 	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
 		t.Fatalf("add: %d", res.Code)
 	}
@@ -110,6 +113,7 @@ func TestStrelecDriversUseSameDownloadWorkflowAndDerivedMenu(t *testing.T) {
 			}
 			form.Set(selection, value)
 			res := menuPost(t, s, "/installations", form)
+			waitQueues(t, s)
 			if res.Code != http.StatusSeeOther || len(store.created) != 1 || len(builder.calls) != 1 {
 				t.Fatalf("status=%d configs=%+v builds=%+v body=%s", res.Code, store.created, builder.calls, res.Body.String())
 			}
@@ -150,13 +154,16 @@ func TestStrelecDriversUseSameDownloadWorkflowAndDerivedMenu(t *testing.T) {
 			active := store.versions[len(store.versions)-1]
 			edit := url.Values{"boot_profile_id": {"81"}, "title": {"Strelec VirtIO"}, "folder": {"Tools"}, "inf": {strings.Repeat("a", 64) + ":vioscsi/vioscsi.inf"}}
 			res = menuPost(t, s, "/installations/100", edit)
+			waitQueues(t, s)
 			if res.Code != http.StatusSeeOther || len(builder.calls) != 2 {
 				t.Fatalf("edit: %d builds=%d", res.Code, len(builder.calls))
 			}
 			if store.versions[len(store.versions)-1].Items[0].Components.DriverConfigID != active.Items[0].Components.DriverConfigID || store.draft.Items[0].Components.DriverConfigID == active.Items[0].Components.DriverConfigID {
 				t.Fatal("driver edit changed active snapshot or lost pending binding")
 			}
-			if res := menuPost(t, s, "/installations/100/prepare", url.Values{}); res.Code != http.StatusSeeOther || len(builder.calls) != 2 {
+			res = menuPost(t, s, "/installations/100/prepare", url.Values{})
+			waitQueues(t, s)
+			if res.Code != http.StatusSeeOther || len(builder.calls) != 2 {
 				t.Fatal("ready service driver retry rebuilt the config")
 			}
 		})

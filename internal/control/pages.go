@@ -395,6 +395,8 @@ type pageData struct {
 	HashIndexEnabled      bool
 	HashIndexRateMBps     int
 	HashIndexStatus       images.HashIndexStatus
+	InstallPrepareStatus  InstallPrepareSnapshot
+	ImageInspectStatus    ImageInspectSnapshot
 	Storages              []images.Storage
 	ISOImages             []imageRow
 	WindowsProfiles       []WindowsProfile
@@ -505,6 +507,8 @@ func parsePages(lang string) *template.Template {
 		"size":            func(n int64) string { return humanSize(lang, n) },
 		"hashSpeed":       func(bps int64) string { return formatHashSpeed(lang, bps) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
+		"prepareDuration": func(sec int64) string { return formatPrepareDuration(sec, lang) },
+		"queuePos":        func(i int) int { return i + 1 },
 		"hasEnoughSpace":  func(free, size int64) bool { return free >= size+(512<<20) },
 		"arch":            isoArch,
 		"usedPercent":     usedPercent,

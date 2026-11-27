@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -297,35 +298,62 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(11 * time.Minute))
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
-	defer cancel()
-
-	res, prepErr := api.PrepareBootImage(ctx, agent.WindowsBootImageRequest{
-		ID:           rec.ID,
-		StorageRoot:  st.Root,
-		RelativePath: img.Path,
-		Size:         img.Size,
-		Modified:     img.Modified,
-	})
-	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer persistCancel()
-	if prepErr != nil {
-		_ = store.SetBootImageError(persistCtx, rec.ID, "error", prepErr.Error())
-		_ = s.Store.Audit(persistCtx, requestInfo(r).User.ID, "boot-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
-		msg := "Не удалось проверить boot.wim. Убедитесь, что файл является загрузочным образом WinPE."
-		if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
-			msg = "Файл не является загрузочным образом boot.wim (отсутствует загрузочный индекс WinPE)"
+	actor := requestInfo(r).User
+	jobReq := ImageInspectJob{
+		Kind:        "boot_wim",
+		StorageID:   storageID,
+		StorageName: st.Name,
+		Path:        img.Path,
+		Title:       title,
+		Author:      actor.Username,
+	}
+	job, added := s.imageInspectManager().Enqueue(jobReq, func(ctx context.Context) (ImageInspectResult, error) {
+		res, prepErr := api.PrepareBootImage(ctx, agent.WindowsBootImageRequest{
+			ID:           rec.ID,
+			StorageRoot:  st.Root,
+			RelativePath: img.Path,
+			Size:         img.Size,
+			Modified:     img.Modified,
+		})
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer persistCancel()
+		if prepErr != nil {
+			_ = store.SetBootImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			_ = s.Store.Audit(persistCtx, actor.ID, "boot-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
+			msg := "Не удалось проверить boot.wim. Убедитесь, что файл является загрузочным образом WinPE."
+			if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
+				msg = "Файл не является загрузочным образом boot.wim (отсутствует загрузочный индекс WinPE)"
+			}
+			s.recordSystemEvent(persistCtx, SystemEvent{
+				Severity:  "error",
+				Category:  "task",
+				SourceKey: fmt.Sprintf("inspect:boot_wim:%d:%s", storageID, img.Path),
+				Title:     fmt.Sprintf("Ошибка проверки boot.wim «%s»", title),
+				Detail:    msg,
+				Link:      "/images?tab=boot",
+			})
+			return ImageInspectResult{}, fmt.Errorf("%s", msg)
 		}
-		http.Error(w, msg, http.StatusUnprocessableEntity)
+		if err := store.SetBootImageReady(persistCtx, rec.ID, res.SHA256, res.HasSetupExe, res.WIMInfo); err != nil {
+			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки boot.wim")
+		}
+		_ = s.Store.Audit(persistCtx, actor.ID, "boot-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
+		return ImageInspectResult{
+			ResultKind: "ready",
+			Summary:    "Образ boot.wim проверен и готов к использованию",
+		}, nil
+	})
+	if acceptsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "queued": added, "job": job})
 		return
 	}
-	if err := store.SetBootImageReady(persistCtx, rec.ID, res.SHA256, res.HasSetupExe, res.WIMInfo); err != nil {
-		http.Error(w, "Не удалось сохранить результат проверки boot.wim", http.StatusServiceUnavailable)
-		return
+	msg := "Проверка boot.wim поставлена в очередь. Можно продолжать работу или закрыть окно."
+	if !added {
+		msg = "Проверка этого boot.wim уже выполняется или стоит в очереди."
 	}
-	_ = s.Store.Audit(persistCtx, requestInfo(r).User.ID, "boot-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
-	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "boot"), "Образ boot.wim проверен и готов к использованию")
+	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "boot"), msg)
 }
 
 func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
@@ -377,35 +405,62 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(11 * time.Minute))
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
-	defer cancel()
-
-	res, prepErr := api.PrepareInstallImage(ctx, agent.WindowsInstallImageRequest{
-		ID:           rec.ID,
-		StorageRoot:  st.Root,
-		RelativePath: img.Path,
-		Size:         img.Size,
-		Modified:     img.Modified,
-	})
-	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer persistCancel()
-	if prepErr != nil {
-		_ = store.SetInstallImageError(persistCtx, rec.ID, "error", prepErr.Error())
-		_ = s.Store.Audit(persistCtx, requestInfo(r).User.ID, "install-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
-		msg := "Не удалось проверить install.wim. Убедитесь, что файл является установочным образом Windows."
-		if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
-			msg = "Файл является загрузочным образом WinPE (boot.wim), а не установочным образом install.wim"
+	actor := requestInfo(r).User
+	jobReq := ImageInspectJob{
+		Kind:        "install_wim",
+		StorageID:   storageID,
+		StorageName: st.Name,
+		Path:        img.Path,
+		Title:       title,
+		Author:      actor.Username,
+	}
+	job, added := s.imageInspectManager().Enqueue(jobReq, func(ctx context.Context) (ImageInspectResult, error) {
+		res, prepErr := api.PrepareInstallImage(ctx, agent.WindowsInstallImageRequest{
+			ID:           rec.ID,
+			StorageRoot:  st.Root,
+			RelativePath: img.Path,
+			Size:         img.Size,
+			Modified:     img.Modified,
+		})
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer persistCancel()
+		if prepErr != nil {
+			_ = store.SetInstallImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			_ = s.Store.Audit(persistCtx, actor.ID, "install-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
+			msg := "Не удалось проверить install.wim. Убедитесь, что файл является установочным образом Windows."
+			if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
+				msg = "Файл является загрузочным образом WinPE (boot.wim), а не установочным образом install.wim"
+			}
+			s.recordSystemEvent(persistCtx, SystemEvent{
+				Severity:  "error",
+				Category:  "task",
+				SourceKey: fmt.Sprintf("inspect:install_wim:%d:%s", storageID, img.Path),
+				Title:     fmt.Sprintf("Ошибка проверки install.wim «%s»", title),
+				Detail:    msg,
+				Link:      "/images?tab=install",
+			})
+			return ImageInspectResult{}, fmt.Errorf("%s", msg)
 		}
-		http.Error(w, msg, http.StatusUnprocessableEntity)
+		if err := store.SetInstallImageReady(persistCtx, rec.ID, res.InstallFile, res.WIMInfo); err != nil {
+			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки install.wim")
+		}
+		_ = s.Store.Audit(persistCtx, actor.ID, "install-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
+		return ImageInspectResult{
+			ResultKind: "ready",
+			Summary:    "Образ install.wim проверен и готов к использованию",
+		}, nil
+	})
+	if acceptsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "queued": added, "job": job})
 		return
 	}
-	if err := store.SetInstallImageReady(persistCtx, rec.ID, res.InstallFile, res.WIMInfo); err != nil {
-		http.Error(w, "Не удалось сохранить результат проверки install.wim", http.StatusServiceUnavailable)
-		return
+	msg := "Проверка install.wim поставлена в очередь. Можно продолжать работу или закрыть окно."
+	if !added {
+		msg = "Проверка этого install.wim уже выполняется или стоит в очереди."
 	}
-	_ = s.Store.Audit(persistCtx, requestInfo(r).User.ID, "install-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
-	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "install"), "Образ install.wim проверен и готов к использованию")
+	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "install"), msg)
 }
 
 func (s *Server) renameBootWIM(w http.ResponseWriter, r *http.Request) {

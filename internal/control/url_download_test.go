@@ -299,3 +299,39 @@ func TestImagesPageURLTabRenderedOnlyOnISOTab(t *testing.T) {
 		}
 	}
 }
+
+func TestImagesPageURLModeSubmitLabelNotPercentEncoded(t *testing.T) {
+	api := &fakeImagesAPI{catalog: images.Catalog{Storages: []images.Storage{uploadStorage()}}}
+
+	for _, tc := range []struct {
+		lang     string
+		wantFile string
+		wantURL  string
+	}{
+		{lang: "ru", wantFile: `data-label-file="Загрузить"`, wantURL: `data-label-download="Скачать"`},
+		{lang: langEN, wantFile: `data-label-file="Upload"`, wantURL: `data-label-download="Download"`},
+	} {
+		s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true, Language: tc.lang}}, Images: api}
+		h := s.Handler()
+		req := httptest.NewRequest(http.MethodGet, "/images", nil)
+		req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		html := rec.Body.String()
+		if strings.Contains(html, "%d0%") || strings.Contains(html, "%d1%") {
+			t.Fatalf("lang %s: submit button label contains percent-encoded Cyrillic in HTML: %s", tc.lang, html)
+		}
+		if !strings.Contains(html, tc.wantFile) || !strings.Contains(html, tc.wantURL) {
+			t.Fatalf("lang %s: expected %s and %s in rendered dialog", tc.lang, tc.wantFile, tc.wantURL)
+		}
+
+		jsReq := httptest.NewRequest(http.MethodGet, "/assets/iso-upload.js", nil)
+		jsRec := httptest.NewRecorder()
+		h.ServeHTTP(jsRec, jsReq)
+		jsBody := jsRec.Body.String()
+		if !strings.Contains(jsBody, "submit.dataset.labelDownload") || strings.Contains(jsBody, "submit.dataset.labelUrl") {
+			t.Fatalf("iso-upload.js must read submit.dataset.labelDownload instead of labelUrl")
+		}
+	}
+}
+

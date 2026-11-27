@@ -329,7 +329,7 @@
     if (urlPane) urlPane.hidden = mode !== 'url';
     if (file) file.required = mode === 'file';
     submit.textContent = mode === 'url'
-      ? (submit.dataset.labelUrl || tr('Скачать'))
+      ? (submit.dataset.labelDownload || tr('Скачать'))
       : (submit.dataset.labelFile || tr('Загрузить'));
     status.textContent = '';
     syncSubmitState();

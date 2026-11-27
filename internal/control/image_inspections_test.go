@@ -38,6 +38,7 @@ func TestRenamedStrelecUsesPersistedContentType(t *testing.T) {
 	s, store, prep := downloadsServer(t)
 	setTestInspection(s, store, "ordinary.iso", "strelec")
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:ordinary.iso"}, "title": {"Service"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.req.BootMode != "strelec" || store.bootProfiles[len(store.bootProfiles)-1].Kind != BootProfileWinPEISO {
 		t.Fatalf("wrong mode: status=%d req=%+v body=%s", res.Code, prep.req, res.Body.String())
 	}
@@ -117,8 +118,17 @@ func TestInspectionPersistsContentResultAndInvalidatesAfterReplacement(t *testin
 			}
 			s.UbuntuISO = probe
 			res := menuPost(t, s, "/images/iso/inspect", url.Values{"storage_id": {"7"}, "path": {"ubuntu-arm64-renamed.iso"}})
-			if res.Code != tc.status {
+			if res.Code != http.StatusSeeOther {
 				t.Fatalf("inspect=%d body=%s", res.Code, res.Body.String())
+			}
+			waitQueues(t, s)
+			snap := s.imageInspectManager().Snapshot("ru")
+			if tc.fail {
+				if len(snap.Recent) == 0 || snap.Recent[0].State != "error" {
+					t.Fatalf("expected error in inspect queue, got %+v", snap.Recent)
+				}
+			} else if len(snap.Recent) == 0 || snap.Recent[0].State != "done" {
+				t.Fatalf("expected done in inspect queue, got %+v", snap.Recent)
 			}
 			record, ok := store.inspections[imageAuthorKey(7, "ubuntu-arm64-renamed.iso")]
 			want := tc.kind
@@ -156,14 +166,20 @@ func TestInspectThenCreateRenamedStrelec(t *testing.T) {
 	s.Images.(*fakeImagesAPI).catalog.Images[1].Path = "service.iso"
 	s.UbuntuISO = &genericISOAgent{kind: "strelec"}
 	res := menuPost(t, s, "/images/iso/inspect", url.Values{"storage_id": {"7"}, "path": {"service.iso"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || store.sourceCreates != 0 {
 		t.Fatalf("inspect=%d creates=%d", res.Code, store.sourceCreates)
 	}
-	page := libraryGet(t, s, res.Header().Get("Location"))
+	snap := s.imageInspectManager().Snapshot("ru")
+	if len(snap.Recent) == 0 || snap.Recent[0].ResultURL == "" {
+		t.Fatalf("expected result URL in inspect queue, got %+v", snap.Recent)
+	}
+	page := libraryGet(t, s, snap.Recent[0].ResultURL)
 	if !strings.Contains(page, `data-kind="winpe_iso"`) {
 		t.Fatal("form lost detected service type")
 	}
 	res = menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:service.iso"}, "title": {"Service"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.req.BootMode != "strelec" {
 		t.Fatalf("create=%d request=%+v", res.Code, prep.req)
 	}

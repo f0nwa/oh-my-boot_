@@ -458,8 +458,18 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 			use = installationUsage(events, skip)
 		}
 	}
+	data.InstallPrepareStatus = s.installPrepareManager().Snapshot(requestLang(r))
+	queuedIDs := data.InstallPrepareStatus.QueuedInstallationIDs()
+	runningID := data.InstallPrepareStatus.RunningInstallationID()
 	data.InstallCounts = map[string]int{}
 	for _, row := range s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources) {
+		if row.ID > 0 {
+			if queuedIDs[row.ID] && (row.Status == "needs_prepare" || row.Status == "needs_build" || row.Status == "error" || row.Status == "unavailable") {
+				row.Status = "queued"
+			} else if row.ID == runningID && (row.Status == "needs_prepare" || row.Status == "needs_build" || row.Status == "error" || row.Status == "unavailable") {
+				row.Status = "preparing"
+			}
+		}
 		haystack := strings.ToLower(row.Title + " " + row.Key + " " + row.Image + " " + row.Answer + " " + row.Drivers + " " + row.SourcePath + " " + row.StorageName + " " + row.Author + " " + row.AnswerAuthor + " " + row.ImageAuthor + " " + row.AnswerSHA + " " + row.DriverSHA)
 		if data.Query != "" && !strings.Contains(haystack, strings.ToLower(data.Query)) && !searchMatchSHA(data.Query, row.AnswerSHA) && !searchMatchSHA(data.Query, row.DriverSHA) {
 			continue

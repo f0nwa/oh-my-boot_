@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -46,65 +48,144 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Исходный ISO недоступен", http.StatusBadRequest)
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(16 * time.Minute))
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
-	defer cancel()
-	result, probeErr := detector.InspectISO(ctx, agent.WindowsISORequest{ID: storageID, StorageRoot: selected.StorageRoot, RelativePath: selected.Path, Size: selected.Size, Modified: selected.Modified})
-	kind := result.Kind
-	if probeErr != nil || (kind != "windows" && kind != "strelec" && kind != "ubuntu" && kind != "unsupported") || (kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) {
-		kind = "error"
+	storageName := ""
+	for _, st := range catalog.Storages {
+		if st.ID == storageID {
+			storageName = st.Name
+			break
+		}
 	}
-	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer persistCancel()
-	if err := store.SetImageInspection(persistCtx, inspectionRecordFromResult(selected, kind, result)); err != nil {
-		http.Error(w, "Не удалось сохранить результат проверки ISO", http.StatusServiceUnavailable)
-		return
-	}
+
 	inspectOnly := r.FormValue("mode") == "inspect"
-	switch kind {
-	case "error":
-		http.Error(w, "Не удалось определить поддерживаемый образ. Проверьте ISO и доступность хранилища.", http.StatusUnprocessableEntity)
-		return
-	case "unsupported":
-		if inspectOnly {
-			_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=unsupported", storageID, selected.Path))
-			redirectWithNotice(w, r, safeImagesReturnURL(r.FormValue("return_to")), "Поддерживаемая структура ISO не найдена")
-			return
-		}
-		http.Error(w, "Поддерживаемая структура ISO не найдена", http.StatusUnprocessableEntity)
-		return
-	case "windows", "strelec":
-		_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=%s", storageID, selected.Path, kind))
-		if inspectOnly {
-			redirectWithNotice(w, r, safeImagesReturnURL(r.FormValue("return_to")), "ISO проверен")
-			return
-		}
-		target := url.Values{"storage_id": {strconv.FormatInt(storageID, 10)}, "path": {selected.Path}}
-		http.Redirect(w, r, "/installations/new?"+target.Encode(), http.StatusSeeOther)
-		return
-	}
-	if inspectOnly {
-		_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=ubuntu", storageID, selected.Path))
-		redirectWithNotice(w, r, safeImagesReturnURL(r.FormValue("return_to")), "ISO проверен")
-		return
-	}
-	writer, ok := s.Store.(ubuntuSourceCreator)
-	if !ok {
-		http.Error(w, "Не удалось сохранить источник ISO", http.StatusServiceUnavailable)
-		return
-	}
-	profile, err := writer.CreateUbuntuSource(ctx, storageID, selected.Path, result.Ubuntu.SHA256, "Ubuntu Desktop")
-	if err != nil {
-		http.Error(w, "Не удалось сохранить источник ISO", http.StatusServiceUnavailable)
-		return
-	}
-	if profile.UbuntuState == "unverified" || profile.UbuntuState == "checking" || profile.UbuntuState == "error" {
-		if err := writer.SetUbuntuSourceState(ctx, profile.UbuntuSourceID, "verified", ""); err != nil {
-			http.Error(w, "Не удалось сохранить результат проверки ISO", http.StatusServiceUnavailable)
-			return
+	actor := requestInfo(r).User
+
+	// Fast path for "Create installation" when the ISO is already inspected and current.
+	if !inspectOnly {
+		if records, recErr := s.imageInspections(r.Context()); recErr == nil {
+			if rec, ok := currentImageInspection(catalog, records, storageID, selected.Path); ok {
+				switch rec.Kind {
+				case "windows", "strelec":
+					target := "/installations/new?" + url.Values{"storage_id": {strconv.FormatInt(storageID, 10)}, "path": {selected.Path}}.Encode()
+					if acceptsJSON(r) {
+						w.Header().Set("Content-Type", "application/json; charset=utf-8")
+						_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "redirect": target})
+						return
+					}
+					http.Redirect(w, r, target, http.StatusSeeOther)
+					return
+				case "ubuntu":
+					if bootProfiles, bpErr := s.Store.BootProfiles(r.Context()); bpErr == nil {
+						for _, profile := range bootProfiles {
+							if profile.Kind == BootProfileUbuntuISO && profile.UbuntuStorageID == storageID && profile.UbuntuPath == selected.Path && (profile.UbuntuState == "verified" || profile.UbuntuState == "ready") {
+								target := "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
+								if acceptsJSON(r) {
+									w.Header().Set("Content-Type", "application/json; charset=utf-8")
+									_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "redirect": target})
+									return
+								}
+								http.Redirect(w, r, target, http.StatusSeeOther)
+								return
+							}
+						}
+					}
+				}
+			}
 		}
 	}
-	_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "ubuntu-source.inspect", "ok", fmt.Sprintf("id=%d", profile.UbuntuSourceID))
-	target := url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}
-	http.Redirect(w, r, "/installations/new?"+target.Encode(), http.StatusSeeOther)
+
+	jobReq := ImageInspectJob{
+		Kind:        "iso",
+		StorageID:   storageID,
+		StorageName: storageName,
+		Path:        selected.Path,
+		Title:       path.Base(selected.Path),
+		Author:      actor.Username,
+	}
+	job, added := s.imageInspectManager().Enqueue(jobReq, func(ctx context.Context) (ImageInspectResult, error) {
+		result, probeErr := detector.InspectISO(ctx, agent.WindowsISORequest{
+			ID:           storageID,
+			StorageRoot:  selected.StorageRoot,
+			RelativePath: selected.Path,
+			Size:         selected.Size,
+			Modified:     selected.Modified,
+		})
+		kind := result.Kind
+		if probeErr != nil || (kind != "windows" && kind != "strelec" && kind != "ubuntu" && kind != "unsupported") || (kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) {
+			kind = "error"
+		}
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer persistCancel()
+		if err := store.SetImageInspection(persistCtx, inspectionRecordFromResult(selected, kind, result)); err != nil {
+			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки ISO")
+		}
+		switch kind {
+		case "error":
+			msg := "Не удалось определить поддерживаемый образ. Проверьте ISO и доступность хранилища."
+			s.recordSystemEvent(persistCtx, SystemEvent{
+				Severity:  "error",
+				Category:  "task",
+				SourceKey: fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path),
+				Title:     fmt.Sprintf("Ошибка проверки ISO «%s»", path.Base(selected.Path)),
+				Detail:    msg,
+				Link:      "/images",
+			})
+			return ImageInspectResult{}, fmt.Errorf("%s", msg)
+		case "unsupported":
+			_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=unsupported", storageID, selected.Path))
+			return ImageInspectResult{
+				ResultKind: "unsupported",
+				Summary:    "Поддерживаемая структура ISO не найдена",
+			}, nil
+		case "windows", "strelec":
+			_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=%s", storageID, selected.Path, kind))
+			summary := "Windows ISO"
+			if kind == "strelec" {
+				summary = "WinPE Strelec"
+			}
+			target := "/installations/new?" + url.Values{"storage_id": {strconv.FormatInt(storageID, 10)}, "path": {selected.Path}}.Encode()
+			return ImageInspectResult{
+				ResultKind: kind,
+				ResultURL:  target,
+				Summary:    summary,
+			}, nil
+		default: // ubuntu
+			target := ""
+			if writer, canUbuntu := s.Store.(ubuntuSourceCreator); canUbuntu {
+				profile, err := writer.CreateUbuntuSource(persistCtx, storageID, selected.Path, result.Ubuntu.SHA256, "Ubuntu Desktop")
+				if err != nil {
+					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник ISO")
+				}
+				if profile.UbuntuState == "unverified" || profile.UbuntuState == "checking" || profile.UbuntuState == "error" {
+					if err := writer.SetUbuntuSourceState(persistCtx, profile.UbuntuSourceID, "verified", ""); err != nil {
+						return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки ISO")
+					}
+				}
+				_ = s.Store.Audit(persistCtx, actor.ID, "ubuntu-source.inspect", "ok", fmt.Sprintf("id=%d", profile.UbuntuSourceID))
+				target = "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
+			} else {
+				_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=ubuntu", storageID, selected.Path))
+			}
+			return ImageInspectResult{
+				ResultKind: "ubuntu",
+				ResultURL:  target,
+				Summary:    "Ubuntu Desktop",
+			}, nil
+		}
+	})
+
+	if acceptsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "queued": added, "job": job})
+		return
+	}
+	msg := "Проверка ISO поставлена в очередь. Можно продолжать работу или закрыть окно."
+	if !added {
+		msg = "Проверка этого ISO уже выполняется или стоит в очереди."
+	}
+	if inspectOnly || r.FormValue("return_to") != "" {
+		redirectWithNotice(w, r, safeImagesReturnURL(r.FormValue("return_to")), msg)
+		return
+	}
+	redirectWithNotice(w, r, "/installations/new", msg)
 }

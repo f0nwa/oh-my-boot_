@@ -293,6 +293,7 @@ func TestDownloadListSearchesByAuthorAndSHA(t *testing.T) {
 	if res.Code != 303 {
 		t.Fatalf("create: %d", res.Code)
 	}
+	waitQueues(t, s)
 
 	s.authorsCache.set(ResourceAuthors{
 		Installations: map[int64]string{100: "vlad_installer"},
@@ -304,7 +305,11 @@ func TestDownloadListSearchesByAuthorAndSHA(t *testing.T) {
 	}
 
 	emptyBody := libraryGet(t, s, "/installations?q=unknown_author_xyz")
-	if strings.Contains(emptyBody, "Workstation Special") {
-		t.Fatalf("expected non-matching author search to exclude Workstation Special")
+	resultsIdx := strings.Index(emptyBody, `id="download-results"`)
+	if resultsIdx < 0 {
+		t.Fatalf("missing #download-results in installations page")
+	}
+	if strings.Contains(emptyBody[resultsIdx:], "Workstation Special") {
+		t.Fatalf("expected non-matching author search to exclude Workstation Special from table")
 	}
 }

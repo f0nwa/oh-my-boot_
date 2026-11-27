@@ -15,6 +15,15 @@ import (
 // Preparation outlives browser disconnects. Its result belongs to the saved
 // source/configuration, so every entry sharing those files sees the same state.
 func (s *Server) prepareDownload(requestCtx context.Context, item Installation, actor int64) error {
+	return s.prepareDownloadWithStage(requestCtx, item, actor, nil)
+}
+
+func (s *Server) prepareDownloadWithStage(requestCtx context.Context, item Installation, actor int64, setStage func(string)) error {
+	report := func(stage string) {
+		if setStage != nil {
+			setStage(stage)
+		}
+	}
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), 21*time.Minute)
@@ -29,9 +38,11 @@ func (s *Server) prepareDownload(requestCtx context.Context, item Installation, 
 		if source.ID == item.BootProfileID {
 			selectedSource = source
 			if source.Kind == BootProfileUbuntuISO {
+				report("ubuntu_iso")
 				return s.prepareUbuntuDownload(ctx, source, actor)
 			}
 			if source.Kind == BootProfileUbuntuBuiltin {
+				report("ubuntu_check")
 				return s.checkUbuntuReadiness(ctx)
 			}
 			sourceID = source.WindowsProfileID
@@ -78,6 +89,7 @@ func (s *Server) prepareDownload(requestCtx context.Context, item Installation, 
 		if profile.ID == 0 {
 			return fmt.Errorf("Источник загрузки недоступен")
 		}
+		report("iso")
 		wimInfo, err = s.prepareDownloadISO(ctx, profile, actor)
 		if err != nil {
 			return err
@@ -89,6 +101,7 @@ func (s *Server) prepareDownload(requestCtx context.Context, item Installation, 
 					installFile = instImg.InstallFile
 					if item.DriverConfigID == 0 {
 						if wimAPI := s.windowsWIMAPI(); wimAPI != nil {
+							report("install_wim")
 							if _, prepErr := wimAPI.PrepareInstallImage(ctx, agent.WindowsInstallImageRequest{
 								ID:           instImg.ID,
 								StorageRoot:  instImg.StorageRoot,
@@ -137,6 +150,7 @@ func (s *Server) prepareDownload(requestCtx context.Context, item Installation, 
 			if config.State == "ready" {
 				return nil
 			}
+			report("winpe")
 			if err := s.Store.SetDriverConfigResult(ctx, config.ID, "preparing", agent.DriverBuildResult{}, ""); err != nil {
 				return err
 			}
@@ -325,6 +339,68 @@ func downloadISOError(err error) string {
 	}
 }
 
+// needsDownloadPreparation reports whether saving item still requires background
+// ISO preparation, install.wim helper staging, or WinPE driver build.
+func (s *Server) needsDownloadPreparation(ctx context.Context, item Installation) bool {
+	sources, err := s.Store.BootProfiles(ctx)
+	if err != nil {
+		return true
+	}
+	var selectedSource BootProfile
+	foundSource := false
+	for _, src := range sources {
+		if src.ID == item.BootProfileID {
+			selectedSource = src
+			foundSource = true
+			break
+		}
+	}
+	if !foundSource {
+		return true
+	}
+	switch selectedSource.Kind {
+	case BootProfileUbuntuBuiltin:
+		return false
+	case BootProfileUbuntuISO:
+		return selectedSource.UbuntuState != "ready"
+	case BootProfileWindowsWIM:
+		if item.DriverConfigID == 0 {
+			return false
+		}
+	default:
+		profiles, err := s.Store.WindowsProfiles(ctx)
+		if err != nil {
+			return true
+		}
+		var profile WindowsProfile
+		for _, p := range profiles {
+			if p.ID == selectedSource.WindowsProfileID {
+				profile = p
+				break
+			}
+		}
+		if !profileBootable(profile) {
+			return true
+		}
+		if item.InstallImageID > 0 && item.DriverConfigID == 0 {
+			return true
+		}
+	}
+	if item.DriverConfigID > 0 {
+		configs, err := s.Store.DriverConfigs(ctx)
+		if err != nil {
+			return true
+		}
+		for _, cfg := range configs {
+			if cfg.ID == item.DriverConfigID {
+				return cfg.State != "ready"
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (s *Server) installationPrepare(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -346,18 +422,16 @@ func (s *Server) installationPrepare(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(22 * time.Minute))
-			message := "Загрузка подготовлена"
-			if err := s.prepareDownload(r.Context(), item, requestInfo(r).User.ID); err != nil {
-				message = "Подготовка не завершена; подробности в строке загрузки."
-				s.recordSystemEvent(r.Context(), SystemEvent{
-					Severity:  "error",
-					Category:  "task",
-					SourceKey: fmt.Sprintf("prepare:%d", item.ID),
-					Title:     fmt.Sprintf("Ошибка подготовки загрузки «%s»", item.Title),
-					Detail:    err.Error(),
-					Link:      "/installations",
-				})
+			job, added := s.enqueueDownloadPreparation(item, requestInfo(r).User)
+			if acceptsJSON(r) {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = fmt.Fprintf(w, `{"ok":true,"id":%q,"queued":%t}`, job.ID, added)
+				return
+			}
+			message := "Подготовка поставлена в очередь. Окно можно закрыть."
+			if !added {
+				message = "Подготовка этой загрузки уже выполняется или стоит в очереди."
 			}
 			http.Redirect(w, r, "/installations?message="+url.QueryEscape(message), http.StatusSeeOther)
 			return

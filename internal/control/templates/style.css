@@ -1468,3 +1468,26 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .omb-update-status{padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
 .omb-update-status[data-tone=ok]{color:var(--ok)}
 .omb-update-status[data-tone=error]{color:var(--bad-text);background:var(--bad-bg);border-color:var(--bad-line)}
+
+/* Background preparation & image inspection queue bars (Variant 1) */
+.task-queue-bar{position:relative;margin:0 0 18px;border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.task-queue-main{position:relative;display:flex;align-items:center;gap:10px;padding:10px 14px 11px;flex-wrap:wrap}
+.task-queue-info{display:flex;align-items:center;gap:8px;min-width:0;flex:1;flex-wrap:wrap}
+.task-queue-title{font-weight:500;color:var(--text)}
+.task-queue-stage{color:var(--text-2)}
+.task-queue-right{display:flex;align-items:center;gap:10px;flex:none;font-size:12px}
+.task-queue-count{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;border:1px solid var(--line-strong);background:var(--bg);color:var(--text-2);font-size:11.5px}
+.task-queue-track{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--chip);overflow:hidden;pointer-events:none}
+.task-queue-fill{height:100%;width:45%;background:var(--accent);animation:search-slide 1.5s cubic-bezier(.4,0,.2,1) infinite}
+.task-queue-list{border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 55%,var(--panel))}
+.task-queue-main[hidden]+.task-queue-list{border-top:0}
+.task-queue-row{display:flex;align-items:center;gap:10px;padding:7px 14px;border-bottom:1px solid var(--line);font-size:12.5px;flex-wrap:wrap}
+.task-queue-row:last-child{border-bottom:0}
+.task-queue-row.is-error{background:var(--bad-bg)}
+.task-queue-row.is-done{background:color-mix(in srgb,var(--ok) 6%,var(--panel))}
+.task-queue-row-title{font-weight:500}
+.task-queue-row-detail{color:var(--muted);font-size:12px;min-width:0;flex:1}
+.task-queue-row.is-error .task-queue-row-detail{color:var(--bad-text)}
+.task-queue-row-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.task-queue-bar .btn-sm{min-height:24px;padding:0 8px;font-size:12px;margin:0}
+@media (prefers-reduced-motion:reduce){.task-queue-fill{animation:none;width:100%}}

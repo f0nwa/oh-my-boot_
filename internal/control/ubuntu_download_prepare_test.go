@@ -27,6 +27,7 @@ func TestCreateUbuntuDownloadKeepsItOutOfMenuAndPreparesSelectedISO(t *testing.T
 	s.UbuntuISO = prep
 	s.UbuntuSource = fakeUbuntuCatalog{digest: digest}
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"61"}, "title": {"Ubuntu Lab"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(store.installations) != 1 || store.installations[0].Title != "Ubuntu Lab" || prep.calls != 1 || lastDraftKey(store.newInstallStore) != "" {
 		t.Fatalf("status=%d installations=%+v calls=%d draft=%+v", res.Code, store.installations, prep.calls, store.draft)
 	}

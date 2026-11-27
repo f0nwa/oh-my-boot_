@@ -238,6 +238,10 @@ type Server struct {
 	navBadgesCache    navBadgeCache
 	urlDownloads      *URLDownloadManager
 	urlDownloadClient func(insecureTLS bool, timeout time.Duration) *http.Client
+	prepareQueueOnce  sync.Once
+	prepareQueue      *InstallPrepareManager
+	inspectQueueOnce  sync.Once
+	inspectQueue      *ImageInspectManager
 	updateClient      *http.Client
 }
 
@@ -312,6 +316,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/apple-touch-icon.png", brandFile)
 	mux.HandleFunc("GET /{$}", s.protect("view", s.nowPage))
 	mux.HandleFunc("GET /installations", s.protect("view", s.installationsPage))
+	mux.HandleFunc("GET /installations/prepare/status", s.protect("view", s.installationsPrepareStatus))
+	mux.HandleFunc("POST /installations/prepare/{id}/cancel", s.protect("images", s.installationsPrepareCancel))
+	mux.HandleFunc("POST /installations/prepare/{id}/dismiss", s.protect("images", s.installationsPrepareDismiss))
+	mux.HandleFunc("GET /assets/install-prepare.js", s.installPrepareScript)
 	mux.HandleFunc("GET /assets/download-search.js", downloadSearchScript)
 	mux.HandleFunc("GET /assets/now.js", nowScript)
 	mux.HandleFunc("GET /assets/network.js", networkScript)
@@ -468,6 +476,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/images/migrations", s.protect("view", s.imageMigrationsAPI))
 	mux.HandleFunc("POST /images/migrate/{id}/cancel", s.protect("delete", s.imageMigrateCancel))
 	mux.HandleFunc("GET /assets/iso-check.js", isoCheckScript)
+	mux.HandleFunc("GET /images/inspect/status", s.protect("view", s.imagesInspectStatus))
+	mux.HandleFunc("POST /images/inspect/{id}/cancel", s.protect("images", s.imagesInspectCancel))
+	mux.HandleFunc("POST /images/inspect/{id}/dismiss", s.protect("images", s.imagesInspectDismiss))
 	mux.HandleFunc("GET /assets/image-details.js", imageDetailsScript)
 	mux.HandleFunc("POST /images/name", s.protect("images", withPageErrors(s.imagesPage, s.imageNameSave)))
 	mux.HandleFunc("POST /images/iso/inspect", s.protect("images", withPageErrors(s.imagesPage, s.inspectISO)))

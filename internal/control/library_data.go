@@ -256,6 +256,7 @@ func (s *Server) imagesLibraryData(r *http.Request) pageData {
 	data.Dir = q.Get("dir")
 	data.ImageCounts = map[string]int{}
 	data.ImageTabCounts = map[string]int{}
+	data.ImageInspectStatus = s.imageInspectManager().Snapshot(requestLang(r))
 	data.HashIndexEnabled = true
 	if s.Images != nil {
 		if client, ok := s.Images.(hashIndexStatusClient); ok {

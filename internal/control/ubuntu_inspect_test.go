@@ -59,16 +59,28 @@ func TestInspectUbuntuISORequiresPresentCatalogFileAndValidInspection(t *testing
 	}{{"valid", "Windows-new.iso", false, http.StatusSeeOther, 1}, {"missing", "missing.iso", false, http.StatusBadRequest, 0}, {"invalid image", "Windows-new.iso", true, http.StatusUnprocessableEntity, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, base, _ := downloadsServer(t)
+			base.inspections = nil
 			store := &ubuntuInspectStore{newInstallStore: base.newInstallStore}
 			s.Store = store
 			a := &inspectUbuntuAgent{fail: tc.fail}
 			s.UbuntuISO = a
 			res := menuPost(t, s, "/images/iso/inspect", url.Values{"storage_id": {"7"}, "path": {tc.path}})
-			if res.Code != tc.status || store.creates != tc.creates {
+			waitQueues(t, s)
+			wantStatus := tc.status
+			if tc.fail {
+				wantStatus = http.StatusSeeOther
+			}
+			if res.Code != wantStatus || store.creates != tc.creates {
 				t.Fatalf("status=%d creates=%d body=%s", res.Code, store.creates, res.Body.String())
 			}
-			if tc.creates > 0 && (a.req.StorageRoot != "/mnt/omb-smb/key7" || len(store.states) != 1 || store.states[0] != "verified" || !strings.Contains(res.Header().Get("Location"), "boot_profile_id=61")) {
-				t.Fatalf("request=%+v states=%v location=%s", a.req, store.states, res.Header().Get("Location"))
+			snap := s.imageInspectManager().Snapshot("ru")
+			if tc.fail {
+				if len(snap.Recent) == 0 || snap.Recent[0].State != "error" {
+					t.Fatalf("expected error in inspect queue, got %+v", snap.Recent)
+				}
+			}
+			if tc.creates > 0 && (a.req.StorageRoot != "/mnt/omb-smb/key7" || len(store.states) != 1 || store.states[0] != "verified" || len(snap.Recent) == 0 || !strings.Contains(snap.Recent[0].ResultURL, "boot_profile_id=61")) {
+				t.Fatalf("request=%+v states=%v recent=%+v", a.req, store.states, snap.Recent)
 			}
 		})
 	}

@@ -120,6 +120,7 @@ func downloadsServer(t *testing.T) (*Server, *downloadsStore, *downloadPreparer)
 func TestDownloadCreatesSourceAndPreparesAutomatically(t *testing.T) {
 	s, store, prep := downloadsServer(t)
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"New Windows"}, "folder": {"Windows"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(store.installations) != 1 || prep.calls != 1 || store.sourceCreates != 1 {
 		t.Fatalf("status=%d downloads=%+v created=%d preparation=%d body=%s", res.Code, store.installations, store.sourceCreates, prep.calls, res.Body.String())
 	}
@@ -137,6 +138,7 @@ func TestDownloadPreparationErrorPersistsAndCanRetry(t *testing.T) {
 	s, store, prep := downloadsServer(t)
 	prep.err = errors.New("Windows ISO preparation failed")
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"Retry Windows"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(store.installations) != 1 {
 		t.Fatalf("lost failed download: status=%d body=%s", res.Code, res.Body.String())
 	}
@@ -155,6 +157,7 @@ func TestDownloadPreparationErrorPersistsAndCanRetry(t *testing.T) {
 	}
 	prep.err = nil
 	res = menuPost(t, s, "/installations/100/prepare", url.Values{})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.calls != 2 || len(store.installations) != 1 || store.profiles[len(store.profiles)-1].State != "ready" {
 		t.Fatalf("retry status=%d calls=%d downloads=%+v sources=%+v", res.Code, prep.calls, store.installations, store.profiles)
 	}
@@ -229,6 +232,7 @@ func TestDownloadPreparesSelectedDriversAutomatically(t *testing.T) {
 	builder := &fakeDriverBuilder{}
 	s.DriverConfigs = builder
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"Windows VirtIO"}, "inf": {strings.Repeat("a", 64) + ":NetKVM/netkvm.inf"}})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(builder.calls) != 1 || prep.calls != 1 || store.installations[0].DriverConfigID == 0 {
 		t.Fatalf("status=%d drivers=%v ISO=%d downloads=%+v", res.Code, builder.calls, prep.calls, store.installations)
 	}
@@ -254,6 +258,7 @@ func TestDownloadPersistsPreparationAfterDisconnectWithCatalogFingerprint(t *tes
 	req := accountRequest(http.MethodPost, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"Disconnect"}, "storage_root": {"/etc"}}).WithContext(ctx)
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.req.StorageRoot != "/mnt/omb-smb/key7" || prep.req.Size != 1234 || !prep.req.Modified.Equal(time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)) || store.profiles[len(store.profiles)-1].State != "ready" {
 		t.Fatalf("status=%d request=%+v sources=%+v", res.Code, prep.req, store.profiles)
 	}
@@ -376,6 +381,7 @@ func TestDownloadCanRetryInterruptedPreparation(t *testing.T) {
 	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"Interrupted"}}); res.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", res.Code)
 	}
+	waitQueues(t, s)
 	// The previous Control process exited after saving 'preparing'.
 	if err := store.SetWindowsProfileResult(context.Background(), 80, "preparing", "", ""); err != nil {
 		t.Fatal(err)
@@ -385,6 +391,7 @@ func TestDownloadCanRetryInterruptedPreparation(t *testing.T) {
 		t.Fatal("interrupted preparation cannot be retried")
 	}
 	res := menuPost(t, s, "/installations/100/prepare", url.Values{})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.calls != 2 || store.profiles[len(store.profiles)-1].State != "ready" {
 		t.Fatalf("retry status=%d calls=%d sources=%+v", res.Code, prep.calls, store.profiles)
 	}
@@ -410,11 +417,13 @@ func TestDownloadFlagsIncompatibleAnswerAfterISOInspection(t *testing.T) {
 		"package":         {strings.Repeat("a", 64)},
 		"title":           {"Mismatch"},
 	})
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || prep.calls != 1 {
 		t.Fatalf("status=%d calls=%d", res.Code, prep.calls)
 	}
-	if !strings.Contains(res.Header().Get("Location"), url.QueryEscape("Загрузка сохранена. Подготовка не завершена; подробности в строке загрузки.")) {
-		t.Fatalf("expected incomplete preparation warning redirect, got %q", res.Header().Get("Location"))
+	snap := s.installPrepareManager().Snapshot("ru")
+	if len(snap.Recent) == 0 || snap.Recent[0].State != "error" || !strings.Contains(snap.Recent[0].Error, "несовместим") {
+		t.Fatalf("expected incompatible answer error in prepare queue recent, got %+v", snap.Recent)
 	}
 	foundError := false
 	for _, cfg := range store.configs {

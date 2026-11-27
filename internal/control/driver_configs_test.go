@@ -140,6 +140,7 @@ func TestDriverConfigPreparesOnInstallationCreate(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
+	waitQueues(t, s)
 	if res.Code != http.StatusSeeOther || len(store.configs) != 1 {
 		t.Fatalf("create: %d %+v", res.Code, store.configs)
 	}

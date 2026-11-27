@@ -20,7 +20,8 @@ type machineRow struct {
 	MAC, IP, Firmware, Stage, Choice string
 	LastSeen                         time.Time
 	Boots                            int
-	CopyRead                         int64 // install image read by Setup in this boot
+	CopyRead                         int64  // install image read by Setup in this boot
+	UbuntuPhase                      string // active Subiquity/Curtin phase (start, storage, install, packages, late)
 	// Problem is the boot file this boot failed to get, as "missing:boot.wim"
 	// or "cut:boot.wim"; the stage is then files_failed.
 	Problem string
@@ -215,16 +216,17 @@ func machineRows(httpEvents []boot.Event, dhcp []agent.DHCPEvent, names map[stri
 // a silent WinPE counts as stuck.
 func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install installLog, names map[string]string, now time.Time) []machineRow {
 	type entry struct {
-		at        time.Time
-		stage, ip string
-		firmware  string
-		key       string
-		install   int // share session state; install moments never start a new boot
-		read      int64
-		started   time.Time // share session start of an install moment
-		file      string    // boot file name of an HTTP request
-		problem   string    // missing or cut, from fileProblem
-		bootWIM   bool      // WinPE was fetched
+		at          time.Time
+		stage, ip   string
+		firmware    string
+		key         string
+		install     int // share session state; install moments never start a new boot
+		read        int64
+		started     time.Time // share session start of an install moment
+		ubuntuStage string    // Subiquity/Curtin webhook stage; never starts a new boot
+		file        string    // boot file name of an HTTP request
+		problem     string    // missing or cut, from fileProblem
+		bootWIM     bool      // WinPE was fetched
 	}
 	byMAC := map[string][]entry{}
 	for _, e := range resolveDHCPMACs(dhcp, httpEvents) {
@@ -243,6 +245,12 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 	for _, e := range httpEvents {
 		// A hello report is not a boot step; the book of machines reads it.
 		if e.MAC == "" || e.Kind == "hello" {
+			continue
+		}
+		if e.Kind == "ubuntu_install" {
+			if info, ok := parseUbuntuReportEvent(e); ok {
+				byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "ubuntu_install", ubuntuStage: info.Stage})
+			}
 			continue
 		}
 		en := entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "files"}
@@ -290,9 +298,23 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 				}
 				continue
 			}
+			if en.ubuntuStage != "" {
+				// Ubuntu Autoinstall runs for 10-30 minutes after ISO fetch; it
+				// stays attached to the current boot attempt without starting a new one.
+				boot.addUbuntu(en.ubuntuStage)
+				row.UbuntuPhase = en.ubuntuStage
+				if en.ip != "" {
+					row.IP = en.ip
+				}
+				if en.at.After(row.LastSeen) {
+					row.LastSeen = en.at
+				}
+				last = en.at
+				continue
+			}
 			if last.IsZero() || en.at.Sub(last) > bootSessionGap || boot.restartedBy(en.stage) {
 				// A new boot attempt: progress and choice start over.
-				boot, row.Choice, bootWIMAt, row.CopyRead, shimAt = bootProgress{}, "", time.Time{}, 0, time.Time{}
+				boot, row.Choice, row.UbuntuPhase, bootWIMAt, row.CopyRead, shimAt = bootProgress{}, "", "", time.Time{}, 0, time.Time{}
 				problems = map[string]string{}
 				bootStart = en.at
 			}
@@ -406,7 +428,8 @@ type bootProgress struct {
 	// Without chain the shim never ran, and a DHCP answer after it is the
 	// firmware trying again, not iPXE.
 	shim, chain bool
-	install     int // furthest share session state
+	install     int    // furthest share session state
+	ubuntuStage string // latest Ubuntu Autoinstall webhook stage
 }
 
 // restartedBy tells whether a step can only belong to a new boot of the
@@ -414,19 +437,26 @@ type bootProgress struct {
 // iPXE fetching the menu again after the boot files. A quick reboot then
 // starts a new row state instead of piling onto the last one.
 func (b bootProgress) restartedBy(stage string) bool {
+	hasInstall := b.install > 0 || b.ubuntuStage != ""
 	switch stage {
 	case "loader", "loader_failed":
-		return b.ipxe || b.menu || b.choice || b.files || b.install > 0
+		return b.ipxe || b.menu || b.choice || b.files || hasInstall
 	case "loader_shim":
-		return b.chain || b.ipxe || b.menu || b.choice || b.files || b.install > 0
+		return b.chain || b.ipxe || b.menu || b.choice || b.files || hasInstall
 	case "menu":
-		return b.choice || b.files || b.install > 0
+		return b.choice || b.files || hasInstall
 	}
 	return false
 }
 
 func (b *bootProgress) addInstall(state int) {
 	b.install = max(b.install, state)
+}
+
+func (b *bootProgress) addUbuntu(stage string) {
+	if stage != "" {
+		b.ubuntuStage = stage
+	}
 }
 
 func (b *bootProgress) add(stage string) {
@@ -452,12 +482,21 @@ func (b *bootProgress) add(stage string) {
 
 // shimOnly reports a boot that got a UEFI shim and nothing after it.
 func (b bootProgress) shimOnly() bool {
-	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0
+	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0 && b.ubuntuStage == ""
 }
 
-// stage names the furthest step: copied, copy, winpe, winpe_left, files,
-// choice, menu, ipxe, loader, loader_failed or pxe.
+// stage names the furthest step: copied, copy, winpe, winpe_left,
+// ubuntu_install, ubuntu_done, ubuntu_failed, files, choice, menu, ipxe,
+// loader, loader_failed or pxe.
 func (b bootProgress) stage() string {
+	switch b.ubuntuStage {
+	case "error":
+		return "ubuntu_failed"
+	case "done":
+		return "ubuntu_done"
+	case "start", "storage", "install", "packages", "late":
+		return "ubuntu_install"
+	}
 	if name, ok := installStageNames[b.install]; ok {
 		return name
 	}
@@ -538,6 +577,12 @@ func machineStageLabel(stage string) string {
 		return "Файлы скопированы, перезагрузка"
 	case "copy_broken":
 		return "Связь прервалась во время копирования"
+	case "ubuntu_install":
+		return "Устанавливается Ubuntu"
+	case "ubuntu_done":
+		return "Ubuntu установлена, перезагрузка"
+	case "ubuntu_failed":
+		return "Ошибка установки Ubuntu"
 	}
 	return stage
 }

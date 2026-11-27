@@ -194,11 +194,18 @@ func (r *ubuntuRegistry) serve(w http.ResponseWriter, req *http.Request, iso boo
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !r.access.Allows(req.RemoteAddr) {
+	kind := "asset"
+	if iso {
+		kind = "iso"
+	}
+	notFound := func() {
 		http.NotFound(w, req)
 		if r.record != nil {
-			r.record(Event{Kind: "asset", Path: req.URL.Path, RemoteAddr: req.RemoteAddr, At: time.Now().UTC(), Status: http.StatusNotFound})
+			r.record(Event{Kind: kind, Path: req.URL.Path, RemoteAddr: req.RemoteAddr, At: time.Now().UTC(), Status: http.StatusNotFound})
 		}
+	}
+	if !r.access.Allows(req.RemoteAddr) {
+		notFound()
 		return
 	}
 	prefix := "/assets/ubuntu/"
@@ -232,7 +239,7 @@ func (r *ubuntuRegistry) serve(w http.ResponseWriter, req *http.Request, iso boo
 	}
 	source, err := r.source(id, digest)
 	if err != nil {
-		http.NotFound(w, req)
+		notFound()
 		return
 	}
 	filePath := source.isoPath
@@ -241,24 +248,32 @@ func (r *ubuntuRegistry) serve(w http.ResponseWriter, req *http.Request, iso boo
 	}
 	f, err := os.Open(filePath)
 	if err != nil {
-		http.NotFound(w, req)
+		notFound()
 		return
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	expected := source.info[filePath]
 	if err != nil || expected == nil || !sameUbuntuSourceInfo(expected, info) {
-		http.NotFound(w, req)
+		notFound()
 		return
 	}
 	if iso {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
+	sw := &statusWriter{ResponseWriter: w}
 	if r.transfers != nil {
 		id, live := r.transfers.startWithCancel(req.URL.Path, req.RemoteAddr, info.Size(), cancelWriterDeadline(w))
-		http.ServeContent(w, req, info.Name(), info.ModTime(), countingFile{File: f, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
+		http.ServeContent(sw, req, info.Name(), info.ModTime(), countingFile{File: f, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
 		r.transfers.finish(id)
-		return
+	} else {
+		http.ServeContent(sw, req, info.Name(), info.ModTime(), f)
 	}
-	http.ServeContent(w, req, info.Name(), info.ModTime(), f)
+	if r.record != nil {
+		event := Event{Kind: kind, Path: req.URL.Path, RemoteAddr: req.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+		if req.Method == http.MethodGet {
+			event.Size = info.Size()
+		}
+		r.record(event)
+	}
 }

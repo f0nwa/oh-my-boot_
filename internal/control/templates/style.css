@@ -966,13 +966,19 @@ tr.is-migrating td{background:var(--draft-bg)}
 /* Shared Windows and Ubuntu answer-file tables. */
 .answer-section h2,.autoinstall-section h2{margin:0 0 14px;font-size:14px;font-weight:600}
 .answers-table{table-layout:fixed;min-width:1320px}
-.answers-table .answer-col-name{width:13%}.answers-table .answer-col-image{width:14%}.answers-table .answer-col-author{width:6%}.answers-table .answer-col-created{width:9%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:7%}.answers-table .answer-col-actions{width:6%}
+.answers-table .answer-col-name{width:16%}.answers-table .answer-col-image{width:14%}.answers-table .answer-col-author{width:6%}.answers-table .answer-col-created{width:9%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:7%}.answers-table .answer-col-actions{width:6%}
 .answers-table th,.answers-table td{overflow-wrap:anywhere}
 .answers-table th{white-space:normal}
 .answers-table td{padding-top:14px;padding-bottom:14px}
 .answers-table .answer-name{font-weight:500}
 .answers-table a.answer-name{text-underline-offset:3px}
 .answers-table .answer-meta{display:block;margin-top:4px;color:var(--muted);font-size:11px}
+.answers-table td>.answer-meta{display:inline-block;margin-left:6px;margin-top:0;font-family:var(--mono)}
+.answers-table .answer-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text-2);font-size:12px;line-height:1.4;margin-top:3px;white-space:pre-line;overflow-wrap:anywhere}
+.answer-meta-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:-4px;margin-bottom:4px}
+.answer-meta-foot .hint{margin:0}
+.answer-meta-count{color:var(--muted);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ai-view-desc{margin:0 0 14px;padding:10px 12px;border-radius:6px;background:var(--bg);border:1px solid var(--line);color:var(--text-2);font-size:12.5px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .answer-target-cell .chips{gap:4px}
 .answer-target-cell .chip{font-size:11px;padding:1px 6px}
 .answers-table .answer-use-link{display:block;margin-top:4px;font-size:12px}
@@ -980,7 +986,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 .answers-table time{font-variant-numeric:tabular-nums;white-space:nowrap}
 .answers-table .answer-actions>button{margin-top:0}
 
-.answers-table .answer-col-check{width:16%}
+.answers-table .answer-col-check{width:13%}
 .answer-check-list{display:flex;flex-direction:column;gap:6px}
 .answer-check-item{font-size:12px;line-height:1.35}
 .answer-check-item .answer-meta{margin-top:1px}

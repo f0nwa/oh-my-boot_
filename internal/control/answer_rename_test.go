@@ -34,22 +34,24 @@ func (s *answerRenameStore) UbuntuAutoinstalls(context.Context) ([]UbuntuAutoins
 	return out, nil
 }
 
-func (s *answerRenameStore) SetWindowsAnswerTitle(_ context.Context, id int64, title string) error {
+func (s *answerRenameStore) SetWindowsAnswerMetadata(_ context.Context, id int64, title, description string) error {
 	v, ok := s.windows[id]
 	if !ok {
 		return pgx.ErrNoRows
 	}
 	v.Title = title
+	v.Description = description
 	s.windows[id] = v
 	return nil
 }
 
-func (s *answerRenameStore) SetUbuntuAutoinstallTitle(_ context.Context, id int64, title string) error {
+func (s *answerRenameStore) SetUbuntuAutoinstallMetadata(_ context.Context, id int64, title, description string) error {
 	v, ok := s.ubuntu[id]
 	if !ok {
 		return pgx.ErrNoRows
 	}
 	v.Title = title
+	v.Description = description
 	s.ubuntu[id] = v
 	return nil
 }
@@ -105,14 +107,15 @@ func TestAnswerRenameWindowsAndUbuntu(t *testing.T) {
 		return res
 	}
 
-	// Operator can rename Windows script to Russian UTF-8 and preserve filters.
+	// Operator can update Windows script title + description (UTF-8 multiline) and preserve filters.
 	sOp, tokOp, csrfOp := newAnswerRenameServer("operator", store)
-	res := post(sOp, tokOp, csrfOp, "/answers/windows/4/rename", url.Values{
-		"title":     {"Офис Windows 11 № 1"},
-		"return_to": {"/answers?q=win&sort=title&dir=asc&message=stale"},
+	res := post(sOp, tokOp, csrfOp, "/answers/windows/4/metadata", url.Values{
+		"title":       {"Офис Windows 11 № 1"},
+		"description": {"  Авторазметка GPT\r\nДля ноутбуков Dell  "},
+		"return_to":   {"/answers?q=win&sort=title&dir=asc&message=stale"},
 	})
 	if res.Code != http.StatusSeeOther {
-		t.Fatalf("windows rename: code=%d body=%s", res.Code, res.Body.String())
+		t.Fatalf("windows metadata: code=%d body=%s", res.Code, res.Body.String())
 	}
 	loc := res.Header().Get("Location")
 	if !strings.HasPrefix(loc, "/answers?dir=asc&q=win&sort=title&message=") {
@@ -121,24 +124,32 @@ func TestAnswerRenameWindowsAndUbuntu(t *testing.T) {
 	if store.windows[4].Title != "Офис Windows 11 № 1" {
 		t.Fatalf("windows title not updated: %q", store.windows[4].Title)
 	}
+	if store.windows[4].Description != "Авторазметка GPT\nДля ноутбуков Dell" {
+		t.Fatalf("windows description not normalized/updated: %q", store.windows[4].Description)
+	}
 
-	// Admin can rename Ubuntu script.
+	// Admin can update Ubuntu script title + description and return to /ubuntu-autoinstall/{id}.
 	sAdm, tokAdm, csrfAdm := newAnswerRenameServer("admin", store)
-	res = post(sAdm, tokAdm, csrfAdm, "/answers/ubuntu/2/rename", url.Values{
-		"title": {"Ubuntu 24.04 Офис"},
+	res = post(sAdm, tokAdm, csrfAdm, "/answers/ubuntu/2/metadata", url.Values{
+		"title":       {"Ubuntu 24.04 Офис"},
+		"description": {"NetworkManager + mirror.yandex.ru"},
+		"return_to":   {"/ubuntu-autoinstall/2"},
 	})
 	if res.Code != http.StatusSeeOther {
-		t.Fatalf("ubuntu rename: code=%d body=%s", res.Code, res.Body.String())
+		t.Fatalf("ubuntu metadata: code=%d body=%s", res.Code, res.Body.String())
 	}
-	if store.ubuntu[2].Title != "Ubuntu 24.04 Офис" {
-		t.Fatalf("ubuntu title not updated: %q", store.ubuntu[2].Title)
+	if loc := res.Header().Get("Location"); !strings.HasPrefix(loc, "/ubuntu-autoinstall/2?message=") {
+		t.Fatalf("unexpected ubuntu redirect location: %q", loc)
+	}
+	if store.ubuntu[2].Title != "Ubuntu 24.04 Офис" || store.ubuntu[2].Description != "NetworkManager + mirror.yandex.ru" {
+		t.Fatalf("ubuntu metadata not updated: %+v", store.ubuntu[2])
 	}
 
 	audits := strings.Join(store.audits, "\n")
-	if !strings.Contains(audits, "windows-answer.rename|ok|id=4 title=Офис Windows 11 № 1") {
+	if !strings.Contains(audits, "windows-answer.metadata|ok|id=4 title=Офис Windows 11 № 1") {
 		t.Fatalf("missing windows audit: %v", store.audits)
 	}
-	if !strings.Contains(audits, "ubuntu-autoinstall.rename|ok|id=2 title=Ubuntu 24.04 Офис") {
+	if !strings.Contains(audits, "ubuntu-autoinstall.metadata|ok|id=2 title=Ubuntu 24.04 Офис") {
 		t.Fatalf("missing ubuntu audit: %v", store.audits)
 	}
 
@@ -146,26 +157,29 @@ func TestAnswerRenameWindowsAndUbuntu(t *testing.T) {
 	for _, tc := range []struct {
 		path  string
 		title string
+		desc  string
 		want  int
 	}{
-		{"/answers/windows/4/rename", "   ", http.StatusBadRequest},
-		{"/answers/windows/4/rename", strings.Repeat("а", 81), http.StatusBadRequest},
-		{"/answers/ubuntu/2/rename", "bad\nname", http.StatusBadRequest},
-		{"/answers/other/2/rename", "Valid", http.StatusNotFound},
-		{"/answers/windows/999/rename", "Valid", http.StatusNotFound},
-		{"/answers/ubuntu/999/rename", "Valid", http.StatusNotFound},
+		{"/answers/windows/4/metadata", "   ", "", http.StatusBadRequest},
+		{"/answers/windows/4/metadata", strings.Repeat("а", 81), "", http.StatusBadRequest},
+		{"/answers/ubuntu/2/metadata", "bad\nname", "", http.StatusBadRequest},
+		{"/answers/windows/4/metadata", "Valid", strings.Repeat("б", 401), http.StatusBadRequest},
+		{"/answers/ubuntu/2/metadata", "Valid", "bad\x00desc", http.StatusBadRequest},
+		{"/answers/other/2/metadata", "Valid", "", http.StatusNotFound},
+		{"/answers/windows/999/metadata", "Valid", "", http.StatusNotFound},
+		{"/answers/ubuntu/999/metadata", "Valid", "", http.StatusNotFound},
 	} {
-		got := post(sAdm, tokAdm, csrfAdm, tc.path, url.Values{"title": {tc.title}})
+		got := post(sAdm, tokAdm, csrfAdm, tc.path, url.Values{"title": {tc.title}, "description": {tc.desc}})
 		if got.Code != tc.want {
-			t.Errorf("POST %s title=%q: got %d, want %d", tc.path, tc.title, got.Code, tc.want)
+			t.Errorf("POST %s title=%q desc=%q: got %d, want %d", tc.path, tc.title, tc.desc, got.Code, tc.want)
 		}
 	}
 
 	// Observer is forbidden.
 	sObs, tokObs, csrfObs := newAnswerRenameServer("observer", store)
-	gotObs := post(sObs, tokObs, csrfObs, "/answers/windows/4/rename", url.Values{"title": {"Nope"}})
+	gotObs := post(sObs, tokObs, csrfObs, "/answers/windows/4/metadata", url.Values{"title": {"Nope"}})
 	if gotObs.Code != http.StatusForbidden {
-		t.Fatalf("observer rename got %d, want 403", gotObs.Code)
+		t.Fatalf("observer metadata got %d, want 403", gotObs.Code)
 	}
 }
 
@@ -173,10 +187,10 @@ func TestAnswersPageRendersRenameControlsForNonObserversOnly(t *testing.T) {
 	sha := strings.Repeat("b", 64)
 	store := &answerRenameStore{
 		windows: map[int64]WindowsAnswerVariant{
-			4: {ID: 4, Title: "Win 11", SHA256: sha, State: "ready"},
+			4: {ID: 4, Title: "Win 11", Description: "Описание Windows скрипта", SHA256: sha, State: "ready"},
 		},
 		ubuntu: map[int64]UbuntuAutoinstallSummary{
-			2: {ID: 2, Title: "Ubuntu 24.04", SHA256: sha, State: "validated"},
+			2: {ID: 2, Title: "Ubuntu 24.04", Description: "Описание Ubuntu YAML", SHA256: sha, State: "validated"},
 		},
 	}
 
@@ -191,14 +205,31 @@ func TestAnswersPageRendersRenameControlsForNonObserversOnly(t *testing.T) {
 		}
 		body := res.Body.String()
 		wantControls := role != "observer"
-		if got := strings.Contains(body, `data-rename-kind="windows"`); got != wantControls {
-			t.Errorf("%s: windows rename button present=%v, want %v", role, got, wantControls)
+		if got := strings.Contains(body, `data-meta-kind="windows"`); got != wantControls {
+			t.Errorf("%s: windows metadata button present=%v, want %v", role, got, wantControls)
 		}
-		if got := strings.Contains(body, `data-rename-kind="ubuntu"`); got != wantControls {
-			t.Errorf("%s: ubuntu rename button present=%v, want %v", role, got, wantControls)
+		if got := strings.Contains(body, `data-meta-kind="ubuntu"`); got != wantControls {
+			t.Errorf("%s: ubuntu metadata button present=%v, want %v", role, got, wantControls)
 		}
-		if got := strings.Contains(body, `id="answer-rename-dialog"`); got != wantControls {
-			t.Errorf("%s: rename dialog present=%v, want %v", role, got, wantControls)
+		if got := strings.Contains(body, `id="answer-metadata-dialog"`); got != wantControls {
+			t.Errorf("%s: metadata dialog present=%v, want %v", role, got, wantControls)
 		}
+		if !strings.Contains(body, "Описание Windows скрипта") || !strings.Contains(body, "Описание Ubuntu YAML") {
+			t.Errorf("%s: descriptions not rendered on /answers", role)
+		}
+	}
+
+	// Filtering /answers?q=... matches description text.
+	s, tok, _ := newAnswerRenameServer("observer", store)
+	req := httptest.NewRequest(http.MethodGet, "/answers?q="+url.QueryEscape("Ubuntu YAML"), nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: tok})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /answers?q=: code=%d", res.Code)
+	}
+	body := res.Body.String()
+	if !strings.Contains(body, "Ubuntu 24.04") || strings.Contains(body, "Win 11") {
+		t.Fatalf("search by description failed: body=%s", body)
 	}
 }

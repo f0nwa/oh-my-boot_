@@ -104,7 +104,7 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		for _, ans := range data.WindowsAnswerVariants {
 			disk := ans.DiskSummary()
 			chips := strings.Join(ans.Target.Chips(), " ")
-			haystack := strings.ToLower(ans.Title + " " + chips + " " + ans.Author + " " + disk.Target + " " + disk.Title() + " " + ans.SHA256)
+			haystack := strings.ToLower(ans.Title + " " + ans.Description + " " + chips + " " + ans.Author + " " + disk.Target + " " + disk.Title() + " " + ans.SHA256)
 			if strings.Contains(haystack, q) || searchMatchSHA(q, ans.SHA256) {
 				filteredWin = append(filteredWin, ans)
 			}
@@ -114,7 +114,7 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		filteredUbuntu := []UbuntuAutoinstallSummary{}
 		for _, file := range data.UbuntuAutoinstalls {
 			disk := file.DiskSummary()
-			haystack := strings.ToLower(file.Title + " " + file.Author + " " + disk.Target + " " + disk.Title() + " " + file.SHA256)
+			haystack := strings.ToLower(file.Title + " " + file.Description + " " + file.Author + " " + disk.Target + " " + disk.Title() + " " + file.SHA256)
 			if strings.Contains(haystack, q) || searchMatchSHA(q, file.SHA256) {
 				filteredUbuntu = append(filteredUbuntu, file)
 			}

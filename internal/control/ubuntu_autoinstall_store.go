@@ -55,7 +55,7 @@ func (s Store) CreateUbuntuAutoinstall(ctx context.Context, file UbuntuAutoinsta
 	default:
 		return UbuntuAutoinstallFile{}, fmt.Errorf("invalid Autoinstall source kind")
 	}
-	err = s.Pool.QueryRow(ctx, `INSERT INTO ubuntu_autoinstall_files(title,source_kind,"values",user_data,sha256,state,disk_mode,disk_serial) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,created_at`, file.Title, file.SourceKind, values, file.UserData, file.SHA256, file.State, file.DiskMode, file.DiskSerial).Scan(&file.ID, &file.CreatedAt)
+	err = s.Pool.QueryRow(ctx, `INSERT INTO ubuntu_autoinstall_files(title,description,source_kind,"values",user_data,sha256,state,disk_mode,disk_serial) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,created_at`, file.Title, file.Description, file.SourceKind, values, file.UserData, file.SHA256, file.State, file.DiskMode, file.DiskSerial).Scan(&file.ID, &file.CreatedAt)
 	if err != nil {
 		return UbuntuAutoinstallFile{}, err
 	}
@@ -63,7 +63,7 @@ func (s Store) CreateUbuntuAutoinstall(ctx context.Context, file UbuntuAutoinsta
 }
 
 func (s Store) UbuntuAutoinstalls(ctx context.Context) ([]UbuntuAutoinstallSummary, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,title,source_kind,sha256,state,disk_mode,disk_serial,created_at FROM ubuntu_autoinstall_files ORDER BY id`)
+	rows, err := s.Pool.Query(ctx, `SELECT id,title,description,source_kind,sha256,state,disk_mode,disk_serial,created_at FROM ubuntu_autoinstall_files ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (s Store) UbuntuAutoinstalls(ctx context.Context) ([]UbuntuAutoinstallSumma
 	files := []UbuntuAutoinstallSummary{}
 	for rows.Next() {
 		var file UbuntuAutoinstallSummary
-		if err := rows.Scan(&file.ID, &file.Title, &file.SourceKind, &file.SHA256, &file.State, &file.DiskMode, &file.DiskSerial, &file.CreatedAt); err != nil {
+		if err := rows.Scan(&file.ID, &file.Title, &file.Description, &file.SourceKind, &file.SHA256, &file.State, &file.DiskMode, &file.DiskSerial, &file.CreatedAt); err != nil {
 			return nil, err
 		}
 		files = append(files, file)
@@ -82,7 +82,7 @@ func (s Store) UbuntuAutoinstalls(ctx context.Context) ([]UbuntuAutoinstallSumma
 func (s Store) UbuntuAutoinstall(ctx context.Context, id int64) (UbuntuAutoinstallFile, error) {
 	var file UbuntuAutoinstallFile
 	var values []byte
-	err := s.Pool.QueryRow(ctx, `SELECT id,title,source_kind,"values",user_data,sha256,state,disk_mode,disk_serial,created_at FROM ubuntu_autoinstall_files WHERE id=$1`, id).Scan(&file.ID, &file.Title, &file.SourceKind, &values, &file.UserData, &file.SHA256, &file.State, &file.DiskMode, &file.DiskSerial, &file.CreatedAt)
+	err := s.Pool.QueryRow(ctx, `SELECT id,title,description,source_kind,"values",user_data,sha256,state,disk_mode,disk_serial,created_at FROM ubuntu_autoinstall_files WHERE id=$1`, id).Scan(&file.ID, &file.Title, &file.Description, &file.SourceKind, &values, &file.UserData, &file.SHA256, &file.State, &file.DiskMode, &file.DiskSerial, &file.CreatedAt)
 	if err != nil {
 		return UbuntuAutoinstallFile{}, err
 	}
@@ -121,8 +121,8 @@ func (s Store) UpdateUbuntuAutoinstall(ctx context.Context, file UbuntuAutoinsta
 	file.DiskMode = file.Values.DiskMode
 	file.DiskSerial = file.Values.DiskSerial
 	err = s.Pool.QueryRow(ctx,
-		`UPDATE ubuntu_autoinstall_files SET title=$2,"values"=$3,user_data=$4,sha256=$5,disk_mode=$6,disk_serial=$7 WHERE id=$1 AND source_kind='editor' RETURNING created_at`,
-		file.ID, file.Title, values, file.UserData, file.SHA256, file.DiskMode, file.DiskSerial,
+		`UPDATE ubuntu_autoinstall_files SET title=$2,description=$3,"values"=$4,user_data=$5,sha256=$6,disk_mode=$7,disk_serial=$8 WHERE id=$1 AND source_kind='editor' RETURNING created_at`,
+		file.ID, file.Title, file.Description, values, file.UserData, file.SHA256, file.DiskMode, file.DiskSerial,
 	).Scan(&file.CreatedAt)
 	if err != nil {
 		return UbuntuAutoinstallFile{}, err
@@ -130,8 +130,8 @@ func (s Store) UpdateUbuntuAutoinstall(ctx context.Context, file UbuntuAutoinsta
 	return file, nil
 }
 
-func (s Store) SetUbuntuAutoinstallTitle(ctx context.Context, id int64, title string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE ubuntu_autoinstall_files SET title=$2 WHERE id=$1`, id, title)
+func (s Store) SetUbuntuAutoinstallMetadata(ctx context.Context, id int64, title, description string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE ubuntu_autoinstall_files SET title=$2,description=$3 WHERE id=$1`, id, title, description)
 	if err != nil {
 		return err
 	}

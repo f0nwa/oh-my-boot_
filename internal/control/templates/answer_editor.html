@@ -187,6 +187,7 @@
 <div class="summary ed-save">{{if $v.CanSave}}<h2>{{t "Сохранить скрипт"}}</h2>
 {{if $v.SourceID}}<div class="ed-save-meta"><span class="chip">№ {{$v.SourceID}}</span>{{if $v.SourceSHA}}<span class="mono">{{shortSHA $v.SourceSHA}}</span>{{end}}{{if $v.MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{$v.MenuCount}}</span>{{end}}</div>{{end}}
 <label for="ed-title">{{t "Название скрипта"}}</label><input id="ed-title" name="title" value="{{$v.Title}}" maxlength="80" placeholder="Windows 11 Lab">
+<label for="ed-description">{{t "Описание (необязательно)"}}</label><textarea id="ed-description" name="description" rows="2" maxlength="400" placeholder="{{t "Для каких машин и сценариев, какие параметры заданы"}}">{{$v.Description}}</textarea>
 {{if and $v.SourceID $v.MenuCount}}<p class="ed-draft-note">{{t "Скрипт используется в опубликованном меню. После сохранения текущее меню продолжит работать с прежней версией до публикации черновика."}}</p>{{end}}
 {{if $v.SourceID}}
 <button class="btn btn-primary btn-wide ed-savebtn" formaction="/answers/editor/save" name="save_mode" value="update" formnovalidate>{{t "Сохранить"}}</button>

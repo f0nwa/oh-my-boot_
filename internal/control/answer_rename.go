@@ -19,6 +19,21 @@ func validAnswerScriptTitle(title string) bool {
 	return title != "" && utf8.ValidString(title) && utf8.RuneCountInString(title) <= 80 && strings.IndexFunc(title, unicode.IsControl) < 0
 }
 
+func normalizeAnswerDescription(raw string) (string, bool) {
+	desc := strings.ReplaceAll(raw, "\r\n", "\n")
+	desc = strings.ReplaceAll(desc, "\r", "\n")
+	desc = strings.TrimSpace(desc)
+	if !utf8.ValidString(desc) || utf8.RuneCountInString(desc) > 400 {
+		return "", false
+	}
+	for _, r := range desc {
+		if unicode.IsControl(r) && r != '\n' {
+			return "", false
+		}
+	}
+	return desc, true
+}
+
 // safeAnswersReturnURL validates a return_to value targeting /answers and keeps
 // only safe list-view query parameters (q, sort, dir), stripping any prior message.
 func safeAnswersReturnURL(raw string) string {
@@ -43,7 +58,23 @@ func safeAnswersReturnURL(raw string) string {
 	return "/answers?" + clean.Encode()
 }
 
-func (s *Server) answerRename(w http.ResponseWriter, r *http.Request) {
+// safeAnswerMetadataReturnURL allows returning either to /answers (preserving list query)
+// or to /ubuntu-autoinstall/{id} when editing metadata from the read-only YAML page.
+func safeAnswerMetadataReturnURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "/ubuntu-autoinstall/") && !strings.HasPrefix(raw, "//") {
+		u, err := url.Parse(raw)
+		if err == nil && u.Scheme == "" && u.Host == "" {
+			idPart := strings.TrimPrefix(u.Path, "/ubuntu-autoinstall/")
+			if id, err := strconv.ParseInt(idPart, 10, 64); err == nil && id > 0 && strconv.FormatInt(id, 10) == idPart {
+				return "/ubuntu-autoinstall/" + idPart
+			}
+		}
+	}
+	return safeAnswersReturnURL(raw)
+}
+
+func (s *Server) answerMetadata(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	if kind != "windows" && kind != "ubuntu" {
 		http.Error(w, "Скрипт не найден", http.StatusNotFound)
@@ -55,25 +86,30 @@ func (s *Server) answerRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Укажите название скрипта: до 80 символов без управляющих знаков", http.StatusBadRequest)
 		return
 	}
+	description, ok := normalizeAnswerDescription(r.FormValue("description"))
+	if !ok {
+		http.Error(w, "Описание скрипта: до 400 символов без управляющих знаков", http.StatusBadRequest)
+		return
+	}
 	var auditAction string
 	if kind == "windows" {
-		err = s.Store.SetWindowsAnswerTitle(r.Context(), id, title)
-		auditAction = "windows-answer.rename"
+		err = s.Store.SetWindowsAnswerMetadata(r.Context(), id, title, description)
+		auditAction = "windows-answer.metadata"
 	} else {
-		err = s.Store.SetUbuntuAutoinstallTitle(r.Context(), id, title)
-		auditAction = "ubuntu-autoinstall.rename"
+		err = s.Store.SetUbuntuAutoinstallMetadata(r.Context(), id, title, description)
+		auditAction = "ubuntu-autoinstall.metadata"
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, os.ErrNotExist) {
 			http.Error(w, "Скрипт не найден", http.StatusNotFound)
 			return
 		}
-		http.Error(w, "Не удалось переименовать скрипт", http.StatusServiceUnavailable)
+		http.Error(w, "Не удалось сохранить свойства скрипта", http.StatusServiceUnavailable)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, auditAction, "ok", fmt.Sprintf("id=%d title=%s", id, title))
-	msg := fmt.Sprintf("Скрипт переименован: «%s»", title)
-	target := safeAnswersReturnURL(r.FormValue("return_to"))
+	msg := fmt.Sprintf("Свойства скрипта «%s» сохранены", title)
+	target := safeAnswerMetadataReturnURL(r.FormValue("return_to"))
 	sep := "?"
 	if strings.Contains(target, "?") {
 		sep = "&"

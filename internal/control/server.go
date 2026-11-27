@@ -61,7 +61,7 @@ type Storage interface {
 	UpdateUbuntuAutoinstall(context.Context, UbuntuAutoinstallFile) (UbuntuAutoinstallFile, error)
 	UbuntuAutoinstalls(context.Context) ([]UbuntuAutoinstallSummary, error)
 	UbuntuAutoinstall(context.Context, int64) (UbuntuAutoinstallFile, error)
-	SetUbuntuAutoinstallTitle(context.Context, int64, string) error
+	SetUbuntuAutoinstallMetadata(context.Context, int64, string, string) error
 	CreateWindowsProfile(context.Context, WindowsProfileSource) (WindowsProfile, error)
 	WindowsProfile(context.Context, int64) (WindowsProfile, error)
 	WindowsProfiles(context.Context) ([]WindowsProfile, error)
@@ -74,7 +74,7 @@ type Storage interface {
 	WindowsAnswers(context.Context) ([]WindowsAnswerVariant, error)
 	WindowsAnswer(context.Context, int64) (WindowsAnswerVariant, error)
 	DeleteWindowsAnswer(context.Context, int64) error
-	SetWindowsAnswerTitle(context.Context, int64, string) error
+	SetWindowsAnswerMetadata(context.Context, int64, string, string) error
 	SetWindowsAnswerWipesDisk(context.Context, int64, bool) error
 	CreateDriverPackage(context.Context, drivers.Inventory, string, string) (bool, error)
 	UpdateDriverPackageMetadata(context.Context, string, string, string) error
@@ -428,7 +428,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /ubuntu-autoinstall/{id}/delete", s.protect("delete", withPageErrors(s.answersPage, s.ubuntuAutoinstallDelete)))
 	mux.HandleFunc("POST /answers/delete-batch", s.protect("delete", withPageErrors(s.answersPage, s.answersDeleteBatch)))
 	mux.HandleFunc("GET /answers", s.protect("view", s.answersPage))
-	mux.HandleFunc("POST /answers/{kind}/{id}/rename", s.protect("images", withPageErrors(s.answersPage, s.answerRename)))
+	mux.HandleFunc("POST /answers/{kind}/{id}/metadata", s.protect("images", withPageErrors(s.answersPage, s.answerMetadata)))
 	mux.HandleFunc("GET /storages", s.protect("view", s.storagesPage))
 	mux.HandleFunc("GET /system", s.protect("view", s.systemPage))
 	mux.HandleFunc("POST /system/time", s.protect("network", withPageErrors(s.systemPage, s.systemTimeUpdate)))

@@ -101,17 +101,17 @@ func TestUbuntuAutoinstallStore(t *testing.T) {
 	if _, err := store.UpdateUbuntuAutoinstall(ctx, saved); err != nil {
 		t.Fatalf("restore constructor file: %v", err)
 	}
-	if err := store.SetUbuntuAutoinstallTitle(ctx, saved.ID, "Новое имя Ubuntu"); err != nil {
-		t.Fatalf("rename title: %v", err)
+	if err := store.SetUbuntuAutoinstallMetadata(ctx, saved.ID, "Новое имя Ubuntu", "Описание для офиса"); err != nil {
+		t.Fatalf("update metadata: %v", err)
 	}
 	renamed, err := store.UbuntuAutoinstall(ctx, saved.ID)
-	if err != nil || renamed.Title != "Новое имя Ubuntu" || renamed.SHA256 != saved.SHA256 {
-		t.Fatalf("after rename=%+v err=%v", renamed, err)
+	if err != nil || renamed.Title != "Новое имя Ubuntu" || renamed.Description != "Описание для офиса" || renamed.SHA256 != saved.SHA256 {
+		t.Fatalf("after metadata update=%+v err=%v", renamed, err)
 	}
-	if err := store.SetUbuntuAutoinstallTitle(ctx, saved.ID, saved.Title); err != nil {
-		t.Fatalf("restore title: %v", err)
+	if err := store.SetUbuntuAutoinstallMetadata(ctx, saved.ID, saved.Title, saved.Description); err != nil {
+		t.Fatalf("restore metadata: %v", err)
 	}
-	if err := store.SetUbuntuAutoinstallTitle(ctx, 999999, "Missing"); err == nil {
+	if err := store.SetUbuntuAutoinstallMetadata(ctx, 999999, "Missing", ""); err == nil {
 		t.Fatal("expected error for missing ubuntu autoinstall id")
 	}
 	for _, mutate := range []func(*UbuntuAutoinstallFile){

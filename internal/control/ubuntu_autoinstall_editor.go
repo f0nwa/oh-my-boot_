@@ -19,6 +19,7 @@ import (
 type ubuntuAutoinstallEditorView struct {
 	Status                                                               int
 	Title                                                                string
+	Description                                                          string
 	Values                                                               autoinstall.Values
 	YAML                                                                 string
 	Token                                                                string
@@ -99,7 +100,7 @@ func (s *Server) renderUbuntuAutoinstall(w http.ResponseWriter, r *http.Request,
 	if view.Status != 0 {
 		w.WriteHeader(view.Status)
 	}
-	render(w, "ubuntu_autoinstall_editor", pageData{Info: requestInfo(r), UbuntuEditor: view})
+	render(w, "ubuntu_autoinstall_editor", pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message"), UbuntuEditor: view})
 }
 
 type ubuntuPreviewResponse struct {
@@ -120,9 +121,10 @@ func ubuntuAutoinstallEditorScript(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) ubuntuAutoinstallPreview(w http.ResponseWriter, r *http.Request) {
 	title := strings.TrimSpace(r.FormValue("title"))
+	rawDesc := r.FormValue("description")
 	editID := parseUbuntuEditID(r)
 	if r.FormValue("section") != "" || r.FormValue("tab") != "" {
-		view := &ubuntuAutoinstallEditorView{Title: title, Form: autoinstallForm(r), HasForm: true, EditID: editID}
+		view := &ubuntuAutoinstallEditorView{Title: title, Description: rawDesc, Form: autoinstallForm(r), HasForm: true, EditID: editID}
 		if payload, ok := verifyAutoinstallPreview(r.FormValue("preview_token"), requestInfo(r).Token); ok {
 			view.Token = r.FormValue("preview_token")
 			id, digest, sourceErr := s.selectedUbuntuEditorSource(r)
@@ -138,6 +140,11 @@ func (s *Server) ubuntuAutoinstallPreview(w http.ResponseWriter, r *http.Request
 	}
 	if !safeMenuText(title, 80) {
 		s.ubuntuFormError(w, r, title, autoinstallForm(r), fmt.Errorf("title: required"))
+		return
+	}
+	description, ok := normalizeAnswerDescription(rawDesc)
+	if !ok {
+		s.ubuntuFormError(w, r, title, autoinstallForm(r), fmt.Errorf("description: invalid"))
 		return
 	}
 	form := autoinstallForm(r)
@@ -183,7 +190,7 @@ func (s *Server) ubuntuAutoinstallPreview(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Не удалось создать предпросмотр Autoinstall", http.StatusServiceUnavailable)
 		return
 	}
-	s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: title, Values: values, YAML: string(data), Token: token, CanSave: true, EditID: editID})
+	s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: title, Description: description, Values: values, YAML: string(data), Token: token, CanSave: true, EditID: editID})
 }
 
 func downloadAutoinstall(w http.ResponseWriter, data []byte) {
@@ -214,6 +221,11 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 		s.ubuntuFormError(w, r, r.FormValue("title"), autoinstallForm(r), fmt.Errorf("source: selected source unavailable"))
 		return
 	}
+	description, descOK := normalizeAnswerDescription(r.FormValue("description"))
+	if !descOK {
+		s.ubuntuFormError(w, r, r.FormValue("title"), autoinstallForm(r), fmt.Errorf("description: invalid"))
+		return
+	}
 	data, err := autoinstall.Render(payload.Values)
 	if err != nil {
 		http.Error(w, "Предпросмотр недействителен", http.StatusBadRequest)
@@ -223,13 +235,14 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 	saveMode := r.FormValue("save_mode")
 	if editID > 0 && saveMode == "update" {
 		updated, err := s.Store.UpdateUbuntuAutoinstall(r.Context(), UbuntuAutoinstallFile{
-			ID:         editID,
-			Title:      payload.Title,
-			SourceKind: "editor",
-			Values:     payload.Values,
-			UserData:   data,
-			SHA256:     payload.Digest,
-			State:      "validated",
+			ID:          editID,
+			Title:       payload.Title,
+			Description: description,
+			SourceKind:  "editor",
+			Values:      payload.Values,
+			UserData:    data,
+			SHA256:      payload.Digest,
+			State:       "validated",
 		})
 		if err != nil {
 			var pgErr *pgconn.PgError
@@ -245,7 +258,7 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)
 		return
 	}
-	file, err := s.Store.CreateUbuntuAutoinstall(r.Context(), UbuntuAutoinstallFile{Title: payload.Title, SourceKind: "editor", Values: payload.Values, UserData: data, SHA256: payload.Digest, State: "validated"})
+	file, err := s.Store.CreateUbuntuAutoinstall(r.Context(), UbuntuAutoinstallFile{Title: payload.Title, Description: description, SourceKind: "editor", Values: payload.Values, UserData: data, SHA256: payload.Digest, State: "validated"})
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -282,7 +295,7 @@ func (s *Server) ubuntuAutoinstallFile(w http.ResponseWriter, r *http.Request) {
 		}
 		values := file.Values
 		values.PasswordHash = ""
-		s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: file.Title, Values: values})
+		s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: file.Title, Description: file.Description, Values: values})
 	default:
 		if !file.IsUploaded() && Allowed(requestInfo(r).User.Role, "images") {
 			payload := autoinstallPreviewPayload{
@@ -293,16 +306,17 @@ func (s *Server) ubuntuAutoinstallFile(w http.ResponseWriter, r *http.Request) {
 			}
 			token, _ := signAutoinstallPreview(payload, requestInfo(r).Token)
 			s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{
-				Title:   file.Title,
-				Values:  file.Values,
-				YAML:    string(file.UserData),
-				Token:   token,
-				CanSave: token != "",
-				EditID:  file.ID,
-				EditSHA: file.SHA256,
+				Title:       file.Title,
+				Description: file.Description,
+				Values:      file.Values,
+				YAML:        string(file.UserData),
+				Token:       token,
+				CanSave:     token != "",
+				EditID:      file.ID,
+				EditSHA:     file.SHA256,
 			})
 			return
 		}
-		s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: file.Title, Values: file.Values, YAML: string(file.UserData), File: &file})
+		s.renderUbuntuAutoinstall(w, r, &ubuntuAutoinstallEditorView{Title: file.Title, Description: file.Description, Values: file.Values, YAML: string(file.UserData), File: &file})
 	}
 }

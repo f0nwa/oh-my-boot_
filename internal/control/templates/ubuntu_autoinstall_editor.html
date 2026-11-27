@@ -1,5 +1,6 @@
 {{define "ubuntu_autoinstall_editor"}}{{template "top" .}}{{$info := .Info}}
 <p class="crumbs"><a href="/answers#ubuntu-autoinstall">← {{t "Файлы Ubuntu Autoinstall"}}</a></p>
+{{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
 {{with .UbuntuEditor}}{{$v := .}}
 {{if and .File .File.IsUploaded}}
 <h1>{{t "Скрипт Ubuntu Autoinstall"}}</h1>
@@ -11,8 +12,9 @@
 <h2>{{.Title}}</h2>
 <div class="ai-view-meta"><span class="chip chip-accent">{{t "Загружен из файла"}}</span><span class="mono">{{.File.SHA256}}</span><span aria-hidden="true">·</span><span>{{size .File.Size}}</span></div>
 </div>
-<div class="actions"><button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a></div>
+<div class="actions">{{if ne $info.User.Role "observer"}}<button type="button" class="btn" data-answer-metadata-open data-meta-kind="ubuntu" data-meta-id="{{.File.ID}}" data-meta-title="{{.Title}}" data-meta-description="{{.File.Description}}" data-meta-sha="{{.File.SHA256}}" data-meta-return="/ubuntu-autoinstall/{{.File.ID}}">{{t "Название и описание…"}}</button>{{end}}<button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a></div>
 </div>
+{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}
 <dl class="ai-view-kv">
 <div><dt>{{t "Разметка диска"}}</dt><dd>{{template "answer_file_disk" .File.DiskSummary}}</dd></div>
 <div><dt>{{t "Источник"}}</dt><dd>{{t "Загруженный YAML"}}</dd></div>
@@ -20,13 +22,14 @@
 </dl>
 <pre id="autoinstall-yaml">{{.YAML}}</pre>
 </section>
+{{if ne $info.User.Role "observer"}}<dialog id="answer-metadata-dialog" class="user-dialog" aria-labelledby="answer-metadata-title"><div class="user-dialog-head"><h2 id="answer-metadata-title">{{t "Название и описание"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div><p class="answer-rename-meta"><span class="chip" id="answer-meta-kind"></span><span id="answer-meta-id" class="mono"></span><span aria-hidden="true">·</span><span id="answer-meta-sha" class="mono"></span></p><form method="post" action="/answers/ubuntu/{{.File.ID}}/metadata" class="machine-form"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="return_to" value="/ubuntu-autoinstall/{{.File.ID}}"><label for="answer-meta-title-input">{{t "Название скрипта"}}<input id="answer-meta-title-input" name="title" required maxlength="80" autocomplete="off"></label><label for="answer-meta-desc-input">{{t "Описание (необязательно)"}}<textarea id="answer-meta-desc-input" name="description" rows="3" maxlength="400" placeholder="{{t "Для каких машин и сценариев, какие параметры заданы"}}"></textarea></label><div class="answer-meta-foot"><span class="hint">{{t "Показывается в списке скриптов и при создании загрузки"}}</span><span class="mono answer-meta-count" id="answer-meta-desc-count">0 / 400</span></div><div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" data-answer-metadata-save disabled>{{t "Сохранить"}}</button></div></form></dialog>{{end}}
 <script defer src="/assets/answers.js"></script>
 {{else}}
 <h1>{{t "Конструктор Ubuntu Desktop"}}</h1>
 <p class="lead">{{t "Настройте рабочий компьютер, проверьте YAML и сохраните скрипт установки."}}</p>
 {{if .Message}}<div class="notice error" role="alert">{{t .Message}}</div>{{end}}
 {{if .File}}
-<h2>{{.Title}}</h2><p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
+<h2>{{.Title}}</h2>{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}<p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
 <p class="mono">{{.File.SHA256}} · {{t "Проверен конструктором"}}</p>
 <div class="actions"><a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a>{{if ne $info.User.Role "observer"}} <a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/copy">{{t "Создать копию"}}</a>{{end}}</div>
 <dl>{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
@@ -44,6 +47,7 @@
 {{if .EditID}}<div class="ed-save-meta"><span class="chip">№ {{.EditID}}</span>{{if .EditSHA}}<span class="mono">{{shortSHA .EditSHA}}</span>{{end}}{{if .MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{.MenuCount}}</span>{{end}}</div>{{end}}
 {{if and .EditID .MenuCount}}<p class="ed-draft-note">{{t "Скрипт используется в опубликованном меню. После сохранения текущее меню продолжит работать с прежней версией до публикации черновика."}}</p>{{end}}
 <label for="ai-title">{{t "Название"}}</label><input id="ai-title" name="title" value="{{.Title}}" maxlength="80" required>
+<label for="ai-description">{{t "Описание (необязательно)"}}</label><textarea id="ai-description" name="description" rows="2" maxlength="400" placeholder="{{t "Для каких машин и сценариев, какие параметры заданы"}}">{{.Description}}</textarea>
 {{if .ISOProfiles}}<label for="ai-iso-source">{{t "Образ Ubuntu"}}</label><select id="ai-iso-source" name="iso_source_id"><option value="0"{{if not .ISOSelected}} selected{{end}}>{{t "Не выбран"}}</option>{{range .ISOProfiles}}<option value="{{.UbuntuSourceID}}"{{if eq .UbuntuSourceID $v.ISOSelected}} selected{{end}}>{{.Title}} · {{.UbuntuPath}}</option>{{end}}</select><button type="submit" name="section" value="source" formnovalidate class="secondary">{{t "Обновить доступные наборы"}}</button>{{end}}
 <label for="ai-source">{{t "Набор приложений"}}</label><select id="ai-source" name="source_id"><option value=""{{if eq .Form.SourceID ""}} selected{{end}}>{{t "Как в ISO"}}</option>{{range .Sources}}<option value="{{.ID}}"{{if eq .ID $v.Form.SourceID}} selected{{end}}>{{.Name}}</option>{{end}}{{if .UnknownSource}}<option value="{{.Form.SourceID}}" selected>{{.Form.SourceID}} · {{t "Недоступен"}}</option>{{end}}</select>
 {{if .SourceDigest}}<p class="hint mono">ISO SHA-256: {{.SourceDigest}}</p>{{end}}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Oh My Boot brand files from the master geometry and Geist Mono.
+"""Build oh my boot_ brand files from the master geometry and Geist Mono.
 
 Usage: python3 export.py <GeistMono-Variable.woff2> <out-dir>
 
@@ -50,7 +50,7 @@ def mark_shapes(kind, ring, cursor):
             f'<rect x="{g["bx"]}" y="{g["by"]}" width="{g["bw"]}" height="{g["bh"]}"{rx} fill="{cursor}"/>')
 
 
-def mark_svg(kind, plate, ring, cursor, size, title="Oh My Boot", square=False):
+def mark_svg(kind, plate, ring, cursor, size, title="oh my boot_", square=False):
     rx = "" if square else ' rx="7"'
     plate_el = f'<rect width="32" height="32"{rx} fill="{plate}"/>' if plate else ""
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 32 32">'
@@ -98,7 +98,7 @@ def wordmark_svg(font, text, cursor, size=48):
     base = asc * s
     d = word_path(font, s, 0, base)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}" height="{h:.0f}" viewBox="0 0 {w:.2f} {h:.2f}">'
-            f'<title>Oh My Boot</title><path d="{d}" fill="{text}"/>{cursor_rect(s, 0, base, cursor)}</svg>\n')
+            f'<title>oh my boot_</title><path d="{d}" fill="{text}"/>{cursor_rect(s, 0, base, cursor)}</svg>\n')
 
 
 def lockup_parts(font, mark_px, plate, ring, text, cursor, x0=0, y0=0):
@@ -122,7 +122,7 @@ def lockup_svg(font, plate, ring, text, cursor, mark_px=64):
     body, width = lockup_parts(font, mark_px, plate, ring, text, cursor, pad, pad)
     W, H = width + 2 * pad, mark_px + 2 * pad
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.0f}" height="{H:.0f}" viewBox="0 0 {W:.2f} {H:.2f}">'
-            f'<title>Oh My Boot</title>{body}</svg>\n')
+            f'<title>oh my boot_</title>{body}</svg>\n')
 
 
 def boot_menu_svg(font):

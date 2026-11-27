@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot HTTPS control dashboard
+Description=oh my boot_ HTTPS control dashboard
 After=network-online.target postgresql.service omb-boot.service omb-agent.service
 Wants=network-online.target
 

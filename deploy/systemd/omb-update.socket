@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot offline update socket
+Description=oh my boot_ offline update socket
 ConditionPathExists=/etc/omb/release-public.pem
 ConditionPathExists=/etc/omb/update.env
 

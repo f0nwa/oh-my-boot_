@@ -115,7 +115,7 @@ func main() {
 	applier.LocalSMB = localSMB
 	applier.NAT = agent.NewSystemNATManager()
 	if err := applier.ReconcileNAT(context.Background()); err != nil {
-		log.Printf("Oh My Boot: reconcile PXE NAT: %v", err)
+		log.Printf("oh my boot_: reconcile PXE NAT: %v", err)
 	}
 	handler := agent.HandlerWithNFS(agent.HandlerWithUEFICAUSB(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), usbBuilder), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
@@ -134,7 +134,7 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	log.Printf("Oh My Boot: Agent listening on %s", *socket)
+	log.Printf("oh my boot_: Agent listening on %s", *socket)
 	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

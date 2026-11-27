@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot boot HTTP service
+Description=oh my boot_ boot HTTP service
 After=network-online.target
 Wants=network-online.target
 

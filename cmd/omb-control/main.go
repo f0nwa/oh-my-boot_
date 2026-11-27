@@ -164,7 +164,7 @@ func main() {
 			_ = sftpServer.Close()
 		}
 	}()
-	log.Printf("Oh My Boot: Control HTTPS listening on %s", *listen)
+	log.Printf("oh my boot_: Control HTTPS listening on %s", *listen)
 	if err := httpServer.ListenAndServeTLS(*cert, *key); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

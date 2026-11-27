@@ -1,5 +1,5 @@
 [Unit]
-Description=Oh My Boot offline updater
+Description=oh my boot_ offline updater
 
 [Service]
 Type=simple

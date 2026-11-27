@@ -758,16 +758,25 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	// runs in a background queue so the user can close the tab immediately.
 	s.draftMu.Unlock()
 	locked = false
+	addToMenu := editID == 0 && r.FormValue("add_to_menu") == "1"
 	message := "Загрузка создана"
 	if editID > 0 {
 		message = "Загрузка сохранена"
 	}
 	if s.needsDownloadPreparation(r.Context(), item) {
-		s.enqueueDownloadPreparation(item, requestInfo(r).User)
+		s.enqueueDownloadPreparationWithMenu(item, requestInfo(r).User, addToMenu)
 		if editID > 0 {
 			message = "Загрузка сохранена. Подготовка поставлена в очередь — окно можно закрыть."
+		} else if addToMenu {
+			message = "Загрузка создана. После завершения подготовки она автоматически добавится в черновик меню — окно можно закрыть."
 		} else {
 			message = "Загрузка создана. Подготовка поставлена в очередь — окно можно закрыть."
+		}
+	} else if addToMenu {
+		if _, _, addErr := s.addInstallationToMenuDraft(r.Context(), item.ID, requestInfo(r).User.ID); addErr != nil {
+			message = fmt.Sprintf("Загрузка создана, но не добавлена в черновик меню: %s", addErr.Error())
+		} else {
+			message = "Загрузка создана и добавлена в черновик меню"
 		}
 	}
 	http.Redirect(w, r, "/installations?message="+url.QueryEscape(message), http.StatusSeeOther)

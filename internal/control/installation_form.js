@@ -11,8 +11,14 @@
   var titleError = document.getElementById("i-title-error");
   var folderError = document.getElementById("i-folder-error");
   var asciiRe = /^[\x20-\x7E]*$/;
-  var submitBtn = document.getElementById("install-submit") || form.querySelector('button[type="submit"], button.btn-primary');
-  var defaultSubmitLabel = submitBtn ? submitBtn.textContent : "";
+  var submitBtns = Array.from(form.querySelectorAll("#install-submit-menu, #install-submit"));
+  if (!submitBtns.length) {
+    var fallbackBtn = form.querySelector('button[type="submit"], button.btn-primary');
+    if (fallbackBtn) submitBtns.push(fallbackBtn);
+  }
+  submitBtns.forEach(function (btn) {
+    btn.dataset.defaultLabel = btn.textContent;
+  });
   var titleEdited = title.value !== "";
   title.addEventListener("input", function () { titleEdited = true; });
 
@@ -654,10 +660,12 @@
     if (hintEl) hintEl.classList.toggle("danger", !!wipes);
     text("summary-build", (drivers || profile && profile.dataset.prepare === "true") ? (en ? "needed, a few minutes" : "нужна, несколько минут") : (en ? "not needed" : "не нужна"));
 
-    if (submitBtn && !submitBtn.dataset.submitting) {
-      submitBtn.disabled = blockedByWIMCompat || blockedByUnconfirmedWarning || hasInvalidMenuFields;
-      submitBtn.textContent = defaultSubmitLabel;
-    }
+    submitBtns.forEach(function (btn) {
+      if (!btn.dataset.submitting) {
+        btn.disabled = blockedByWIMCompat || blockedByUnconfirmedWarning || hasInvalidMenuFields;
+        btn.textContent = btn.dataset.defaultLabel || btn.textContent;
+      }
+    });
   }
 
   form.addEventListener("click", function (e) {
@@ -679,11 +687,27 @@
       if (!titleValid) title.focus(); else folder.focus();
       return;
     }
-    if (submitBtn) {
-      submitBtn.dataset.submitting = "1";
-      submitBtn.disabled = true;
-      submitBtn.textContent = en ? "Saving…" : "Сохранение…";
+    var activeBtn = e.submitter && submitBtns.indexOf(e.submitter) >= 0 ? e.submitter : submitBtns[0];
+    var hiddenAdd = form.querySelector('input[type="hidden"][data-submitter-add-menu="1"]');
+    if (activeBtn && activeBtn.name === "add_to_menu" && activeBtn.value) {
+      if (!hiddenAdd) {
+        hiddenAdd = document.createElement("input");
+        hiddenAdd.type = "hidden";
+        hiddenAdd.name = "add_to_menu";
+        hiddenAdd.dataset.submitterAddMenu = "1";
+        form.appendChild(hiddenAdd);
+      }
+      hiddenAdd.value = activeBtn.value;
+    } else if (hiddenAdd) {
+      hiddenAdd.remove();
     }
+    submitBtns.forEach(function (btn) {
+      btn.dataset.submitting = "1";
+      btn.disabled = true;
+      if (btn === activeBtn) {
+        btn.textContent = en ? "Saving…" : "Сохранение…";
+      }
+    });
   });
   update();
 })();

@@ -535,23 +535,18 @@ func (s *Server) installationAdd(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Неверная загрузка", http.StatusBadRequest)
 }
 
-func (s *Server) installationAddByID(w http.ResponseWriter, r *http.Request, id int64) {
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	sources, err := s.installationMenuSources(r.Context())
+func (s *Server) addInstallationToMenuDraftLocked(ctx context.Context, id, actorID int64) (Installation, int, error) {
+	sources, err := s.installationMenuSources(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
+		return Installation{}, http.StatusServiceUnavailable, err
 	}
-	profiles, answers, configs, err := s.menuSources(r.Context())
+	profiles, answers, configs, err := s.menuSources(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
+		return Installation{}, http.StatusServiceUnavailable, err
 	}
 	_, _, err = menuProfileForInstallation(id, "", sources, profiles, answers, configs)
 	if err != nil {
-		http.Error(w, "Загрузка не готова: "+err.Error(), http.StatusConflict)
-		return
+		return Installation{}, http.StatusConflict, fmt.Errorf("%s", "Загрузка не готова: "+err.Error())
 	}
 	var installation Installation
 	for _, item := range sources.Installations {
@@ -560,23 +555,35 @@ func (s *Server) installationAddByID(w http.ResponseWriter, r *http.Request, id 
 			break
 		}
 	}
-	if s.installationMaintenanceLocked(r.Context(), installation, sources, profiles) {
-		http.Error(w, "Хранилище или образ в режиме обслуживания", http.StatusConflict)
-		return
+	if s.installationMaintenanceLocked(ctx, installation, sources, profiles) {
+		return Installation{}, http.StatusConflict, fmt.Errorf("Хранилище или образ в режиме обслуживания")
 	}
-	draft, active, err := s.currentDraft(r.Context())
+	draft, active, err := s.currentDraft(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось прочитать черновик меню", http.StatusServiceUnavailable)
-		return
+		return Installation{}, http.StatusServiceUnavailable, fmt.Errorf("Не удалось прочитать черновик меню")
 	}
 	if draft.InstallationIndex(id) < 0 {
 		draft.Items = insertDraftItem(draft.Items, active.Items, MenuDraftItem{InstallationID: id, Title: installation.Title, Folder: installation.Folder, Components: installationComponents(installation), InheritsTitle: true})
-		if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
-			http.Error(w, "Не удалось сохранить черновик меню", http.StatusServiceUnavailable)
-			return
+		if err := s.Store.SaveMenuDraft(ctx, draft); err != nil {
+			return Installation{}, http.StatusServiceUnavailable, fmt.Errorf("Не удалось сохранить черновик меню")
 		}
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "menu.draft.add", "ok", fmt.Sprintf("install_%d", id))
+	_ = s.Store.Audit(ctx, actorID, "menu.draft.add", "ok", fmt.Sprintf("install_%d", id))
+	return installation, http.StatusOK, nil
+}
+
+func (s *Server) addInstallationToMenuDraft(ctx context.Context, id, actorID int64) (Installation, int, error) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
+	return s.addInstallationToMenuDraftLocked(ctx, id, actorID)
+}
+
+func (s *Server) installationAddByID(w http.ResponseWriter, r *http.Request, id int64) {
+	installation, status, err := s.addInstallationToMenuDraft(r.Context(), id, requestInfo(r).User.ID)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
 	target := "/installations?message=Добавлено+в+черновик+меню"
 	if edit := fmt.Sprintf("/installations/%d/edit", id); r.FormValue("return") == edit {
 		target = edit + "?message=" + url.QueryEscape("Добавлено в черновик меню")

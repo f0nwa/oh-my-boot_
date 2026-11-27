@@ -338,6 +338,10 @@ func (m *InstallPrepareManager) Snapshot(lang string) InstallPrepareSnapshot {
 }
 
 func (s *Server) enqueueDownloadPreparation(item Installation, actor User) (InstallPrepareJob, bool) {
+	return s.enqueueDownloadPreparationWithMenu(item, actor, false)
+}
+
+func (s *Server) enqueueDownloadPreparationWithMenu(item Installation, actor User, addToMenu bool) (InstallPrepareJob, bool) {
 	mgr := s.installPrepareManager()
 	return mgr.Enqueue(item, actor.Username, func(ctx context.Context, setStage func(string)) error {
 		err := s.prepareDownloadWithStage(ctx, item, actor.ID, setStage)
@@ -350,8 +354,21 @@ func (s *Server) enqueueDownloadPreparation(item Installation, actor User) (Inst
 				Detail:    err.Error(),
 				Link:      "/installations",
 			})
+			return err
 		}
-		return err
+		if addToMenu {
+			if _, _, addErr := s.addInstallationToMenuDraft(ctx, item.ID, actor.ID); addErr != nil {
+				s.recordSystemEvent(ctx, SystemEvent{
+					Severity:  "warning",
+					Category:  "task",
+					SourceKey: fmt.Sprintf("prepare-menu:%d", item.ID),
+					Title:     fmt.Sprintf("Не удалось добавить загрузку «%s» в черновик меню", item.Title),
+					Detail:    addErr.Error(),
+					Link:      "/installations",
+				})
+			}
+		}
+		return nil
 	})
 }
 

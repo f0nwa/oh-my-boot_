@@ -164,6 +164,13 @@ func TestInstallPrepareEndpointsAndSSRBar(t *testing.T) {
 	if !strings.Contains(body, "Win11 Active") || !strings.Contains(body, "Win10 Queued") || !strings.Contains(body, "Сборка WinPE с драйверами") {
 		t.Fatalf("expected active and queued jobs in SSR bar")
 	}
+	wantSig := `data-initial-sig="a:` + activeJob.ID + `:winpe|q:` + queuedJob.ID + `"`
+	if !strings.Contains(body, wantSig) {
+		t.Fatalf("expected %s in SSR #install-prepare-bar", wantSig)
+	}
+	if !strings.Contains(body, `data-prepare-timer data-elapsed-sec="`) {
+		t.Fatalf("expected SSR timer attributes in #install-prepare-main")
+	}
 
 	// Status JSON endpoint
 	stRec := httptest.NewRecorder()

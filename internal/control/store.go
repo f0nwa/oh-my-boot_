@@ -62,6 +62,9 @@ type MenuVersion struct {
 	Look                  string
 	// Items is non-nil for structural versions, including empty menus.
 	Items []MenuVersionItem
+	// reservedID, when set via NextMenuVersionID, tells SaveActiveMenu to
+	// insert the version under that pre-allocated identity ID.
+	reservedID int64
 }
 
 // MenuVersionItem is a saved menu placement, independent of the script.
@@ -504,6 +507,17 @@ func readMenuVersions(rows pgx.Rows) ([]MenuVersion, error) {
 	return versions, rows.Err()
 }
 
+// NextMenuVersionID reserves the next menu_versions.id from PostgreSQL's
+// identity sequence so the active version number can be stamped into menu.ipxe
+// before publishing to omb-boot.
+func (s Store) NextMenuVersionID(ctx context.Context) (int64, error) {
+	var id int64
+	if err := s.Pool.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('menu_versions', 'id'))`).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
 // SaveActiveMenu commits the new version, its settings and all placements together.
 func (s Store) SaveActiveMenu(ctx context.Context, authorID int64, m MenuVersion) error {
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{})
@@ -519,9 +533,16 @@ func (s Store) SaveActiveMenu(ctx context.Context, authorID int64, m MenuVersion
 		timeout = defaultLocalTimeout
 	}
 	var versionID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO menu_versions (author_id,author_name,title,diagnostic_label,diagnostic_message,script,sha256,active,diagnostics_on,local_timeout,local_timer,look,default_installation_id,legacy_ubuntu_source_id)
+	if m.reservedID > 0 {
+		if err := tx.QueryRow(ctx, `INSERT INTO menu_versions (id,author_id,author_name,title,diagnostic_label,diagnostic_message,script,sha256,active,diagnostics_on,local_timeout,local_timer,look,default_installation_id,legacy_ubuntu_source_id)
+ OVERRIDING SYSTEM VALUE VALUES ($1,NULLIF($2,0),coalesce((SELECT username FROM users WHERE id=NULLIF($2,0)),''),$3,$4,$5,$6,$7,TRUE,$8,$9,$10,$11,$12,NULLIF($13,0)) RETURNING id`, m.reservedID, authorID, m.Title, m.Label, m.Message, m.Script, m.SHA256, !m.NoDiagnostics, timeout, !m.NoLocalTimer, m.Look, m.DefaultInstallationID, m.LegacyUbuntuSourceID).Scan(&versionID); err != nil {
+			return err
+		}
+	} else {
+		if err := tx.QueryRow(ctx, `INSERT INTO menu_versions (author_id,author_name,title,diagnostic_label,diagnostic_message,script,sha256,active,diagnostics_on,local_timeout,local_timer,look,default_installation_id,legacy_ubuntu_source_id)
  VALUES (NULLIF($1,0),coalesce((SELECT username FROM users WHERE id=NULLIF($1,0)),''),$2,$3,$4,$5,$6,TRUE,$7,$8,$9,$10,$11,NULLIF($12,0)) RETURNING id`, authorID, m.Title, m.Label, m.Message, m.Script, m.SHA256, !m.NoDiagnostics, timeout, !m.NoLocalTimer, m.Look, m.DefaultInstallationID, m.LegacyUbuntuSourceID).Scan(&versionID); err != nil {
-		return err
+			return err
+		}
 	}
 	for _, item := range m.Items {
 		// Historical references survive entry deletion. New publications still

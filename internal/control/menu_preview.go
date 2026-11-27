@@ -156,6 +156,7 @@ type previewLine struct {
 // menuPreview is what the menu page shows around the screen preview.
 type menuPreview struct {
 	Title    string
+	Version  string
 	Rows     []previewRow
 	Lines    []previewLine
 	Removed  []string
@@ -166,6 +167,16 @@ type menuPreview struct {
 	Builtin  string
 	Position int
 	Count    int
+}
+
+func formatPreviewMenuVersion(activeVersion int64, dirty bool) string {
+	if activeVersion <= 0 {
+		return "draft"
+	}
+	if dirty {
+		return fmt.Sprintf("v%d (draft)", activeVersion)
+	}
+	return fmt.Sprintf("v%d", activeVersion)
 }
 
 const previewBaseURL = "http://preview.invalid"

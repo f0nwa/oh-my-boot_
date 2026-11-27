@@ -306,7 +306,7 @@ func TestDownloadComponentEditIsPendingAndPreservesPublishedSnapshot(t *testing.
 	}
 	sources, _ := s.installationMenuSources(context.Background())
 	old, err := BuildMenuFromDraft(active, testBootURL, store.profiles, store.answers, store.configs, sources)
-	if err != nil || string(old) != original.Script {
+	if err != nil || stampMenuVersion(string(old), original.ID) != original.Script {
 		t.Fatalf("editing changed the published snapshot: %v", err)
 	}
 	if err := s.verifyMenuVersion(context.Background(), original); err != nil {

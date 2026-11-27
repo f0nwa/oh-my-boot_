@@ -350,7 +350,8 @@ func TestUnifiedMenuPublishesAndRollsBackSplitWindowsWIM(t *testing.T) {
 	if res.Code != http.StatusSeeOther || len(*published) != 3 {
 		t.Fatalf("rollback=%d body=%s", res.Code, res.Body.String())
 	}
-	if (*published)[2] != v1Script {
+	restoredID := store.versions[len(store.versions)-1].ID
+	if (*published)[2] != stampMenuVersion(v1Script, restoredID) {
 		t.Fatalf("rollback did not republish v1 script")
 	}
 	if len(store.draft.Items) != 2 || store.draft.Items[0].Components == nil || store.draft.Items[0].Components.BootImageID != 10 || store.draft.Items[1].Components.InstallImageID != 20 {

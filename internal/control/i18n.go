@@ -715,6 +715,7 @@ var englishMessages = map[string]string{
 	"Не удалось проверить сценарии этого ISO":                               "Could not check the answer files of this ISO",
 	"Не удалось прочитать аудит":                                            "Could not read the audit log",
 	"Не удалось прочитать версии меню":                                      "Could not read menu versions",
+	"Не удалось выделить номер версии меню":                                 "Could not allocate menu version number",
 	"Не удалось прочитать каталог ISO":                                      "Could not read the ISO catalog",
 	"Не удалось прочитать каталог драйверов":                                "Could not read the driver catalog",
 	"Не удалось прочитать конфигурации драйверов":                           "Could not read driver configurations",

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -129,6 +130,22 @@ func TestStructuredMenuStoreRoundTrip(t *testing.T) {
 	versions, err = store.MenuVersions(ctx)
 	if err != nil || len(versions) != 3 || !versions[0].Active || versions[0].ID == saved.ID || len(versions[0].Items) != 3 || versions[0].Items[0].VersionID != versions[0].ID {
 		t.Fatalf("restored version=%+v err=%v", versions, err)
+	}
+	// Pre-allocating a version ID via NextMenuVersionID saves under that exact ID.
+	nextID, err := store.NextMenuVersionID(ctx)
+	if err != nil || nextID <= versions[0].ID {
+		t.Fatalf("NextMenuVersionID=%d prev=%d err=%v", nextID, versions[0].ID, err)
+	}
+	stamped := saved
+	stamped.reservedID = nextID
+	stamped.Script = fmt.Sprintf("#!ipxe\nset omb_ver v%d\n", nextID)
+	stamped.SHA256 = fmt.Sprintf("stamped-%d", nextID)
+	if err := store.SaveActiveMenu(ctx, 0, stamped); err != nil {
+		t.Fatal(err)
+	}
+	versions, err = store.MenuVersions(ctx)
+	if err != nil || len(versions) != 4 || !versions[0].Active || versions[0].ID != nextID || versions[0].Script != stamped.Script {
+		t.Fatalf("stamped version=%+v wantID=%d err=%v", versions, nextID, err)
 	}
 	if err := store.SaveMenuDraft(ctx, MenuDraft{Title: productMenuTitle}); err != nil {
 		t.Fatal(err)

@@ -148,11 +148,21 @@ func (s *draftStore) MenuByID(_ context.Context, id int64) (MenuVersion, error) 
 	return MenuVersion{}, errors.New("not found")
 }
 
+func (s *draftStore) NextMenuVersionID(_ context.Context) (int64, error) {
+	return int64(len(s.versions) + 100), nil
+}
+
 func (s *draftStore) SaveActiveMenu(_ context.Context, _ int64, m MenuVersion) error {
 	for i := range s.versions {
 		s.versions[i].Active = false
 	}
-	m.ID, m.Active = int64(len(s.versions)+100), true
+	if m.reservedID > 0 {
+		m.ID = m.reservedID
+		m.reservedID = 0
+	} else {
+		m.ID = int64(len(s.versions) + 100)
+	}
+	m.Active = true
 	s.versions = append(s.versions, m)
 	return nil
 }

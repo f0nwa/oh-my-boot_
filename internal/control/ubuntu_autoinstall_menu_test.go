@@ -278,7 +278,8 @@ func TestUbuntuAutoinstallRestoreRetainsOldSeedAndRejectsCorruption(t *testing.T
 	}
 	res := menuPost(t, s, "/menu/rollback", url.Values{"id": {fmt.Sprint(old.ID)}})
 	current, _ := h.publisher.Current()
-	if res.Code != http.StatusSeeOther || string(current) != old.Script || !strings.Contains(string(current), seedPath(71, store.files[0])) {
+	restored := store.versions[len(store.versions)-1]
+	if res.Code != http.StatusSeeOther || string(current) != stampMenuVersion(old.Script, restored.ID) || !strings.Contains(string(current), seedPath(71, store.files[0])) {
 		t.Fatalf("restore=%d %s", res.Code, res.Body.String())
 	}
 	assertSeedAvailable(t, h, 71, store.files[0])

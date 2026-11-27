@@ -78,6 +78,7 @@ func (s *Server) menuPage(w http.ResponseWriter, r *http.Request) {
 		screen = ""
 	}
 	data.Preview = buildMenuPreview(draft, data.Changes, data.DraftRows, installs, profiles, answers, configs, key, screen, sources)
+	data.Preview.Version = formatPreviewMenuVersion(data.ActiveVersion, len(data.Changes) > 0)
 	render(w, "menu", data)
 }
 
@@ -601,6 +602,27 @@ func (s *Server) publishMenu(w http.ResponseWriter, r *http.Request, m MenuVersi
 	return true
 }
 
+type menuVersionIDAllocator interface {
+	NextMenuVersionID(context.Context) (int64, error)
+}
+
+func (s *Server) nextMenuVersionID(ctx context.Context) (int64, error) {
+	if alloc, ok := s.Store.(menuVersionIDAllocator); ok {
+		return alloc.NextMenuVersionID(ctx)
+	}
+	versions, err := s.Store.MenuVersions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var maxID int64
+	for _, v := range versions {
+		if v.ID > maxID {
+			maxID = v.ID
+		}
+	}
+	return maxID + 1, nil
+}
+
 // publishMenuLocked publishes without a redirect so compound actions can finish
 // under the same menu lock. The caller must hold menuMu.
 func (s *Server) publishMenuLocked(w http.ResponseWriter, r *http.Request, m MenuVersion, action string) bool {
@@ -618,6 +640,13 @@ func (s *Server) publishMenuLocked(w http.ResponseWriter, r *http.Request, m Men
 		http.Error(w, "Не удалось получить текущее меню", 503)
 		return false
 	}
+	versionID, err := s.nextMenuVersionID(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось выделить номер версии меню", 503)
+		return false
+	}
+	m.reservedID = versionID
+	m.Script = stampMenuVersion(m.Script, versionID)
 	sum := sha256.Sum256([]byte(m.Script))
 	m.SHA256 = hex.EncodeToString(sum[:])
 	hash, err := s.Boot.Publish(r.Context(), []byte(m.Script))

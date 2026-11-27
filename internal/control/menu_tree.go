@@ -73,6 +73,8 @@ type menuTreeNode struct {
 // single spaces, and it has no quoting. It expands ${...} after splitting,
 // though, so runs of spaces come from settings: sp1…sp64 hold 1…64 spaces
 // as hex bytes and ${spN:string} prints them inside one word.
+const menuVersionSetting = "set omb_ver "
+
 var menuTheme = menuLookMarker + menuLook + "\n" +
 	"console --x 640 --y 480 && set omb_fb 1 || set omb_fb 0\n" +
 	"colour --rgb 0x0E1013 0 || echo -n\n" +
@@ -83,6 +85,7 @@ var menuTheme = menuLookMarker + menuLook + "\n" +
 	"cpair --foreground 3 --background 0 3 || echo -n\n" +
 	menuPadSettings() +
 	"iseq ${platform} efi && set omb_fw UEFI || set omb_fw BIOS\n" +
+	menuVersionSetting + "draft\n" +
 	menuHello
 
 // menuHello reports the machine's maker, model, serial and UUID from SMBIOS
@@ -120,9 +123,31 @@ func expandMenuPad(text string) string {
 	})
 }
 
-// menuTitleSuffix names the machine in every screen title; iPXE fills the
-// variables on the machine itself.
-var menuTitleSuffix = menuPad(2) + "|" + menuPad(2) + "${netX/mac}" + menuPad(2) + "|" + menuPad(2) + "${omb_fw}"
+// menuTitleSuffix names the menu version and machine in every screen title;
+// iPXE fills the variables on the machine itself.
+var menuTitleSuffix = menuPad(2) + "|" + menuPad(2) + "${omb_ver}" + menuPad(2) + "|" + menuPad(2) + "${netX/mac}" + menuPad(2) + "|" + menuPad(2) + "${omb_fw}"
+
+// stampMenuVersion updates the omb_ver setting in an iPXE script to the
+// active menu version number (e.g. "v42"). Legacy scripts without omb_ver are
+// returned unchanged.
+func stampMenuVersion(script string, versionID int64) string {
+	if versionID <= 0 || !strings.Contains(script, menuVersionSetting) {
+		return script
+	}
+	want := fmt.Sprintf("%sv%d", menuVersionSetting, versionID)
+	lines := strings.Split(script, "\n")
+	changed := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, menuVersionSetting) {
+			lines[i] = want
+			changed = true
+		}
+	}
+	if !changed {
+		return script
+	}
+	return strings.Join(lines, "\n")
+}
 
 // menuFooter is the last line of every screen.
 var menuFooter = "ip ${netX/ip}" + menuPad(4) + "Enter: boot" + menuPad(4) + "Esc: back"

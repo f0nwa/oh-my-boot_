@@ -11,16 +11,17 @@ import (
 // Values contains only a password hash for constructor files; uploaded files
 // store an empty JSON object.
 type UbuntuAutoinstallFile struct {
-	ID         int64
-	Title      string
-	SourceKind string
-	Values     autoinstall.Values
-	UserData   []byte
-	SHA256     string
-	State      string
-	DiskMode   string
-	DiskSerial string
-	CreatedAt  time.Time
+	ID          int64
+	Title       string
+	Description string
+	SourceKind  string
+	Values      autoinstall.Values
+	UserData    []byte
+	SHA256      string
+	State       string
+	DiskMode    string
+	DiskSerial  string
+	CreatedAt   time.Time
 }
 
 func (f UbuntuAutoinstallFile) IsUploaded() bool {
@@ -34,15 +35,16 @@ func (f UbuntuAutoinstallFile) Size() int64 {
 // UbuntuAutoinstallSummary omits the body and account fields when listing files
 // or resolving installation references. Publication fetches the body separately.
 type UbuntuAutoinstallSummary struct {
-	Author     string
-	ID         int64
-	Title      string
-	SourceKind string
-	SHA256     string
-	State      string
-	DiskMode   string
-	DiskSerial string
-	CreatedAt  time.Time
+	Author      string
+	ID          int64
+	Title       string
+	Description string
+	SourceKind  string
+	SHA256      string
+	State       string
+	DiskMode    string
+	DiskSerial  string
+	CreatedAt   time.Time
 }
 
 func (f UbuntuAutoinstallSummary) IsUploaded() bool {

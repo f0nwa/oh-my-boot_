@@ -142,8 +142,11 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		}
 		for _, answer := range answers {
 			author := authors.Answers[answer.ID]
-			if searchMatch(query, answer.Title, author) || searchMatchSHA(query, answer.SHA256) {
+			if searchMatch(query, answer.Title, answer.Description, author) || searchMatchSHA(query, answer.SHA256) {
 				sub := shortSHA(answer.SHA256)
+				if answer.Description != "" {
+					sub += " · " + answer.Description
+				}
 				if author != "" {
 					sub += " · " + author
 				}
@@ -175,8 +178,11 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		if autoinstalls, err := s.Store.UbuntuAutoinstalls(r.Context()); err == nil {
 			for _, file := range autoinstalls {
 				author := authors.UbuntuAnswers[file.ID]
-				if searchMatch(query, file.Title, author) || searchMatchSHA(query, file.SHA256) {
+				if searchMatch(query, file.Title, file.Description, author) || searchMatchSHA(query, file.SHA256) {
 					sub := shortSHA(file.SHA256)
+					if file.Description != "" {
+						sub += " · " + file.Description
+					}
 					if author != "" {
 						sub += " · " + author
 					}

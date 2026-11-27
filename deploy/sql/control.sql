@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS windows_profiles (
 CREATE TABLE IF NOT EXISTS windows_answer_variants (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  title TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '',
  folder TEXT NOT NULL DEFAULT '',
  sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
  size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 1048576),
@@ -95,6 +96,7 @@ INSERT INTO password_policy (id, max_age_days, warn_days) VALUES (1, 0, 7) ON CO
 
 ALTER TABLE windows_profiles ADD COLUMN IF NOT EXISTS wim_info JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE windows_answer_variants ADD COLUMN IF NOT EXISTS wipes_disk BOOLEAN;
+ALTER TABLE windows_answer_variants ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
 ALTER TABLE windows_answer_variants ADD COLUMN IF NOT EXISTS disk_summary JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE windows_answer_variants ADD COLUMN IF NOT EXISTS target_summary JSONB NOT NULL DEFAULT '{}'::jsonb;
 DROP INDEX IF EXISTS windows_answer_variants_profile_idx;
@@ -195,6 +197,7 @@ CREATE TABLE IF NOT EXISTS windows_boot_profiles (
 CREATE TABLE IF NOT EXISTS ubuntu_autoinstall_files (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  title TEXT NOT NULL CHECK (btrim(title) <> ''),
+ description TEXT NOT NULL DEFAULT '',
  source_kind TEXT NOT NULL DEFAULT 'editor' CONSTRAINT ubuntu_autoinstall_files_source_kind_check CHECK (source_kind IN ('editor','uploaded')),
  "values" JSONB NOT NULL CHECK (jsonb_typeof("values") = 'object' AND NOT ("values" ? 'Password')),
  user_data BYTEA NOT NULL CONSTRAINT ubuntu_autoinstall_files_user_data_check CHECK (octet_length(user_data) > 0 AND octet_length(user_data) <= 65536),
@@ -209,6 +212,7 @@ CREATE TABLE IF NOT EXISTS ubuntu_autoinstall_files (
   OR (source_kind = 'uploaded' AND "values" = '{}'::jsonb)
  )
 );
+ALTER TABLE ubuntu_autoinstall_files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS installations (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

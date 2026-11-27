@@ -23,6 +23,11 @@ func (s *Server) ubuntuAutoinstallUpload(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Укажите название скрипта (до 80 символов)", http.StatusBadRequest)
 		return
 	}
+	description, ok := normalizeAnswerDescription(r.FormValue("description"))
+	if !ok {
+		http.Error(w, "Описание скрипта: до 400 символов без управляющих знаков", http.StatusBadRequest)
+		return
+	}
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "Выберите файл user-data / YAML", http.StatusBadRequest)
@@ -58,13 +63,14 @@ func (s *Server) ubuntuAutoinstallUpload(w http.ResponseWriter, r *http.Request)
 	sum := sha256.Sum256(clean)
 	digest := hex.EncodeToString(sum[:])
 	saved, err := s.Store.CreateUbuntuAutoinstall(r.Context(), UbuntuAutoinstallFile{
-		Title:      title,
-		SourceKind: "uploaded",
-		UserData:   clean,
-		SHA256:     digest,
-		State:      "validated",
-		DiskMode:   meta.DiskMode,
-		DiskSerial: meta.DiskSerial,
+		Title:       title,
+		Description: description,
+		SourceKind:  "uploaded",
+		UserData:    clean,
+		SHA256:      digest,
+		State:       "validated",
+		DiskMode:    meta.DiskMode,
+		DiskSerial:  meta.DiskSerial,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError

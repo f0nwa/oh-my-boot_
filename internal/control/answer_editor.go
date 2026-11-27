@@ -100,8 +100,9 @@ type editorView struct {
 	MenuCount   int
 	Report      *unattend.ImportReport
 	// Saved variant defaults.
-	Title     string
-	Folder    string
+	Title       string
+	Description string
+	Folder      string
 	CanSave   bool
 	WipesDisk bool
 	AddRow    string
@@ -693,7 +694,7 @@ func (s *Server) answerEditorEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	v := s.newEditorView(r, unattend.FormValues(cfg))
 	v.SourceID, v.SourceTitle, v.SourceSHA, v.Report = answer.ID, answer.Title, answer.SHA256, &report
-	v.Title, v.Folder = answer.Title, answer.Folder
+	v.Title, v.Description, v.Folder = answer.Title, answer.Description, answer.Folder
 	s.renderEditor(w, r, v)
 }
 
@@ -728,6 +729,9 @@ func (s *Server) editorFromPost(v *editorView, posted url.Values) {
 	}
 	if posted.Has("title") {
 		v.Title = posted.Get("title")
+	}
+	if posted.Has("description") {
+		v.Description = posted.Get("description")
 	}
 	if posted.Has("folder") {
 		v.Folder = posted.Get("folder")
@@ -803,6 +807,12 @@ func (s *Server) answerEditorSave(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Укажите название скрипта (до 80 символов)")
 		return
 	}
+	desc, ok := normalizeAnswerDescription(v.Description)
+	if !ok {
+		fail(http.StatusBadRequest, "Описание скрипта: до 400 символов без управляющих знаков")
+		return
+	}
+	v.Description = desc
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	if s.WindowsAnswers == nil {
@@ -817,10 +827,10 @@ func (s *Server) answerEditorSave(w http.ResponseWriter, r *http.Request) {
 		updated bool
 	)
 	if v.SourceID > 0 && saveMode == "update" {
-		variant, status, message = s.updateWindowsAnswer(r, v.SourceID, v.Title, xml)
+		variant, status, message = s.updateWindowsAnswer(r, v.SourceID, v.Title, v.Description, xml)
 		updated = true
 	} else {
-		variant, status, message = s.saveWindowsAnswer(r, v.Title, "", xml, true)
+		variant, status, message = s.saveWindowsAnswer(r, v.Title, v.Description, "", xml, true)
 	}
 	if status != 0 {
 		fail(status, message)

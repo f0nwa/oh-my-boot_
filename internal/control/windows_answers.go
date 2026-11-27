@@ -20,17 +20,18 @@ const maxWindowsAnswerBytes = 1 << 20
 const windowsAnswerNamespace = "urn:schemas-microsoft-com:unattend"
 
 type WindowsAnswerVariant struct {
-	ID        int64
-	Title     string
-	Author    string
-	Folder    string
-	SHA256    string
-	Size      int64
-	CreatedAt time.Time
-	Disk      AnswerFileDisk
-	Target    WindowsAnswerTarget
-	State     string
-	Error     string
+	ID          int64
+	Title       string
+	Description string
+	Author      string
+	Folder      string
+	SHA256      string
+	Size        int64
+	CreatedAt   time.Time
+	Disk        AnswerFileDisk
+	Target      WindowsAnswerTarget
+	State       string
+	Error       string
 	// WipesDisk is nil for files uploaded before the check existed.
 	WipesDisk *bool
 }
@@ -90,6 +91,11 @@ func (s *Server) windowsAnswerUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Укажите название скрипта (до 80 символов)", http.StatusBadRequest)
 		return
 	}
+	description, ok := normalizeAnswerDescription(r.FormValue("description"))
+	if !ok {
+		http.Error(w, "Описание скрипта: до 400 символов без управляющих знаков", http.StatusBadRequest)
+		return
+	}
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "Выберите XML-файл", http.StatusBadRequest)
@@ -101,7 +107,7 @@ func (s *Server) windowsAnswerUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Некорректный XML-файл скрипта", http.StatusBadRequest)
 		return
 	}
-	if _, status, message := s.saveWindowsAnswer(r, title, "", data, false); status != 0 {
+	if _, status, message := s.saveWindowsAnswer(r, title, description, "", data, false); status != 0 {
 		http.Error(w, message, status)
 		return
 	}
@@ -116,7 +122,7 @@ func (s *Server) windowsAnswerUpload(w http.ResponseWriter, r *http.Request) {
 // and hands it to the Agent; the upload form and the editor use it.
 // The caller holds windowsMu and has checked title and folder.
 // A non-zero status comes with the message to show.
-func (s *Server) saveWindowsAnswer(r *http.Request, title, folder string, data []byte, editor bool) (WindowsAnswerVariant, int, string) {
+func (s *Server) saveWindowsAnswer(r *http.Request, title, description, folder string, data []byte, editor bool) (WindowsAnswerVariant, int, string) {
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	existing, err := s.Store.WindowsAnswers(r.Context())
@@ -132,7 +138,7 @@ func (s *Server) saveWindowsAnswer(r *http.Request, title, folder string, data [
 	if wipes, known := AnswerWipesDisk(data); known {
 		wipesDisk = &wipes
 	}
-	variant, err := s.Store.CreateWindowsAnswer(r.Context(), WindowsAnswerVariant{Title: title, Folder: folder, SHA256: digest, Size: int64(len(data)), WipesDisk: wipesDisk, Disk: SummarizeWindowsAnswerDisk(data), Target: SummarizeWindowsAnswerTarget(data)})
+	variant, err := s.Store.CreateWindowsAnswer(r.Context(), WindowsAnswerVariant{Title: title, Description: description, Folder: folder, SHA256: digest, Size: int64(len(data)), WipesDisk: wipesDisk, Disk: SummarizeWindowsAnswerDisk(data), Target: SummarizeWindowsAnswerTarget(data)})
 	if err != nil {
 		return WindowsAnswerVariant{}, http.StatusServiceUnavailable, "Не удалось сохранить скрипт"
 	}
@@ -158,7 +164,7 @@ func (s *Server) saveWindowsAnswer(r *http.Request, title, folder string, data [
 // updateWindowsAnswer stages a new content-addressed XML version for an existing
 // answer ID and updates its database record. Previously staged SHA-256 versions
 // remain untouched so active published menus keep working until republished.
-func (s *Server) updateWindowsAnswer(r *http.Request, id int64, title string, data []byte) (WindowsAnswerVariant, int, string) {
+func (s *Server) updateWindowsAnswer(r *http.Request, id int64, title, description string, data []byte) (WindowsAnswerVariant, int, string) {
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	existing, err := s.Store.WindowsAnswers(r.Context())
@@ -188,13 +194,14 @@ func (s *Server) updateWindowsAnswer(r *http.Request, id int64, title string, da
 		wipesDisk = &wipes
 	}
 	variant, err := s.Store.UpdateWindowsAnswer(r.Context(), WindowsAnswerVariant{
-		ID:        id,
-		Title:     title,
-		SHA256:    digest,
-		Size:      int64(len(data)),
-		WipesDisk: wipesDisk,
-		Disk:      SummarizeWindowsAnswerDisk(data),
-		Target:    SummarizeWindowsAnswerTarget(data),
+		ID:          id,
+		Title:       title,
+		Description: description,
+		SHA256:      digest,
+		Size:        int64(len(data)),
+		WipesDisk:   wipesDisk,
+		Disk:        SummarizeWindowsAnswerDisk(data),
+		Target:      SummarizeWindowsAnswerTarget(data),
 	})
 	if err != nil {
 		return WindowsAnswerVariant{}, http.StatusServiceUnavailable, "Не удалось обновить скрипт"

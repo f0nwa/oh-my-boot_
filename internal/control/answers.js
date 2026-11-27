@@ -9,24 +9,43 @@
   var ubuntuUploadTitle = document.getElementById('ubuntu-upload-title-input');
   var ubuntuUploadFile = document.getElementById('ubuntu-upload-file-input');
   var ubuntuAutoTitle = '';
-  var renameDialog = document.getElementById('answer-rename-dialog');
-  var renameForm = renameDialog ? renameDialog.querySelector('form') : null;
-  var renameInput = document.getElementById('answer-rename-input');
-  var renameSave = renameDialog ? renameDialog.querySelector('[data-answer-rename-save]') : null;
-  var renameKind = document.getElementById('answer-rename-kind');
-  var renameID = document.getElementById('answer-rename-id');
-  var renameSHA = document.getElementById('answer-rename-sha');
-  var renameInitial = '';
+  var metaDialog = document.getElementById('answer-metadata-dialog');
+  var metaForm = metaDialog ? metaDialog.querySelector('form') : null;
+  var metaTitleInput = document.getElementById('answer-meta-title-input');
+  var metaDescInput = document.getElementById('answer-meta-desc-input');
+  var metaDescCount = document.getElementById('answer-meta-desc-count');
+  var metaSave = metaDialog ? metaDialog.querySelector('[data-answer-metadata-save]') : null;
+  var metaKind = document.getElementById('answer-meta-kind');
+  var metaID = document.getElementById('answer-meta-id');
+  var metaSHA = document.getElementById('answer-meta-sha');
+  var metaReturnInput = metaForm ? metaForm.querySelector('input[name="return_to"]') : null;
+  var metaInitialTitle = '';
+  var metaInitialDesc = '';
 
-  function syncRenameSubmit() {
-    if (!renameInput || !renameSave) return;
-    var val = renameInput.value.trim();
-    var len = Array.from(val).length;
-    renameSave.disabled = !val || len > 80 || val === renameInitial;
+  function normalizeDescForCompare(val) {
+    return (val || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   }
 
-  if (renameInput) {
-    renameInput.addEventListener('input', syncRenameSubmit);
+  function syncMetadataSubmit() {
+    if (!metaTitleInput || !metaSave) return;
+    var title = metaTitleInput.value.trim();
+    var titleLen = Array.from(title).length;
+    var rawDesc = metaDescInput ? metaDescInput.value : '';
+    var rawDescLen = Array.from(rawDesc).length;
+    var desc = normalizeDescForCompare(rawDesc);
+    var descLen = Array.from(desc).length;
+    if (metaDescCount) {
+      metaDescCount.textContent = rawDescLen + ' / 400';
+    }
+    var unchanged = title === metaInitialTitle && desc === metaInitialDesc;
+    metaSave.disabled = !title || titleLen > 80 || descLen > 400 || unchanged;
+  }
+
+  if (metaTitleInput) {
+    metaTitleInput.addEventListener('input', syncMetadataSubmit);
+  }
+  if (metaDescInput) {
+    metaDescInput.addEventListener('input', syncMetadataSubmit);
   }
 
   var searchForm = document.querySelector('[data-answers-search]');
@@ -106,24 +125,29 @@
       if (ubuntuUploadTitle) ubuntuUploadTitle.focus();
       return;
     }
-    var renameBtn = event.target.closest('[data-answer-rename-open]');
-    if (renameBtn && renameDialog && renameForm && renameInput && typeof renameDialog.showModal === 'function') {
-      var renameMenu = renameBtn.closest('[popover]');
-      if (renameMenu && typeof renameMenu.hidePopover === 'function') renameMenu.hidePopover();
-      var kind = renameBtn.getAttribute('data-rename-kind') || 'windows';
-      var id = renameBtn.getAttribute('data-rename-id') || '0';
-      var title = (renameBtn.getAttribute('data-rename-title') || '').trim();
-      var sha = (renameBtn.getAttribute('data-rename-sha') || '').trim();
-      renameForm.action = '/answers/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id) + '/rename';
-      if (renameKind) renameKind.textContent = kind === 'ubuntu' ? 'Ubuntu' : 'Windows';
-      if (renameID) renameID.textContent = '№ ' + id;
-      if (renameSHA) renameSHA.textContent = sha.slice(0, 8);
-      renameInitial = title;
-      renameInput.value = title;
-      syncRenameSubmit();
-      renameDialog.showModal();
-      renameInput.focus();
-      renameInput.select();
+    var metaBtn = event.target.closest('[data-answer-metadata-open]');
+    if (metaBtn && metaDialog && metaForm && metaTitleInput && typeof metaDialog.showModal === 'function') {
+      var metaMenu = metaBtn.closest('[popover]');
+      if (metaMenu && typeof metaMenu.hidePopover === 'function') metaMenu.hidePopover();
+      var kind = metaBtn.getAttribute('data-meta-kind') || 'windows';
+      var id = metaBtn.getAttribute('data-meta-id') || '0';
+      var title = (metaBtn.getAttribute('data-meta-title') || '').trim();
+      var desc = normalizeDescForCompare(metaBtn.getAttribute('data-meta-description') || '');
+      var sha = (metaBtn.getAttribute('data-meta-sha') || '').trim();
+      var ret = metaBtn.getAttribute('data-meta-return');
+      metaForm.action = '/answers/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id) + '/metadata';
+      if (metaReturnInput && ret) metaReturnInput.value = ret;
+      if (metaKind) metaKind.textContent = kind === 'ubuntu' ? 'Ubuntu' : 'Windows';
+      if (metaID) metaID.textContent = '№ ' + id;
+      if (metaSHA) metaSHA.textContent = sha.slice(0, 8);
+      metaInitialTitle = title;
+      metaInitialDesc = desc;
+      metaTitleInput.value = title;
+      if (metaDescInput) metaDescInput.value = desc;
+      syncMetadataSubmit();
+      metaDialog.showModal();
+      metaTitleInput.focus();
+      metaTitleInput.select();
       return;
     }
 

@@ -411,8 +411,8 @@ func TestInstallationEditAllowsSwappingBootAndInstallWIM(t *testing.T) {
 
 	// 1. Edit page pre-populates boot_image_id and install_image_id for bare WIM installation.
 	editBody := libraryGet(t, s, "/installations/101/edit")
-	if !strings.Contains(editBody, `id="windows-wim-components"`) || !strings.Contains(editBody, `value="10"`) || !strings.Contains(editBody, `selected`) {
-		t.Fatalf("expected edit page to render #windows-wim-components with preselected boot_image_id=10")
+	if !strings.Contains(editBody, `id="windows-wim-components"`) || !strings.Contains(editBody, `name="boot_image_id" value="10"`) || !strings.Contains(editBody, `name="install_image_id" value="20"`) || !strings.Contains(editBody, `id="wim-picker-dialog"`) {
+		t.Fatalf("expected edit page to render #windows-wim-components with preselected boot_image_id=10 and install_image_id=20")
 	}
 
 	// 2. Swapping boot_image_id + compatible install_image_id updates installation and menu_draft,

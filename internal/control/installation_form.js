@@ -317,82 +317,416 @@
     return best;
   }
 
+  var wimPanel = document.getElementById("windows-wim-components");
+  var bootInput = document.getElementById("boot-image-input");
+  var instInput = document.getElementById("install-image-input");
+  var isoSection = document.getElementById("iso-source-section");
+  var wimRadiosWrap = document.getElementById("wim-profile-radios");
+  var bootCatalog = wimPanel ? parseJSON(wimPanel.dataset.bootImages, []) : [];
+  var installCatalog = wimPanel ? parseJSON(wimPanel.dataset.installImages, []) : [];
+  var isEditPage = !!(wimPanel && wimPanel.dataset.editMode === "1");
+  var initialCheckedProfile = checked("boot_profile_id");
+  var sourceMode = (initialCheckedProfile && initialCheckedProfile.dataset.kind === "windows_wim") ? "wim" : "iso";
+  var lastISORadioValue = (initialCheckedProfile && initialCheckedProfile.dataset.kind !== "windows_wim") ? initialCheckedProfile.value : "";
+
+  function el(tag, cls, txt) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (txt !== undefined && txt !== null) node.textContent = txt;
+    return node;
+  }
+
+  function findBootByID(idStr) {
+    var id = parseInt(idStr || "0", 10);
+    if (!id) return null;
+    for (var i = 0; i < bootCatalog.length; i++) {
+      if (bootCatalog[i].id === id) return bootCatalog[i];
+    }
+    return null;
+  }
+
+  function findInstallByID(idStr) {
+    var id = parseInt(idStr || "0", 10);
+    if (!id) return null;
+    for (var i = 0; i < installCatalog.length; i++) {
+      if (installCatalog[i].id === id) return installCatalog[i];
+    }
+    return null;
+  }
+
+  function findISOBootMeta(profile) {
+    if (!profile) return null;
+    var wpID = parseInt(profile.dataset.windowsProfile || "0", 10);
+    if (wpID > 0) {
+      for (var i = 0; i < bootCatalog.length; i++) {
+        if (bootCatalog[i].source_kind === "iso" && bootCatalog[i].windows_profile_id === wpID) {
+          return bootCatalog[i];
+        }
+      }
+    }
+    var wim = profile.dataset.wim ? parseJSON(profile.dataset.wim, null) : null;
+    var archs = uniqueWIMArchs(wim);
+    return {
+      title: profile.dataset.isoTitle || profile.dataset.title || "",
+      path: profile.dataset.isoPath || "",
+      storage_name: profile.dataset.storage || "",
+      arch: archs.length ? archs[0] : "",
+      build: maxWIMBuild(wim),
+      has_setup_exe: true,
+      wim_info: wim
+    };
+  }
+
+  function formatPathStorage(filePath, storageName, sizeText) {
+    var parts = [];
+    if (filePath) parts.push(filePath);
+    if (storageName) parts.push(storageName);
+    if (sizeText) parts.push(sizeText);
+    return parts.join(" · ");
+  }
+
+  function formatArchBuild(arch, build) {
+    var parts = [];
+    if (arch) parts.push(arch);
+    if (build > 0) parts.push("build " + build);
+    return parts.join(" · ");
+  }
+
+  function editionsLabel(count, summary) {
+    if (!summary && !count) return "";
+    if (summary && count > 1) {
+      return summary + " · " + count + (en ? " ed." : " ред.");
+    }
+    return summary || (count + (en ? " ed." : " ред."));
+  }
+
+  function selectWIMProfileForInstall(installID) {
+    if (!wimRadiosWrap) return null;
+    var target = String(installID || "");
+    var radios = Array.from(wimRadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]'));
+    var match = radios.find(function (r) { return !r.disabled && r.dataset.installImage === target; });
+    if (!match) match = radios.find(function (r) { return !r.disabled; });
+    if (match) {
+      match.checked = true;
+      return match;
+    }
+    return null;
+  }
+
+  function renderSlotCard(container, opts) {
+    if (!container) return;
+    container.textContent = "";
+    container.className = "wim-slot" + (opts.isOverride ? " is-override" : "") + (opts.isEmpty ? " is-empty" : "");
+
+    var head = el("div", "wim-slot-head");
+    head.appendChild(el("span", "wim-slot-label", opts.slotLabel));
+    if (opts.originText) {
+      head.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
+    }
+    container.appendChild(head);
+
+    var main = el("div", "wim-slot-main");
+    main.appendChild(el("div", "wim-slot-title" + (opts.isEmpty ? " muted" : ""), opts.title));
+    if (opts.pathLine) {
+      var pEl = el("div", "wim-slot-path mono", opts.pathLine);
+      pEl.title = opts.pathLine;
+      main.appendChild(pEl);
+    }
+    if (opts.specs && opts.specs.length) {
+      var specs = el("div", "wim-slot-specs");
+      opts.specs.forEach(function (sp) {
+        if (!sp || !sp.text) return;
+        specs.appendChild(el("span", "chip " + (sp.cls || ""), sp.text));
+      });
+      main.appendChild(specs);
+    }
+    container.appendChild(main);
+
+    var actions = el("div", "wim-slot-actions");
+    if (opts.canPick) {
+      var pickBtn = el("button", "btn btn-sm", opts.pickLabel);
+      pickBtn.type = "button";
+      pickBtn.dataset.wimPick = opts.kind;
+      actions.appendChild(pickBtn);
+    }
+    if (opts.canReset) {
+      var resetBtn = el("button", "btn btn-sm btn-ghost", en ? "From ISO" : "Из ISO");
+      resetBtn.type = "button";
+      resetBtn.dataset.wimReset = opts.kind;
+      actions.appendChild(resetBtn);
+    }
+    if (opts.emptyLinkHref) {
+      var lnk = el("a", "btn btn-sm", opts.emptyLinkLabel);
+      lnk.href = opts.emptyLinkHref;
+      actions.appendChild(lnk);
+    }
+    if (opts.fixedNote) {
+      actions.appendChild(el("span", "muted wim-slot-fixed", opts.fixedNote));
+    }
+    if (actions.childNodes.length) {
+      container.appendChild(actions);
+    }
+  }
+
+  function syncModeUI() {
+    var modeBtns = form.querySelectorAll("[data-source-mode]");
+    modeBtns.forEach(function (btn) {
+      var active = btn.dataset.sourceMode === sourceMode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    if (isoSection) {
+      isoSection.hidden = sourceMode === "wim";
+    }
+    var isoRadios = isoSection ? isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]') : [];
+    isoRadios.forEach(function (r) {
+      r.required = sourceMode === "iso";
+    });
+  }
+
+  function setSourceMode(nextMode) {
+    if (isEditPage || nextMode === sourceMode) return;
+    if (nextMode === "wim") {
+      var cur = checked("boot_profile_id");
+      if (cur && cur.dataset.kind !== "windows_wim") {
+        lastISORadioValue = cur.value;
+      }
+      sourceMode = "wim";
+      if (isoSection) {
+        isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
+          r.checked = false;
+        });
+      }
+      var pickedInst = findInstallByID(instInput ? instInput.value : "0") || installCatalog[0] || null;
+      if (pickedInst) {
+        if (instInput) instInput.value = String(pickedInst.id);
+        selectWIMProfileForInstall(pickedInst.id);
+      } else if (instInput) {
+        instInput.value = "0";
+      }
+      if (bootInput && (!bootInput.value || bootInput.value === "0")) {
+        var firstGood = bootCatalog.find(function (b) { return b.has_setup_exe; }) || bootCatalog[0] || null;
+        bootInput.value = firstGood ? String(firstGood.id) : "0";
+      }
+    } else {
+      sourceMode = "iso";
+      if (wimRadiosWrap) {
+        wimRadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
+          r.checked = false;
+        });
+      }
+      if (isoSection) {
+        var targetRadio = null;
+        if (lastISORadioValue) {
+          targetRadio = Array.from(isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]')).find(function (r) {
+            return r.value === lastISORadioValue && !r.disabled;
+          });
+        }
+        if (!targetRadio) {
+          targetRadio = Array.from(isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]')).find(function (r) {
+            return !r.disabled;
+          });
+        }
+        if (targetRadio) targetRadio.checked = true;
+      }
+      if (bootInput) bootInput.value = "0";
+      if (instInput) instInput.value = "0";
+    }
+    titleEdited = false;
+    update();
+  }
+
   function syncWIMComponentSelectors(windows, isBareWim, profile) {
-    var panel = document.getElementById("windows-wim-components");
-    var bootSel = document.getElementById("boot-image-select");
-    var instSel = document.getElementById("install-image-select");
-    if (panel) {
-      panel.hidden = !windows;
-      panel.disabled = !windows;
+    if (wimPanel) {
+      wimPanel.hidden = !windows;
+      wimPanel.disabled = !windows;
     }
-    if (!windows || !bootSel || !instSel) {
-      return { bootOpt: null, instOpt: null, activeWIM: null };
-    }
-    var bootISOOpt = bootSel.querySelector('option[data-iso-default="1"]');
-    var instISOOpt = instSel.querySelector('option[data-iso-default="1"]');
-    if (bootISOOpt) {
-      bootISOOpt.hidden = isBareWim;
-      bootISOOpt.disabled = isBareWim;
-    }
-    if (instISOOpt) {
-      instISOOpt.hidden = isBareWim;
-      instISOOpt.disabled = isBareWim;
+    if (!windows || !bootInput || !instInput) {
+      return { bootItem: null, instItem: null, activeWIM: null };
     }
     var targetInstallID = (profile && profile.dataset.installImage) ? profile.dataset.installImage : "";
-    var isEdit = !!(profile && profile.disabled);
-    Array.from(instSel.options).forEach(function (opt) {
-      if (opt.dataset.isoDefault === "1") return;
-      opt.disabled = !isEdit && isBareWim && targetInstallID !== "" && opt.value !== targetInstallID;
-    });
     if (isBareWim) {
-      if (targetInstallID && (!isEdit || !instSel.value || instSel.value === "0") && instSel.value !== targetInstallID) {
-        instSel.value = targetInstallID;
+      if (targetInstallID && (!instInput.value || instInput.value === "0" || isEditPage)) {
+        instInput.value = targetInstallID;
       }
-      if (!bootSel.value || bootSel.value === "0") {
-        var firstGood = Array.from(bootSel.options).find(function (o) {
-          return o.value !== "0" && !o.disabled && o.dataset.hasSetup === "true";
-        });
-        var firstAny = Array.from(bootSel.options).find(function (o) {
-          return o.value !== "0" && !o.disabled;
-        });
-        if (firstGood) bootSel.value = firstGood.value;
-        else if (firstAny) bootSel.value = firstAny.value;
+      if (!bootInput.value || bootInput.value === "0") {
+        var firstGood = bootCatalog.find(function (b) { return b.has_setup_exe; }) || bootCatalog[0] || null;
+        if (firstGood) bootInput.value = String(firstGood.id);
+      }
+    } else if (profile) {
+      // Avoid redundant self-override when switching ISO to one matching boot_image_id
+      var curBoot = findBootByID(bootInput.value);
+      var wpID = parseInt(profile.dataset.windowsProfile || "0", 10);
+      if (curBoot && curBoot.source_kind === "iso" && wpID > 0 && curBoot.windows_profile_id === wpID) {
+        bootInput.value = "0";
       }
     }
-    var bootOpt = bootSel.options[bootSel.selectedIndex] || null;
-    var instOpt = instSel.options[instSel.selectedIndex] || null;
+
+    var bootItem = findBootByID(bootInput.value);
+    var instItem = findInstallByID(instInput.value);
     var activeWIM = null;
-    if (instOpt && instOpt.value !== "0" && instOpt.dataset.wim) {
-      activeWIM = parseJSON(instOpt.dataset.wim, null);
+    if (instItem && instItem.wim_info && instItem.wim_info.known) {
+      activeWIM = instItem.wim_info;
     } else if (profile && profile.dataset.wim) {
       activeWIM = parseJSON(profile.dataset.wim, null);
     }
-    return { bootOpt: bootOpt, instOpt: instOpt, activeWIM: activeWIM };
+
+    text("wim-panel-title", isBareWim
+      ? (en ? "Windows assembly components" : "Компоненты сборки Windows")
+      : (en ? "Windows components" : "Компоненты Windows"));
+    text("wim-panel-sub", isBareWim
+      ? (en ? "Select a boot.wim environment and an install.wim / .esd image" : "Выберите среду загрузки boot.wim и образ установки install.wim / .esd")
+      : (en ? "Taken from the selected ISO by default" : "По умолчанию берутся из выбранного ISO"));
+
+    var isoMeta = !isBareWim ? findISOBootMeta(profile) : null;
+    var bootSlot = document.getElementById("wim-boot-slot");
+    var instSlot = document.getElementById("wim-install-slot");
+
+    if (bootItem) {
+      var bSpecs = [];
+      var bAB = formatArchBuild(bootItem.arch, bootItem.build);
+      if (bAB) bSpecs.push({ text: bAB, cls: "chip-mono" });
+      bSpecs.push(bootItem.has_setup_exe
+        ? { text: "setup.exe", cls: "chip-ok" }
+        : { text: en ? "WinPE only · no setup.exe" : "Только WinPE · без setup.exe", cls: "chip-warn" });
+      if (bootItem.size_text) bSpecs.push({ text: bootItem.size_text, cls: "chip-mono" });
+      renderSlotCard(bootSlot, {
+        kind: "boot",
+        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
+        originText: bootItem.source_kind === "file" ? (en ? "Standalone file" : "Отдельный файл") : (en ? "From ISO" : "Из ISO"),
+        originClass: bootItem.source_kind === "file" ? "chip-file" : "chip-iso",
+        title: bootItem.title,
+        pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, ""),
+        specs: bSpecs,
+        isOverride: !isBareWim,
+        canPick: true,
+        pickLabel: en ? "Change…" : "Изменить…",
+        canReset: !isBareWim
+      });
+    } else if (!isBareWim) {
+      var curSpecs = [];
+      var curAB = isoMeta ? formatArchBuild(isoMeta.arch, isoMeta.build) : "";
+      if (curAB) curSpecs.push({ text: curAB, cls: "chip-mono" });
+      curSpecs.push({ text: "setup.exe", cls: "chip-ok" });
+      renderSlotCard(bootSlot, {
+        kind: "boot",
+        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
+        originText: en ? "From selected ISO" : "Из выбранного ISO",
+        originClass: "chip-iso",
+        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
+        pathLine: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
+        specs: curSpecs,
+        canPick: bootCatalog.length > 0,
+        pickLabel: en ? "Replace…" : "Заменить…"
+      });
+    } else {
+      renderSlotCard(bootSlot, {
+        kind: "boot",
+        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
+        originText: en ? "Required" : "Обязательно",
+        originClass: "chip-warn",
+        title: en ? "No ready boot.wim available" : "Нет готового boot.wim",
+        pathLine: en ? "Upload or inspect a boot.wim (or Windows ISO) in Images" : "Загрузите и проверьте boot.wim (или Windows ISO) в разделе «Образы»",
+        isEmpty: true,
+        canPick: bootCatalog.length > 0,
+        pickLabel: en ? "Select…" : "Выбрать…",
+        emptyLinkHref: bootCatalog.length === 0 ? "/images?tab=boot" : "",
+        emptyLinkLabel: en ? "Open Images" : "Открыть «Образы»"
+      });
+    }
+
+    if (instItem) {
+      var iSpecs = [];
+      var iAB = formatArchBuild(instItem.arch, instItem.build);
+      if (iAB) iSpecs.push({ text: iAB, cls: "chip-mono" });
+      var edLbl = editionsLabel(instItem.edition_count, instItem.editions_summary);
+      if (edLbl) iSpecs.push({ text: edLbl });
+      if (instItem.size_text) iSpecs.push({ text: instItem.size_text, cls: "chip-mono" });
+      var canPickInst = !(isEditPage && isBareWim);
+      renderSlotCard(instSlot, {
+        kind: "install",
+        slotLabel: (en ? "Install image · " : "Образ установки · ") + (instItem.install_file || "install.wim"),
+        originText: instItem.install_file || "install.wim",
+        originClass: "chip-file",
+        title: instItem.title,
+        pathLine: formatPathStorage(instItem.path, instItem.storage_name, ""),
+        specs: iSpecs,
+        isOverride: !isBareWim,
+        canPick: canPickInst,
+        pickLabel: en ? "Change…" : "Изменить…",
+        canReset: !isBareWim,
+        fixedNote: (!canPickInst) ? (en ? "Base source of this installation" : "Базовый источник этой загрузки") : ""
+      });
+    } else if (!isBareWim) {
+      var isoWIM = profile && profile.dataset.wim ? parseJSON(profile.dataset.wim, null) : null;
+      var isoInstSpecs = [];
+      var isoArchs = uniqueWIMArchs(isoWIM);
+      var isoBuild = maxWIMBuild(isoWIM);
+      var isoAB = formatArchBuild(isoArchs.length ? isoArchs[0] : "", isoBuild);
+      if (isoAB) isoInstSpecs.push({ text: isoAB, cls: "chip-mono" });
+      if (isoWIM && isoWIM.images && isoWIM.images.length) {
+        var names = uniqueNonEmpty(isoWIM.images.map(function (im) { return im.display_name || im.name || im.edition_id; }));
+        var shortNames = names.slice(0, 2).join(", ") + (names.length > 2 ? "…" : "");
+        isoInstSpecs.push({ text: editionsLabel(isoWIM.images.length, shortNames) });
+      }
+      renderSlotCard(instSlot, {
+        kind: "install",
+        slotLabel: en ? "Install image · install.wim" : "Образ установки · install.wim",
+        originText: en ? "From selected ISO" : "Из выбранного ISO",
+        originClass: "chip-iso",
+        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
+        pathLine: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
+        specs: isoInstSpecs,
+        canPick: installCatalog.length > 0,
+        pickLabel: en ? "Replace…" : "Заменить…"
+      });
+    } else {
+      renderSlotCard(instSlot, {
+        kind: "install",
+        slotLabel: en ? "Install image · install.wim / .esd" : "Образ установки · install.wim / .esd",
+        originText: en ? "Required" : "Обязательно",
+        originClass: "chip-warn",
+        title: en ? "No ready install.wim / .esd available" : "Нет готовых install.wim / .esd",
+        pathLine: en ? "Upload and inspect an install.wim or install.esd in Images" : "Загрузите и проверьте install.wim или install.esd в разделе «Образы»",
+        isEmpty: true,
+        canPick: installCatalog.length > 0,
+        pickLabel: en ? "Select…" : "Выбрать…",
+        emptyLinkHref: installCatalog.length === 0 ? "/images?tab=install" : "",
+        emptyLinkLabel: en ? "Upload install.wim" : "Загрузить install.wim"
+      });
+    }
+
+    return { bootItem: bootItem, instItem: instItem, activeWIM: activeWIM };
   }
 
-  function evaluateWIMPairCompat(windows, isBareWim, profile, bootOpt, instOpt, activeWIM) {
+  function evaluateWIMPairCompat(windows, isBareWim, profile, bootItem, instItem, activeWIM) {
     var strip = document.getElementById("wim-compat-strip");
     var res = { status: "compatible", errors: [], warnings: [] };
     if (!windows) {
       if (strip) strip.hidden = true;
       return res;
     }
-    var hasBootOverride = !!(bootOpt && bootOpt.value && bootOpt.value !== "0");
-    var hasInstOverride = !!(instOpt && instOpt.value && instOpt.value !== "0");
+    var hasBootOverride = !!bootItem;
+    var hasInstOverride = !!instItem;
     if (isBareWim) {
+      if (!hasInstOverride) {
+        res.errors.push(en
+          ? "Upload and inspect at least one standalone install.wim / .esd in Images"
+          : "Загрузите и проверьте хотя бы один отдельный install.wim / .esd в разделе «Образы»");
+      }
       if (!hasBootOverride) {
         res.errors.push(en
           ? "Select a ready boot.wim with setup.exe for standalone install.wim deployment"
           : "Выберите готовый boot.wim с setup.exe для установки из отдельного install.wim");
-      } else if (bootOpt.dataset.hasSetup !== "true") {
+      } else if (!bootItem.has_setup_exe) {
         res.errors.push(en
           ? "Selected boot.wim does not contain X:\\sources\\setup.exe (WinPE only). Choose a boot.wim with Windows Setup or use a base Windows ISO."
           : "Выбранный boot.wim не содержит X:\\sources\\setup.exe (только WinPE). Выберите boot.wim с Windows Setup или используйте базовый Windows ISO.");
       }
     }
     var bootWIM = null;
-    if (hasBootOverride && bootOpt.dataset.wim) {
-      bootWIM = parseJSON(bootOpt.dataset.wim, null);
+    if (hasBootOverride && bootItem.wim_info) {
+      bootWIM = bootItem.wim_info;
     } else if (!isBareWim && profile && profile.dataset.wim) {
       bootWIM = parseJSON(profile.dataset.wim, null);
     }
@@ -438,6 +772,197 @@
       }
     }
     return res;
+  }
+
+  // Modal WIM picker dialog
+  var pickerDialog = document.getElementById("wim-picker-dialog");
+  var pickerSearch = document.getElementById("wim-picker-search");
+  var pickerFilters = document.getElementById("wim-picker-filters");
+  var pickerList = document.getElementById("wim-picker-list");
+  var pickerCount = document.getElementById("wim-picker-count");
+  var pickerApply = document.getElementById("wim-picker-apply");
+  var pickerState = { kind: "boot", filter: "all", selected: "0" };
+
+  function renderPickerDialog() {
+    if (!pickerDialog || !pickerList) return;
+    var q = pickerSearch ? pickerSearch.value.trim().toLowerCase() : "";
+    var isBare = sourceMode === "wim";
+    var profile = checked("boot_profile_id");
+    var currentWPID = (!isBare && profile) ? parseInt(profile.dataset.windowsProfile || "0", 10) : 0;
+    var isoMeta = !isBare ? findISOBootMeta(profile) : null;
+
+    if (pickerFilters) {
+      pickerFilters.textContent = "";
+      var defs = pickerState.kind === "boot"
+        ? [
+            ["all", en ? "All" : "Все"],
+            ["file", en ? "Standalone files" : "Отдельные файлы"],
+            ["iso", en ? "From ISO" : "Из ISO"]
+          ]
+        : [
+            ["all", en ? "All" : "Все"],
+            ["install.wim", ".wim"],
+            ["install.esd", ".esd"]
+          ];
+      defs.forEach(function (pair) {
+        var btn = el("button", "wim-filter-chip" + (pickerState.filter === pair[0] ? " is-active" : ""), pair[1]);
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          pickerState.filter = pair[0];
+          renderPickerDialog();
+        });
+        pickerFilters.appendChild(btn);
+      });
+    }
+
+    pickerList.textContent = "";
+    var shown = 0;
+
+    function addOptionCard(cfg) {
+      shown++;
+      var label = el("label", "choice" + (cfg.selected ? " is-selected" : "") + (cfg.disabled ? " choice-off" : ""));
+      var radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "wim-picker-choice";
+      radio.value = cfg.value;
+      radio.checked = !!cfg.selected;
+      radio.disabled = !!cfg.disabled;
+      radio.addEventListener("change", function () {
+        pickerState.selected = cfg.value;
+        pickerList.querySelectorAll(".choice").forEach(function (c) { c.classList.remove("is-selected"); });
+        label.classList.add("is-selected");
+      });
+      if (!cfg.disabled) {
+        label.addEventListener("dblclick", function () {
+          pickerState.selected = cfg.value;
+          applyPickerSelection();
+        });
+      }
+      label.appendChild(radio);
+
+      var body = el("span", "choice-body");
+      var top = el("span", "choice-title wim-picker-row-top");
+      top.appendChild(el("span", "", cfg.title));
+      (cfg.chips || []).forEach(function (ch) {
+        if (!ch || !ch.text) return;
+        top.appendChild(el("span", "chip " + (ch.cls || ""), ch.text));
+      });
+      body.appendChild(top);
+      if (cfg.meta) {
+        body.appendChild(el("small", "mono", cfg.meta));
+      }
+      label.appendChild(body);
+      pickerList.appendChild(label);
+    }
+
+    if (!isBare && !q && pickerState.filter === "all") {
+      var isoName = (isoMeta && isoMeta.title) ? (" (" + isoMeta.title + ")") : "";
+      var defChips = [{ text: en ? "Default" : "По умолчанию", cls: "chip-iso" }];
+      if (isoMeta) {
+        var defAB = formatArchBuild(isoMeta.arch, isoMeta.build);
+        if (defAB) defChips.push({ text: defAB, cls: "chip-mono" });
+      }
+      addOptionCard({
+        value: "0",
+        selected: pickerState.selected === "0",
+        title: (en ? "From selected ISO" : "Из выбранного ISO") + isoName,
+        chips: defChips,
+        meta: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : ""
+      });
+    }
+
+    if (pickerState.kind === "boot") {
+      bootCatalog.forEach(function (b) {
+        if (!isBare && b.source_kind === "iso" && currentWPID > 0 && b.windows_profile_id === currentWPID) {
+          return;
+        }
+        if (pickerState.filter !== "all" && b.source_kind !== pickerState.filter) return;
+        var originLabel = b.source_kind === "file" ? (en ? "Standalone file" : "Отдельный файл") : (en ? "From ISO" : "Из ISO");
+        var hay = (b.title + " " + b.path + " " + b.storage_name + " " + b.build + " " + b.arch + " " + originLabel).toLowerCase();
+        if (q && hay.indexOf(q) === -1) return;
+        var chips = [
+          { text: originLabel, cls: b.source_kind === "file" ? "chip-file" : "chip-iso" }
+        ];
+        var ab = formatArchBuild(b.arch, b.build);
+        if (ab) chips.push({ text: ab, cls: "chip-mono" });
+        chips.push(b.has_setup_exe
+          ? { text: "setup.exe", cls: "chip-ok" }
+          : { text: en ? "WinPE only · ISO required" : "Только WinPE · нужен ISO", cls: "chip-warn" });
+        addOptionCard({
+          value: String(b.id),
+          selected: pickerState.selected === String(b.id),
+          disabled: isBare && !b.has_setup_exe,
+          title: b.title,
+          chips: chips,
+          meta: formatPathStorage(b.path, b.storage_name, b.size_text)
+        });
+      });
+    } else {
+      installCatalog.forEach(function (item) {
+        if (pickerState.filter !== "all" && item.install_file !== pickerState.filter) return;
+        var edLbl = editionsLabel(item.edition_count, item.editions_summary);
+        var hay = (item.title + " " + item.path + " " + item.storage_name + " " + item.build + " " + item.arch + " " + item.install_file + " " + edLbl).toLowerCase();
+        if (q && hay.indexOf(q) === -1) return;
+        var chips = [{ text: item.install_file || "install.wim", cls: "chip-file" }];
+        var ab = formatArchBuild(item.arch, item.build);
+        if (ab) chips.push({ text: ab, cls: "chip-mono" });
+        if (edLbl) chips.push({ text: edLbl });
+        addOptionCard({
+          value: String(item.id),
+          selected: pickerState.selected === String(item.id),
+          title: item.title,
+          chips: chips,
+          meta: formatPathStorage(item.path, item.storage_name, item.size_text)
+        });
+      });
+    }
+
+    if (shown === 0) {
+      pickerList.appendChild(el("p", "muted", en ? "No matching images found" : "Ничего не найдено"));
+    }
+    if (pickerCount) {
+      pickerCount.textContent = (en ? "Shown: " : "Показано: ") + shown;
+    }
+  }
+
+  function openWIMPicker(kind) {
+    if (!pickerDialog) return;
+    pickerState.kind = kind;
+    pickerState.filter = "all";
+    pickerState.selected = kind === "boot" ? (bootInput ? bootInput.value : "0") : (instInput ? instInput.value : "0");
+    if (pickerSearch) pickerSearch.value = "";
+    text("wim-picker-title", kind === "boot"
+      ? (en ? "Select boot environment (boot.wim)" : "Выбор среды загрузки (boot.wim)")
+      : (en ? "Select install image (install.wim / .esd)" : "Выбор образа установки (install.wim / .esd)"));
+    renderPickerDialog();
+    pickerDialog.showModal();
+    if (pickerSearch) pickerSearch.focus();
+  }
+
+  function applyPickerSelection() {
+    if (!pickerDialog) return;
+    if (pickerState.kind === "boot") {
+      if (bootInput) bootInput.value = pickerState.selected || "0";
+    } else {
+      if (instInput) instInput.value = pickerState.selected || "0";
+      if (sourceMode === "wim" && pickerState.selected && pickerState.selected !== "0") {
+        selectWIMProfileForInstall(pickerState.selected);
+        titleEdited = false;
+      }
+    }
+    pickerDialog.close();
+    update();
+  }
+
+  if (pickerDialog) {
+    pickerDialog.querySelectorAll("[data-wim-picker-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { pickerDialog.close(); });
+    });
+    pickerDialog.addEventListener("click", function (e) {
+      if (e.target === pickerDialog) pickerDialog.close();
+    });
+    if (pickerSearch) pickerSearch.addEventListener("input", renderPickerDialog);
+    if (pickerApply) pickerApply.addEventListener("click", applyPickerSelection);
   }
 
   function updateWindowsCompatibility(windows, profile, activeWIM, extraWarnings) {
@@ -587,12 +1112,13 @@
       });
     }
     syncPackages();
+    syncModeUI();
     var profile = checked("boot_profile_id");
     var kind = profile ? profile.dataset.kind : "";
-    var isBareWim = kind === "windows_wim";
+    var isBareWim = sourceMode === "wim" || kind === "windows_wim";
     var windows = kind === "windows_iso" || isBareWim;
     var winpe = windows || kind === "winpe_iso";
-    var isUbuntu = kind === "ubuntu_builtin" || kind === "ubuntu_iso";
+    var isUbuntu = !isBareWim && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
 
     ["windows-drivers", "windows-answers"].forEach(function (id) {
       var group = document.getElementById(id);
@@ -617,14 +1143,27 @@
     });
 
     var wimSel = syncWIMComponentSelectors(windows, isBareWim, profile);
-    var pairCompat = evaluateWIMPairCompat(windows, isBareWim, profile, wimSel.bootOpt, wimSel.instOpt, wimSel.activeWIM);
+    var pairCompat = evaluateWIMPairCompat(windows, isBareWim, profile, wimSel.bootItem, wimSel.instItem, wimSel.activeWIM);
     var blockedByUnconfirmedWarning = updateWindowsCompatibility(windows, profile, wimSel.activeWIM, pairCompat.warnings);
     var blockedByWIMCompat = pairCompat.status === "incompatible";
 
     if (windows) {
       var isoLabel = en ? "From selected ISO" : "Из выбранного ISO";
-      text("summary-boot-wim", (wimSel.bootOpt && wimSel.bootOpt.value !== "0") ? (wimSel.bootOpt.dataset.title || wimSel.bootOpt.textContent) : isoLabel);
-      text("summary-install-wim", (wimSel.instOpt && wimSel.instOpt.value !== "0") ? (wimSel.instOpt.dataset.title || wimSel.instOpt.textContent) : isoLabel);
+      var bootSum = isoLabel;
+      if (wimSel.bootItem) {
+        var bOrig = wimSel.bootItem.source_kind === "file" ? (en ? "file" : "файл") : "ISO";
+        bootSum = wimSel.bootItem.title + " (" + bOrig + ")";
+      } else if (isBareWim) {
+        bootSum = "—";
+      }
+      var instSum = isoLabel;
+      if (wimSel.instItem) {
+        instSum = wimSel.instItem.title + " (" + (wimSel.instItem.install_file || "install.wim") + ")";
+      } else if (isBareWim) {
+        instSum = "—";
+      }
+      text("summary-boot-wim", bootSum);
+      text("summary-install-wim", instSum);
       var wpID = profile ? (profile.dataset.windowsProfile || "<id>") : "<id>";
       text("summary-setup-cmd", isBareWim ? "X:\\sources\\setup.exe" : ("Y:\\" + (wpID && wpID !== "0" ? wpID : "<id>") + "\\sources\\setup.exe"));
     }
@@ -669,6 +1208,26 @@
   }
 
   form.addEventListener("click", function (e) {
+    var modeBtn = e.target.closest("[data-source-mode]");
+    if (modeBtn) {
+      e.preventDefault();
+      setSourceMode(modeBtn.dataset.sourceMode);
+      return;
+    }
+    var pickBtn = e.target.closest("[data-wim-pick]");
+    if (pickBtn) {
+      e.preventDefault();
+      openWIMPicker(pickBtn.dataset.wimPick);
+      return;
+    }
+    var resetBtn = e.target.closest("[data-wim-reset]");
+    if (resetBtn) {
+      e.preventDefault();
+      if (resetBtn.dataset.wimReset === "boot" && bootInput) bootInput.value = "0";
+      if (resetBtn.dataset.wimReset === "install" && instInput) instInput.value = "0";
+      update();
+      return;
+    }
     var moreBtn = e.target.closest("[data-step-more]");
     if (!moreBtn) return;
     e.preventDefault();

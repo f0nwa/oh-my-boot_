@@ -659,3 +659,95 @@ func TestInstallationFormShowsWindowsComponentsOnlyForWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildBootWIMOptionEnrichesISOTitleAndMetadata(t *testing.T) {
+	profiles := map[int64]WindowsProfile{
+		7: {
+			ID:                   7,
+			WindowsProfileSource: WindowsProfileSource{StorageID: 2, Path: "win11/ru-ru_windows_11_26h2_x64.iso"},
+			WIMInfo: agent.WindowsWIMInfo{
+				Known: true,
+				Images: []agent.WindowsWIMImage{
+					{Index: 1, Name: "Windows 11 Pro", Architecture: "x86_64", Build: 26200},
+				},
+			},
+		},
+	}
+	storages := map[int64]images.Storage{
+		2: {ID: 2, Name: "NAS-ISO"},
+	}
+	names := map[string]string{
+		imageAuthorKey(2, "win11/ru-ru_windows_11_26h2_x64.iso"): "Windows 11 26H2",
+	}
+	raw := WindowsBootImage{
+		ID:               15,
+		SourceKind:       WIMSourceKindISO,
+		WindowsProfileID: 7,
+		Title:            "Windows x64", // stale generic title in DB
+		HasSetupExe:      true,
+		State:            "ready",
+	}
+	opt := buildBootWIMOption(langRU, raw, profiles, storages, names)
+	if opt.Title != "Windows 11 26H2" {
+		t.Fatalf("expected enriched ISO title %q, got %q", "Windows 11 26H2", opt.Title)
+	}
+	if opt.Path != "win11/ru-ru_windows_11_26h2_x64.iso" {
+		t.Fatalf("expected source ISO path, got %q", opt.Path)
+	}
+	if opt.StorageName != "NAS-ISO" {
+		t.Fatalf("expected storage name NAS-ISO, got %q", opt.StorageName)
+	}
+	if opt.Arch != "x64" || opt.Build != 26200 {
+		t.Fatalf("expected x64 / 26200, got %q / %d", opt.Arch, opt.Build)
+	}
+
+	// Without custom image_names entry, falls back to basename of ISO path instead of stale "Windows x64".
+	optNoName := buildBootWIMOption(langRU, raw, profiles, storages, nil)
+	if optNoName.Title != "ru-ru_windows_11_26h2_x64.iso" {
+		t.Fatalf("expected basename fallback, got %q", optNoName.Title)
+	}
+}
+
+func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
+	s, store := newInstallServer(t)
+	store.bootImages = []WindowsBootImage{
+		{
+			ID: 10, SourceKind: WIMSourceKindFile, StorageID: 7, Path: "wim/winpe-26200.wim",
+			Title: "WinPE 26200 Custom", Size: 518 << 20, HasSetupExe: true, State: "ready",
+			WIMInfo: agent.WindowsWIMInfo{Known: true, Images: []agent.WindowsWIMImage{{Index: 2, Architecture: "amd64", Build: 26200}}},
+		},
+	}
+	store.installImages = []WindowsInstallImage{
+		{
+			ID: 20, StorageID: 7, Path: "install/win11-corp.wim", InstallFile: "install.wim",
+			Title: "Win11 Corp Gold", Size: 5 << 30, State: "ready",
+			WIMInfo: agent.WindowsWIMInfo{Known: true, Images: []agent.WindowsWIMImage{{Index: 1, Name: "Windows 11 Pro", Architecture: "amd64", Build: 26100}}},
+		},
+	}
+	store.bootProfiles = append(store.bootProfiles, BootProfile{ID: 55, Kind: BootProfileWindowsWIM, InstallImageID: 20, Title: "Win11 Corp Gold"})
+	body := libraryGet(t, s, "/installations/new")
+	for _, want := range []string{
+		`data-source-mode="iso"`,
+		`data-source-mode="wim"`,
+		`id="wim-boot-slot"`,
+		`id="wim-install-slot"`,
+		`id="wim-picker-dialog"`,
+		`name="boot_image_id"`,
+		`name="install_image_id"`,
+		`WinPE 26200 Custom`,
+		`wim/winpe-26200.wim`,
+		`Win11 Corp Gold`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected /installations/new to contain %q", want)
+		}
+	}
+	// Starting directly on windows_wim profile activates WIM assembly mode.
+	wimBody := libraryGet(t, s, "/installations/new?boot_profile_id=55")
+	if !strings.Contains(wimBody, "Компоненты сборки Windows") {
+		t.Fatalf("expected WIM assembly heading when boot_profile_id points to windows_wim")
+	}
+	if !strings.Contains(wimBody, `id="iso-source-section" hidden`) {
+		t.Fatalf("expected #iso-source-section hidden when starting in windows_wim mode")
+	}
+}

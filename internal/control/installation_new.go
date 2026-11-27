@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"omb/internal/agent"
+	"omb/internal/images"
 )
 
 //go:embed installation_form.js
@@ -91,6 +92,175 @@ type bootProfileChoice struct {
 	InstallFile        string
 	InspectStorageID   int64
 	WIMInfo            agent.WindowsWIMInfo
+}
+
+type bootWIMOption struct {
+	ID               int64                `json:"id"`
+	SourceKind       string               `json:"source_kind"`
+	WindowsProfileID int64                `json:"windows_profile_id"`
+	Title            string               `json:"title"`
+	Path             string               `json:"path"`
+	StorageName      string               `json:"storage_name"`
+	Size             int64                `json:"size"`
+	SizeText         string               `json:"size_text"`
+	HasSetupExe      bool                 `json:"has_setup_exe"`
+	Arch             string               `json:"arch"`
+	Build            int                  `json:"build"`
+	VersionSummary   string               `json:"version_summary"`
+	WIMInfo          agent.WindowsWIMInfo `json:"wim_info"`
+}
+
+type installWIMOption struct {
+	ID              int64                `json:"id"`
+	BootProfileID   int64                `json:"boot_profile_id"`
+	Title           string               `json:"title"`
+	InstallFile     string               `json:"install_file"`
+	Path            string               `json:"path"`
+	StorageName     string               `json:"storage_name"`
+	Size            int64                `json:"size"`
+	SizeText        string               `json:"size_text"`
+	Arch            string               `json:"arch"`
+	Build           int                  `json:"build"`
+	VersionSummary  string               `json:"version_summary"`
+	EditionsSummary string               `json:"editions_summary"`
+	EditionCount    int                  `json:"edition_count"`
+	WIMInfo         agent.WindowsWIMInfo `json:"wim_info"`
+}
+
+func filterISOBootChoices(choices []bootProfileChoice) []bootProfileChoice {
+	out := make([]bootProfileChoice, 0, len(choices))
+	for _, c := range choices {
+		if c.Kind != BootProfileWindowsWIM {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
+	out := make([]bootProfileChoice, 0, len(choices))
+	for _, c := range choices {
+		if c.Kind == BootProfileWindowsWIM {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func findSelectedBootWIMOption(opts []bootWIMOption, form url.Values) *bootWIMOption {
+	if form == nil {
+		return nil
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(form.Get("boot_image_id")), 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	for i := range opts {
+		if opts[i].ID == id {
+			return &opts[i]
+		}
+	}
+	return nil
+}
+
+func findSelectedInstallWIMOption(opts []installWIMOption, form url.Values) *installWIMOption {
+	if form == nil {
+		return nil
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(form.Get("install_image_id")), 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	for i := range opts {
+		if opts[i].ID == id {
+			return &opts[i]
+		}
+	}
+	return nil
+}
+
+func wimArchAndBuild(info agent.WindowsWIMInfo) (string, int) {
+	if !info.Known || len(info.Images) == 0 {
+		return "", 0
+	}
+	chosen := info.Images[0]
+	for _, img := range info.Images {
+		if img.Build > chosen.Build {
+			chosen = img
+		}
+	}
+	return wimArchDisplay(chosen.Architecture), chosen.Build
+}
+
+func buildBootWIMOption(lang string, img WindowsBootImage, profilesByID map[int64]WindowsProfile, storagesByID map[int64]images.Storage, names map[string]string) bootWIMOption {
+	opt := bootWIMOption{
+		ID:               img.ID,
+		SourceKind:       img.SourceKind,
+		WindowsProfileID: img.WindowsProfileID,
+		Title:            strings.TrimSpace(img.Title),
+		Path:             img.Path,
+		Size:             img.Size,
+		HasSetupExe:      img.HasSetupExe,
+		WIMInfo:          img.WIMInfo,
+	}
+	if img.SourceKind == WIMSourceKindISO {
+		if p, ok := profilesByID[img.WindowsProfileID]; ok {
+			opt.Path = p.Path
+			if !opt.WIMInfo.Known && p.WIMInfo.Known {
+				opt.WIMInfo = p.WIMInfo
+			}
+			if st, ok := storagesByID[p.StorageID]; ok {
+				opt.StorageName = st.Name
+			}
+			if name := strings.TrimSpace(names[imageAuthorKey(p.StorageID, p.Path)]); name != "" {
+				opt.Title = name
+			} else if p.Path != "" {
+				opt.Title = path.Base(p.Path)
+			}
+		}
+	} else {
+		if st, ok := storagesByID[img.StorageID]; ok {
+			opt.StorageName = st.Name
+		}
+		if opt.Title == "" && img.Path != "" {
+			opt.Title = path.Base(img.Path)
+		}
+	}
+	if opt.Size > 0 {
+		opt.SizeText = humanSize(lang, opt.Size)
+	}
+	opt.Arch, opt.Build = wimArchAndBuild(opt.WIMInfo)
+	opt.VersionSummary = wimVersionSummary(opt.WIMInfo)
+	return opt
+}
+
+func buildInstallWIMOption(lang string, img WindowsInstallImage, bpID int64, storagesByID map[int64]images.Storage) installWIMOption {
+	opt := installWIMOption{
+		ID:              img.ID,
+		BootProfileID:   bpID,
+		Title:           strings.TrimSpace(img.Title),
+		InstallFile:     img.InstallFile,
+		Path:            img.Path,
+		Size:            img.Size,
+		WIMInfo:         img.WIMInfo,
+		EditionCount:    len(img.WIMInfo.Images),
+		EditionsSummary: wimEditionsSummary(img.WIMInfo),
+	}
+	if opt.Title == "" && img.Path != "" {
+		opt.Title = path.Base(img.Path)
+	}
+	if opt.InstallFile == "" {
+		opt.InstallFile = "install.wim"
+	}
+	if st, ok := storagesByID[img.StorageID]; ok {
+		opt.StorageName = st.Name
+	}
+	if opt.Size > 0 {
+		opt.SizeText = humanSize(lang, opt.Size)
+	}
+	opt.Arch, opt.Build = wimArchAndBuild(opt.WIMInfo)
+	opt.VersionSummary = wimVersionSummary(opt.WIMInfo)
+	return opt
 }
 
 // bootProfileChoices checks the shared Ubuntu resources once per request.
@@ -259,24 +429,62 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		for _, profile := range data.BootProfileChoices {
-			if (selected != "" && selected == profile.Value) || (selected == "" && profile.Selectable()) {
-				data.Form.Set("boot_profile_id", profile.Value)
-				break
+		if selected != "" {
+			for _, profile := range data.BootProfileChoices {
+				if selected == profile.Value {
+					data.Form.Set("boot_profile_id", profile.Value)
+					break
+				}
+			}
+		} else {
+			for _, profile := range data.BootProfileChoices {
+				if profile.Kind != BootProfileWindowsWIM && profile.Selectable() {
+					data.Form.Set("boot_profile_id", profile.Value)
+					break
+				}
+			}
+			if data.Form.Get("boot_profile_id") == "" {
+				for _, profile := range data.BootProfileChoices {
+					if profile.Selectable() {
+						data.Form.Set("boot_profile_id", profile.Value)
+						break
+					}
+				}
 			}
 		}
 	}
 	data.MenuFolders = collectMenuFolders(sources.Installations, nil)
 	selectedBootImgID, _ := strconv.ParseInt(data.Form.Get("boot_image_id"), 10, 64)
 	selectedInstallImgID, _ := strconv.ParseInt(data.Form.Get("install_image_id"), 10, 64)
+	profilesByID := make(map[int64]WindowsProfile, len(profiles))
+	for _, p := range profiles {
+		profilesByID[p.ID] = p
+	}
+	bootProfileByInstallID := make(map[int64]int64, len(sources.BootProfiles))
+	for _, bp := range sources.BootProfiles {
+		if bp.Kind == BootProfileWindowsWIM && bp.InstallImageID > 0 {
+			bootProfileByInstallID[bp.InstallImageID] = bp.ID
+		}
+	}
+	storagesByID := map[int64]images.Storage{}
+	if s.Images != nil {
+		if cat, catErr := s.Images.Catalog(r.Context()); catErr == nil {
+			for _, st := range cat.Storages {
+				storagesByID[st.ID] = st
+			}
+		}
+	}
+	imgNames, _ := s.imageNames(r.Context())
+	lang := requestLang(r)
 	for _, img := range sources.BootImages {
 		if img.State == "ready" || (selectedBootImgID > 0 && img.ID == selectedBootImgID) {
-			data.WindowsBootImages = append(data.WindowsBootImages, enrichISOBootImageWIMInfo(img, profiles))
+			enriched := enrichISOBootImageWIMInfo(img, profiles)
+			data.WindowsBootOptions = append(data.WindowsBootOptions, buildBootWIMOption(lang, enriched, profilesByID, storagesByID, imgNames))
 		}
 	}
 	for _, img := range sources.InstallImages {
 		if img.State == "ready" || (selectedInstallImgID > 0 && img.ID == selectedInstallImgID) {
-			data.WindowsInstallImages = append(data.WindowsInstallImages, img)
+			data.WindowsInstallOptions = append(data.WindowsInstallOptions, buildInstallWIMOption(lang, img, bootProfileByInstallID[img.ID], storagesByID))
 		}
 	}
 	for _, profile := range data.BootProfileChoices {
@@ -290,7 +498,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if selectedInstallImgID > 0 {
-		for _, img := range data.WindowsInstallImages {
+		for _, img := range data.WindowsInstallOptions {
 			if img.ID == selectedInstallImgID {
 				data.SelectedWIM = img.WIMInfo
 				break

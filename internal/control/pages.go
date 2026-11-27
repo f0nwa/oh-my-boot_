@@ -379,8 +379,8 @@ type pageData struct {
 	HasAnyInstallWIMImages bool
 	BootWIMImages          []bootWIMRow
 	InstallWIMImages       []installWIMRow
-	WindowsBootImages      []WindowsBootImage
-	WindowsInstallImages   []WindowsInstallImage
+	WindowsBootOptions     []bootWIMOption
+	WindowsInstallOptions  []installWIMOption
 	SearchResults         []searchResult
 	SessionIndex          int
 	DHCPEvents            []agent.DHCPEvent
@@ -528,6 +528,10 @@ func parsePages(lang string) *template.Template {
 		"readyWindowsAnswers":    filterReadyWindowsAnswers,
 		"validatedUbuntuAnswers": filterValidatedUbuntuAutoinstalls,
 		"bootChoicesForPage":     filterBootChoicesForPage,
+		"isoBootChoices":         filterISOBootChoices,
+		"wimBootChoices":         filterWIMBootChoices,
+		"selectedBootOption":     findSelectedBootWIMOption,
+		"selectedInstallOption":  findSelectedInstallWIMOption,
 		"stepMoreCount": func(total, limit int) int {
 			if total > limit {
 				return total - limit

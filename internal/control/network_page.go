@@ -31,6 +31,8 @@ func parseWinPEFormInt(raw string) int {
 }
 
 func networkForm(r *http.Request) network.Config {
+	mode := r.FormValue("mode")
+	serverIP := r.FormValue("server_ip")
 	clientAccess := strings.TrimSpace(r.FormValue("client_access"))
 	var allowedSubnets []string
 	if clientAccess == network.ClientAccessSubnets {
@@ -43,11 +45,39 @@ func networkForm(r *http.Request) network.Config {
 			})
 		}
 	}
+	var dhcpGateway string
+	var dhcpDNS []string
+	var natEnabled bool
+	var natInterface string
+	if mode == "full" {
+		natEnabled = r.FormValue("nat_enabled") == "true"
+		if natEnabled {
+			natInterface = strings.TrimSpace(r.FormValue("nat_interface"))
+			dhcpGateway = strings.TrimSpace(serverIP)
+		} else {
+			dhcpGateway = strings.TrimSpace(r.FormValue("dhcp_gateway"))
+		}
+		rawDNS := r.FormValue("dhcp_dns")
+		if strings.TrimSpace(rawDNS) != "" {
+			if parsed, err := network.ParseDHCPDNS(rawDNS); err == nil {
+				dhcpDNS = parsed
+			} else {
+				dhcpDNS = strings.FieldsFunc(rawDNS, func(r rune) bool {
+					return unicode.IsSpace(r) || r == ',' || r == ';'
+				})
+			}
+		}
+	}
 	return network.Config{
-		Mode: r.FormValue("mode"), Interface: r.FormValue("interface"), ServerIP: r.FormValue("server_ip"), Subnet: r.FormValue("subnet"),
+		Mode: mode, Interface: r.FormValue("interface"), ServerIP: serverIP, Subnet: r.FormValue("subnet"),
 		ClientAccess:         clientAccess,
 		AllowedClientSubnets: allowedSubnets,
-		DHCPStart:            r.FormValue("dhcp_start"), DHCPEnd: r.FormValue("dhcp_end"), BootURL: r.FormValue("boot_url"), TFTPRoot: r.FormValue("tftp_root"),
+		DHCPStart:            r.FormValue("dhcp_start"), DHCPEnd: r.FormValue("dhcp_end"),
+		DHCPGateway:          dhcpGateway,
+		DHCPDNS:              dhcpDNS,
+		NATEnabled:           natEnabled,
+		NATInterface:         natInterface,
+		BootURL:              r.FormValue("boot_url"), TFTPRoot: r.FormValue("tftp_root"),
 		DefaultDriver:        r.FormValue("default_driver"),
 		ReuseFirmwareNetwork: r.FormValue("reuse_firmware_network") == "true",
 		WinPETimeoutSeconds:  parseWinPEFormInt(r.FormValue("winpe_timeout")),
@@ -149,6 +179,7 @@ func (s *Server) networkPage(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			data.Network = c
 			data.HasNetwork = true
+			data.UplinkInterfaces = HostUplinkInterfaces(c.Interface, c.NATInterface)
 		}
 	}
 	render(w, "network", data)
@@ -206,9 +237,12 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result = "error"
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction()))
+	_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction()))
 	active, readErr := s.Agent.Config(r.Context())
 	data := pageData{Info: info, Network: active, HasNetwork: readErr == nil}
+	if readErr == nil {
+		data.UplinkInterfaces = HostUplinkInterfaces(active.Interface, active.NATInterface)
+	}
 	if err != nil {
 		data.Message = "Ошибка применения: " + err.Error() + ". Показана активная конфигурация."
 	} else {
@@ -278,6 +312,30 @@ func (p pageData) NetworkChangedDHCPPool() bool {
 	return p.OldNetwork.DHCPStart != p.Network.DHCPStart || p.OldNetwork.DHCPEnd != p.Network.DHCPEnd
 }
 
+func (p pageData) DHCPDNSText() string {
+	return strings.Join(p.Network.DHCPDNS, ", ")
+}
+
+func (p pageData) OldDHCPDNSText() string {
+	return strings.Join(p.OldNetwork.DHCPDNS, ", ")
+}
+
+func (p pageData) NewDHCPDNSText() string {
+	return strings.Join(p.Network.DHCPDNS, ", ")
+}
+
+func (p pageData) NetworkChangedDHCPGateway() bool {
+	return p.OldNetwork.EffectiveDHCPGateway() != p.Network.EffectiveDHCPGateway()
+}
+
+func (p pageData) NetworkChangedDHCPDNS() bool {
+	return !reflect.DeepEqual(p.OldNetwork.DHCPDNS, p.Network.DHCPDNS)
+}
+
+func (p pageData) NetworkChangedNAT() bool {
+	return p.OldNetwork.NATEnabled != p.Network.NATEnabled || p.OldNetwork.NATInterface != p.Network.NATInterface
+}
+
 func (p pageData) NetworkChangedBootURL() bool {
 	return p.OldNetwork.BootURL != p.Network.BootURL
 }
@@ -319,6 +377,15 @@ func (p pageData) NetworkChangesCount() int {
 		count++
 	}
 	if p.NetworkChangedDHCPPool() {
+		count++
+	}
+	if p.NetworkChangedDHCPGateway() {
+		count++
+	}
+	if p.NetworkChangedDHCPDNS() {
+		count++
+	}
+	if p.NetworkChangedNAT() {
 		count++
 	}
 	if p.OldNetwork.BootURL != "" && p.NetworkChangedBootURL() {

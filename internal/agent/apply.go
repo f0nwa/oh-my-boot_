@@ -37,6 +37,7 @@ type Applier struct {
 	current           network.Config
 	WinPE             *WinPEWaitUpdater
 	LocalSMB          *LocalSMBManager
+	NAT               *NATManager
 	lastDriverUpdates []DriverScriptUpdate
 }
 
@@ -114,6 +115,17 @@ func (a *Applier) Status() Status {
 	return a.status
 }
 
+// ReconcileNAT reapplies the saved NAT state on service startup so PXE NAT
+// survives server reboots without separate systemd units.
+func (a *Applier) ReconcileNAT(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.NAT == nil || !a.status.Applied {
+		return nil
+	}
+	return a.NAT.Sync(ctx, a.current)
+}
+
 // Apply validates, tests and restarts a dedicated PXE dnsmasq instance.
 func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	a.mu.Lock()
@@ -161,7 +173,12 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	winpeChanged := c.EffectiveWinPETimeout() != a.current.EffectiveWinPETimeout() ||
 		c.EffectiveWinPERetry() != a.current.EffectiveWinPERetry() ||
 		c.EffectiveWinPEExitAction() != a.current.EffectiveWinPEExitAction()
-	dnsmasqUnchanged := a.status.Applied && previousExists && string(previous) == content && (winpeChanged || clientAccessChanged)
+	natChanged := c.NATEnabled != a.current.NATEnabled ||
+		c.NATInterface != a.current.NATInterface ||
+		c.Mode != a.current.Mode ||
+		c.Interface != a.current.Interface ||
+		c.Subnet != a.current.Subnet
+	dnsmasqUnchanged := a.status.Applied && previousExists && string(previous) == content && (winpeChanged || clientAccessChanged || natChanged)
 	if !dnsmasqUnchanged {
 		candidate, err := writeCandidate(a.configPath, []byte(content), 0o640)
 		if err != nil {
@@ -189,6 +206,21 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 		if err := a.LocalSMB.SyncPXENetwork(ctx); err != nil {
 			return errors.Join(
 				fmt.Errorf("sync samba for PXE network: %w", err),
+				rollbackState(),
+				a.rollback(ctx, previous, previousExists),
+				winpeRollback(),
+			)
+		}
+	}
+	if a.NAT != nil {
+		if err := a.NAT.Sync(ctx, c); err != nil {
+			var natRollbackErr error
+			if a.status.Applied {
+				natRollbackErr = a.NAT.Sync(ctx, a.current)
+			}
+			return errors.Join(
+				fmt.Errorf("sync PXE NAT: %w", err),
+				natRollbackErr,
 				rollbackState(),
 				a.rollback(ctx, previous, previousExists),
 				winpeRollback(),

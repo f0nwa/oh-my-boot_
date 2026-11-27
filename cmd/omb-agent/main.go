@@ -113,6 +113,10 @@ func main() {
 		Runner:           agent.ExecDriverCommandRunner{},
 	}
 	applier.LocalSMB = localSMB
+	applier.NAT = agent.NewSystemNATManager()
+	if err := applier.ReconcileNAT(context.Background()); err != nil {
+		log.Printf("Oh My Boot: reconcile PXE NAT: %v", err)
+	}
 	handler := agent.HandlerWithNFS(agent.HandlerWithUEFICAUSB(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), usbBuilder), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)

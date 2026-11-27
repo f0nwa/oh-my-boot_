@@ -8,12 +8,21 @@
   var chkReuse = form.querySelector('input[name="reuse_firmware_network"]');
   var selClientAccess = form.querySelector('select[name="client_access"]');
   var inpServerIP = form.querySelector('input[name="server_ip"]');
+  var inpInterface = form.querySelector('input[name="interface"]');
   var inpSubnet = form.querySelector('input[name="subnet"]');
   var subnetsRow = form.querySelector('[data-client-subnets-row]');
   var subnetsInput = subnetsRow ? subnetsRow.querySelector('textarea') : null;
   var anyWarn = form.querySelector('[data-client-any-warn]');
   var poolRow = form.querySelector('[data-pool-row]');
   var poolInputs = poolRow ? poolRow.querySelectorAll('input') : [];
+  var routingBlock = form.querySelector('[data-dhcp-routing-block]');
+  var inpGateway = form.querySelector('input[name="dhcp_gateway"]');
+  var inpDNS = form.querySelector('input[name="dhcp_dns"]');
+  var chkNAT = form.querySelector('input[name="nat_enabled"]');
+  var natBox = form.querySelector('[data-nat-box]');
+  var selNATIface = form.querySelector('select[name="nat_interface"]');
+  var natGwBadge = form.querySelector('[data-nat-gw-badge]');
+  var hasUplinks = selNATIface ? selNATIface.options.length > 0 : false;
   var saveBtn = form.querySelector('.form-actions button');
 
   var dynFile = document.getElementById('dyn-file');
@@ -21,6 +30,9 @@
   var dynMenu = document.getElementById('dyn-menu');
   var dynAccess = document.getElementById('dyn-access');
   var dynSMB = document.getElementById('dyn-smb');
+  var dynGW = document.getElementById('dyn-gw');
+  var dynDNS = document.getElementById('dyn-dns');
+  var dynNAT = document.getElementById('dyn-nat');
   var condMode = document.getElementById('dyn-cond-mode');
   var condDriver = document.getElementById('dyn-cond-driver');
   var dynSummary = document.getElementById('dyn-summary');
@@ -66,6 +78,49 @@
       poolRow.classList.toggle('net-pool-disabled', !isFull);
       for (var i = 0; i < poolInputs.length; i++) {
         poolInputs[i].disabled = !isFull;
+      }
+    }
+
+    var isNAT = isFull && hasUplinks && chkNAT && chkNAT.checked;
+    if (routingBlock) {
+      routingBlock.classList.toggle('net-pool-disabled', !isFull);
+    }
+    if (chkNAT) {
+      chkNAT.disabled = !isFull || !hasUplinks;
+    }
+    if (inpDNS) {
+      inpDNS.disabled = !isFull;
+    }
+    if (inpGateway) {
+      if (isNAT && inpServerIP) {
+        inpGateway.value = inpServerIP.value.trim();
+      }
+      inpGateway.disabled = !isFull || isNAT;
+    }
+    if (natGwBadge) {
+      natGwBadge.classList.toggle('hidden', !isNAT);
+    }
+    if (natBox) {
+      natBox.classList.toggle('hidden', !isNAT);
+    }
+    if (selNATIface) {
+      selNATIface.disabled = !isNAT;
+      selNATIface.required = isNAT;
+    }
+    if (dynGW) {
+      var gwText = isFull && inpGateway ? inpGateway.value.trim() : '';
+      dynGW.textContent = gwText || card.dataset.txtNone || '—';
+    }
+    if (dynDNS) {
+      var dnsText = isFull && inpDNS ? inpDNS.value.trim() : '';
+      dynDNS.textContent = dnsText || card.dataset.txtNone || '—';
+    }
+    if (dynNAT) {
+      if (isNAT && selNATIface && selNATIface.value) {
+        var pxeName = inpInterface ? inpInterface.value.trim() : '';
+        dynNAT.innerHTML = '<span class="dot dot-accent"></span><span class="mono">' + pxeName + ' → ' + selNATIface.value + '</span>';
+      } else {
+        dynNAT.textContent = card.dataset.txtNatOff || 'Off';
       }
     }
 

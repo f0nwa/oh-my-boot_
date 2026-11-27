@@ -345,6 +345,7 @@ type pageData struct {
 	Users                 []User
 	Network               network.Config
 	OldNetwork            network.Config
+	UplinkInterfaces      []UplinkInterface
 	Confirmation          string
 	HasNetwork            bool
 	Versions              []menuVersionRow

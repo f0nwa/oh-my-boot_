@@ -61,7 +61,7 @@ APT
 
 fresh_install() {
     local repo=$1 key=$2 mgmt_ip=${3:-} pxe_iface=${4:-none}
-    local pkg_meta pkg_path pkg_sha package_version commit install_channel deb="$work/install.deb"
+    local pkg_meta pkg_path pkg_sha package_version commit install_channel ubuntu deb="$work/install.deb"
     local account svc path password confirmation
 
     assert_no_pending "$state"
@@ -75,7 +75,8 @@ fresh_install() {
         if systemctl is-active --quiet "$svc"; then fail "Unexpected active service: $svc."; fi
     done
 
-    pkg_meta=$(resolve_repo_package "$repo" "$key")
+    ubuntu=$(detect_update_target)
+    pkg_meta=$(resolve_repo_package "$repo" "$key" "$ubuntu")
     IFS=$'\t' read -r pkg_path pkg_sha package_version commit install_channel <<< "$pkg_meta"
     stage_deb "$pkg_path" "$pkg_sha" "$deb"
     [[ $(package_identity "$deb" "$commit") == "$package_version" ]] || fail 'The package does not match the repository metadata.'

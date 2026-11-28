@@ -307,6 +307,7 @@ SETUP
     export OMB_SETUP_ARGS_FILE="$work/fresh-setup-args"
     getent() { return 1; }
     systemctl() { return 1; }
+    detect_update_target() { printf '26.04\n'; }
     resolve_repo_package() { printf '%s\t%s\t%s\t%s\t%s\n' "$work/fresh-repo/omb_0.3.0_amd64.deb" "$fake_sha" 0.3.0 "$fake_commit" stable; }
     package_identity() { printf '0.3.0\n'; }
     package_channel() { printf 'stable\n'; }
@@ -627,6 +628,26 @@ test "$(compute_update_scope "$work/old-boot" "$work/new-with-updater" "$work/no
         exit 1
     fi
     grep -Fq 'An update is pending' "$work/preflight-pending"
+)
+
+# 17. fresh_install passes detected Ubuntu target to resolve_repo_package.
+(
+    # shellcheck source=offline-install-lib.sh
+    source "$repo/scripts/offline-install-lib.sh"
+    state="$work/fresh-state-2404"
+    binary_dir="$work/fresh-bin-2404"
+    assert_no_pending() { return 0; }
+    getent() { return 1; }
+    systemctl() { return 1; }
+    detect_update_target() { printf '24.04\n'; }
+    resolve_repo_package() {
+        printf 'ARGS:%s|%s|%s\n' "$1" "$2" "${3:-}" > "$work/resolve-args"
+        return 1
+    }
+    (fresh_install /tmp/repo-2404 /tmp/key.pem) >/dev/null 2>&1 || true
+    test -f "$work/resolve-args"
+    got=$(cat "$work/resolve-args")
+    test "$got" = 'ARGS:/tmp/repo-2404|/tmp/key.pem|24.04'
 )
 
 echo 'All offline-deploy unit tests passed.'

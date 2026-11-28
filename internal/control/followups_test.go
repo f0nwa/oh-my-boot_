@@ -57,6 +57,7 @@ func TestNewInstallationWithSameDriversCreatesIndependentChoice(t *testing.T) {
 	if res := menuPost(t, s, "/installations", form); res.Code != http.StatusSeeOther {
 		t.Fatalf("first: %d %s", res.Code, res.Body.String())
 	}
+	waitQueues(t, s)
 	store.configs = append(store.configs, store.created[0])
 	res := menuPost(t, s, "/installations", form)
 	if res.Code != http.StatusSeeOther || len(store.created) != 1 || len(store.installations) != 2 {

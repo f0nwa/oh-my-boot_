@@ -322,7 +322,7 @@ func TestJournalctlDetectsSilentCursorReplacement(t *testing.T) {
 }
 
 func TestJournalctlCancellationAndInitialWindow(t *testing.T) {
-	dir := fakeJournalctl(t, `printf '%s\n' "$@" > "$JOURNAL_ARGS"
+	dir := fakeJournalctl(t, `printf '%s\n' "$@" > "$JOURNAL_ARGS.tmp" && mv "$JOURNAL_ARGS.tmp" "$JOURNAL_ARGS"
 exec sleep 30
 `)
 	argsPath := filepath.Join(dir, "args")

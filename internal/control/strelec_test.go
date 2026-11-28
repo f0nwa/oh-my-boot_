@@ -194,6 +194,7 @@ func TestStrelecSelectionReusesNewestPreparedDriverConfiguration(t *testing.T) {
 	if r := menuPost(t, s, "/installations", form); r.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", r.Code)
 	}
+	waitQueues(t, s)
 	newer := store.configs[len(store.configs)-1]
 	newer.ID += 1
 	store.configs = append(store.configs, newer)

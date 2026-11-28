@@ -4,7 +4,7 @@ section: os-scenarios
 order: 10
 title: Установка Windows 10/11 через WinPE
 summary: Как OMB готовит и загружает образы Windows 10 и 11 по сети через wimboot, WinPE и изолированную шару Samba.
-keywords: [windows, winpe, wimboot, boot.wim, install.wim, install.esd, omb-setup.cmd, ombisos, setup.exe, iso, media not ready, retrying, wpeinit]
+keywords: [windows, winpe, wimboot, boot.wim, install.wim, install.esd, omb-setup.cmd, ombwinpe, setup.exe, iso, media not ready, retrying, wpeinit]
 ---
 
 OMB разворачивает Windows 10 и Windows 11 (проверено в том числе на Windows 11 26H2) в Legacy BIOS и UEFI (с Secure Boot и без) без использования WDS и без модификации исходных ISO-образов и WIM/ESD-файлов.
@@ -21,9 +21,9 @@ OMB разворачивает Windows 10 и Windows 11 (проверено в �
 
 1. Вы загружаете или подключаете ISO-образ (или отдельные файлы `boot.wim` / `install.wim`) на локальном, SMB- или NFS-хранилище и запускаете проверку на соответствующей вкладке в [Библиотека → Образы](/images).
 2. При создании загрузки в [Библиотека → Загрузки](/installations) `omb-agent` подготавливает необходимые артефакты:
-   - для базового ISO (`omb-winiso@.service`) монтирует ISO только для чтения (`mount -o loop,ro`) в `/mnt/omb-iso/profiles/<id>`, извлекает минимальный комплект для старта WinPE (`boot.wim`, `BCD`, `boot.sdi`) в `/srv/omb/tftp/windows-profiles/<id>/` и публикует содержимое в read-only шаре Samba `[ombisos]`;
+   - для базового ISO (`omb-winiso@.service`) монтирует ISO только для чтения (`mount -o loop,ro`) в `/mnt/omb-iso/profiles/<id>`, извлекает минимальный комплект для старта WinPE (`boot.wim`, `BCD`, `boot.sdi`) в `/srv/omb/tftp/windows-profiles/<id>/` и публикует содержимое в read-only шаре Samba `[ombwinpe]`;
    - для отдельного `boot.wim` кэширует проверенный `boot.wim` в `/srv/omb/tftp/windows-boot-images/<id>/`;
-   - для отдельного `install.wim` / `install.esd` публикует файл через read-only bind-монтирование внутри `[ombisos]` и готовит скрипты запуска в `/srv/omb/tftp/windows-install-images/<id>/`.
+   - для отдельного `install.wim` / `install.esd` публикует файл через read-only bind-монтирование внутри `[ombwinpe]` и готовит скрипты запуска в `/srv/omb/tftp/windows-install-images/<id>/`.
 3. `omb-setup.cmd` генерируется из шаблона `/etc/omb/windows-profiles/omb-setup.cmd.in` с актуальными параметрами ожидания сети и действием после завершения Windows Setup.
 
 ## Подмена `boot.wim` и `install.wim`
@@ -48,7 +48,7 @@ OMB разворачивает Windows 10 и Windows 11 (проверено в �
 
 1. Загружает `/assets/windows/wimboot` (версия `v2.9.0`), `boot.wim`, `BCD`, `boot.sdi` и `omb-setup.cmd` по HTTP в оперативную память.
 2. Запускает WinPE и выполняет `omb-setup.cmd`.
-3. Инициализирует сеть (`wpeinit`) и циклически пытается подключить шару `\\<IP-OMB>\ombisos\<токен>` на диск `I:` с учётной записью `omb-iso` (только чтение).
+3. Инициализирует сеть (`wpeinit`) и циклически пытается подключить шару `\\<IP-OMB>\ombwinpe\<токен>` на диск `I:` с учётной записью `omb-iso` (только чтение).
 4. Как только сеть поднялась и шара подключена, цикл завершается сразу, не дожидаясь окончания лимита.
 5. Если к загрузке привязан файл ответов, он копируется в `X:\autounattend.xml` (а при режиме авторазметки запускается `pe.cmd`), после чего стартует `I:\setup.exe`.
 
@@ -90,4 +90,4 @@ OMB разворачивает Windows 10 и Windows 11 (проверено в �
 
 - **WinPE не получает IP или не видит шару:** в `boot.wim` нет драйвера сетевой карты этой модели. Загрузите INF-драйвер в [Библиотека → Драйверы](/drivers) и подключите его к загрузке (см. [Драйверы WinPE и сервисный образ Strelec](/wiki/drivers-and-strelec)).
 - **Установщик Windows не видит NVMe/RAID-диск:** добавьте драйвер контроллера хранения (например, Intel VMD / RST или VirtIO SCSI) в ту же конфигурацию драйверов WinPE.
-- **Шара `ombisos` недоступна после сбоя NAS:** проверьте статус исходного хранилища в [Система → Хранилища](/storages) — если ISO лежит на внешнем SMB/NFS и связь обрывалась, выполните переподключение хранилища.
+- **Шара `ombwinpe` недоступна после сбоя NAS:** проверьте статус исходного хранилища в [Система → Хранилища](/storages) — если ISO лежит на внешнем SMB/NFS и связь обрывалась, выполните переподключение хранилища.

@@ -22,7 +22,7 @@ flowchart LR
 
     subgraph Infra ["Инфраструктура ОС"]
         PG["PostgreSQL\nomb_control · omb_images · omb_boot"]
-        Samba["Samba (smbd)\n[ombisos] RO · [iso] приём"]
+        Samba["Samba (smbd)\n[ombwinpe] RO · [iso] приём"]
         TFTP["/srv/omb/tftp\n(загрузчики, WIM, профили)"]
     end
 
@@ -47,7 +47,7 @@ flowchart LR
 
     Client -->|"DHCP/Proxy + TFTP"| Dnsmasq
     Client -->|"HTTP :8080"| Boot
-    Client -->|"SMB [ombisos] RO"| Samba
+    Client -->|"SMB [ombwinpe] RO"| Samba
 ```
 
 ### Роли служб
@@ -113,7 +113,7 @@ flowchart TD
     end
 
     subgraph L5 ["5. Runtime-раздача клиентам"]
-        SambaRO["Samba [ombisos] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;"]
+        SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;"]
         BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/"]
         WinISO -->|"omb-winiso@id"| SambaRO
         Strelec -->|"omb-winiso@id"| SambaRO
@@ -140,8 +140,8 @@ flowchart TD
 2. **Меню и Загрузки (`installations`, `menu_draft`, `menu_versions`)** — «Загрузка» объединяет образ ОС, папку и название в меню, опциональный скрипт установки и конфигурацию драйверов WinPE. Изменения накапливаются в черновике (`menu_draft`) и не видны клиентам до явной публикации. Каждая опубликованная версия хранит снимок своих компонентов и допускает откат.
 3. **Скрипты установки (`windows_answer_variants`, `ubuntu_autoinstall_files`, `answer_installation_checks`)** — независимая библиотека сценариев Windows XML и Ubuntu cloud-init. Для Windows-сценариев совместимость с конкретным образом проверяется по метаданным XML и `install.wim`; в системе также хранится история ручных проверок (`answer_installation_checks`).
 4. **Драйверы и конфигурации WinPE (`winpe_driver_packages`, `winpe_driver_configs`)** — загруженные пакеты драйверов (папка или ZIP) внедряются через `wimlib-imagex` в базовый `boot.wim` вместе со скриптом `omb-setup.cmd` (параметры ожидания сети и действия по завершении Setup). Готовые WIM-файлы дедуплицируются по SHA-256 и хранятся в `/srv/omb/tftp/windows-driver-wims/`.
-5. **Образы ISO и runtime-монтирования (`omb_images.images`, `windows_profiles`, `ubuntu_sources`, `image_migrations`)** — `omb-images` индексирует ISO и собирает метаданные. Для Windows и Strelec `omb-agent` поднимает loopback-монтирование `omb-winiso@<id>` в `/mnt/omb-iso/profiles/<id>` и публикует его через read-only шару Samba `[ombisos]`. Для Ubuntu ядро и `initrd` извлекаются в `/srv/omb/tftp/ubuntu-sources/`. При перемещении ISO между хранилищами выполняется потоковый перенос с атомарной перепривязкой профилей и монтирований.
-6. **Хранилища и приём файлов (`omb_images.storages`, `file_server_settings`)** — локальный каталог `/var/lib/omb-images/iso`, внешние SMB-шары и NFS-экспорты (NFSv4.1/v3 с автоопределением `ro`/`rw`). Для удобной загрузки ISO в локальное хранилище предусмотрен отключаемый локальный файловый сервер: управляемая шара Samba `[iso]` (строго изолированная от PXE-шары `[ombisos]`) и встроенный SFTP-сервер на порту `2022` с отдельным паролем доступа в профиле пользователя.
+5. **Образы ISO и runtime-монтирования (`omb_images.images`, `windows_profiles`, `ubuntu_sources`, `image_migrations`)** — `omb-images` индексирует ISO и собирает метаданные. Для Windows и Strelec `omb-agent` поднимает loopback-монтирование `omb-winiso@<id>` в `/mnt/omb-iso/profiles/<id>` и публикует его через read-only шару Samba `[ombwinpe]`. Для Ubuntu ядро и `initrd` извлекаются в `/srv/omb/tftp/ubuntu-sources/`. При перемещении ISO между хранилищами выполняется потоковый перенос с атомарной перепривязкой профилей и монтирований.
+6. **Хранилища и приём файлов (`omb_images.storages`, `file_server_settings`)** — локальный каталог `/var/lib/omb-images/iso`, внешние SMB-шары и NFS-экспорты (NFSv4.1/v3 с автоопределением `ro`/`rw`). Для удобной загрузки ISO в локальное хранилище предусмотрен отключаемый локальный файловый сервер: управляемая шара Samba `[iso]` (строго изолированная от PXE-шары `[ombwinpe]`) и встроенный SFTP-сервер на порту `2022` с отдельным паролем доступа в профиле пользователя.
 
 ---
 
@@ -155,7 +155,7 @@ flowchart TD
 2. iPXE запрашивает `http://<OMB-IP>:8080/boot/menu.ipxe` и отправляет идентификационные параметры (`/boot/hello`).
 3. Оператор выбирает пункт меню (или истекает таймер пункта по умолчанию); `omb-boot` фиксирует выбор (`/boot/choice`). Если образ или хранилище в режиме обслуживания, клиент получает экран паузы без запуска установки.
 4. iPXE скачивает по HTTP `wimboot`, `BCD`, `boot.sdi`, модифицированный `boot.wim` (с внедрёнными драйверами) и `omb-setup.cmd` (выдача `windows-driver-configs/*/omb-setup.cmd` ограничена загрузочной подсетью).
-5. В среде WinPE запускается `omb-setup.cmd`: ожидает сеть с заданными таймаутом и паузой, подключает read-only шару `\\<OMB-IP>\ombisos\<token>` как диск `I:`, при наличии файла ответов копирует его в `X:\autounattend.xml` и запускает `I:\sources\setup.exe`.
+5. В среде WinPE запускается `omb-setup.cmd`: ожидает сеть с заданными таймаутом и паузой, подключает read-only шару `\\<OMB-IP>\ombwinpe\<token>` как диск `I:`, при наличии файла ответов копирует его в `X:\autounattend.xml` и запускает `I:\sources\setup.exe`.
 6. По завершении Windows Setup выполняется настроенное действие (перезагрузка, выключение или командная строка).
 
 ### Ubuntu Desktop
@@ -167,7 +167,7 @@ flowchart TD
 ### Сервисный образ Strelec
 
 1. Используется нативный PXE-сценарий образа: iPXE загружает `wimboot` и подготовленный WinPE-образ по HTTP.
-2. После старта WinPE подключает read-only шару `[ombisos]` для доступа к набору утилит и программ из исходного ISO.
+2. После старта WinPE подключает read-only шару `[ombwinpe]` для доступа к набору утилит и программ из исходного ISO.
 
 ---
 
@@ -184,7 +184,7 @@ flowchart TD
 | `/var/lib/omb-control/` | `omb-control` | TLS-сертификат и ключ веб-интерфейса (`control.crt`, `control.key`). |
 | `/srv/omb/tftp/` | `omb-dnsmasq`, `omb-boot`, `omb-agent` | Загрузчики iPXE/shim (`ipxeboot/`), профили Windows, кэш драйверных `boot.wim`, скрипты `omb-setup.cmd`, источники и `autoinstall` Ubuntu. |
 | `/mnt/omb-smb`, `/mnt/omb-nfs` | `omb-agent`, `omb-images` | Точки монтирования подключённых сетевых хранилищ (и `*-upload` для записи). |
-| `/mnt/omb-iso/profiles/<id>` | `omb-winiso@` | Read-only loopback-монтирования Windows и Strelec ISO для Samba `[ombisos]`. |
+| `/mnt/omb-iso/profiles/<id>` | `omb-winiso@` | Read-only loopback-монтирования Windows и Strelec ISO для Samba `[ombwinpe]`. |
 
 ---
 

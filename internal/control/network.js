@@ -163,7 +163,7 @@
       }
     }
     if (dynSMB && inpServerIP) {
-      dynSMB.textContent = '\\\\' + inpServerIP.value.trim() + '\\ombisos';
+      dynSMB.textContent = '\\\\' + inpServerIP.value.trim() + '\\ombwinpe';
     }
 
     dynFile.textContent = isSnp ? card.dataset.txtSnpFile : card.dataset.txtIpxeFile;

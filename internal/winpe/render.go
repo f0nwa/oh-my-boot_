@@ -24,7 +24,9 @@ func renderPassword(template []byte, password string) ([]byte, error) {
 	if bytes.Count(template, []byte(passwordToken)) != 1 {
 		return nil, fmt.Errorf("WinPE template must contain exactly one password token")
 	}
-	return bytes.Replace(template, []byte(passwordToken), []byte(password), 1), nil
+	out := bytes.Replace(template, []byte(passwordToken), []byte(password), 1)
+	out, _ = MigrateStartupShareName(out)
+	return out, nil
 }
 
 // RenderProfileStartup binds a WinPE script to one prepared ISO profile.
@@ -103,7 +105,7 @@ func RenderAnswerStartup(base []byte, profileID int64) ([]byte, error) {
 // RenderAnswerStartupSubdir turns a prepared Windows Setup startup script
 // (ISO, ISO with overridden install.wim, or bare install.wim) into a strict
 // answer-file variant without changing its network credential or media binding.
-// shareSubdir names the folder under \\<IP>\ombisos containing sources\install.{wim,esd}.
+// shareSubdir names the folder under \\<IP>\ombwinpe containing sources\install.{wim,esd}.
 func RenderAnswerStartupSubdir(base []byte, shareSubdir string) ([]byte, error) {
 	return renderAnswerStartup(base, shareSubdir, true)
 }

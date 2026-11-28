@@ -609,6 +609,19 @@ func HandlerWithDriverManager(applier *Applier, manager *SMBManager, windows *Wi
 			DriverUpdates: applier.LastDriverUpdates(),
 		})
 	})
+	mux.HandleFunc("POST /winpe-share/migrate", func(w http.ResponseWriter, r *http.Request) {
+		updates, err := applier.MigrateWinPEShare(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			DriverUpdates []DriverScriptUpdate `json:"driver_updates,omitempty"`
+		}{
+			DriverUpdates: updates,
+		})
+	})
 	return mux
 }
 

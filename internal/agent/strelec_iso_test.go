@@ -85,7 +85,7 @@ func TestStrelecPreparationUsesNativePXEWithoutWindowsSetup(t *testing.T) {
 	root := strelecISOFixture(t)
 	assets := t.TempDir()
 	runner := &strelecWIMFixture{wim: filepath.Join(root, "SSTR", "strelec11x64.wim")}
-	template := []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
+	template := []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
 	if err := prepareStrelecISOAssets(context.Background(), root, assets, 17, template, strings.Repeat("A", 32), runner); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestStrelecPreparationUsesNativePXEWithoutWindowsSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(script), `\\10.30.0.10\ombisos\17`) || !strings.Contains(string(script), `Files_11_x64.exe`) || strings.Contains(string(script), "setup.exe") {
+	if !strings.Contains(string(script), `\\10.30.0.10\ombwinpe\17`) || !strings.Contains(string(script), `Files_11_x64.exe`) || strings.Contains(string(script), "setup.exe") {
 		t.Fatalf("incorrect service startup: %s", script)
 	}
 	if _, err := os.Stat(filepath.Join(assets, "17", "winpeshl.ini")); !os.IsNotExist(err) {
@@ -118,7 +118,7 @@ func TestStrelecPreparationRejectsBrokenRecipeWithoutPublishing(t *testing.T) {
 	root := strelecISOFixture(t)
 	assets := t.TempDir()
 	runner := &strelecWIMFixture{wim: filepath.Join(root, "SSTR", "strelec11x64.wim"), malformed: true}
-	template := []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
+	template := []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
 	if err := prepareStrelecISOAssets(context.Background(), root, assets, 17, template, strings.Repeat("A", 32), runner); err == nil {
 		t.Fatal("accepted broken native PXE")
 	}
@@ -144,7 +144,7 @@ func TestStrelecRuntimeAcceptsServiceISOWithoutInstallerFiles(t *testing.T) {
 	mount := t.TempDir()
 	assets := t.TempDir()
 	req := WindowsISORequest{ID: 17, BootMode: ISOStrelecMode, StorageRoot: storage, RelativePath: "Strelec.iso", Size: info.Size(), Modified: info.ModTime()}
-	runtime := WindowsISORuntime{SourceRoot: base, MountRoot: mount, AssetRoot: assets, Mounter: strelecMounterFixture{}, Password: strings.Repeat("A", 32), Template: []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n"), WIMCommands: &strelecWIMFixture{wim: filepath.Join(mount, "17", "SSTR", "strelec11x64.wim")}}
+	runtime := WindowsISORuntime{SourceRoot: base, MountRoot: mount, AssetRoot: assets, Mounter: strelecMounterFixture{}, Password: strings.Repeat("A", 32), Template: []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n"), WIMCommands: &strelecWIMFixture{wim: filepath.Join(mount, "17", "SSTR", "strelec11x64.wim")}}
 	result, err := runtime.Prepare(context.Background(), req)
 	if err != nil || result.InstallFile != "" {
 		t.Fatalf("service preparation: %+v %v", result, err)

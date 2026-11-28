@@ -40,12 +40,12 @@ The next steps depend on the chosen boot type:
 
 1. iPXE downloads `/assets/windows/wimboot`, `BCD`, `boot.sdi`, `boot.wim` (base or with injected WinPE drivers), and `omb-setup.cmd` over HTTP.
 2. `wimboot` hands off execution to WinPE in RAM.
-3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default) and maps the read-only Samba share `\\<OMB-IP>\ombisos\<token>` as drive `I:` (where the ISO is loop-mounted read-only).
+3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default) and maps the read-only Samba share `\\<OMB-IP>\ombwinpe\<token>` as drive `I:` (where the ISO is loop-mounted read-only).
 4. If an answer file is attached, the script copies it to `X:\autounattend.xml`, launches `I:\setup.exe`, and executes the configured post-exit action (reboot, shutdown, or command prompt).
 
 ### Strelec service image (`SSTR`)
 
-Follows the same `wimboot` flow, booting the chosen WinPE 11 or WinPE 10 edition from the Strelec image, loading any injected WinPE drivers (`X:\omb-driver.log`), and mounting the composite image from the `[ombisos]` share (`X:\omb-strelec.log`).
+Follows the same `wimboot` flow, booting the chosen WinPE 11 or WinPE 10 edition from the Strelec image, loading any injected WinPE drivers (`X:\omb-driver.log`), and mounting the composite image from the `[ombwinpe]` share (`X:\omb-strelec.log`).
 
 ### Ubuntu Desktop amd64
 

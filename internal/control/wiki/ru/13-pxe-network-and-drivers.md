@@ -58,7 +58,7 @@ keywords: [сеть, dhcp, proxy dhcp, dnsmasq, snponly, ipxe.efi, mac, oui, sig
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Обязательный для Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — первичные загрузчики iPXE / shim | Обязательный для PXE |
 | **PXE** | `8080` | TCP | Меню iPXE и раздача файлов WinPE / ISO по HTTP (`omb-boot`) | Обязательный для PXE |
-| **PXE** | `445` | TCP | Samba-шара `[ombisos]` (установочные медиа Windows и Strelec) | Обязательный для Windows/Strelec |
+| **PXE** | `445` | TCP | Samba-шара `[ombwinpe]` (установочные медиа Windows и Strelec) | Обязательный для Windows/Strelec |
 | **Исходящие** | `445` | TCP | Внешнее SMB-хранилище (NAS) | Опциональный |
 | **Исходящие** | `2049` | TCP | Внешнее NFSv4.1-хранилище (NAS) | Опциональный |
 | **Исходящие** | `389`, `636` | TCP | Active Directory / LDAP (LDAPS) | Опциональный |

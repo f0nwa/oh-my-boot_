@@ -42,7 +42,7 @@ func setupDriverBuild(t *testing.T) (*DriverManager, string) {
 	if err := os.WriteFile(filepath.Join(parent, "boot.wim"), []byte("fake source WIM"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(parent, "omb-setup.cmd"), []byte("@echo off\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombisos AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA /user:omb-iso\r\nY:\\17\\sources\\setup.exe /InstallFrom:Y:\\17\\sources\\install.wim\r\n:failed\r\ncmd /k\r\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(parent, "omb-setup.cmd"), []byte("@echo off\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombwinpe AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA /user:omb-iso\r\nY:\\17\\sources\\setup.exe /InstallFrom:Y:\\17\\sources\\install.wim\r\n:failed\r\ncmd /k\r\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	archive := driverArchive(t)
@@ -173,7 +173,7 @@ func TestDriverWIMCheckRejectsCorruptedOutput(t *testing.T) {
 func TestDriverWIMSupportsStrelecNativeStartup(t *testing.T) {
 	m, hash := setupDriverBuild(t)
 	native := []byte("net use Z: \\\\demo\\share /user:demo demo\r\nZ:\\SSTR\\MInst\\Portable\\x64\\Files_11_x64.exe\r\nexit\r\n")
-	template := []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
+	template := []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
 	base, err := winpe.RenderStrelecNetwork(native, template, strings.Repeat("A", 32), 17)
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func TestDriverWIMSplitInstallStartupAndFailFast(t *testing.T) {
 	}
 
 	// 2. Configure Template & Password; missing InstallFile still fails fast.
-	m.Template = []byte("@echo off\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n:media_ready\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n:failed\r\ncmd /k\r\n")
+	m.Template = []byte("@echo off\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n:media_ready\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n:failed\r\ncmd /k\r\n")
 	m.Password = strings.Repeat("A", 32)
 	badReqNoFile := DriverBuildRequest{
 		ConfigID:       31,
@@ -353,7 +353,7 @@ func TestDriverWIMSplitInstallStartupAndFailFast(t *testing.T) {
 	for _, want := range []string{
 		"drvload",
 		`X:\sources\setup.exe /InstallFrom:Y:\install-5\sources\install.esd /Unattend:X:\Windows\System32\omb-answer.xml`,
-		`net use I: \\10.30.0.10\ombisos\install-5`,
+		`net use I: \\10.30.0.10\ombwinpe\install-5`,
 	} {
 		if !strings.Contains(string(script), want) {
 			t.Fatalf("bare split driver script missing %q:\n%s", want, script)

@@ -189,7 +189,7 @@ func (u *UI) SummaryBox(opts Options, mgmtIface string) {
 		}
 		row(u.t("PXE-интерфейс", "PXE interface"), pxeText, "")
 		row(u.t("Режим DHCP", "DHCP mode"), u.t("Пропустить", "Skip"), "")
-		row(u.t("Samba (ombisos)", "Samba (ombisos)"), u.t("локально (отключено до настройки PXE)", "local-only (disabled until PXE setup)"), "")
+		row(u.t("Samba (ombwinpe)", "Samba (ombwinpe)"), u.t("локально (отключено до настройки PXE)", "local-only (disabled until PXE setup)"), "")
 		row(u.t("URL меню iPXE", "iPXE menu URL"), fmt.Sprintf("http://%s:8080/boot/menu.ipxe", opts.ManagementIP), "")
 	} else {
 		row(u.t("PXE-интерфейс", "PXE interface"), opts.PXEInterface, opts.PXEServerIP+", "+opts.PXESubnet)
@@ -198,7 +198,7 @@ func (u *UI) SummaryBox(opts Options, mgmtIface string) {
 			dhcpLabel = fmt.Sprintf("Full DHCP (%s – %s)", opts.DHCPStart, opts.DHCPEnd)
 		}
 		row(u.t("Режим DHCP", "DHCP mode"), dhcpLabel, "")
-		row(u.t("Samba (ombisos)", "Samba (ombisos)"), u.t("автонастройка под "+opts.PXESubnet, "auto-configured for "+opts.PXESubnet), "")
+		row(u.t("Samba (ombwinpe)", "Samba (ombwinpe)"), u.t("автонастройка под "+opts.PXESubnet, "auto-configured for "+opts.PXESubnet), "")
 		row(u.t("URL меню iPXE", "iPXE menu URL"), fmt.Sprintf("http://%s:8080/boot/menu.ipxe", opts.PXEServerIP), "")
 	}
 

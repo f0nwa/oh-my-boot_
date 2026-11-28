@@ -110,7 +110,7 @@
 | Сегмент | Порты | Назначение |
 | --- | --- | --- |
 | **Management** | `TCP 8443` *(обяз.)*, `TCP 2022` *(SFTP)*, `TCP 445` *(SMB `[iso]`)* | Веб-панель `omb-control` (HTTPS) и опциональная загрузка ISO |
-| **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP-меню (`omb-boot`), Samba `[ombisos]` |
+| **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP-меню (`omb-boot`), Samba `[ombwinpe]` |
 
 Полная таблица (включая исходящие порты NAS / AD / Keycloak / NTP) и готовые правила `ufw` — в [разделе портов и файрвола](docs/installation.md#сетевые-порты-и-файрвол).
 

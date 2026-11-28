@@ -39,7 +39,7 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | UDP `67` | `omb-dnsmasq` | Загрузочная PXE-сеть — DHCP-сервер (в режиме Full DHCP) |
 | UDP `4011` | `omb-dnsmasq` | Загрузочная PXE-сеть — Proxy DHCP |
 | UDP `69` | `omb-dnsmasq` | Загрузочная PXE-сеть — TFTP (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) |
-| TCP `445` | `smbd` | Загрузочная PXE-сеть для RO-шары `[ombisos]` (ограничено `hosts allow`) и сеть управления для шары `[iso]` (если включена) |
+| TCP `445` | `smbd` | Загрузочная PXE-сеть для RO-шары `[ombwinpe]` (ограничено `hosts allow`) и сеть управления для шары `[iso]` (если включена) |
 | TCP `2022` (настраивается) | `omb-control` | Сеть управления — встроенный SFTPv3-сервер для загрузки ISO (если включён) |
 
 ## Ограничения `omb-agent.service`

@@ -24,13 +24,20 @@ const (
 )
 
 // ResolveWinPETemplate reads the customized WinPE startup template if present,
-// falling back to the read-only system default.
+// falling back to the read-only system default. Any legacy \ombisos share name
+// is normalized to \ombwinpe in memory so packaged /usr/share/omb templates can
+// stay byte-identical across offline upgrades.
 func ResolveWinPETemplate(customPath, fallbackPath string) ([]byte, error) {
 	if info, err := os.Lstat(customPath); err == nil {
 		if !info.Mode().IsRegular() || info.Size() == 0 {
 			return nil, fmt.Errorf("custom WinPE template is not a regular non-empty file")
 		}
-		return os.ReadFile(customPath)
+		raw, err := os.ReadFile(customPath)
+		if err != nil {
+			return nil, err
+		}
+		migrated, _ := winpe.MigrateStartupShareName(raw)
+		return migrated, nil
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -41,7 +48,12 @@ func ResolveWinPETemplate(customPath, fallbackPath string) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, fmt.Errorf("default WinPE template is not a regular non-empty file")
 	}
-	return os.ReadFile(fallbackPath)
+	raw, err := os.ReadFile(fallbackPath)
+	if err != nil {
+		return nil, err
+	}
+	migrated, _ := winpe.MigrateStartupShareName(raw)
+	return migrated, nil
 }
 
 type WindowsISORequest struct {

@@ -221,7 +221,7 @@ OMB allows uploading and downloading ISO images directly to and from local stora
 
 ### Protocols and Architecture
 
-- **SMB:** network share `[iso]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombisos]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access to `[iso]` uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
+- **SMB:** network share `[iso]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombwinpe]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access to `[iso]` uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
 - **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The sandbox is strictly confined to `/var/lib/omb-images/iso`. Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
 
 ### Access Permissions and Passwords

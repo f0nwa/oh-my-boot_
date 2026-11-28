@@ -22,7 +22,7 @@ flowchart LR
 
     subgraph Infra ["OS Infrastructure"]
         PG["PostgreSQL\nomb_control · omb_images · omb_boot"]
-        Samba["Samba (smbd)\n[ombisos] RO · [iso] intake"]
+        Samba["Samba (smbd)\n[ombwinpe] RO · [iso] intake"]
         TFTP["/srv/omb/tftp\n(loaders, WIMs, profiles)"]
     end
 
@@ -47,7 +47,7 @@ flowchart LR
 
     Client -->|"DHCP/Proxy + TFTP"| Dnsmasq
     Client -->|"HTTP :8080"| Boot
-    Client -->|"SMB [ombisos] RO"| Samba
+    Client -->|"SMB [ombwinpe] RO"| Samba
 ```
 
 ### Service Roles
@@ -113,7 +113,7 @@ flowchart TD
     end
 
     subgraph L5 ["5. Runtime Client Delivery"]
-        SambaRO["Samba [ombisos] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;"]
+        SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;"]
         BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/"]
         WinISO -->|"omb-winiso@id"| SambaRO
         Strelec -->|"omb-winiso@id"| SambaRO
@@ -140,8 +140,8 @@ flowchart TD
 2. **Menu and Boot Entries (`installations`, `menu_draft`, `menu_versions`)** — a boot entry combines an OS image, menu title/folder, optional installation script, and WinPE driver configuration. Edits accumulate in `menu_draft` and remain invisible to clients until published. Published versions retain component snapshots for rollback.
 3. **Installation Scripts (`windows_answer_variants`, `ubuntu_autoinstall_files`, `answer_installation_checks`)** — an unbound library of Windows XML and Ubuntu cloud-init scenarios. Windows script compatibility is checked against XML metadata and `install.wim`; manual verification records are tracked in `answer_installation_checks`.
 4. **WinPE Drivers and Configs (`winpe_driver_packages`, `winpe_driver_configs`)** — imported driver packages (folder or ZIP) are injected via `wimlib-imagex` into the base `boot.wim` along with `omb-setup.cmd` (network wait timeout/retry and post-Setup exit action). Built WIMs are deduplicated by SHA-256 under `/srv/omb/tftp/windows-driver-wims/`.
-5. **ISO Images and Runtime Mounts (`omb_images.images`, `windows_profiles`, `ubuntu_sources`, `image_migrations`)** — `omb-images` indexes ISOs and extracts metadata. For Windows and Strelec, `omb-agent` runs `omb-winiso@<id>` to loopback-mount the ISO at `/mnt/omb-iso/profiles/<id>` and share it read-only via Samba `[ombisos]`. For Ubuntu, `vmlinuz` and `initrd` are extracted under `/srv/omb/tftp/ubuntu-sources/`. ISO migration streams the file between storages and atomically rebinds profiles and mounts.
-6. **Storages and File Intake (`omb_images.storages`, `file_server_settings`)** — local directory `/var/lib/omb-images/iso`, remote SMB shares, and NFS exports (NFSv4.1/v3 with automatic `ro`/`rw` detection). For convenient ISO uploads to local storage, OMB provides an optional local file server: a managed Samba share `[iso]` (strictly isolated from the PXE share `[ombisos]`) and a built-in SFTP server on port `2022` using a dedicated file-access password configured in the user profile.
+5. **ISO Images and Runtime Mounts (`omb_images.images`, `windows_profiles`, `ubuntu_sources`, `image_migrations`)** — `omb-images` indexes ISOs and extracts metadata. For Windows and Strelec, `omb-agent` runs `omb-winiso@<id>` to loopback-mount the ISO at `/mnt/omb-iso/profiles/<id>` and share it read-only via Samba `[ombwinpe]`. For Ubuntu, `vmlinuz` and `initrd` are extracted under `/srv/omb/tftp/ubuntu-sources/`. ISO migration streams the file between storages and atomically rebinds profiles and mounts.
+6. **Storages and File Intake (`omb_images.storages`, `file_server_settings`)** — local directory `/var/lib/omb-images/iso`, remote SMB shares, and NFS exports (NFSv4.1/v3 with automatic `ro`/`rw` detection). For convenient ISO uploads to local storage, OMB provides an optional local file server: a managed Samba share `[iso]` (strictly isolated from the PXE share `[ombwinpe]`) and a built-in SFTP server on port `2022` using a dedicated file-access password configured in the user profile.
 
 ---
 
@@ -155,7 +155,7 @@ flowchart TD
 2. iPXE fetches `http://<OMB-IP>:8080/boot/menu.ipxe` and reports machine attributes (`/boot/hello`).
 3. The operator picks a menu item (or the default timer expires); `omb-boot` logs the choice (`/boot/choice`). If the target image or storage is in maintenance mode, the client sees a pause screen instead of starting installation.
 4. iPXE downloads `wimboot`, `BCD`, `boot.sdi`, the driver-injected `boot.wim`, and `omb-setup.cmd` over HTTP (access to `windows-driver-configs/*/omb-setup.cmd` is restricted to the boot subnet).
-5. Inside WinPE, `omb-setup.cmd` waits for network connectivity, maps the read-only share `\\<OMB-IP>\ombisos\<token>` as `I:`, copies the answer file to `X:\autounattend.xml` if configured, and launches `I:\sources\setup.exe`.
+5. Inside WinPE, `omb-setup.cmd` waits for network connectivity, maps the read-only share `\\<OMB-IP>\ombwinpe\<token>` as `I:`, copies the answer file to `X:\autounattend.xml` if configured, and launches `I:\sources\setup.exe`.
 6. When Windows Setup exits, the configured exit action runs (reboot, shutdown, or command prompt).
 
 ### Ubuntu Desktop
@@ -167,7 +167,7 @@ flowchart TD
 ### Strelec Service Image
 
 1. Follows the image's native PXE recipe: iPXE downloads `wimboot` and the prepared WinPE image over HTTP.
-2. After booting, WinPE maps the read-only `[ombisos]` share to access the utilities and applications inside the source ISO.
+2. After booting, WinPE maps the read-only `[ombwinpe]` share to access the utilities and applications inside the source ISO.
 
 ---
 
@@ -184,7 +184,7 @@ flowchart TD
 | `/var/lib/omb-control/` | `omb-control` | Admin HTTPS TLS certificate and key (`control.crt`, `control.key`). |
 | `/srv/omb/tftp/` | `omb-dnsmasq`, `omb-boot`, `omb-agent` | iPXE/shim bootloaders (`ipxeboot/`), Windows profiles, cached driver `boot.wim` files, `omb-setup.cmd` scripts, Ubuntu sources and `autoinstall` files. |
 | `/mnt/omb-smb`, `/mnt/omb-nfs` | `omb-agent`, `omb-images` | Mount points for remote network storages (plus `*-upload` for write access). |
-| `/mnt/omb-iso/profiles/<id>` | `omb-winiso@` | Read-only loopback mounts of Windows and Strelec ISOs served via Samba `[ombisos]`. |
+| `/mnt/omb-iso/profiles/<id>` | `omb-winiso@` | Read-only loopback mounts of Windows and Strelec ISOs served via Samba `[ombwinpe]`. |
 
 ---
 

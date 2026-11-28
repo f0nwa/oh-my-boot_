@@ -30,7 +30,7 @@ On a clean Ubuntu Server installation, UFW is disabled by default so all require
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Required for Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — stage-1 bootloaders (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) | Required for PXE |
 | **PXE** | `8080` | TCP | iPXE boot menu and HTTP delivery of WinPE / ISO files (`omb-boot`) | Required for PXE |
-| **PXE** | `445` | TCP | Samba `[ombisos]` share (Windows and Strelec installation media) | Required for Windows/Strelec |
+| **PXE** | `445` | TCP | Samba `[ombwinpe]` share (Windows and Strelec installation media) | Required for Windows/Strelec |
 | **Outbound** | `445` | TCP | External SMB storage (NAS) | Optional |
 | **Outbound** | `2049` | TCP | External NFSv4.1 storage (NAS) | Optional |
 | **Outbound** | `389`, `636` | TCP | Active Directory / LDAP (LDAPS) authentication | Optional |
@@ -51,7 +51,7 @@ sudo ufw allow in on ens19 to any port 67 proto udp comment 'OMB DHCP'
 sudo ufw allow in on ens19 to any port 4011 proto udp comment 'OMB Proxy DHCP'
 sudo ufw allow in on ens19 to any port 69 proto udp comment 'OMB TFTP'
 sudo ufw allow in on ens19 to any port 8080 proto tcp comment 'OMB iPXE HTTP'
-sudo ufw allow in on ens19 to any port 445 proto tcp comment 'OMB Samba [ombisos]'
+sudo ufw allow in on ens19 to any port 445 proto tcp comment 'OMB Samba [ombwinpe]'
 ```
 
 ## Method 1: Online one-line install

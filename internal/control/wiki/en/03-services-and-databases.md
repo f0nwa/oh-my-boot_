@@ -20,7 +20,7 @@ OMB runs on a single Ubuntu Server host with no containers and no external messa
 | `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP or Proxy DHCP, TFTP delivery, and per-MAC driver rules |
 | `omb-winiso@.service` | `root` (oneshot) | Triggered by agent | Prepares and mounts (`mount -o loop,ro`) Windows/Strelec ISOs under `/mnt/omb-iso/profiles/<id>` |
 
-Alongside the six OMB units, the server runs system `postgresql` and `smbd` (Samba serves the boot share `[ombisos]` and, when enabled, the `[iso]` upload share).
+Alongside the six OMB units, the server runs system `postgresql` and `smbd` (Samba serves the boot share `[ombwinpe]` and, when enabled, the `[iso]` upload share).
 
 > [!IMPORTANT]
 > Stopping `omb-control` does not interrupt network booting: serving the published menu and images to clients is handled by `omb-boot`, `omb-dnsmasq`, and `smbd`.

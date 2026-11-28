@@ -64,7 +64,7 @@
         var parts = [];
         if (smbBtn.dataset.label) parts.push(smbBtn.dataset.label);
         if (smbBtn.dataset.ip) parts.push(smbBtn.dataset.ip);
-        if (smbBtn.dataset.profile) parts.push('\\\\ombisos\\' + smbBtn.dataset.profile);
+        if (smbBtn.dataset.profile) parts.push('\\\\ombwinpe\\' + smbBtn.dataset.profile);
         if (smbBtn.dataset.pid) parts.push('PID ' + smbBtn.dataset.pid);
         summary.textContent = parts.join(' · ');
       }

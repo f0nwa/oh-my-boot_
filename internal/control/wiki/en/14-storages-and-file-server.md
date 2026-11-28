@@ -47,7 +47,7 @@ An administrator can move any ISO image from one storage to another without recr
 
 For convenient uploading of large images (Windows, Strelec, Ubuntu) from admin workstations straight into `/var/lib/omb-images/iso`, OMB includes a local file server. Enable it from the `☰` menu on the local storage row in `/storages`:
 
-- **Samba share `[iso]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombisos]`, which is restricted to the PXE subnet.
+- **Samba share `[iso]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombwinpe]`, which is restricted to the PXE subnet.
 - **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb-images/iso`, blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
 
 Administrators grant per-user permissions (`none` / `ro` / `rw`) on [System → Users](/users). Each permitted user sets their own separate file-access password (12+ characters) in [Account](/account), which also displays ready-to-copy connection addresses for Windows, macOS, and Linux.

@@ -35,7 +35,7 @@ func TestDriverStartupRejectsUnsafePathAndMissingNetworkInit(t *testing.T) {
 
 func TestStrelecDriverStartupLoadsBeforeNetworkAndPreservesNativePrograms(t *testing.T) {
 	native := []byte("net start Netman\r\nnet use Z: \\\\demo\\share /user:demo demo\r\nZ:\\SSTR\\MInst\\Portable\\x64\\Files_11_x64.exe\r\nexit\r\n")
-	template := []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
+	template := []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
 	base, err := RenderStrelecNetwork(native, template, strings.Repeat("A", 32), 17)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestStrelecDriverStartupLoadsBeforeNetworkAndPreservesNativePrograms(t *tes
 
 func TestServiceDriverFailureDoesNotSkipOtherDriversOrNetwork(t *testing.T) {
 	native := []byte("net use Z: \\\\demo\\share /user:demo demo\r\nZ:\\SSTR\\MInst\\Portable\\x64\\Files_11_x64.exe\r\nexit\r\n")
-	template := []byte("net use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
+	template := []byte("net use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\n")
 	base, err := RenderStrelecNetwork(native, template, strings.Repeat("A", 32), 17)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestServiceDriverFailureDoesNotSkipOtherDriversOrNetwork(t *testing.T) {
 }
 
 func TestDriverStartupWorksWithSplitInstallModes(t *testing.T) {
-	template := []byte("@echo off\r\nset OMB_ISO_PASSWORD=__OMB_ISO_PASSWORD__\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombisos %OMB_ISO_PASSWORD% /user:omb-iso /persistent:no >nul 2>&1\r\n:media_ready\r\nif not exist Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__ goto failed\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n:failed\r\ncmd /k\r\n")
+	template := []byte("@echo off\r\nset OMB_ISO_PASSWORD=__OMB_ISO_PASSWORD__\r\nwpeinit\r\nnet use Y: \\\\10.30.0.10\\ombwinpe %OMB_ISO_PASSWORD% /user:omb-iso /persistent:no >nul 2>&1\r\n:media_ready\r\nif not exist Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__ goto failed\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n:failed\r\ncmd /k\r\n")
 	for _, setupSource := range []string{`X:\sources\setup.exe`, `Y:\17\sources\setup.exe`} {
 		base, err := RenderSplitInstallStartup(template, strings.Repeat("A", 32), setupSource, "install-5", "install.wim")
 		if err != nil {

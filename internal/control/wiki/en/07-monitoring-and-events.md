@@ -15,7 +15,7 @@ The [Now](/) page refreshes automatically and shows:
 
 - **Active client activity:** which machines just requested DHCP, downloaded a bootloader, opened the menu, or picked an installation.
 - **Secure Boot diagnostics:** if a client downloads `ipxe-shim.efi` but does not request `ipxe.efi` within 30 s, OMB flags the row with “Firmware rejected bootloader”.
-- **Active SMB and HTTP transfers.** See which machines are reading images from `[ombisos]` or downloading Ubuntu ISOs. An operator or administrator can force-close a stuck SMB session or cancel an HTTP transfer from the `☰` row menu. Once the installation image has been copied and WinPE has closed the file, the panel stops counting the SMB session as active even if the connection remains open.
+- **Active SMB and HTTP transfers.** See which machines are reading images from `[ombwinpe]` or downloading Ubuntu ISOs. An operator or administrator can force-close a stuck SMB session or cancel an HTTP transfer from the `☰` row menu. Once the installation image has been copied and WinPE has closed the file, the panel stops counting the SMB session as active even if the connection remains open.
 - **DHCP flood protection:** if a faulty NIC floods the server with requests, the DHCP event buffer caps entries at 50 per MAC, and the machine page lets you enable blocking (`<mac>,ignore` in `/var/lib/omb-dhcp/hosts`, applied via `SIGHUP` without restarting `dnsmasq`).
 - **Maintenance alerts:** when maintenance mode is active on a storage or image, a warning banner appears on Now.
 

@@ -54,6 +54,234 @@ func (a *Applier) UpdateWinPEScripts(ctx context.Context, attempts, retrySeconds
 	return updates, err
 }
 
+// MigrateWinPEShare rewrites legacy \\<IP>\ombisos UNC paths to \\<IP>\ombwinpe
+// in the custom template and all prepared WinPE scripts, returning checksums for
+// all ready driver configurations so Control can reconcile its database and menu.
+func (a *Applier) MigrateWinPEShare(ctx context.Context) ([]DriverScriptUpdate, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.WinPE == nil {
+		return nil, nil
+	}
+	return a.WinPE.MigrateShareName(ctx)
+}
+
+// MigrateShareName rewrites legacy \\<IP>\ombisos paths to \\<IP>\ombwinpe in
+// the custom template (if present) and all prepared profile, install-image, and
+// driver-configuration scripts without changing IP, wait settings, or exit actions.
+func (u *WinPEWaitUpdater) MigrateShareName(ctx context.Context) ([]DriverScriptUpdate, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var mutations []fileMutation
+
+	if u.CustomTemplatePath != "" {
+		if info, err := os.Lstat(u.CustomTemplatePath); err == nil {
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("custom WinPE template is not a regular file")
+			}
+			oldCustom, err := os.ReadFile(u.CustomTemplatePath)
+			if err != nil {
+				return nil, err
+			}
+			if newCustom, changed := winpe.MigrateStartupShareName(oldCustom); changed {
+				mutations = append(mutations, fileMutation{
+					path:       u.CustomTemplatePath,
+					mode:       info.Mode().Perm(),
+					existed:    true,
+					oldContent: oldCustom,
+					newContent: newCustom,
+				})
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+
+	if u.ProfileRoot != "" {
+		ids, err := numericSubdirs(u.ProfileRoot)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			for _, scriptName := range []string{"omb-setup.cmd", "omb-answer-setup.cmd"} {
+				scriptPath := filepath.Join(u.ProfileRoot, strconv.FormatInt(id, 10), scriptName)
+				info, err := os.Lstat(scriptPath)
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if !info.Mode().IsRegular() || info.Size() == 0 {
+					return nil, fmt.Errorf("WinPE script %s is not a regular non-empty file", scriptPath)
+				}
+				oldBytes, err := os.ReadFile(scriptPath)
+				if err != nil {
+					return nil, err
+				}
+				if newBytes, changed := winpe.MigrateStartupShareName(oldBytes); changed {
+					mutations = append(mutations, fileMutation{
+						path:       scriptPath,
+						mode:       info.Mode().Perm(),
+						existed:    true,
+						oldContent: oldBytes,
+						newContent: newBytes,
+					})
+				}
+			}
+		}
+	}
+
+	installAssetRoot := u.InstallImageAssetRoot
+	if installAssetRoot == "" && u.ProfileRoot != "" {
+		installAssetRoot = filepath.Join(filepath.Dir(u.ProfileRoot), "windows-install-images")
+	}
+	if installAssetRoot != "" {
+		ids, err := numericSubdirs(installAssetRoot)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			dir := filepath.Join(installAssetRoot, strconv.FormatInt(id, 10))
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range entries {
+				name := entry.Name()
+				if !strings.HasPrefix(name, "omb-") || !strings.HasSuffix(name, ".cmd") {
+					continue
+				}
+				scriptPath := filepath.Join(dir, name)
+				info, err := os.Lstat(scriptPath)
+				if err != nil {
+					return nil, err
+				}
+				if !info.Mode().IsRegular() || info.Size() == 0 {
+					return nil, fmt.Errorf("WinPE script %s is not a regular non-empty file", scriptPath)
+				}
+				oldBytes, err := os.ReadFile(scriptPath)
+				if err != nil {
+					return nil, err
+				}
+				if newBytes, changed := winpe.MigrateStartupShareName(oldBytes); changed {
+					mutations = append(mutations, fileMutation{
+						path:       scriptPath,
+						mode:       info.Mode().Perm(),
+						existed:    true,
+						oldContent: oldBytes,
+						newContent: newBytes,
+					})
+				}
+			}
+		}
+	}
+
+	var updates []DriverScriptUpdate
+	if u.DriverConfigRoot != "" {
+		ids, err := numericSubdirs(u.DriverConfigRoot)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			dir := filepath.Join(u.DriverConfigRoot, strconv.FormatInt(id, 10))
+			scriptPath := filepath.Join(dir, "omb-setup.cmd")
+			manifestPath := filepath.Join(dir, "build.json")
+
+			scriptInfo, err := os.Lstat(scriptPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("stat driver script %d: %w", id, err)
+			}
+			if !scriptInfo.Mode().IsRegular() || scriptInfo.Size() == 0 {
+				return nil, fmt.Errorf("driver script %d is not a regular file", id)
+			}
+			manifestInfo, err := os.Lstat(manifestPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("stat driver manifest %d: %w", id, err)
+			}
+			if !manifestInfo.Mode().IsRegular() || manifestInfo.Size() == 0 {
+				return nil, fmt.Errorf("driver manifest %d is not a regular file", id)
+			}
+
+			oldScript, err := os.ReadFile(scriptPath)
+			if err != nil {
+				return nil, err
+			}
+			oldManifest, err := os.ReadFile(manifestPath)
+			if err != nil {
+				return nil, err
+			}
+			var manifest driverConfigManifest
+			if err := json.Unmarshal(oldManifest, &manifest); err != nil {
+				return nil, fmt.Errorf("parse driver manifest %d: %w", id, err)
+			}
+			oldSum := sha256.Sum256(oldScript)
+			oldSHA := hex.EncodeToString(oldSum[:])
+			if manifest.Request.ConfigID != id || manifest.Result.ScriptSHA256 != oldSHA {
+				return nil, fmt.Errorf("driver manifest %d identity or script checksum mismatch", id)
+			}
+
+			newScript, changed := winpe.MigrateStartupShareName(oldScript)
+			newSum := sha256.Sum256(newScript)
+			newSHA := hex.EncodeToString(newSum[:])
+			updates = append(updates, DriverScriptUpdate{
+				ConfigID: id,
+				OldSHA:   oldSHA,
+				NewSHA:   newSHA,
+			})
+			if changed {
+				manifest.Result.ScriptSHA256 = newSHA
+				newManifest, err := json.Marshal(manifest)
+				if err != nil {
+					return nil, err
+				}
+				mutations = append(mutations,
+					fileMutation{
+						path:       scriptPath,
+						mode:       scriptInfo.Mode().Perm(),
+						existed:    true,
+						oldContent: oldScript,
+						newContent: newScript,
+					},
+					fileMutation{
+						path:       manifestPath,
+						mode:       manifestInfo.Mode().Perm(),
+						existed:    true,
+						oldContent: oldManifest,
+						newContent: newManifest,
+					},
+				)
+			}
+		}
+	}
+
+	var applied []fileMutation
+	rollback := func() error {
+		var errs []error
+		for i := len(applied) - 1; i >= 0; i-- {
+			m := applied[i]
+			if err := writeAtomic(m.path, m.oldContent, m.mode); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
+	for _, m := range mutations {
+		if err := writeAtomic(m.path, m.newContent, m.mode); err != nil {
+			return nil, errors.Join(fmt.Errorf("write %s: %w", m.path, err), rollback())
+		}
+		applied = append(applied, m)
+	}
+	return updates, nil
+}
+
 // LastDriverUpdates returns the driver script checksums from the most recent Apply.
 func (a *Applier) LastDriverUpdates() []DriverScriptUpdate {
 	a.mu.Lock()

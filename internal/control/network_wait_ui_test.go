@@ -403,3 +403,97 @@ func TestSyncWinPEDriverScriptsStore(t *testing.T) {
 	}
 }
 
+func TestSyncWinPEShare(t *testing.T) {
+	oldSHA := strings.Repeat("1", 64)
+	newSHA := strings.Repeat("2", 64)
+	makeMenu := func(sha string) string {
+		refsJSON, _ := json.Marshal([]menuDriverConfigRef{{
+			ID:           9,
+			ProfileID:    17,
+			WIMKey:       strings.Repeat("a", 64),
+			WIMSHA256:    strings.Repeat("b", 64),
+			ScriptSHA256: sha,
+		}})
+		return "#!ipxe\n" + menuDriverMarker + base64.RawURLEncoding.EncodeToString(refsJSON) + "\n"
+	}
+	makeAgent := func(updates []agent.DriverScriptUpdate) *AgentClient {
+		return inMemoryAgentClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/winpe-share/migrate" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"driver_updates": updates})
+		}))
+	}
+
+	t.Run("syncs when agent migrated scripts", func(t *testing.T) {
+		store := &networkWaitStore{
+			configs:  []DriverConfig{{ID: 9, State: "ready", Build: agent.DriverBuildResult{ScriptSHA256: oldSHA}}},
+			versions: []MenuVersion{{ID: 1, Active: true, Script: makeMenu(oldSHA)}},
+		}
+		boot, published := fakeBoot(t)
+		srv := &Server{
+			Store: store,
+			Boot:  boot,
+			Agent: makeAgent([]agent.DriverScriptUpdate{{ConfigID: 9, OldSHA: oldSHA, NewSHA: newSHA}}),
+		}
+		if err := srv.SyncWinPEShare(context.Background()); err != nil {
+			t.Fatalf("SyncWinPEShare: %v", err)
+		}
+		if store.configs[0].Build.ScriptSHA256 != newSHA {
+			t.Fatalf("db script_sha256 = %s, want %s", store.configs[0].Build.ScriptSHA256, newSHA)
+		}
+		if menuDriverConfigRefs(store.versions[0].Script)[9].ScriptSHA256 != newSHA {
+			t.Fatalf("expected updated menu_versions script ref with new SHA, got %q", store.versions[0].Script)
+		}
+		if len(*published) != 0 {
+			t.Fatalf("expected no omb-boot republish during startup migration, got %+v", *published)
+		}
+	})
+
+	t.Run("self-heals when agent already migrated before control started", func(t *testing.T) {
+		store := &networkWaitStore{
+			configs:  []DriverConfig{{ID: 9, State: "ready", Build: agent.DriverBuildResult{ScriptSHA256: oldSHA}}},
+			versions: []MenuVersion{{ID: 1, Active: true, Script: makeMenu(oldSHA)}},
+		}
+		boot, published := fakeBoot(t)
+		srv := &Server{
+			Store: store,
+			Boot:  boot,
+			Agent: makeAgent([]agent.DriverScriptUpdate{{ConfigID: 9, OldSHA: newSHA, NewSHA: newSHA}}),
+		}
+		if err := srv.SyncWinPEShare(context.Background()); err != nil {
+			t.Fatalf("SyncWinPEShare: %v", err)
+		}
+		if store.configs[0].Build.ScriptSHA256 != newSHA {
+			t.Fatalf("self-healed db script_sha256 = %s, want %s", store.configs[0].Build.ScriptSHA256, newSHA)
+		}
+		if menuDriverConfigRefs(store.versions[0].Script)[9].ScriptSHA256 != newSHA {
+			t.Fatalf("expected self-healed menu_versions script ref, got %q", store.versions[0].Script)
+		}
+		if len(*published) != 0 {
+			t.Fatalf("expected no omb-boot republish during startup self-heal, got %+v", *published)
+		}
+	})
+
+	t.Run("no-op when database already matches", func(t *testing.T) {
+		store := &networkWaitStore{
+			configs:  []DriverConfig{{ID: 9, State: "ready", Build: agent.DriverBuildResult{ScriptSHA256: newSHA}}},
+			versions: []MenuVersion{{ID: 1, Active: true, Script: makeMenu(newSHA)}},
+		}
+		boot, published := fakeBoot(t)
+		srv := &Server{
+			Store: store,
+			Boot:  boot,
+			Agent: makeAgent([]agent.DriverScriptUpdate{{ConfigID: 9, OldSHA: newSHA, NewSHA: newSHA}}),
+		}
+		if err := srv.SyncWinPEShare(context.Background()); err != nil {
+			t.Fatalf("SyncWinPEShare: %v", err)
+		}
+		if len(*published) != 0 {
+			t.Fatalf("expected no-op without republish, got %+v", *published)
+		}
+	})
+}
+

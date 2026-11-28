@@ -20,7 +20,7 @@ OMB работает на одном сервере Ubuntu Server без кон�
 | `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP или Proxy DHCP, раздача TFTP и правила драйверов по MAC |
 | `omb-winiso@.service` | `root` (oneshot) | Запускается агентом | Подготовка и `mount -o loop,ro` образов Windows/Strelec в `/mnt/omb-iso/profiles/<id>` |
 
-Кроме шести юнитов OMB на сервере работают системные `postgresql` и `smbd` (Samba раздаёт загрузочную шару `[ombisos]` и, если включено, шару `[iso]`).
+Кроме шести юнитов OMB на сервере работают системные `postgresql` и `smbd` (Samba раздаёт загрузочную шару `[ombwinpe]` и, если включено, шару `[iso]`).
 
 > [!IMPORTANT]
 > Остановка `omb-control` не прерывает сетевую загрузку: за выдачу опубликованного меню и образов клиентам отвечают `omb-boot`, `omb-dnsmasq` и `smbd`.

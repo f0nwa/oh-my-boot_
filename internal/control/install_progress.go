@@ -128,7 +128,7 @@ func installStep(e installEvent) machineStep {
 	case "connected":
 		step.Text = "WinPE подключился к установщику"
 		if e.Profile != "" {
-			step.Raw = fmt.Sprintf("%s · \\\\ombisos\\%s", e.IP, e.Profile)
+			step.Raw = fmt.Sprintf("%s · \\\\ombwinpe\\%s", e.IP, e.Profile)
 		}
 	case "copy":
 		step.Text, step.Raw = "Копирует Windows", "install.wim"

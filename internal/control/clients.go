@@ -749,6 +749,18 @@ func (c *AgentClient) ApplyWithWinPE(ctx context.Context, v network.Config) ([]a
 	return res.DriverUpdates, nil
 }
 
+// MigrateWinPEShare triggers idempotent migration of legacy \\<IP>\ombisos
+// paths to \\<IP>\ombwinpe in WinPE scripts and returns driver script hashes.
+func (c *AgentClient) MigrateWinPEShare(ctx context.Context) ([]agent.DriverScriptUpdate, error) {
+	var res struct {
+		DriverUpdates []agent.DriverScriptUpdate `json:"driver_updates"`
+	}
+	if err := localCall(ctx, c.http, "POST", "/winpe-share/migrate", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.DriverUpdates, nil
+}
+
 // DHCPEvents returns the PXE dnsmasq log lines the Agent reads from journald.
 func (c *AgentClient) DHCPEvents(ctx context.Context) ([]agent.DHCPEvent, error) {
 	var v []agent.DHCPEvent

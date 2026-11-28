@@ -434,14 +434,36 @@ func TestLocalSMBHTTPHandlersValidation(t *testing.T) {
 				wantStatus: http.StatusBadRequest,
 			},
 			{
-				name: "username too short",
+				name: "username with quotes",
+				payload: LocalSMBConfig{
+					Enabled: true,
+					Users: []LocalSMBUser{
+						{ID: 1, Username: `bad"user`, Mode: "rw"},
+					},
+				},
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name: "username with equals",
+				payload: LocalSMBConfig{
+					Enabled: true,
+					Users: []LocalSMBUser{
+						{ID: 1, Username: "bad=user", Mode: "rw"},
+					},
+				},
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name: "valid external and short usernames",
 				payload: LocalSMBConfig{
 					Enabled: true,
 					Users: []LocalSMBUser{
 						{ID: 1, Username: "ab", Mode: "rw"},
+						{ID: 2, Username: "user@corp.local", Mode: "ro"},
+						{ID: 3, Username: "Ivan Petrov", Mode: "rw"},
 					},
 				},
-				wantStatus: http.StatusBadRequest,
+				wantStatus: http.StatusNoContent,
 			},
 			{
 				name: "invalid mode",
@@ -560,10 +582,19 @@ func TestLocalSMBHTTPHandlersValidation(t *testing.T) {
 				name: "invalid username characters",
 				payload: LocalSMBPasswordRequest{
 					ID:       2,
-					Username: "engineer with spaces",
+					Username: "engineer;spaces",
 					Password: "SuperSecretPassword123!",
 				},
 				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name: "valid password with spaces and at-sign username",
+				payload: LocalSMBPasswordRequest{
+					ID:       2,
+					Username: "alice@corp.local",
+					Password: "SuperSecretPassword123!",
+				},
+				wantStatus: http.StatusNoContent,
 			},
 			{
 				name: "valid password",
@@ -911,5 +942,87 @@ func TestLocalSMBManagerMigrateShareName(t *testing.T) {
 	}
 	if len(runner.calls) != callsBefore {
 		t.Fatalf("expected idempotent no-op on second run, got %d new calls", len(runner.calls)-callsBefore)
+	}
+}
+
+func TestLocalSMBManagerApplyConfigValidatesTestparmEnablesSmbdAndSkipsExistingUser(t *testing.T) {
+	dir := t.TempDir()
+	smbConf := filepath.Join(dir, "smb.conf")
+	userMap := filepath.Join(dir, "samba-usermap.conf")
+	netState := filepath.Join(dir, "network.json")
+	if err := os.WriteFile(netState, []byte(`{"mode":"full","interface":"ens19","subnet":"10.30.0.0/24","server_ip":"10.30.0.10"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(smbConf, []byte("# original\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Existing unix user skips useradd; missing unix user runs useradd; enables smbd.
+	runner := &fakeLocalSMBRunner{
+		runFn: func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
+			if name == "id" && len(args) == 2 && args[1] == "omb-fs-2" {
+				return nil, fmt.Errorf("no such user")
+			}
+			return nil, nil
+		},
+	}
+	manager := &LocalSMBManager{
+		SMBConfPath:      smbConf,
+		UserMapPath:      userMap,
+		NetworkStatePath: netState,
+		StatePath:        filepath.Join(dir, "local-smb.json"),
+		LocalISORoot:     filepath.Join(dir, "iso"),
+		Runner:           runner,
+	}
+	err := manager.ApplyConfig(context.Background(), LocalSMBConfig{
+		Enabled:  true,
+		ListenIP: "192.0.2.10",
+		Users: []LocalSMBUser{
+			{ID: 1, Username: "alice@corp.local", Mode: "rw"},
+			{ID: 2, Username: "ab", Mode: "ro"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyConfig failed: %v", err)
+	}
+	if len(runner.findCalls("testparm")) != 1 {
+		t.Fatalf("expected 1 testparm validation call, got %+v", runner.findCalls("testparm"))
+	}
+	if !runner.hasCallWithArgs("systemctl", "enable", "--now", "smbd") {
+		t.Fatalf("expected systemctl enable --now smbd, calls=%+v", runner.calls)
+	}
+	useradds := runner.findCalls("useradd")
+	if len(useradds) != 1 || useradds[0].args[len(useradds[0].args)-1] != "omb-fs-2" {
+		t.Fatalf("expected useradd only for missing omb-fs-2 (not existing omb-fs-1), got %+v", useradds)
+	}
+
+	// 2. testparm error preserves existing smb.conf and does not call systemctl.
+	runnerFailTestparm := &fakeLocalSMBRunner{
+		runFn: func(_ context.Context, _ string, name string, _ ...string) ([]byte, error) {
+			if name == "testparm" {
+				return []byte("syntax error"), fmt.Errorf("exit status 1")
+			}
+			return nil, nil
+		},
+	}
+	manager.Runner = runnerFailTestparm
+	if err := os.WriteFile(smbConf, []byte("# preserved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ApplyConfig(context.Background(), LocalSMBConfig{Enabled: true}); err == nil {
+		t.Fatalf("expected ApplyConfig error on testparm failure")
+	}
+	gotConf, _ := os.ReadFile(smbConf)
+	if string(gotConf) != "# preserved\n" {
+		t.Fatalf("smb.conf overwritten despite testparm error: %q", string(gotConf))
+	}
+	if runnerFailTestparm.hasCallWithArgs("systemctl", "enable", "--now", "smbd") {
+		t.Fatalf("systemctl should not run after testparm failure")
+	}
+
+	// 3. Invalid ListenIP rejected.
+	manager.Runner = &fakeLocalSMBRunner{}
+	if err := manager.ApplyConfig(context.Background(), LocalSMBConfig{Enabled: true, ListenIP: "bad\nip"}); err == nil {
+		t.Fatalf("expected error on invalid ListenIP")
 	}
 }

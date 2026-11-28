@@ -182,6 +182,10 @@ func (s *Server) SyncLocalFileServer(ctx context.Context) error {
 	var smbUsers []agent.LocalSMBUser
 	for _, u := range users {
 		if u.Enabled && u.HasPassword && (u.Mode == FSAccessRO || u.Mode == FSAccessRW) {
+			if !agent.IsValidLocalSMBUsername(u.Username) {
+				log.Printf("sync local smb: skipping user id=%d with unsupported SMB username %q", u.ID, u.Username)
+				continue
+			}
 			smbUsers = append(smbUsers, agent.LocalSMBUser{
 				ID:       u.ID,
 				Username: u.Username,

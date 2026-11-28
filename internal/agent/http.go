@@ -794,7 +794,7 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 				http.Error(w, "invalid user ID", http.StatusBadRequest)
 				return
 			}
-			if !validLocalSMBUsername.MatchString(u.Username) {
+			if !IsValidLocalSMBUsername(u.Username) {
 				http.Error(w, "invalid username", http.StatusBadRequest)
 				return
 			}
@@ -823,7 +823,7 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 			http.Error(w, "invalid user ID", http.StatusBadRequest)
 			return
 		}
-		if !validLocalSMBUsername.MatchString(req.Username) {
+		if !IsValidLocalSMBUsername(req.Username) {
 			http.Error(w, "invalid username", http.StatusBadRequest)
 			return
 		}

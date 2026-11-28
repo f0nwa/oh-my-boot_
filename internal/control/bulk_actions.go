@@ -706,6 +706,9 @@ func (s *Server) installationsDeleteBatch(w http.ResponseWriter, r *http.Request
 		deleted++
 	}
 
+	if deleted > 0 {
+		_ = s.SyncBootAfterInstall(r.Context())
+	}
 	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/installations", "show", "q", "sort", "dir")
 	if deleted == 0 && skipped > 0 {
 		http.Error(w, firstSkip, http.StatusConflict)

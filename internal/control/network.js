@@ -33,6 +33,11 @@
   var dynGW = document.getElementById('dyn-gw');
   var dynDNS = document.getElementById('dyn-dns');
   var dynNAT = document.getElementById('dyn-nat');
+  var dynAIServer = document.getElementById('dyn-ai-server');
+  var dynAIClient = document.getElementById('dyn-ai-client');
+  var aiPauseRow = form.querySelector('[data-after-install-pause-row]');
+  var inpAIPause = form.querySelector('input[name="after_install_pause"]');
+  var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
   var condMode = document.getElementById('dyn-cond-mode');
   var condDriver = document.getElementById('dyn-cond-driver');
   var dynSummary = document.getElementById('dyn-summary');
@@ -44,6 +49,8 @@
     if (!el.name) continue;
     if (el.type === 'checkbox') {
       initialValues[el.name] = el.checked;
+    } else if (el.type === 'radio') {
+      if (el.checked) initialValues[el.name] = el.value;
     } else {
       initialValues[el.name] = el.value;
     }
@@ -55,6 +62,8 @@
       if (!el.name) continue;
       if (el.type === 'checkbox') {
         if (el.checked !== initialValues[el.name]) return true;
+      } else if (el.type === 'radio') {
+        if (el.checked && el.value !== initialValues[el.name]) return true;
       } else {
         if (el.value !== initialValues[el.name]) return true;
       }
@@ -175,6 +184,25 @@
       dynSummary.innerHTML = '<span class="dot dot-muted"></span>' + card.dataset.txtDisabled;
     } else {
       dynSummary.innerHTML = '<span class="dot dot-accent"></span>' + card.dataset.txtInactive;
+    }
+
+    var checkedAIServer = form.querySelector('input[name="after_install_server_mode"]:checked');
+    var aiMode = checkedAIServer ? checkedAIServer.value : 'pause';
+    if (aiPauseRow) {
+      aiPauseRow.classList.toggle('net-pool-disabled', aiMode !== 'pause');
+    }
+    if (dynAIServer) {
+      if (aiMode === 'menu') {
+        dynAIServer.textContent = card.dataset.txtAiMenu || 'menu';
+      } else if (aiMode === 'disk') {
+        dynAIServer.textContent = card.dataset.txtAiDisk || 'disk';
+      } else {
+        var sec = inpAIPause ? inpAIPause.value.trim() : '3';
+        dynAIServer.textContent = (card.dataset.txtAiPause || 'pause') + ' (' + (sec || '3') + ' ' + (card.dataset.txtSec || 's') + ')';
+      }
+    }
+    if (dynAIClient && chkAIClient) {
+      dynAIClient.textContent = chkAIClient.checked ? (card.dataset.txtOn || 'On') : (card.dataset.txtOff || 'Off');
     }
 
     updateSaveButton();

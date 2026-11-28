@@ -1585,3 +1585,4 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .local-boot-strip-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .local-boot-strip-actions form{margin:0}
 .local-boot-strip-actions .btn{margin:0}
+.pill .dot,.local-boot-strip .dot{margin-right:0}

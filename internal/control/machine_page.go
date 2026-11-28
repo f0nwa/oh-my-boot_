@@ -32,9 +32,10 @@ type machineStep struct {
 	// problem marks a boot file this step failed to deliver.
 	problem string
 
-	bootWIM      bool
-	ubuntuStage  string
-	ubuntuDetail string
+	bootWIM       bool
+	ubuntuStage   string
+	ubuntuDetail  string
+	localBootMode string
 }
 
 // bootSession is one boot attempt of a machine: its steps in time order and
@@ -87,6 +88,8 @@ func (b bootSession) OutcomeLabel() string {
 		return "Ubuntu установлена, перезагрузка"
 	case "ubuntu_failed":
 		return "Ошибка установки Ubuntu"
+	case "local_boot":
+		return "Загрузка с диска"
 	}
 	return "Получила файлы установки"
 }
@@ -99,7 +102,7 @@ func (b bootSession) ProblemFile() string { return problemFile(b.Problem) }
 // OK reports whether the attempt reached the installation files.
 func (b bootSession) OK() bool {
 	switch b.Outcome {
-	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done":
+	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done", "local_boot":
 		return true
 	}
 	return false
@@ -163,6 +166,21 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			if info, ok := parseUbuntuReportEvent(e); ok {
 				steps = append(steps, ubuntuStep(e, info))
 			}
+			continue
+		}
+		if e.Kind == "local_boot" {
+			mode := parseLocalBootEventMode(e)
+			step := machineStep{At: e.At, Stage: "Диск", Text: "Загрузка с диска (пауза)", localBootMode: "pause"}
+			switch mode {
+			case "disk":
+				step.Text = "Загрузка с диска (сразу)"
+				step.localBootMode = "disk"
+			case "menu_key":
+				step.Stage = "Меню"
+				step.Text = "Меню по клавише M"
+				step.localBootMode = "menu_key"
+			}
+			steps = append(steps, step)
 			continue
 		}
 		problem := fileProblem(e)
@@ -275,6 +293,10 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				// iPXE asks for an address itself after the loader.
 				step.Stage, step.Text = "iPXE", "iPXE запросил адрес"
 				progress.add("pxe")
+			case step.localBootMode == "menu_key":
+				progress.add("local_boot_menu")
+			case step.localBootMode != "":
+				progress.add("local_boot")
 			case step.Stage == "Меню":
 				progress.add("menu")
 			case step.Stage == "Выбор":
@@ -300,7 +322,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		}
 		sort.Strings(failed)
 		progress.addInstall(installState[i])
-		session.Outcome = map[string]string{"choice": "choice", "files": "files", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed"}[progress.stage()]
+		session.Outcome = map[string]string{"choice": "choice", "files": "files", "local_boot": "local_boot", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed"}[progress.stage()]
 		if progress.shimOnly() && now.Sub(shimAt) > shimRejectAfter {
 			session.Outcome = "loader_rejected"
 		}
@@ -333,6 +355,10 @@ func stepStage(step machineStep) string {
 		return "loader_failed"
 	case step.Stage == "TFTP":
 		return loaderStage(step.Raw)
+	case step.localBootMode == "menu_key":
+		return "local_boot_menu"
+	case step.localBootMode != "":
+		return "local_boot"
 	case step.Stage == "Меню":
 		return "menu"
 	case step.Stage == "Выбор":
@@ -366,6 +392,11 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := pageData{Info: requestInfo(r), MACFilter: mac, Message: r.URL.Query().Get("message"), Error: pageError(r), Form: pageForm(r)}
+	marks, aiPolicy, localBootOK := s.loadLocalBootContext(r.Context())
+	if localBootOK {
+		st := buildMachineLocalBootState(mac, marks, aiPolicy)
+		data.MachineLocalBoot = &st
+	}
 	var httpEvents []boot.Event
 	if s.Boot == nil {
 		data.EventError = "Служба Boot недоступна"

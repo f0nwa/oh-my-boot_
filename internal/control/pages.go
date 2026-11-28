@@ -309,6 +309,7 @@ type pageData struct {
 	Journal               *journalView
 	Wiki                  *wikiView
 	Machine               *machineCard
+	MachineLocalBoot      *machineLocalBootState
 	MachineList           *machineList
 	MachineImport         *machineImportPlan
 	Info                  requestContext

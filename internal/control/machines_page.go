@@ -36,6 +36,10 @@ type machineList struct {
 	RuleFilter *MacRule
 	HasRules   bool // the store keeps rules
 
+	BootFilter     string // "", "disk"
+	DiskBootCount  int
+	LocalBootKnown bool
+
 	// Pagination
 	Offset       int
 	Limit        int
@@ -45,12 +49,15 @@ type machineList struct {
 }
 
 // Filtered reports whether the table shows only part of the list.
-func (l machineList) Filtered() bool { return l.Query != "" || l.RuleFilter != nil }
+func (l machineList) Filtered() bool {
+	return l.Query != "" || l.RuleFilter != nil || l.BootFilter == "disk"
+}
 
 type machineListRow struct {
 	MachineInfo
-	Label    string // maker and model, else the network card's maker
-	HasModel bool   // Label is a model rather than the network card's maker
+	Label         string // maker and model, else the network card's maker
+	HasModel      bool   // Label is a model rather than the network card's maker
+	LocalBootDisk bool
 }
 
 // NoteShort is the note cut to fit a table cell.
@@ -82,6 +89,15 @@ var machineSorts = map[string]func(a, b machineListRow) int{
 	"serial":   func(a, b machineListRow) int { return compareFilled(a.Serial, b.Serial) },
 	"ip":       func(a, b machineListRow) int { return compareIP(a.LastIP, b.LastIP) },
 	"firmware": func(a, b machineListRow) int { return compareFilled(a.Firmware, b.Firmware) },
+	"boot": func(a, b machineListRow) int {
+		if a.LocalBootDisk != b.LocalBootDisk {
+			if a.LocalBootDisk {
+				return -1
+			}
+			return 1
+		}
+		return b.LastSeen.Compare(a.LastSeen)
+	},
 }
 
 // compareFilled orders text case-insensitively, empty values last.
@@ -146,11 +162,31 @@ func (r machineListRow) matches(query string) bool {
 	return false
 }
 
+func normalizeMachineBootFilter(raw string) string {
+	if strings.TrimSpace(raw) == "disk" {
+		return "disk"
+	}
+	return ""
+}
+
 // buildMachineList sorts and filters the book for the page. ruleFilter
 // narrows it to machines whose MAC starts with that rule's prefix.
 // When limit <= 0, no slice limit is applied.
 func buildMachineList(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter string, offset, limit int) machineList {
-	list := machineList{Available: true, Query: strings.TrimSpace(query), Sort: sortBy, Total: len(book), Offset: offset, Limit: limit}
+	return buildMachineListWithLocalBoot(book, query, sortBy, rules, ruleFilter, "", nil, boot.AfterInstallPolicy{}, false, offset, limit)
+}
+
+func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
+	list := machineList{
+		Available:      true,
+		Query:          strings.TrimSpace(query),
+		Sort:           sortBy,
+		BootFilter:     normalizeMachineBootFilter(bootFilter),
+		LocalBootKnown: localBootKnown,
+		Total:          len(book),
+		Offset:         offset,
+		Limit:          limit,
+	}
 	if list.Offset < 0 {
 		list.Offset = 0
 	}
@@ -170,7 +206,20 @@ func buildMachineList(book []MachineInfo, query, sortBy string, rules macRules, 
 		list.RuleFilter = macRules(list.Rules).find(prefix)
 	}
 	for _, info := range book {
-		row := machineListRow{MachineInfo: info, Label: machineLabel(&info, info.MAC), HasModel: info.Model() != ""}
+		diskBoot := false
+		if list.LocalBootKnown {
+			mark, hasMark := marks[strings.ToLower(info.MAC)]
+			diskBoot = policy.ResolveGate(mark, hasMark).Active
+			if diskBoot {
+				list.DiskBootCount++
+			}
+		}
+		row := machineListRow{
+			MachineInfo:   info,
+			Label:         machineLabel(&info, info.MAC),
+			HasModel:      info.Model() != "",
+			LocalBootDisk: diskBoot,
+		}
 		if info.Name != "" {
 			list.Named++
 		}
@@ -178,7 +227,8 @@ func buildMachineList(book []MachineInfo, query, sortBy string, rules macRules, 
 			list.NoModel++
 		}
 		inRule := list.RuleFilter == nil || strings.HasPrefix(info.MAC, list.RuleFilter.Prefix+":")
-		if inRule && row.matches(list.Query) {
+		inBoot := list.BootFilter != "disk" || row.LocalBootDisk
+		if inRule && inBoot && row.matches(list.Query) {
 			list.Rows = append(list.Rows, row)
 		}
 	}
@@ -217,8 +267,32 @@ func (l machineList) SortLink(column string) string {
 	if l.RuleFilter != nil {
 		v.Set("rule", l.RuleFilter.Prefix)
 	}
+	if l.BootFilter == "disk" {
+		v.Set("boot", "disk")
+	}
 	if column != "last" {
 		v.Set("sort", column)
+	}
+	if len(v) == 0 {
+		return "/machines"
+	}
+	return "/machines?" + v.Encode()
+}
+
+// BootFilterLink returns the page URL with the specified boot filter ("disk" or "").
+func (l machineList) BootFilterLink(bootFilter string) string {
+	v := url.Values{}
+	if l.Query != "" {
+		v.Set("q", l.Query)
+	}
+	if l.RuleFilter != nil {
+		v.Set("rule", l.RuleFilter.Prefix)
+	}
+	if bootFilter == "disk" {
+		v.Set("boot", "disk")
+	}
+	if l.Sort != "" && l.Sort != "last" {
+		v.Set("sort", l.Sort)
 	}
 	if len(v) == 0 {
 		return "/machines"
@@ -291,11 +365,12 @@ func (s *Server) machinesData(r *http.Request) pageData {
 	const limit = 50
 	machines, ok := s.refreshedBook(r.Context())
 	if ok {
-		list := buildMachineList(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), offset, limit)
+		marks, policy, localBootKnown := s.loadLocalBootContext(r.Context())
+		list := buildMachineListWithLocalBoot(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), marks, policy, localBootKnown, offset, limit)
 		_, list.HasRules = s.Store.(MacRuleBook)
 		data.MachineList = &list
 	} else {
-		data.MachineList = &machineList{Query: q.Get("q"), Offset: offset, Limit: limit}
+		data.MachineList = &machineList{Query: q.Get("q"), BootFilter: normalizeMachineBootFilter(q.Get("boot")), Offset: offset, Limit: limit}
 	}
 	role := data.Info.User.Role
 	data.MachineList.CanEdit = ok && Allowed(role, "images")
@@ -353,6 +428,9 @@ func machinesReturn(r *http.Request, message, mac string) string {
 		if _, ok := machineSorts[sortBy]; ok {
 			v.Set("sort", sortBy)
 		}
+	}
+	if r.PostFormValue("boot") == "disk" {
+		v.Set("boot", "disk")
 	}
 	v.Set("message", message)
 	out := "/machines?" + v.Encode()

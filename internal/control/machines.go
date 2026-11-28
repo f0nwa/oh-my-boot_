@@ -253,6 +253,14 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 			}
 			continue
 		}
+		if e.Kind == "local_boot" {
+			stage := "local_boot"
+			if parseLocalBootEventMode(e) == "menu_key" {
+				stage = "local_boot_menu"
+			}
+			byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: stage})
+			continue
+		}
 		en := entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "files"}
 		if e.Kind == "menu" {
 			en.stage = "menu"
@@ -423,7 +431,7 @@ func (s *Server) menuNames(ctx context.Context) map[string]string {
 // a UEFI shim aborts its first transfer on purpose before fetching the file
 // again, so the furthest step counts, not the last line.
 type bootProgress struct {
-	loaderSent, loaderFailed, ipxe, menu, choice, files bool
+	loaderSent, loaderFailed, ipxe, menu, choice, files, localBoot bool
 	// shim is a UEFI shim sent; chain is the loader it fetched after it.
 	// Without chain the shim never ran, and a DHCP answer after it is the
 	// firmware trying again, not iPXE.
@@ -440,11 +448,11 @@ func (b bootProgress) restartedBy(stage string) bool {
 	hasInstall := b.install > 0 || b.ubuntuStage != ""
 	switch stage {
 	case "loader", "loader_failed":
-		return b.ipxe || b.menu || b.choice || b.files || hasInstall
+		return b.ipxe || b.menu || b.choice || b.files || hasInstall || b.localBoot
 	case "loader_shim":
-		return b.chain || b.ipxe || b.menu || b.choice || b.files || hasInstall
+		return b.chain || b.ipxe || b.menu || b.choice || b.files || hasInstall || b.localBoot
 	case "menu":
-		return b.choice || b.files || hasInstall
+		return b.choice || b.files || hasInstall || b.localBoot
 	}
 	return false
 }
@@ -473,6 +481,11 @@ func (b *bootProgress) add(stage string) {
 		b.loaderFailed = true
 	case "menu":
 		b.menu = true
+	case "local_boot":
+		b.localBoot = true
+	case "local_boot_menu":
+		b.localBoot = false
+		b.menu = true
 	case "choice":
 		b.choice = true
 	case "files":
@@ -482,12 +495,12 @@ func (b *bootProgress) add(stage string) {
 
 // shimOnly reports a boot that got a UEFI shim and nothing after it.
 func (b bootProgress) shimOnly() bool {
-	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0 && b.ubuntuStage == ""
+	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0 && b.ubuntuStage == "" && !b.localBoot
 }
 
 // stage names the furthest step: copied, copy, winpe, winpe_left,
-// ubuntu_install, ubuntu_done, ubuntu_failed, files, choice, menu, ipxe,
-// loader, loader_failed or pxe.
+// ubuntu_install, ubuntu_done, ubuntu_failed, files, choice, local_boot, menu,
+// ipxe, loader, loader_failed or pxe.
 func (b bootProgress) stage() string {
 	switch b.ubuntuStage {
 	case "error":
@@ -505,6 +518,8 @@ func (b bootProgress) stage() string {
 		return "files"
 	case b.choice:
 		return "choice"
+	case b.localBoot:
+		return "local_boot"
 	case b.menu:
 		return "menu"
 	case b.ipxe:
@@ -557,6 +572,8 @@ func machineStageLabel(stage string) string {
 		return "iPXE запущен"
 	case "menu":
 		return "Меню"
+	case "local_boot":
+		return "Загрузка с диска"
 	case "choice":
 		return "Установка выбрана"
 	case "files":

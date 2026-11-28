@@ -80,7 +80,7 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		done, failed = 2, 2
 	case "ipxe":
 		done = 3
-	case "menu":
+	case "menu", "local_boot":
 		done = 4
 	case "choice":
 		done = 5
@@ -126,6 +126,9 @@ func machineTrail(row machineRow, live bool) []trailStep {
 	}
 	if row.Stage == "menu" && live {
 		steps[3].Sub = "ждёт выбора"
+	}
+	if row.Stage == "local_boot" {
+		steps[3].Sub = "загрузка с диска"
 	}
 	steps[4].Sub = row.Choice
 	// Later file or Setup progress never invents a missing choice event.

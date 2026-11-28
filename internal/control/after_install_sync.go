@@ -1,0 +1,128 @@
+package control
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"omb/internal/boot"
+	"omb/internal/network"
+)
+
+func normalizeAfterInstallSetting(raw string) (string, error) {
+	switch strings.TrimSpace(raw) {
+	case "", AfterInstallInherit:
+		return AfterInstallInherit, nil
+	case AfterInstallOn:
+		return AfterInstallOn, nil
+	case AfterInstallOff:
+		return AfterInstallOff, nil
+	default:
+		return "", fmt.Errorf("invalid after-install setting %q", raw)
+	}
+}
+
+func installationHasWindowsAnswer(item Installation, configs []DriverConfig) bool {
+	if item.AnswerID > 0 {
+		return true
+	}
+	if item.DriverConfigID > 0 {
+		for _, cfg := range configs {
+			if cfg.ID == item.DriverConfigID && cfg.AnswerID > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeInstallationAfterInstall ensures stored server/client overrides are
+// canonical and disables inapplicable overrides (service WinPE; Windows without
+// an answer file cannot receive client-side XML injection).
+func normalizeInstallationAfterInstall(item Installation, profile BootProfile, configs []DriverConfig) Installation {
+	srv, err := normalizeAfterInstallSetting(item.AfterInstallServer)
+	if err != nil {
+		srv = AfterInstallInherit
+	}
+	cli, err := normalizeAfterInstallSetting(item.AfterInstallClient)
+	if err != nil {
+		cli = AfterInstallInherit
+	}
+	if profile.Kind == BootProfileWinPEISO {
+		item.AfterInstallServer = AfterInstallInherit
+		item.AfterInstallClient = AfterInstallInherit
+		return item
+	}
+	if (profile.Kind == BootProfileWindowsISO || profile.Kind == BootProfileWindowsWIM) && !installationHasWindowsAnswer(item, configs) {
+		cli = AfterInstallInherit
+	}
+	item.AfterInstallServer = srv
+	item.AfterInstallClient = cli
+	return item
+}
+
+func buildAfterInstallPolicy(cfg network.Config, installations []Installation, profiles []BootProfile) boot.AfterInstallPolicy {
+	profileKind := make(map[int64]string, len(profiles))
+	for _, p := range profiles {
+		profileKind[p.ID] = p.Kind
+	}
+	pol := boot.AfterInstallPolicy{
+		ServerMode:      cfg.EffectiveAfterInstallServerMode(),
+		PauseSeconds:    cfg.EffectiveAfterInstallPause(),
+		ClientUEFIFirst: cfg.AfterInstallClientUEFIFirst,
+	}
+	if len(installations) > 0 {
+		pol.Installations = make(map[int64]boot.AfterInstallInstallationPolicy, len(installations))
+		for _, inst := range installations {
+			srv, err := normalizeAfterInstallSetting(inst.AfterInstallServer)
+			if err != nil {
+				srv = AfterInstallInherit
+			}
+			cli, err := normalizeAfterInstallSetting(inst.AfterInstallClient)
+			if err != nil {
+				cli = AfterInstallInherit
+			}
+			pol.Installations[inst.ID] = boot.AfterInstallInstallationPolicy{
+				ID:        inst.ID,
+				Title:     inst.Title,
+				IsService: profileKind[inst.BootProfileID] == BootProfileWinPEISO,
+				Server:    srv,
+				Client:    cli,
+			}
+		}
+	}
+	return pol
+}
+
+func (s *Server) currentAfterInstallPolicy(ctx context.Context) (boot.AfterInstallPolicy, network.Config, error) {
+	var cfg network.Config
+	if s.Agent != nil {
+		if loaded, err := s.Agent.Config(ctx); err == nil {
+			cfg = loaded
+		}
+	}
+	var installs []Installation
+	var profiles []BootProfile
+	if s.Store != nil {
+		if v, err := s.Store.Installations(ctx); err == nil {
+			installs = v
+		}
+		if v, err := s.Store.BootProfiles(ctx); err == nil {
+			profiles = v
+		}
+	}
+	return buildAfterInstallPolicy(cfg, installs, profiles), cfg, nil
+}
+
+// SyncBootAfterInstall pushes the active global + per-installation after-install
+// policy to omb-boot.
+func (s *Server) SyncBootAfterInstall(ctx context.Context) error {
+	if s.Boot == nil {
+		return nil
+	}
+	pol, _, err := s.currentAfterInstallPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	return s.Boot.SetAfterInstallPolicy(ctx, pol)
+}

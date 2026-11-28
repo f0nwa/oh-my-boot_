@@ -135,6 +135,9 @@ func main() {
 	if err := server.SyncBootAccess(pingCtx); err != nil {
 		log.Printf("boot access synchronization: %v", err)
 	}
+	if err := server.SyncBootAfterInstall(pingCtx); err != nil {
+		log.Printf("boot after-install synchronization: %v", err)
+	}
 	if err := server.SyncMaintenance(pingCtx); err != nil {
 		log.Printf("maintenance synchronization: %v", err)
 	}

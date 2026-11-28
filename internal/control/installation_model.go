@@ -8,6 +8,10 @@ const (
 	BootProfileWindowsWIM    = "windows_wim"
 	BootProfileUbuntuBuiltin = "ubuntu_builtin"
 	BootProfileUbuntuISO     = "ubuntu_iso"
+
+	AfterInstallInherit = "inherit"
+	AfterInstallOn      = "on"
+	AfterInstallOff     = "off"
 )
 
 // BootProfile identifies a shared boot source, independent of menu entries.
@@ -32,15 +36,17 @@ type BootProfile struct {
 // components. AutoinstallID is Ubuntu-only; published menu items retain their
 // own bindings.
 type Installation struct {
-	ID             int64
-	BootProfileID  int64
-	Title          string
-	Folder         string
-	AnswerID       int64
-	DriverConfigID int64
-	BootImageID    int64
-	InstallImageID int64
-	AutoinstallID  int64
+	ID                 int64
+	BootProfileID      int64
+	Title              string
+	Folder             string
+	AnswerID           int64
+	DriverConfigID     int64
+	BootImageID        int64
+	InstallImageID     int64
+	AutoinstallID      int64
+	AfterInstallServer string
+	AfterInstallClient string
 }
 
 // InstallationComponents freezes the optional components of a published entry.
@@ -102,6 +108,12 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 	}
 	if item.AnswerID < 0 || item.DriverConfigID < 0 || (item.AnswerID > 0 && item.DriverConfigID > 0) {
 		return fmt.Errorf("choose either an answer or a driver configuration")
+	}
+	if _, err := normalizeAfterInstallSetting(item.AfterInstallServer); err != nil {
+		return err
+	}
+	if _, err := normalizeAfterInstallSetting(item.AfterInstallClient); err != nil {
+		return err
 	}
 	switch profile.Kind {
 	case BootProfileUbuntuBuiltin, BootProfileUbuntuISO:

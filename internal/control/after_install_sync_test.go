@@ -1,0 +1,132 @@
+package control
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"path/filepath"
+	"testing"
+
+	"omb/internal/boot"
+	"omb/internal/network"
+)
+
+func TestAfterInstallSyncNormalizeAndPolicyBuild(t *testing.T) {
+	// Normalization and validation.
+	if got, err := normalizeAfterInstallSetting(""); err != nil || got != AfterInstallInherit {
+		t.Fatalf("empty setting: got %q, err=%v", got, err)
+	}
+	if _, err := normalizeAfterInstallSetting("invalid"); err == nil {
+		t.Fatalf("expected error for invalid override")
+	}
+
+	// Service WinPE forces both to inherit.
+	svc := normalizeInstallationAfterInstall(Installation{
+		AfterInstallServer: AfterInstallOn,
+		AfterInstallClient: AfterInstallOn,
+	}, BootProfile{Kind: BootProfileWinPEISO}, nil)
+	if svc.AfterInstallServer != AfterInstallInherit || svc.AfterInstallClient != AfterInstallInherit {
+		t.Fatalf("service WinPE should force inherit, got %+v", svc)
+	}
+
+	// Windows without answer or driver-answer forces client to inherit, keeps server.
+	winNoAns := normalizeInstallationAfterInstall(Installation{
+		AfterInstallServer: AfterInstallOff,
+		AfterInstallClient: AfterInstallOn,
+	}, BootProfile{Kind: BootProfileWindowsISO}, nil)
+	if winNoAns.AfterInstallServer != AfterInstallOff || winNoAns.AfterInstallClient != AfterInstallInherit {
+		t.Fatalf("Windows without answer: got %+v", winNoAns)
+	}
+
+	// Windows with driver config containing answer keeps client=on.
+	winDrvAns := normalizeInstallationAfterInstall(Installation{
+		DriverConfigID:     4,
+		AfterInstallServer: AfterInstallOn,
+		AfterInstallClient: AfterInstallOn,
+	}, BootProfile{Kind: BootProfileWindowsISO}, []DriverConfig{{ID: 4, AnswerID: 9}})
+	if winDrvAns.AfterInstallClient != AfterInstallOn {
+		t.Fatalf("Windows with driver answer should keep client=on, got %+v", winDrvAns)
+	}
+
+	// buildAfterInstallPolicy maps global + per-installation fields.
+	cfg := network.Config{
+		AfterInstallServerMode:      network.AfterInstallServerDisk,
+		AfterInstallPauseSeconds:    7,
+		AfterInstallClientUEFIFirst: true,
+	}
+	profiles := []BootProfile{
+		{ID: 1, Kind: BootProfileWindowsISO},
+		{ID: 2, Kind: BootProfileWinPEISO},
+		{ID: 3, Kind: BootProfileUbuntuISO},
+	}
+	installs := []Installation{
+		{ID: 10, BootProfileID: 1, Title: "Win11", AfterInstallServer: AfterInstallOn, AfterInstallClient: AfterInstallOff},
+		{ID: 11, BootProfileID: 2, Title: "Strelec"},
+		{ID: 12, BootProfileID: 3, Title: "Ubuntu", AfterInstallServer: AfterInstallOff, AfterInstallClient: AfterInstallOn},
+	}
+	pol := buildAfterInstallPolicy(cfg, installs, profiles)
+	if pol.ServerMode != boot.AfterInstallServerDisk || pol.PauseSeconds != 7 || !pol.ClientUEFIFirst {
+		t.Fatalf("global policy mismatch: %+v", pol)
+	}
+	if !pol.Installations[11].IsService || pol.Installations[10].IsService {
+		t.Fatalf("IsService mismatch: %+v", pol.Installations)
+	}
+	if pol.Installations[10].Server != boot.AfterInstallOn || pol.Installations[10].Client != boot.AfterInstallOff {
+		t.Fatalf("install 10 mismatch: %+v", pol.Installations[10])
+	}
+	if pol.Installations[12].Server != boot.AfterInstallOff || pol.Installations[12].Client != boot.AfterInstallOn {
+		t.Fatalf("install 12 mismatch: %+v", pol.Installations[12])
+	}
+}
+
+func TestAfterInstallSyncPushesPolicyAndMarksToBoot(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := boot.NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiMgr := boot.NewAfterInstallManager(filepath.Join(dir, "after-install.json"))
+	pub.SetAfterInstall(aiMgr)
+	pub.SetLocalBootStore(boot.NewMemoryLocalBootStore())
+
+	sock := filepath.Join(dir, "boot.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: boot.ControlHandler(pub, nil, nil)}
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	client := NewBootClient(sock)
+	policy := boot.AfterInstallPolicy{
+		ServerMode:      boot.AfterInstallServerPause,
+		PauseSeconds:    5,
+		ClientUEFIFirst: true,
+		Installations: map[int64]boot.AfterInstallInstallationPolicy{
+			7: {ID: 7, Title: "Ubuntu", Server: boot.AfterInstallOn, Client: boot.AfterInstallInherit},
+		},
+	}
+	if err := client.SetAfterInstallPolicy(context.Background(), policy); err != nil {
+		t.Fatalf("SetAfterInstallPolicy: %v", err)
+	}
+	got := aiMgr.Current()
+	if got.PauseSeconds != 5 || !got.ClientUEFIFirst || got.Installations[7].Title != "Ubuntu" {
+		t.Fatalf("policy not synced: %+v", got)
+	}
+
+	if err := client.SetLocalBootMark(context.Background(), "52:54:00:aa:bb:cc", "admin"); err != nil {
+		t.Fatalf("SetLocalBootMark: %v", err)
+	}
+	marks, err := client.LocalBootMarks(context.Background())
+	if err != nil || len(marks) != 1 || marks[0].MAC != "52:54:00:aa:bb:cc" || marks[0].SetBy != "admin" {
+		t.Fatalf("LocalBootMarks: %+v err=%v", marks, err)
+	}
+	if err := client.ClearLocalBootMark(context.Background(), "52:54:00:aa:bb:cc"); err != nil {
+		t.Fatalf("ClearLocalBootMark: %v", err)
+	}
+	marks, err = client.LocalBootMarks(context.Background())
+	if err != nil || len(marks) != 0 {
+		t.Fatalf("expected empty marks after clear, got %+v err=%v", marks, err)
+	}
+}

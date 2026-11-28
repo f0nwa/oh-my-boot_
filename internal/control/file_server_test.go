@@ -784,3 +784,34 @@ func TestLocalFileServerState(t *testing.T) {
 		t.Fatalf("expected IsLocalMaintenance=false")
 	}
 }
+
+func TestSyncLocalFileServerSkipsInvalidSMBUsernameWithoutBlockingOthers(t *testing.T) {
+	store := newFakeFileServerStore()
+	store.settings = FileServerSettings{SMBEnabled: true, SFTPEnabled: false, SFTPPort: 2022}
+	store.users = append(store.users,
+		User{ID: 20, Username: "alice@corp.local", Enabled: true, FSAccessMode: "rw", HasFSPassword: true},
+		User{ID: 21, Username: `bad"quote`, Enabled: true, FSAccessMode: "ro", HasFSPassword: true},
+	)
+
+	fakeSMB := &fakeLocalSMBClient{}
+	srv := &Server{
+		Store:    store,
+		LocalSMB: fakeSMB,
+	}
+	if err := srv.SyncLocalFileServer(context.Background()); err != nil {
+		t.Fatalf("SyncLocalFileServer failed: %v", err)
+	}
+	last := fakeSMB.lastApply()
+	var seenAlice, seenBad bool
+	for _, u := range last.Users {
+		if u.Username == "alice@corp.local" {
+			seenAlice = true
+		}
+		if u.Username == `bad"quote` {
+			seenBad = true
+		}
+	}
+	if !seenAlice || seenBad {
+		t.Fatalf("expected valid LDAP/OIDC username kept and quote-containing username skipped, got %+v", last.Users)
+	}
+}

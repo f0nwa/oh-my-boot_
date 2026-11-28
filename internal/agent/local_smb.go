@@ -4,17 +4,37 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"omb/internal/network"
 )
 
-var validLocalSMBUsername = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,32}$`)
+// IsValidLocalSMBUsername checks whether a web or external (LDAP/OIDC) username
+// is safe to write inside a quoted samba-usermap.conf entry.
+func IsValidLocalSMBUsername(name string) bool {
+	if name == "" || strings.TrimSpace(name) != name {
+		return false
+	}
+	if utf8.RuneCountInString(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+		switch r {
+		case '"', '=', ';', '#', '\\', '/':
+			return false
+		}
+	}
+	return true
+}
 
 type LocalSMBUser struct {
 	ID       int64  `json:"id"`
@@ -149,6 +169,10 @@ func (m *LocalSMBManager) readNetworkConfig() (iface, hostsAllow string) {
 }
 
 func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) error {
+	if cfg.ListenIP != "" && net.ParseIP(cfg.ListenIP) == nil {
+		return fmt.Errorf("invalid listen IP")
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -157,8 +181,8 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 
 	if !cfg.Enabled {
 		conf := renderDisabledSMBConf(pxeIface, pxeSubnet)
-		if err := writeAtomic(m.smbConfPath(), []byte(conf), 0644); err != nil {
-			return fmt.Errorf("write smb.conf: %w", err)
+		if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
+			return err
 		}
 		if err := m.saveState(cfg); err != nil {
 			return err
@@ -174,6 +198,17 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	sort.Slice(users, func(i, j int) bool {
 		return users[i].ID < users[j].ID
 	})
+	for _, u := range users {
+		if u.ID <= 0 {
+			return fmt.Errorf("invalid user ID")
+		}
+		if !IsValidLocalSMBUsername(u.Username) {
+			return fmt.Errorf("invalid username")
+		}
+		if u.Mode != "ro" && u.Mode != "rw" {
+			return fmt.Errorf("invalid user access mode")
+		}
+	}
 
 	if err := os.MkdirAll(m.localISORoot(), 0770); err != nil && !os.IsPermission(err) {
 		return fmt.Errorf("create local iso directory: %w", err)
@@ -181,7 +216,9 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 
 	for _, u := range users {
 		unixUser := fmt.Sprintf("omb-fs-%d", u.ID)
-		_, _ = runner.Run(ctx, "", "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "omb-fs-user", unixUser)
+		if err := ensureLocalSMBUnixUser(ctx, runner, unixUser); err != nil {
+			return err
+		}
 	}
 
 	var usermap strings.Builder
@@ -209,8 +246,8 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		users:       users,
 	})
 
-	if err := writeAtomic(m.smbConfPath(), []byte(conf), 0644); err != nil {
-		return fmt.Errorf("write smb.conf: %w", err)
+	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
+		return err
 	}
 	savedCfg := cfg
 	savedCfg.Users = users
@@ -221,9 +258,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	if validCount == 0 {
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
 	}
-	_, _ = runner.Run(ctx, "", "systemctl", "try-restart", "smbd")
-	_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "reload-config")
-	return nil
+	return m.enableAndReloadSMBD(ctx)
 }
 
 func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
@@ -255,46 +290,10 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 		conf = renderDisabledSMBConf(pxeIface, pxeSubnet)
 	}
 
-	candidate, err := writeCandidate(m.smbConfPath(), []byte(conf), 0o644)
-	if err != nil {
-		return fmt.Errorf("write smb.conf candidate: %w", err)
+	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
+		return err
 	}
-	defer os.Remove(candidate)
-
-	runner := m.runner()
-	if out, err := runner.Run(ctx, "", "testparm", "-s", candidate); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("validate smb.conf with testparm: %w: %s", err, msg)
-		}
-		return fmt.Errorf("validate smb.conf with testparm: %w", err)
-	}
-	if err := os.Rename(candidate, m.smbConfPath()); err != nil {
-		return fmt.Errorf("activate smb.conf: %w", err)
-	}
-
-	if out, err := runner.Run(ctx, "", "systemctl", "enable", "--now", "smbd"); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("enable smbd: %w: %s", err, msg)
-		}
-		return fmt.Errorf("enable smbd: %w", err)
-	}
-	if out, err := runner.Run(ctx, "", "systemctl", "try-restart", "smbd"); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("restart smbd: %w: %s", err, msg)
-		}
-		return fmt.Errorf("restart smbd: %w", err)
-	}
-	if out, err := runner.Run(ctx, "", "smbcontrol", "smbd", "reload-config"); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("reload smbd config: %w: %s", err, msg)
-		}
-		return fmt.Errorf("reload smbd config: %w", err)
-	}
-	return nil
+	return m.enableAndReloadSMBD(ctx)
 }
 
 // MigrateShareName rewrites a legacy [ombisos] section header in smb.conf to
@@ -359,11 +358,75 @@ func (m *LocalSMBManager) MigrateShareName(ctx context.Context) error {
 	return nil
 }
 
+func ensureLocalSMBUnixUser(ctx context.Context, runner CommandRunner, unixUser string) error {
+	if _, err := runner.Run(ctx, "", "id", "-u", unixUser); err == nil {
+		return nil
+	}
+	out, err := runner.Run(ctx, "", "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "omb-fs-user", unixUser)
+	if err != nil {
+		if _, idErr := runner.Run(ctx, "", "id", "-u", unixUser); idErr == nil {
+			return nil
+		}
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("create system user %s: %w: %s", unixUser, err, msg)
+		}
+		return fmt.Errorf("create system user %s: %w", unixUser, err)
+	}
+	return nil
+}
+
+func (m *LocalSMBManager) writeValidatedSMBConf(ctx context.Context, conf string) error {
+	candidate, err := writeCandidate(m.smbConfPath(), []byte(conf), 0o644)
+	if err != nil {
+		return fmt.Errorf("write smb.conf candidate: %w", err)
+	}
+	defer os.Remove(candidate)
+
+	runner := m.runner()
+	if out, err := runner.Run(ctx, "", "testparm", "-s", candidate); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("validate smb.conf with testparm: %w: %s", err, msg)
+		}
+		return fmt.Errorf("validate smb.conf with testparm: %w", err)
+	}
+	if err := os.Rename(candidate, m.smbConfPath()); err != nil {
+		return fmt.Errorf("activate smb.conf: %w", err)
+	}
+	return nil
+}
+
+func (m *LocalSMBManager) enableAndReloadSMBD(ctx context.Context) error {
+	runner := m.runner()
+	if out, err := runner.Run(ctx, "", "systemctl", "enable", "--now", "smbd"); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("enable smbd: %w: %s", err, msg)
+		}
+		return fmt.Errorf("enable smbd: %w", err)
+	}
+	if out, err := runner.Run(ctx, "", "systemctl", "try-restart", "smbd"); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("restart smbd: %w: %s", err, msg)
+		}
+		return fmt.Errorf("restart smbd: %w", err)
+	}
+	if out, err := runner.Run(ctx, "", "smbcontrol", "smbd", "reload-config"); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("reload smbd config: %w: %s", err, msg)
+		}
+		return fmt.Errorf("reload smbd config: %w", err)
+	}
+	return nil
+}
+
 func (m *LocalSMBManager) SetPassword(ctx context.Context, req LocalSMBPasswordRequest) error {
 	if req.ID <= 0 {
 		return fmt.Errorf("invalid user ID")
 	}
-	if !validLocalSMBUsername.MatchString(req.Username) {
+	if !IsValidLocalSMBUsername(req.Username) {
 		return fmt.Errorf("invalid username")
 	}
 	if len(req.Password) < 12 || strings.ContainsAny(req.Password, "\r\n") {
@@ -376,7 +439,9 @@ func (m *LocalSMBManager) SetPassword(ctx context.Context, req LocalSMBPasswordR
 	runner := m.runner()
 	unixUser := fmt.Sprintf("omb-fs-%d", req.ID)
 
-	_, _ = runner.Run(ctx, "", "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "omb-fs-user", unixUser)
+	if err := ensureLocalSMBUnixUser(ctx, runner, unixUser); err != nil {
+		return err
+	}
 
 	input := fmt.Sprintf("%s\n%s\n", req.Password, req.Password)
 	if _, err := runner.Run(ctx, input, "smbpasswd", "-a", "-s", unixUser); err != nil {

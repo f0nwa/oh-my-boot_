@@ -90,6 +90,7 @@ func (s InstallPrepareSnapshot) Signature() string {
 type installPrepareEntry struct {
 	job    InstallPrepareJob
 	runner func(ctx context.Context, setStage func(string)) error
+	cancel context.CancelFunc
 }
 
 type InstallPrepareManager struct {
@@ -201,10 +202,12 @@ func (m *InstallPrepareManager) runLoop() {
 		entry := m.queue[0]
 		m.queue = m.queue[1:]
 		now := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 21*time.Minute)
 		entry.job.State = "running"
 		entry.job.Stage = "iso"
 		entry.job.StageLabel = prepareStageLabel("iso")
 		entry.job.StartedAt = &now
+		entry.cancel = cancel
 		m.active = entry
 		m.mu.Unlock()
 
@@ -217,7 +220,6 @@ func (m *InstallPrepareManager) runLoop() {
 			m.mu.Unlock()
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 21*time.Minute)
 		err := entry.runner(ctx, setStage)
 		cancel()
 
@@ -285,6 +287,44 @@ func (m *InstallPrepareManager) Cancel(id string) (found bool, canceled bool) {
 		}
 	}
 	return false, false
+}
+
+// CancelForInstallation drops any queued or recent preparation jobs for
+// installationID and cancels the active preparation run if it targets it.
+func (m *InstallPrepareManager) CancelForInstallation(installationID int64) {
+	if m == nil || installationID <= 0 {
+		return
+	}
+	m.mu.Lock()
+	var cancelActive context.CancelFunc
+	if m.active != nil && m.active.job.InstallationID == installationID && m.active.cancel != nil {
+		cancelActive = m.active.cancel
+	}
+	if len(m.queue) > 0 {
+		kept := m.queue[:0]
+		for _, entry := range m.queue {
+			if entry.job.InstallationID != installationID {
+				kept = append(kept, entry)
+			}
+		}
+		m.queue = kept
+	}
+	if len(m.recent) > 0 {
+		keptRecent := m.recent[:0]
+		for _, j := range m.recent {
+			if j.InstallationID != installationID {
+				keptRecent = append(keptRecent, j)
+			}
+		}
+		m.recent = keptRecent
+	}
+	if m.active == nil && len(m.queue) == 0 && !m.workerRunning {
+		m.idleCond.Broadcast()
+	}
+	m.mu.Unlock()
+	if cancelActive != nil {
+		cancelActive()
+	}
 }
 
 func (m *InstallPrepareManager) Dismiss(id string) bool {

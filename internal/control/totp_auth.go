@@ -206,6 +206,13 @@ func (s *Server) setup2FAPage(w http.ResponseWriter, r *http.Request) {
 	render(w, "setup_2fa", pageData{Info: info, Error: pageError(r)})
 }
 
+const pendingTOTPTokenTTL = 15 * time.Minute
+
+type pendingTOTPPayload struct {
+	Secret    []byte `json:"s"`
+	ExpiresAt int64  `json:"exp"`
+}
+
 func (s *Server) account2FABegin(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	lang := normalizeLanguage(info.User.Language)
@@ -222,7 +229,15 @@ func (s *Server) account2FABegin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сгенерировать ключ 2FA"))
 		return
 	}
-	enc, err := s.Secrets.Encrypt(totpPendingAAD(info.User.ID), raw)
+	payloadBytes, err := json.Marshal(pendingTOTPPayload{
+		Secret:    raw,
+		ExpiresAt: time.Now().Add(pendingTOTPTokenTTL).Unix(),
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сгенерировать ключ 2FA"))
+		return
+	}
+	enc, err := s.Secrets.Encrypt(totpPendingAAD(info.User.ID), payloadBytes)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось зашифровать ключ 2FA"))
 		return
@@ -256,11 +271,17 @@ func (s *Server) account2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Сессия настройки 2FA недействительна. Начните заново."))
 		return
 	}
-	rawSecret, err := s.Secrets.Decrypt(totpPendingAAD(info.User.ID), pendingEnc)
+	decrypted, err := s.Secrets.Decrypt(totpPendingAAD(info.User.ID), pendingEnc)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Сессия настройки 2FA недействительна. Начните заново."))
 		return
 	}
+	var payload pendingTOTPPayload
+	if err := json.Unmarshal(decrypted, &payload); err != nil || len(payload.Secret) == 0 || time.Now().Unix() > payload.ExpiresAt {
+		writeJSONError(w, http.StatusBadRequest, translate(lang, "Сессия настройки 2FA недействительна. Начните заново."))
+		return
+	}
+	rawSecret := payload.Secret
 	step, ok := totp.VerifyCode(rawSecret, r.FormValue("code"), time.Now(), 0)
 	if !ok {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Неверный 6-значный код из приложения"))

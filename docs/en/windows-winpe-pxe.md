@@ -14,7 +14,7 @@ See the [Control guide](control-installation.md#winpe-driver-catalog) for XML an
 
 ## Boot and diagnostics
 
-iPXE starts WinPE through `wimboot`. The prepared `omb-setup.cmd` connects installation media through `ombisos` using `omb-iso` and starts Setup, passing the selected XML. NAS credentials stay on the server. If the source is unavailable, check WinPE networking, the ISO profile and SMB. If the disk is missing, check the selected storage controller driver.
+iPXE starts WinPE through `wimboot`. The prepared `omb-setup.cmd` connects installation media through `ombwinpe` using `omb-iso` and starts Setup, passing the selected XML. NAS credentials stay on the server. If the source is unavailable, check WinPE networking, the ISO profile and SMB. If the disk is missing, check the selected storage controller driver.
 
 The Windows 10 profile previously reached Setup and disk selection in SeaBIOS. Repeat that scenario with the current build.
 

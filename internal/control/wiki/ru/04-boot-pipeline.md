@@ -40,12 +40,12 @@ keywords: [конвейер, pxe, ipxe, dhcp, tftp, wimboot, casper, strelec, з
 
 1. iPXE скачивает по HTTP `/assets/windows/wimboot`, `BCD`, `boot.sdi`, `boot.wim` (базовый или с внедрёнными драйверами WinPE) и сценарий `omb-setup.cmd`.
 2. `wimboot` передаёт управление WinPE в оперативной памяти.
-3. `omb-setup.cmd` ждёт готовности сети (по умолчанию до 90 с с шагом 2 с), подключает read-only шару Samba `\\<IP-OMB>\ombisos\<токен>` на диск `I:` (где смонтирован ISO через `loop,ro`).
+3. `omb-setup.cmd` ждёт готовности сети (по умолчанию до 90 с с шагом 2 с), подключает read-only шару Samba `\\<IP-OMB>\ombwinpe\<токен>` на диск `I:` (где смонтирован ISO через `loop,ro`).
 4. Если к загрузке привязан файл ответов, сценарий копирует его в `X:\autounattend.xml`, запускает `I:\setup.exe` и после выхода выполняет выбранное действие (перезагрузка, выключение или командная строка).
 
 ### Сервисный образ Strelec (`SSTR`)
 
-Работает по той же схеме `wimboot`, но запускает выбранную редакцию WinPE 11 или WinPE 10 из образа Strelec, загружает добавленные драйверы WinPE (`X:\omb-driver.log`) и монтирует составной образ с шары `[ombisos]` (`X:\omb-strelec.log`).
+Работает по той же схеме `wimboot`, но запускает выбранную редакцию WinPE 11 или WinPE 10 из образа Strelec, загружает добавленные драйверы WinPE (`X:\omb-driver.log`) и монтирует составной образ с шары `[ombwinpe]` (`X:\omb-strelec.log`).
 
 ### Ubuntu Desktop amd64
 

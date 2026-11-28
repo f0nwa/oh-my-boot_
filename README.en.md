@@ -110,7 +110,7 @@ Full step-by-step setup, UFW firewall configuration, and `omb-setup` walkthrough
 | Segment | Ports | Purpose |
 | --- | --- | --- |
 | **Management** | `TCP 8443` *(req.)*, `TCP 2022` *(SFTP)*, `TCP 445` *(SMB `[iso]`)* | `omb-control` HTTPS web panel and optional ISO upload services |
-| **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP menu (`omb-boot`), Samba `[ombisos]` |
+| **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP menu (`omb-boot`), Samba `[ombwinpe]` |
 
 For the complete port table (including outbound NAS / AD / Keycloak / NTP ports) and ready-to-use `ufw` rules, see [Network ports and firewall](docs/en/installation.md#network-ports-and-firewall).
 

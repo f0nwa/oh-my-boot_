@@ -297,6 +297,68 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 	return nil
 }
 
+// MigrateShareName rewrites a legacy [ombisos] section header in smb.conf to
+// [ombwinpe] and reloads smbd. It is idempotent and returns nil if smb.conf
+// does not exist or already uses [ombwinpe].
+func (m *LocalSMBManager) MigrateShareName(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	raw, err := os.ReadFile(m.smbConfPath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read smb.conf: %w", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	hasNew := false
+	hasLegacy := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "[ombwinpe]" {
+			hasNew = true
+		} else if trimmed == "[ombisos]" {
+			hasLegacy = true
+		}
+	}
+	if !hasLegacy || hasNew {
+		return nil
+	}
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "[ombisos]" {
+			lines[i] = strings.Replace(line, "[ombisos]", "[ombwinpe]", 1)
+		}
+	}
+	updated := strings.Join(lines, "\n")
+
+	candidate, err := writeCandidate(m.smbConfPath(), []byte(updated), 0o644)
+	if err != nil {
+		return fmt.Errorf("write smb.conf candidate: %w", err)
+	}
+	defer os.Remove(candidate)
+
+	runner := m.runner()
+	if out, err := runner.Run(ctx, "", "testparm", "-s", candidate); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("validate smb.conf with testparm: %w: %s", err, msg)
+		}
+		return fmt.Errorf("validate smb.conf with testparm: %w", err)
+	}
+	if err := os.Rename(candidate, m.smbConfPath()); err != nil {
+		return fmt.Errorf("activate smb.conf: %w", err)
+	}
+	if out, err := runner.Run(ctx, "", "smbcontrol", "smbd", "reload-config"); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("reload smbd config: %w: %s", err, msg)
+		}
+		return fmt.Errorf("reload smbd config: %w", err)
+	}
+	return nil
+}
+
 func (m *LocalSMBManager) SetPassword(ctx context.Context, req LocalSMBPasswordRequest) error {
 	if req.ID <= 0 {
 		return fmt.Errorf("invalid user ID")
@@ -346,7 +408,7 @@ func renderDisabledSMBConf(pxeIface, pxeSubnet string) string {
 	b.WriteString("   printcap name = /dev/null\n")
 	b.WriteString("   disable spoolss = yes\n")
 	b.WriteString("\n")
-	b.WriteString("[ombisos]\n")
+	b.WriteString("[ombwinpe]\n")
 	b.WriteString("   path = /mnt/omb-iso/profiles\n")
 	b.WriteString("   browseable = no\n")
 	b.WriteString("   read only = yes\n")
@@ -395,7 +457,7 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 	b.WriteString("   printcap name = /dev/null\n")
 	b.WriteString("   disable spoolss = yes\n")
 	b.WriteString("\n")
-	b.WriteString("[ombisos]\n")
+	b.WriteString("[ombwinpe]\n")
 	b.WriteString("   path = /mnt/omb-iso/profiles\n")
 	b.WriteString("   browseable = no\n")
 	b.WriteString("   read only = yes\n")

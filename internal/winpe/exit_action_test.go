@@ -118,7 +118,7 @@ func TestUpdateStartupExitActionOnLegacyScript(t *testing.T) {
 func TestUpdateStartupExitActionStrelecIgnored(t *testing.T) {
 	strelec := []byte(`@echo off
 :omb_strelec_connect
-net use Z: \\10.30.0.10\ombisos\6
+net use Z: \\10.30.0.10\ombwinpe\6
 exit /b 0
 `)
 	out, changed, err := UpdateStartupExitAction(strelec, network.WinPEExitActionRebootTimer)

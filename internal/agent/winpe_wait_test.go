@@ -262,3 +262,93 @@ func TestWinPEWaitRollsBackWhenDnsmasqRestartFails(t *testing.T) {
 		t.Fatalf("custom template was not removed on rollback: %v", err)
 	}
 }
+
+func TestWinPEWaitUpdaterMigrateShareName(t *testing.T) {
+	dir := t.TempDir()
+	customTmpl := filepath.Join(dir, "etc", "omb-setup.cmd.in")
+	profileScript := filepath.Join(dir, "tftp", "windows-profiles", "17", "omb-setup.cmd")
+	installScript := filepath.Join(dir, "tftp", "windows-install-images", "5", "omb-answer-setup.cmd")
+	driverDir := filepath.Join(dir, "tftp", "windows-driver-configs", "9")
+	driverScript := filepath.Join(driverDir, "omb-setup.cmd")
+	driverManifest := filepath.Join(driverDir, "build.json")
+
+	for _, p := range []string{customTmpl, profileScript, installScript, driverScript} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyTmpl := []byte("@echo off\r\nnet use Y: \\\\192.168.10.135\\ombisos %OMB_ISO_PASSWORD% /user:omb-iso\r\n")
+	legacyProfile := []byte("@echo off\r\nnet use Y: \\\\192.168.10.135\\ombisos secret /user:omb-iso\r\n")
+	legacyInstall := []byte("@echo off\r\nnet use I: \\\\192.168.10.135\\ombisos\\install-5 secret /user:omb-iso\r\n")
+	legacyDriver := []byte("@echo off\r\nnet use Y: \\\\192.168.10.135\\ombisos secret /user:omb-iso\r\n")
+
+	if err := os.WriteFile(customTmpl, legacyTmpl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profileScript, legacyProfile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installScript, legacyInstall, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(driverScript, legacyDriver, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldSum := sha256.Sum256(legacyDriver)
+	oldSHA := hex.EncodeToString(oldSum[:])
+	manifestBytes, err := json.Marshal(driverConfigManifest{
+		Request: DriverBuildRequest{ConfigID: 9},
+		Result:  DriverBuildResult{ScriptSHA256: oldSHA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(driverManifest, manifestBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	updater := &WinPEWaitUpdater{
+		CustomTemplatePath:    customTmpl,
+		ProfileRoot:           filepath.Join(dir, "tftp", "windows-profiles"),
+		InstallImageAssetRoot: filepath.Join(dir, "tftp", "windows-install-images"),
+		DriverConfigRoot:      filepath.Join(dir, "tftp", "windows-driver-configs"),
+	}
+	updates, err := updater.MigrateShareName(context.Background())
+	if err != nil {
+		t.Fatalf("MigrateShareName: %v", err)
+	}
+	if len(updates) != 1 || updates[0].ConfigID != 9 || updates[0].OldSHA != oldSHA || updates[0].NewSHA == oldSHA {
+		t.Fatalf("unexpected driver updates: %+v", updates)
+	}
+
+	for _, p := range []string{customTmpl, profileScript, installScript, driverScript} {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "ombisos") || !strings.Contains(string(data), `\\192.168.10.135\ombwinpe`) {
+			t.Fatalf("%s was not migrated:\n%s", p, data)
+		}
+	}
+
+	var gotManifest driverConfigManifest
+	rawManifest, err := os.ReadFile(driverManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rawManifest, &gotManifest); err != nil {
+		t.Fatal(err)
+	}
+	if gotManifest.Result.ScriptSHA256 != updates[0].NewSHA {
+		t.Fatalf("manifest checksum = %s, want %s", gotManifest.Result.ScriptSHA256, updates[0].NewSHA)
+	}
+
+	// Second call is idempotent and returns OldSHA == NewSHA for self-healing.
+	again, err := updater.MigrateShareName(context.Background())
+	if err != nil {
+		t.Fatalf("second MigrateShareName: %v", err)
+	}
+	if len(again) != 1 || again[0].OldSHA != updates[0].NewSHA || again[0].NewSHA != updates[0].NewSHA {
+		t.Fatalf("unexpected second updates: %+v", again)
+	}
+}

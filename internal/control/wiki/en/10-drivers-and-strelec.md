@@ -27,7 +27,7 @@ Uploaded driver packages can be exported back as ZIP archives:
 While a folder or ZIP file is uploading, click “Minimize” to follow its progress at the bottom of the page. Keep the tab open until the transfer finishes.
 
 > [!NOTE]
-> For WinPE network deployment, two driver classes are usually enough: **Net** (NIC driver so WinPE can connect to `[ombisos]`) and **SCSIAdapter / HDC** (storage controller so Windows Setup sees the drive).
+> For WinPE network deployment, two driver classes are usually enough: **Net** (NIC driver so WinPE can connect to `[ombwinpe]`) and **SCSIAdapter / HDC** (storage controller so Windows Setup sees the drive).
 
 ## Attaching drivers and `boot.wim` deduplication
 

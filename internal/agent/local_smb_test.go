@@ -131,13 +131,13 @@ func TestLocalSMBManagerDisabledKeepsOmbisosIsolated(t *testing.T) {
 	if !strings.Contains(confStr, "hosts allow = 127.0.0.1 10.30.0.0/24") {
 		t.Errorf("smb.conf missing global 'hosts allow = 127.0.0.1 10.30.0.0/24'")
 	}
-	if !strings.Contains(confStr, "[ombisos]") {
-		t.Errorf("smb.conf missing [ombisos] section")
+	if !strings.Contains(confStr, "[ombwinpe]") {
+		t.Errorf("smb.conf missing [ombwinpe] section")
 	}
-	ombisosIdx := strings.Index(confStr, "[ombisos]")
-	ombisosSection := confStr[ombisosIdx:]
-	if !strings.Contains(ombisosSection, "hosts allow = 127.0.0.1 10.30.0.0/24") {
-		t.Errorf("[ombisos] missing 'hosts allow = 127.0.0.1 10.30.0.0/24'")
+	ombwinpeIdx := strings.Index(confStr, "[ombwinpe]")
+	ombwinpeSection := confStr[ombwinpeIdx:]
+	if !strings.Contains(ombwinpeSection, "hosts allow = 127.0.0.1 10.30.0.0/24") {
+		t.Errorf("[ombwinpe] missing 'hosts allow = 127.0.0.1 10.30.0.0/24'")
 	}
 	if strings.Contains(confStr, "[iso]") {
 		t.Errorf("smb.conf should not contain [iso] share when disabled")
@@ -205,17 +205,17 @@ func TestLocalSMBManagerEnabledRendersShareAndUserMap(t *testing.T) {
 		t.Errorf("smb.conf missing 'username map = %s'", userMap)
 	}
 
-	ombisosIdx := strings.Index(confStr, "[ombisos]")
-	if ombisosIdx == -1 {
-		t.Fatalf("smb.conf missing [ombisos]")
+	ombwinpeIdx := strings.Index(confStr, "[ombwinpe]")
+	if ombwinpeIdx == -1 {
+		t.Fatalf("smb.conf missing [ombwinpe]")
 	}
 	isoIdx := strings.Index(confStr, "[iso]")
 	if isoIdx == -1 {
 		t.Fatalf("smb.conf missing [iso]")
 	}
-	ombisosSection := confStr[ombisosIdx:isoIdx]
-	if !strings.Contains(ombisosSection, "hosts allow = 127.0.0.1 10.30.0.0/24") {
-		t.Errorf("[ombisos] missing 'hosts allow = 127.0.0.1 10.30.0.0/24'")
+	ombwinpeSection := confStr[ombwinpeIdx:isoIdx]
+	if !strings.Contains(ombwinpeSection, "hosts allow = 127.0.0.1 10.30.0.0/24") {
+		t.Errorf("[ombwinpe] missing 'hosts allow = 127.0.0.1 10.30.0.0/24'")
 	}
 
 	isoSection := confStr[isoIdx:]
@@ -727,8 +727,8 @@ func TestLocalSMBManagerSyncPXENetwork_DefaultDisabled(t *testing.T) {
 	if !strings.Contains(confStr, "hosts allow = 127.0.0.1 10.30.0.0/24") {
 		t.Errorf("smb.conf missing 'hosts allow = 127.0.0.1 10.30.0.0/24', got:\n%s", confStr)
 	}
-	if !strings.Contains(confStr, "[ombisos]") {
-		t.Errorf("smb.conf missing [ombisos], got:\n%s", confStr)
+	if !strings.Contains(confStr, "[ombwinpe]") {
+		t.Errorf("smb.conf missing [ombwinpe], got:\n%s", confStr)
 	}
 	if strings.Contains(confStr, "[iso]") {
 		t.Errorf("smb.conf should not contain [iso] when default disabled, got:\n%s", confStr)
@@ -810,14 +810,14 @@ func TestLocalSMBManagerSyncPXENetwork_PreservesEnabledISOShare(t *testing.T) {
 	if !strings.Contains(confStr, "interfaces = lo eth1 192.0.2.10") {
 		t.Errorf("smb.conf missing 'interfaces = lo eth1 192.0.2.10', got:\n%s", confStr)
 	}
-	ombisosIdx := strings.Index(confStr, "[ombisos]")
+	ombwinpeIdx := strings.Index(confStr, "[ombwinpe]")
 	isoIdx := strings.Index(confStr, "[iso]")
-	if ombisosIdx == -1 || isoIdx == -1 {
-		t.Fatalf("smb.conf missing [ombisos] or [iso], got:\n%s", confStr)
+	if ombwinpeIdx == -1 || isoIdx == -1 {
+		t.Fatalf("smb.conf missing [ombwinpe] or [iso], got:\n%s", confStr)
 	}
-	ombisosSection := confStr[ombisosIdx:isoIdx]
-	if !strings.Contains(ombisosSection, "hosts allow = 127.0.0.1 10.40.0.0/24") {
-		t.Errorf("[ombisos] missing 'hosts allow = 127.0.0.1 10.40.0.0/24', got:\n%s", ombisosSection)
+	ombwinpeSection := confStr[ombwinpeIdx:isoIdx]
+	if !strings.Contains(ombwinpeSection, "hosts allow = 127.0.0.1 10.40.0.0/24") {
+		t.Errorf("[ombwinpe] missing 'hosts allow = 127.0.0.1 10.40.0.0/24', got:\n%s", ombwinpeSection)
 	}
 	isoSection := confStr[isoIdx:]
 	if !strings.Contains(isoSection, "omb-fs-7") {
@@ -875,5 +875,41 @@ func TestLocalSMBManagerSyncPXENetwork_RejectsInvalidTestparm(t *testing.T) {
 	}
 	if runner.hasCallWithArgs("systemctl", "enable", "--now", "smbd") {
 		t.Errorf("systemctl should not be called when testparm fails")
+	}
+}
+
+func TestLocalSMBManagerMigrateShareName(t *testing.T) {
+	dir := t.TempDir()
+	smbConf := filepath.Join(dir, "smb.conf")
+	legacy := "[global]\n   workgroup = WORKGROUP\n\n[ombisos]\n   path = /mnt/omb-iso/profiles\n   read only = yes\n"
+	if err := os.WriteFile(smbConf, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeLocalSMBRunner{}
+	manager := &LocalSMBManager{
+		SMBConfPath: smbConf,
+		Runner:      runner,
+	}
+	if err := manager.MigrateShareName(context.Background()); err != nil {
+		t.Fatalf("MigrateShareName: %v", err)
+	}
+	got, err := os.ReadFile(smbConf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "[ombwinpe]\n") || strings.Contains(string(got), "[ombisos]") {
+		t.Fatalf("unexpected migrated smb.conf:\n%s", got)
+	}
+	if !runner.hasCallWithArgs("smbcontrol", "smbd", "reload-config") {
+		t.Fatal("expected smbd reload-config after migration")
+	}
+
+	// Second run is a no-op.
+	callsBefore := len(runner.calls)
+	if err := manager.MigrateShareName(context.Background()); err != nil {
+		t.Fatalf("second MigrateShareName: %v", err)
+	}
+	if len(runner.calls) != callsBefore {
+		t.Fatalf("expected idempotent no-op on second run, got %d new calls", len(runner.calls)-callsBefore)
 	}
 }

@@ -39,7 +39,7 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | UDP `67` | `omb-dnsmasq` | PXE boot network — DHCP server (Full DHCP mode) |
 | UDP `4011` | `omb-dnsmasq` | PXE boot network — Proxy DHCP |
 | UDP `69` | `omb-dnsmasq` | PXE boot network — TFTP (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) |
-| TCP `445` | `smbd` | PXE boot network for RO share `[ombisos]` (restricted by `hosts allow`) and management network for `[iso]` share (if enabled) |
+| TCP `445` | `smbd` | PXE boot network for RO share `[ombwinpe]` (restricted by `hosts allow`) and management network for `[iso]` share (if enabled) |
 | TCP `2022` (configurable) | `omb-control` | Management network — built-in SFTPv3 server for ISO uploads (if enabled) |
 
 ## `omb-agent.service` sandboxing

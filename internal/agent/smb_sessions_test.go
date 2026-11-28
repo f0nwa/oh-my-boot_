@@ -21,7 +21,7 @@ func smbStatusJSON(withSession bool, files ...string) []byte {
 	}
 	sid := map[string]any{"pid": "58474", "unique_id": "119"}
 	v["sessions"] = map[string]any{"1002": map[string]any{"session_id": "1002", "server_id": sid, "username": "omb-iso", "remote_machine": "10.30.0.19", "creation_time": "2026-10-23T10:04:17.243763+03:00"}}
-	v["tcons"] = map[string]any{"35": map[string]any{"service": "ombisos", "session_id": "1002"}, "36": map[string]any{"service": "other", "session_id": "9"}}
+	v["tcons"] = map[string]any{"35": map[string]any{"service": "ombwinpe", "session_id": "1002"}, "36": map[string]any{"service": "other", "session_id": "9"}}
 	open := map[string]any{}
 	for _, f := range files {
 		open["/mnt/omb-iso/profiles/"+f] = map[string]any{"service_path": "/mnt/omb-iso/profiles", "filename": f, "opens": map[string]any{"58474/1": map[string]any{"server_id": sid}}}
@@ -37,7 +37,7 @@ var setupFiles = []string{"2/sources/setup.exe", "2/sources/uxlib.dll", "2/sourc
 func withWIM() []string { return append(append([]string{}, setupFiles...), "2/sources/install.wim") }
 
 func TestParseSMBStatusKeepsInstallShare(t *testing.T) {
-	snap, err := parseSMBStatus(smbStatusJSON(true, withWIM()...), "ombisos", time.Now())
+	snap, err := parseSMBStatus(smbStatusJSON(true, withWIM()...), "ombwinpe", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ type setupRun struct {
 func newSetupRun(t *testing.T, path string) *setupRun {
 	r := &setupRun{t: t, now: time.Date(2026, 10, 23, 7, 5, 0, 0, time.UTC)}
 	r.w = &SMBWatcher{
-		Path: path, Share: "ombisos", Keep: 7 * 24 * time.Hour,
+		Path: path, Share: "ombwinpe", Keep: 7 * 24 * time.Hour,
 		Now:       func() time.Time { return r.now },
 		Status:    func(context.Context) ([]byte, error) { return r.status, nil },
 		ReadBytes: func(pid string) (int64, bool) { return r.read, pid == "58474" },
@@ -193,7 +193,7 @@ func TestSMBSessionsHandler(t *testing.T) {
 	if rec0.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unread watcher answered %d", rec0.Code)
 	}
-	w := &SMBWatcher{Share: "ombisos", Status: func(context.Context) ([]byte, error) { return smbStatusJSON(true), nil }}
+	w := &SMBWatcher{Share: "ombwinpe", Status: func(context.Context) ([]byte, error) { return smbStatusJSON(true), nil }}
 	_ = w.Poll(context.Background())
 	h := HandlerWithSMBSessions(http.NotFoundHandler(), w)
 	rec := httptest.NewRecorder()
@@ -279,7 +279,7 @@ func smbStatusJSONWithCreationTime(creationTime string, files ...string) []byte 
 				"creation_time":  creationTime,
 			},
 		},
-		"tcons":      map[string]any{"35": map[string]any{"service": "ombisos", "session_id": "1002"}},
+		"tcons":      map[string]any{"35": map[string]any{"service": "ombwinpe", "session_id": "1002"}},
 		"open_files": open,
 	}
 	b, _ := json.Marshal(v)
@@ -304,7 +304,7 @@ func TestSMBWatcherKeepsSingleSessionAcrossNonRFC3339AndMissingCreationTime(t *t
 			var read int64 = 20 * mb
 			status := smbStatusJSONWithCreationTime(tc.creationTime, withWIM()...)
 			w := &SMBWatcher{
-				Share:     "ombisos",
+				Share:     "ombwinpe",
 				Keep:      7 * 24 * time.Hour,
 				Now:       func() time.Time { return now },
 				Status:    func(context.Context) ([]byte, error) { return status, nil },

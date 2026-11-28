@@ -30,7 +30,7 @@
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Обязательный для Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — первичные загрузчики (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) | Обязательный для PXE |
 | **PXE** | `8080` | TCP | Меню iPXE и раздача файлов WinPE / ISO по HTTP (`omb-boot`) | Обязательный для PXE |
-| **PXE** | `445` | TCP | Samba-шара `[ombisos]` (раздача установочных медиа Windows и Strelec) | Обязательный для Windows/Strelec |
+| **PXE** | `445` | TCP | Samba-шара `[ombwinpe]` (раздача установочных медиа Windows и Strelec) | Обязательный для Windows/Strelec |
 | **Исходящие** | `445` | TCP | Подключение внешнего SMB-хранилища (NAS) | Опциональный |
 | **Исходящие** | `2049` | TCP | Подключение внешнего NFSv4.1-хранилища (NAS) | Опциональный |
 | **Исходящие** | `389`, `636` | TCP | Аутентификация Active Directory / LDAP (LDAPS) | Опциональный |
@@ -51,7 +51,7 @@ sudo ufw allow in on ens19 to any port 67 proto udp comment 'OMB DHCP'
 sudo ufw allow in on ens19 to any port 4011 proto udp comment 'OMB Proxy DHCP'
 sudo ufw allow in on ens19 to any port 69 proto udp comment 'OMB TFTP'
 sudo ufw allow in on ens19 to any port 8080 proto tcp comment 'OMB iPXE HTTP'
-sudo ufw allow in on ens19 to any port 445 proto tcp comment 'OMB Samba [ombisos]'
+sudo ufw allow in on ens19 to any port 445 proto tcp comment 'OMB Samba [ombwinpe]'
 ```
 
 ## Способ 1. Онлайн-установка одной командой

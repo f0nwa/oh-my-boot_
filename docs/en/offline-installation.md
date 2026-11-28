@@ -75,7 +75,7 @@ Which services need which packages:
 | `openssl` | The admin interface's self-signed certificate |
 | `cifs-utils` | Mounting SMB storage with ISOs |
 | `nfs-common` | Mounting NFS storage with ISOs (`mount.nfs`) |
-| `samba` | The `ombisos` share WinPE starts Setup from; `smbstatus` for the Agent log |
+| `samba` | The `ombwinpe` share WinPE starts Setup from; `smbstatus` for the Agent log |
 | `wimtools` | `wimlib-imagex` for driver WIMs |
 
 The packages are downloaded in a clean container of the same Ubuntu release. The container has fewer packages installed than Ubuntu Server, so the kit gets every dependency, including ones the server already has. The local repository index is built from the same files:

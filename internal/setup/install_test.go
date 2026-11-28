@@ -57,7 +57,7 @@ func setupCleanAssets(t *testing.T, root string) {
 		"usr/share/omb/assets/ipxeboot.tar.gz": "fake-ipxe-tarball",
 		"usr/share/omb/assets/ipxe-shimx64.efi": "fake-shim-efi",
 		"usr/share/omb/assets/wimboot":         "fake-wimboot",
-		"usr/share/omb/samba/smb.conf": "[global]\n   interfaces = ens19\n   hosts allow = 10.30.0.0/24\n\n[ombisos]\n   path = /mnt/omb-iso\n",
+		"usr/share/omb/samba/smb.conf": "[global]\n   interfaces = ens19\n   hosts allow = 10.30.0.0/24\n\n[ombwinpe]\n   path = /mnt/omb-iso\n",
 		"usr/share/omb/migrations/manifest.json": `{
   "format": 1,
   "migrations": [

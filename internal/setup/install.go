@@ -580,6 +580,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	}
 	safeSMB := smbIfacesRe.ReplaceAll(smbTemplate, []byte("   interfaces = lo"))
 	safeSMB = smbHostsRe.ReplaceAll(safeSMB, []byte("   hosts allow = 127.0.0.1"))
+	safeSMB = bytes.ReplaceAll(safeSMB, []byte("[ombisos]"), []byte("[ombwinpe]"))
 
 	tmpSMB, err := os.CreateTemp("", "omb-smb-*.conf")
 	if err != nil {

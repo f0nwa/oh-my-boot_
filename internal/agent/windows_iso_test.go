@@ -49,7 +49,7 @@ func (f *fakeWindowsISOSystemctl) Run(_ context.Context, args ...string) error {
 		files := map[string]string{
 			"boot.wim":     "x",
 			"winpeshl.ini": "x",
-			"omb-setup.cmd": "@echo off\r\nnet use Y: \\\\10.30.0.10\\ombisos AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA /user:omb-iso\r\nY:\\17\\sources\\setup.exe /InstallFrom:Y:\\17\\sources\\install.wim\r\n",
+			"omb-setup.cmd": "@echo off\r\nnet use Y: \\\\10.30.0.10\\ombwinpe AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA /user:omb-iso\r\nY:\\17\\sources\\setup.exe /InstallFrom:Y:\\17\\sources\\install.wim\r\n",
 		}
 		for name, body := range files {
 			file := filepath.Join(f.assetRoot, "17", name)
@@ -180,7 +180,7 @@ func TestWindowsISORuntimePreparesSelectedSourceAtStableID(t *testing.T) {
 		SourceRoot:  base,
 		MountRoot:   t.TempDir(),
 		AssetRoot:   t.TempDir(),
-		Template:    []byte("@echo off\r\nnet use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n"),
+		Template:    []byte("@echo off\r\nnet use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n"),
 		Winpeshl:    []byte("launch"),
 		Password:    strings.Repeat("A", 32),
 		Mounter:     mounter,
@@ -269,7 +269,7 @@ func TestPrepareWindowsISOAssetsCopiesOnlyBootWIMAndRendersProfile(t *testing.T)
 		}
 	}
 	assets := t.TempDir()
-	template := []byte("@echo off\r\nnet use Y: \\\\10.30.0.10\\ombisos __OMB_ISO_PASSWORD__ /user:omb-iso\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n")
+	template := []byte("@echo off\r\nnet use Y: \\\\10.30.0.10\\ombwinpe __OMB_ISO_PASSWORD__ /user:omb-iso\r\nY:\\__OMB_PROFILE_ID__\\sources\\setup.exe /InstallFrom:Y:\\__OMB_PROFILE_ID__\\sources\\__OMB_INSTALL_FILE__\r\n")
 	installFile, err := prepareWindowsISOAssets(mounted, assets, 17, template, []byte("[LaunchApps]\r\nomb-setup.cmd\r\n"), strings.Repeat("A", 32))
 	if err != nil || installFile != "install.wim" {
 		t.Fatalf("asset preparation: %q %v", installFile, err)

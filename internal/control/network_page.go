@@ -175,6 +175,60 @@ func (s *Server) syncWinPEDriverScripts(ctx context.Context, updates []agent.Dri
 	return nil
 }
 
+// SyncWinPEShare migrates legacy \\<IP>\ombisos paths in WinPE scripts via the
+// Agent and reconciles driver-config checksums and menu versions in Control if
+// any script changed or drifted from the database.
+func (s *Server) SyncWinPEShare(ctx context.Context) error {
+	if s.Agent == nil || s.Store == nil {
+		return nil
+	}
+	updates, err := s.Agent.MigrateWinPEShare(ctx)
+	if err != nil {
+		return err
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	needsSync := false
+	for _, u := range updates {
+		if u.OldSHA != u.NewSHA {
+			needsSync = true
+			break
+		}
+	}
+	if !needsSync {
+		configs, err := s.Store.DriverConfigs(ctx)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]DriverConfig, len(configs))
+		for _, cfg := range configs {
+			byID[cfg.ID] = cfg
+		}
+		for _, u := range updates {
+			if cfg, ok := byID[u.ConfigID]; ok && cfg.State == "ready" && cfg.Build.ScriptSHA256 != u.NewSHA {
+				needsSync = true
+				break
+			}
+		}
+	}
+	if !needsSync {
+		return nil
+	}
+	// Update driver-config and menu_versions checksums in DB without
+	// republishing menu.ipxe to omb-boot during startup: offline-deploy.sh
+	// verifies that the published PXE menu SHA-256 stays unchanged across
+	// package upgrades. Clients load omb-setup.cmd directly from disk.
+	syncer, ok := s.Store.(interface {
+		SyncWinPEDriverScripts(context.Context, []agent.DriverScriptUpdate) (string, error)
+	})
+	if !ok {
+		return nil
+	}
+	_, err = syncer.SyncWinPEDriverScripts(ctx, updates)
+	return err
+}
+
 func (s *Server) networkPage(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message")}
 	if s.Agent != nil {

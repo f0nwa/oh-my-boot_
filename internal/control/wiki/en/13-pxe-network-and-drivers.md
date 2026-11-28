@@ -58,7 +58,7 @@ On a clean Ubuntu Server installation, UFW is disabled by default so ports open 
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Required for Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — stage-1 iPXE / shim bootloaders | Required for PXE |
 | **PXE** | `8080` | TCP | iPXE boot menu and HTTP delivery of WinPE / ISO files (`omb-boot`) | Required for PXE |
-| **PXE** | `445` | TCP | Samba `[ombisos]` share (Windows and Strelec installation media) | Required for Windows/Strelec |
+| **PXE** | `445` | TCP | Samba `[ombwinpe]` share (Windows and Strelec installation media) | Required for Windows/Strelec |
 | **Outbound** | `445` | TCP | External SMB storage (NAS) | Optional |
 | **Outbound** | `2049` | TCP | External NFSv4.1 storage (NAS) | Optional |
 | **Outbound** | `389`, `636` | TCP | Active Directory / LDAP (LDAPS) | Optional |

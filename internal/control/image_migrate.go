@@ -181,7 +181,7 @@ func (c *MigrationCoordinator) CheckPreflight(ctx context.Context, sourceStorage
 					if sessionProfile == strconv.FormatInt(p.ID, 10) ||
 						strings.EqualFold(sessionProfile, strings.TrimSpace(p.Title)) ||
 						(p.Folder != "" && strings.EqualFold(sessionProfile, strings.TrimSpace(p.Folder))) {
-						return fmt.Errorf("%w: клиент %s выполняет установку через \\\\ombisos\\%s", ErrImageInUse, s.IP, sessionProfile)
+						return fmt.Errorf("%w: клиент %s выполняет установку через \\\\ombwinpe\\%s", ErrImageInUse, s.IP, sessionProfile)
 					}
 				}
 			}
@@ -208,7 +208,7 @@ func (c *MigrationCoordinator) CheckPreflight(ctx context.Context, sourceStorage
 					}
 					for _, img := range matchedInst {
 						if strings.EqualFold(sessionProfile, fmt.Sprintf("install-%d", img.ID)) {
-							return fmt.Errorf("%w: клиент %s выполняет установку через \\\\ombisos\\%s", ErrImageInUse, s.IP, sessionProfile)
+							return fmt.Errorf("%w: клиент %s выполняет установку через \\\\ombwinpe\\%s", ErrImageInUse, s.IP, sessionProfile)
 						}
 					}
 				}

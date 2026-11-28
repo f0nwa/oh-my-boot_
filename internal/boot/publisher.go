@@ -14,12 +14,54 @@ const maxMenuSize = 256 << 10
 
 // Publisher owns the durable menu snapshot and its live in-memory copy.
 type Publisher struct {
-	mu          sync.RWMutex
-	path        string
-	menu        []byte
-	hash        string
-	maintenance *MaintenanceManager
-	access      *AccessPolicyManager
+	mu             sync.RWMutex
+	path           string
+	menu           []byte
+	hash           string
+	maintenance    *MaintenanceManager
+	access         *AccessPolicyManager
+	afterInstall   *AfterInstallManager
+	localBootStore LocalBootStore
+}
+
+// SetAfterInstall attaches the after-install policy manager.
+func (p *Publisher) SetAfterInstall(a *AfterInstallManager) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.afterInstall = a
+	p.mu.Unlock()
+}
+
+// AfterInstall returns the attached after-install policy manager, if any.
+func (p *Publisher) AfterInstall() *AfterInstallManager {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.afterInstall
+}
+
+// SetLocalBootStore attaches the persistent store for per-MAC local-boot marks.
+func (p *Publisher) SetLocalBootStore(s LocalBootStore) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.localBootStore = s
+	p.mu.Unlock()
+}
+
+// LocalBootStore returns the attached local-boot mark store, if any.
+func (p *Publisher) LocalBootStore() LocalBootStore {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.localBootStore
 }
 
 // SetAccess attaches a client access policy manager used on private reads.

@@ -15,6 +15,14 @@ ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS status INTEGER NOT NULL DEFAULT
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS bytes BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS size BIGINT NOT NULL DEFAULT 0;
 
+CREATE TABLE IF NOT EXISTS machine_local_boot (
+    mac TEXT PRIMARY KEY CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
+    installation_id BIGINT NOT NULL DEFAULT 0,
+    source TEXT NOT NULL CHECK (source IN ('choice', 'manual')),
+    set_by TEXT NOT NULL DEFAULT '',
+    set_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),

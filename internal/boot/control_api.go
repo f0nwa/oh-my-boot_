@@ -120,6 +120,101 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.Current())
 	})
+	mux.HandleFunc("GET /after-install/policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p.AfterInstall().Current())
+	})
+	mux.HandleFunc("PUT /after-install/policy", func(w http.ResponseWriter, r *http.Request) {
+		m := p.AfterInstall()
+		if m == nil {
+			http.Error(w, "after-install policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var policy AfterInstallPolicy
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&policy); err != nil {
+			http.Error(w, "invalid after-install policy payload", http.StatusBadRequest)
+			return
+		}
+		if err := m.Update(policy); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m.Current())
+	})
+	mux.HandleFunc("GET /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
+		store := p.LocalBootStore()
+		if store == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		marks, err := store.ListLocalBootMarks(r.Context())
+		if err != nil {
+			http.Error(w, "failed to list local-boot marks", http.StatusInternalServerError)
+			return
+		}
+		if marks == nil {
+			marks = []LocalBootMark{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(marks)
+	})
+	mux.HandleFunc("PUT /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		store := p.LocalBootStore()
+		if store == nil {
+			http.Error(w, "local-boot store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		if !ok {
+			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			return
+		}
+		var req struct {
+			InstallationID int64  `json:"installation_id"`
+			Source         string `json:"source"`
+			SetBy          string `json:"set_by"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+			http.Error(w, "invalid mark payload", http.StatusBadRequest)
+			return
+		}
+		if req.Source == "" {
+			req.Source = LocalBootSourceManual
+		}
+		mark := LocalBootMark{
+			MAC:            mac,
+			InstallationID: req.InstallationID,
+			Source:         req.Source,
+			SetBy:          strings.TrimSpace(req.SetBy),
+			SetAt:          time.Now().UTC(),
+		}
+		if err := store.SetLocalBootMark(r.Context(), mark); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(mark)
+	})
+	mux.HandleFunc("DELETE /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		store := p.LocalBootStore()
+		if store == nil {
+			http.Error(w, "local-boot store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		if !ok {
+			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			return
+		}
+		if err := store.DeleteLocalBootMark(r.Context(), mac); err != nil {
+			http.Error(w, "failed to delete local-boot mark", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
+	})
 	mux.HandleFunc("GET /transfers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(transfers.List())

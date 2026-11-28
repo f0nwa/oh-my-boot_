@@ -1,0 +1,441 @@
+package boot
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	AfterInstallServerMenu  = "menu"
+	AfterInstallServerPause = "pause"
+	AfterInstallServerDisk  = "disk"
+
+	DefaultAfterInstallPauseSeconds = 3
+	minAfterInstallPauseSeconds     = 1
+	maxAfterInstallPauseSeconds     = 30
+
+	AfterInstallInherit = "inherit"
+	AfterInstallOn      = "on"
+	AfterInstallOff     = "off"
+
+	LocalBootSourceChoice = "choice"
+	LocalBootSourceManual = "manual"
+)
+
+// AfterInstallInstallationPolicy holds per-installation overrides synced from Control.
+type AfterInstallInstallationPolicy struct {
+	ID        int64  `json:"id"`
+	Title     string `json:"title,omitempty"`
+	IsService bool   `json:"is_service,omitempty"`
+	Server    string `json:"server,omitempty"`
+	Client    string `json:"client,omitempty"`
+}
+
+// AfterInstallPolicy is the full global + per-installation policy synced from Control.
+type AfterInstallPolicy struct {
+	ServerMode      string                                   `json:"server_mode"`
+	PauseSeconds    int                                      `json:"pause_seconds"`
+	ClientUEFIFirst bool                                     `json:"client_uefi_first"`
+	Installations   map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
+}
+
+// LocalBootMark records that a machine MAC should boot from local disk on PXE.
+type LocalBootMark struct {
+	MAC            string    `json:"mac"`
+	InstallationID int64     `json:"installation_id"`
+	Source         string    `json:"source"`
+	SetBy          string    `json:"set_by,omitempty"`
+	SetAt          time.Time `json:"set_at"`
+}
+
+// EffectiveGate is the resolved gate behavior for one machine at boot time.
+type EffectiveGate struct {
+	Mode              string `json:"mode"`
+	PauseSeconds      int    `json:"pause_seconds"`
+	InstallationTitle string `json:"installation_title,omitempty"`
+	Active            bool   `json:"active"`
+	Suspended         bool   `json:"suspended"`
+	Reason            string `json:"reason,omitempty"`
+}
+
+// LocalBootStore persists per-MAC local-boot marks owned by omb-boot.
+type LocalBootStore interface {
+	GetLocalBootMark(ctx context.Context, mac string) (LocalBootMark, bool, error)
+	ListLocalBootMarks(ctx context.Context) ([]LocalBootMark, error)
+	SetLocalBootMark(ctx context.Context, mark LocalBootMark) error
+	DeleteLocalBootMark(ctx context.Context, mac string) error
+}
+
+// NormalizeMAC parses any standard 6-byte Ethernet MAC into lowercase colon form.
+func NormalizeMAC(raw string) (string, bool) {
+	hw, err := net.ParseMAC(strings.TrimSpace(raw))
+	if err != nil || len(hw) != 6 {
+		return "", false
+	}
+	s := strings.ToLower(hw.String())
+	if s == "00:00:00:00:00:00" {
+		return "", false
+	}
+	return s, true
+}
+
+func defaultAfterInstallPolicy() AfterInstallPolicy {
+	return AfterInstallPolicy{
+		ServerMode:   AfterInstallServerPause,
+		PauseSeconds: DefaultAfterInstallPauseSeconds,
+	}
+}
+
+func normalizeAfterInstallOverride(v string) (string, error) {
+	switch strings.TrimSpace(v) {
+	case "", AfterInstallInherit:
+		return AfterInstallInherit, nil
+	case AfterInstallOn:
+		return AfterInstallOn, nil
+	case AfterInstallOff:
+		return AfterInstallOff, nil
+	default:
+		return "", fmt.Errorf("invalid after-install override %q", v)
+	}
+}
+
+func validateAfterInstallPolicy(p AfterInstallPolicy) (AfterInstallPolicy, error) {
+	out := AfterInstallPolicy{
+		ServerMode:      strings.TrimSpace(p.ServerMode),
+		PauseSeconds:    p.PauseSeconds,
+		ClientUEFIFirst: p.ClientUEFIFirst,
+	}
+	switch out.ServerMode {
+	case "":
+		out.ServerMode = AfterInstallServerPause
+	case AfterInstallServerMenu, AfterInstallServerPause, AfterInstallServerDisk:
+	default:
+		return AfterInstallPolicy{}, fmt.Errorf("invalid after-install server mode %q", p.ServerMode)
+	}
+	if out.PauseSeconds == 0 {
+		out.PauseSeconds = DefaultAfterInstallPauseSeconds
+	}
+	if out.PauseSeconds < minAfterInstallPauseSeconds || out.PauseSeconds > maxAfterInstallPauseSeconds {
+		return AfterInstallPolicy{}, fmt.Errorf("after-install pause must be between %d and %d seconds", minAfterInstallPauseSeconds, maxAfterInstallPauseSeconds)
+	}
+	if len(p.Installations) > 0 {
+		out.Installations = make(map[int64]AfterInstallInstallationPolicy, len(p.Installations))
+		for id, inst := range p.Installations {
+			if id <= 0 {
+				return AfterInstallPolicy{}, fmt.Errorf("invalid installation id %d", id)
+			}
+			srv, err := normalizeAfterInstallOverride(inst.Server)
+			if err != nil {
+				return AfterInstallPolicy{}, err
+			}
+			cli, err := normalizeAfterInstallOverride(inst.Client)
+			if err != nil {
+				return AfterInstallPolicy{}, err
+			}
+			inst.ID = id
+			inst.Server = srv
+			inst.Client = cli
+			out.Installations[id] = inst
+		}
+	}
+	return out, nil
+}
+
+func cloneAfterInstallPolicy(p AfterInstallPolicy) AfterInstallPolicy {
+	cp := p
+	if len(p.Installations) > 0 {
+		cp.Installations = make(map[int64]AfterInstallInstallationPolicy, len(p.Installations))
+		for k, v := range p.Installations {
+			cp.Installations[k] = v
+		}
+	}
+	return cp
+}
+
+// ResolveGate computes the active boot-gate behavior for one machine according
+// to priority: manual mark > explicit installation override > global setting.
+func (p AfterInstallPolicy) ResolveGate(mark LocalBootMark, hasMark bool) EffectiveGate {
+	pause := p.PauseSeconds
+	if pause < minAfterInstallPauseSeconds || pause > maxAfterInstallPauseSeconds {
+		pause = DefaultAfterInstallPauseSeconds
+	}
+	globalMode := p.ServerMode
+	if globalMode == "" {
+		globalMode = AfterInstallServerPause
+	}
+	if !hasMark {
+		return EffectiveGate{Mode: AfterInstallServerMenu, PauseSeconds: pause}
+	}
+	activeMode := func() string {
+		if globalMode == AfterInstallServerDisk {
+			return AfterInstallServerDisk
+		}
+		return AfterInstallServerPause
+	}
+	if mark.Source == LocalBootSourceManual {
+		return EffectiveGate{
+			Mode:         activeMode(),
+			PauseSeconds: pause,
+			Active:       true,
+			Reason:       "manual",
+		}
+	}
+	inst, hasInst := p.Installations[mark.InstallationID]
+	title := ""
+	override := AfterInstallInherit
+	if hasInst {
+		title = inst.Title
+		if inst.Server != "" {
+			override = inst.Server
+		}
+	}
+	switch override {
+	case AfterInstallOff:
+		return EffectiveGate{
+			Mode:              AfterInstallServerMenu,
+			PauseSeconds:      pause,
+			InstallationTitle: title,
+			Suspended:         true,
+			Reason:            "installation_off",
+		}
+	case AfterInstallOn:
+		return EffectiveGate{
+			Mode:              activeMode(),
+			PauseSeconds:      pause,
+			InstallationTitle: title,
+			Active:            true,
+			Reason:            "installation_on",
+		}
+	default:
+		if globalMode == AfterInstallServerMenu {
+			return EffectiveGate{
+				Mode:              AfterInstallServerMenu,
+				PauseSeconds:      pause,
+				InstallationTitle: title,
+				Suspended:         true,
+				Reason:            "global_menu",
+			}
+		}
+		return EffectiveGate{
+			Mode:              globalMode,
+			PauseSeconds:      pause,
+			InstallationTitle: title,
+			Active:            true,
+			Reason:            "global",
+		}
+	}
+}
+
+// ClientUEFIFirstFor reports whether UEFI boot-order injection is enabled for
+// the given installation ID.
+func (p AfterInstallPolicy) ClientUEFIFirstFor(installationID int64) bool {
+	if inst, ok := p.Installations[installationID]; ok {
+		if inst.IsService {
+			return false
+		}
+		switch inst.Client {
+		case AfterInstallOn:
+			return true
+		case AfterInstallOff:
+			return false
+		}
+	}
+	return p.ClientUEFIFirst
+}
+
+// ServerMarksOnChoice decides what /boot/choice should do with the machine's
+// mark: "set", "clear", or "keep".
+func (p AfterInstallPolicy) ServerMarksOnChoice(installationID int64) (string, bool) {
+	if installationID <= 0 {
+		return "keep", false
+	}
+	globalMode := p.ServerMode
+	if globalMode == "" {
+		globalMode = AfterInstallServerPause
+	}
+	if inst, ok := p.Installations[installationID]; ok {
+		if inst.IsService {
+			return "keep", true
+		}
+		switch inst.Server {
+		case AfterInstallOn:
+			return "set", true
+		case AfterInstallOff:
+			return "clear", true
+		}
+	}
+	if globalMode == AfterInstallServerMenu {
+		return "clear", true
+	}
+	return "set", true
+}
+
+// AfterInstallManager holds the active after-install policy in memory and
+// persists updates atomically to a JSON file on disk.
+type AfterInstallManager struct {
+	mu     sync.RWMutex
+	path   string
+	policy AfterInstallPolicy
+}
+
+// NewAfterInstallManager loads any saved policy from path, falling back to defaults.
+func NewAfterInstallManager(path string) *AfterInstallManager {
+	m := &AfterInstallManager{
+		path:   path,
+		policy: defaultAfterInstallPolicy(),
+	}
+	if path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			var saved AfterInstallPolicy
+			if err := json.Unmarshal(data, &saved); err == nil {
+				if normalized, err := validateAfterInstallPolicy(saved); err == nil {
+					m.policy = normalized
+				}
+			}
+		}
+	}
+	return m
+}
+
+func (m *AfterInstallManager) Current() AfterInstallPolicy {
+	if m == nil {
+		return defaultAfterInstallPolicy()
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return cloneAfterInstallPolicy(m.policy)
+}
+
+func (m *AfterInstallManager) Update(p AfterInstallPolicy) error {
+	if m == nil {
+		return fmt.Errorf("after-install manager unavailable")
+	}
+	normalized, err := validateAfterInstallPolicy(p)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.path != "" {
+		raw, err := json.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Dir(m.path)
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(dir, ".after-install-*")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmp.Name()
+		if err := tmp.Chmod(0o600); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return err
+		}
+		if _, err := tmp.Write(raw); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmpPath)
+			return err
+		}
+		if err := os.Rename(tmpPath, m.path); err != nil {
+			os.Remove(tmpPath)
+			return err
+		}
+	}
+	m.policy = normalized
+	return nil
+}
+
+func (m *AfterInstallManager) ResolveGate(mark LocalBootMark, hasMark bool) EffectiveGate {
+	return m.Current().ResolveGate(mark, hasMark)
+}
+
+func (m *AfterInstallManager) ServerMarksOnChoice(installationID int64) (string, bool) {
+	return m.Current().ServerMarksOnChoice(installationID)
+}
+
+func (m *AfterInstallManager) ClientUEFIFirstFor(installationID int64) bool {
+	return m.Current().ClientUEFIFirstFor(installationID)
+}
+
+// MemoryLocalBootStore is a thread-safe in-memory LocalBootStore for tests and
+// deployments without PostgreSQL.
+type MemoryLocalBootStore struct {
+	mu    sync.RWMutex
+	marks map[string]LocalBootMark
+}
+
+func NewMemoryLocalBootStore() *MemoryLocalBootStore {
+	return &MemoryLocalBootStore{marks: make(map[string]LocalBootMark)}
+}
+
+func (s *MemoryLocalBootStore) GetLocalBootMark(_ context.Context, mac string) (LocalBootMark, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return LocalBootMark{}, false, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, found := s.marks[norm]
+	return m, found, nil
+}
+
+func (s *MemoryLocalBootStore) ListLocalBootMarks(_ context.Context) ([]LocalBootMark, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]LocalBootMark, 0, len(s.marks))
+	for _, m := range s.marks {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
+	return out, nil
+}
+
+func (s *MemoryLocalBootStore) SetLocalBootMark(_ context.Context, mark LocalBootMark) error {
+	norm, ok := NormalizeMAC(mark.MAC)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mark.MAC)
+	}
+	if mark.Source != LocalBootSourceChoice && mark.Source != LocalBootSourceManual {
+		return fmt.Errorf("invalid mark source %q", mark.Source)
+	}
+	mark.MAC = norm
+	if mark.SetAt.IsZero() {
+		mark.SetAt = time.Now().UTC()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.marks[norm] = mark
+	return nil
+}
+
+func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string) error {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mac)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.marks, norm)
+	return nil
+}

@@ -36,6 +36,7 @@ func main() {
 	}
 	publisher.SetMaintenance(boot.NewMaintenanceManager(filepath.Join(filepath.Dir(*snapshot), "maintenance.json")))
 	publisher.SetAccess(boot.NewAccessPolicyManager(filepath.Join(filepath.Dir(*snapshot), "access.json"), os.Getenv("OMB_BOOT_ALLOWED_SUBNETS")))
+	publisher.SetAfterInstall(boot.NewAfterInstallManager(filepath.Join(filepath.Dir(*snapshot), "after-install.json")))
 	var store boot.EventStore
 	var reader boot.EventReader
 	journal := &boot.Journal{Path: filepath.Join(filepath.Dir(*snapshot), "journal.json")}
@@ -48,6 +49,9 @@ func main() {
 		store = boot.PostgresStore{Pool: pool}
 		reader = boot.PostgresStore{Pool: pool}
 		journal.Store = boot.PostgresStore{Pool: pool}
+		publisher.SetLocalBootStore(boot.PostgresStore{Pool: pool})
+	} else {
+		publisher.SetLocalBootStore(boot.NewMemoryLocalBootStore())
 	}
 	recorder := boot.NewRecorder(store, log.Default())
 	transfers := boot.NewTransfers()

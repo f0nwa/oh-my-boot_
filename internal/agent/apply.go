@@ -178,7 +178,10 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 		c.Mode != a.current.Mode ||
 		c.Interface != a.current.Interface ||
 		c.Subnet != a.current.Subnet
-	dnsmasqUnchanged := a.status.Applied && previousExists && string(previous) == content && (winpeChanged || clientAccessChanged || natChanged)
+	afterInstallChanged := c.EffectiveAfterInstallServerMode() != a.current.EffectiveAfterInstallServerMode() ||
+		c.EffectiveAfterInstallPause() != a.current.EffectiveAfterInstallPause() ||
+		c.AfterInstallClientUEFIFirst != a.current.AfterInstallClientUEFIFirst
+	dnsmasqUnchanged := a.status.Applied && previousExists && string(previous) == content && (winpeChanged || clientAccessChanged || natChanged || afterInstallChanged)
 	if !dnsmasqUnchanged {
 		candidate, err := writeCandidate(a.configPath, []byte(content), 0o640)
 		if err != nil {

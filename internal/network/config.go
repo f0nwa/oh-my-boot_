@@ -43,6 +43,10 @@ type Config struct {
 	WinPETimeoutSeconds int    `json:"winpe_timeout_seconds,omitempty"`
 	WinPERetrySeconds   int    `json:"winpe_retry_seconds,omitempty"`
 	WinPEExitAction     string `json:"winpe_exit_action,omitempty"`
+	// After-install behavior for marked machines and UEFI boot order.
+	AfterInstallServerMode      string `json:"after_install_server_mode,omitempty"`
+	AfterInstallPauseSeconds    int    `json:"after_install_pause_seconds,omitempty"`
+	AfterInstallClientUEFIFirst bool   `json:"after_install_client_uefi_first,omitempty"`
 }
 
 // EffectiveDHCPGateway returns the router IPv4 address advertised via DHCP
@@ -154,6 +158,9 @@ func Validate(c Config) error {
 		return fmt.Errorf("default driver must be ipxe or snp")
 	}
 	if err := validateWinPE(c); err != nil {
+		return err
+	}
+	if err := validateAfterInstall(c); err != nil {
 		return err
 	}
 	if err := validateClientAccess(c); err != nil {

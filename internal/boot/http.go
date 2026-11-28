@@ -283,6 +283,9 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 				return
 			}
 			body := injectUbuntuReporting(raw, r.Host)
+			if instID, ok := parseUbuntuAutoinstallInstallationID(name); ok && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
+				body = injectUbuntuUEFIBootFirst(body)
+			}
 			sw := &statusWriter{ResponseWriter: w}
 			http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
 			if record != nil {
@@ -293,6 +296,27 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 				record(event)
 			}
 			return
+		}
+		if validWindowsAnswerAsset(name) {
+			if rawID := strings.TrimSpace(r.URL.Query().Get("installation")); rawID != "" {
+				if instID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && instID > 0 && strconv.FormatInt(instID, 10) == rawID && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
+					raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
+					if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
+						body := injectWindowsUEFIBootFirst(raw)
+						sw := &statusWriter{ResponseWriter: w}
+						http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
+						if record != nil {
+							event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+							if r.Method == http.MethodGet {
+								event.Size = int64(len(body))
+							}
+							record(event)
+						}
+						return
+					}
+					_, _ = file.Seek(0, io.SeekStart)
+				}
+			}
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
 		sw := &statusWriter{ResponseWriter: w}

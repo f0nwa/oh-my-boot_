@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -262,5 +264,76 @@ func TestUbuntuRegistryServesOnlyVerifiedSourceAndAssets(t *testing.T) {
 	h.ServeHTTP(res, req)
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("changed ISO was accepted: %d", res.Code)
+	}
+}
+
+func TestUbuntuRegistryWarmPreloadsEntries(t *testing.T) {
+	assets, registry := t.TempDir(), t.TempDir()
+	var digests [2]string
+	for i, id := range []int64{11, 12} {
+		iso, fixture := sourceFixture(t)
+		data, err := os.ReadFile(iso)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digests[i] = fmt.Sprintf("%x", sha256.Sum256(data))
+		dest := filepath.Join(assets, "ubuntu-sources", fmt.Sprint(id), digests[i])
+		if err := os.MkdirAll(dest, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"manifest.json", "vmlinuz", "initrd", "bootx64.efi", "install-sources.yaml"} {
+			content, err := os.ReadFile(filepath.Join(fixture, "ubuntu", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dest, name), content, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		config, err := json.Marshal(map[string]any{"id": id, "sha256": digests[i], "iso_path": iso})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(registry, fmt.Sprintf("%d.json", id)), config, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Legacy and malformed entries must be ignored without aborting Warm.
+	if err := os.WriteFile(filepath.Join(registry, "legacy.json"), []byte(`{"id":11,"sha256":"`+digests[0]+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(registry, "bad.json"), []byte(`{corrupt`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var loads atomic.Int32
+	r := NewUbuntuRegistry(registry, assets)
+	r.loadSource = func(iso, dir string) *UbuntuSource {
+		loads.Add(1)
+		return NewUbuntuSourceAt(iso, dir)
+	}
+
+	// Cancelled context stops Warm before loading any source.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	r.Warm(cancelled)
+	if loads.Load() != 0 {
+		t.Fatalf("cancelled Warm loaded %d sources", loads.Load())
+	}
+
+	r.Warm(context.Background())
+	if loads.Load() != 2 {
+		t.Fatalf("Warm loads = %d, want 2", loads.Load())
+	}
+	for i, id := range []int64{11, 12} {
+		src, err := r.source(id, digests[i])
+		if err != nil {
+			t.Fatalf("source %d after Warm: %v", id, err)
+		}
+		if _, err := src.Catalog(); err != nil {
+			t.Fatalf("catalog %d after Warm: %v", id, err)
+		}
+	}
+	if loads.Load() != 2 {
+		t.Fatalf("post-Warm lookups reloaded source: loads=%d", loads.Load())
 	}
 }

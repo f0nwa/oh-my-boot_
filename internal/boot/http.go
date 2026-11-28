@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -131,8 +133,12 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			}
 		})
 	}
-	// Choice telemetry is public like the menu and grants no management access.
+	choiceLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	mux.HandleFunc("/boot/choice", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -153,6 +159,10 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		if hasMAC {
 			if store := publisher.LocalBootStore(); store != nil {
 				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
+					if !choiceLimiter.allow(clientIPKey(r.RemoteAddr)) {
+						http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+						return
+					}
 					switch action {
 					case "set":
 						_ = store.SetLocalBootMark(r.Context(), LocalBootMark{
@@ -175,6 +185,10 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		}
 	})
 	mux.HandleFunc("/boot/gate", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -570,4 +584,61 @@ func openResolvedAsset(root, relative string) (*os.File, error) {
 	}
 	defer dir.Close()
 	return openAutoinstallFile(dir, parts[len(parts)-1])
+}
+
+type rateBucket struct {
+	windowStart time.Time
+	count       int
+}
+
+type bootRateLimiter struct {
+	mu      sync.Mutex
+	limit   int
+	window  time.Duration
+	maxKeys int
+	buckets map[string]rateBucket
+}
+
+func newBootRateLimiter(limit int, window time.Duration, maxKeys int) *bootRateLimiter {
+	return &bootRateLimiter{
+		limit:   limit,
+		window:  window,
+		maxKeys: maxKeys,
+		buckets: make(map[string]rateBucket),
+	}
+}
+
+func (l *bootRateLimiter) allow(key string) bool {
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.buckets) >= l.maxKeys {
+		for k, b := range l.buckets {
+			if now.Sub(b.windowStart) >= l.window {
+				delete(l.buckets, k)
+			}
+		}
+		if len(l.buckets) >= l.maxKeys {
+			clear(l.buckets)
+		}
+	}
+	b, ok := l.buckets[key]
+	if !ok || now.Sub(b.windowStart) >= l.window {
+		l.buckets[key] = rateBucket{windowStart: now, count: 1}
+		return true
+	}
+	if b.count >= l.limit {
+		return false
+	}
+	b.count++
+	l.buckets[key] = b
+	return true
+}
+
+func clientIPKey(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	return remoteAddr
 }

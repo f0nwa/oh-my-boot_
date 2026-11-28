@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -90,6 +91,7 @@ func TestDiffMenuDraft(t *testing.T) {
 
 type draftStore struct {
 	menuPageStore
+	mu       sync.Mutex
 	draft    *MenuDraft
 	saved    []MenuDraft
 	profiles []WindowsProfile
@@ -98,23 +100,35 @@ type draftStore struct {
 }
 
 func (s *draftStore) MenuDraft(context.Context) (MenuDraft, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.draft == nil {
 		return MenuDraft{}, false, nil
 	}
 	return *s.draft, true, nil
 }
 func (s *draftStore) SaveMenuDraft(_ context.Context, d MenuDraft) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.saved = append(s.saved, d)
 	s.draft = &d
 	return nil
 }
 func (s *draftStore) WindowsProfiles(context.Context) ([]WindowsProfile, error) {
-	return s.profiles, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]WindowsProfile(nil), s.profiles...), nil
 }
 func (s *draftStore) WindowsAnswers(context.Context) ([]WindowsAnswerVariant, error) {
-	return s.answers, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]WindowsAnswerVariant(nil), s.answers...), nil
 }
-func (s *draftStore) DriverConfigs(context.Context) ([]DriverConfig, error) { return s.configs, nil }
+func (s *draftStore) DriverConfigs(context.Context) ([]DriverConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]DriverConfig(nil), s.configs...), nil
+}
 
 func newDraftStore(t *testing.T, role string, active []MenuDraftItem) *draftStore {
 	t.Helper()

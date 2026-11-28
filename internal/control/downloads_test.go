@@ -22,6 +22,8 @@ type downloadsStore struct {
 }
 
 func (s *downloadsStore) CreateWindowsProfile(_ context.Context, source WindowsProfileSource) (WindowsProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.sourceCreates++
 	p := WindowsProfile{ID: 80, WindowsProfileSource: source, State: "pending"}
 	s.profiles = append(s.profiles, p)
@@ -33,6 +35,8 @@ func (s *downloadsStore) CreateWindowsProfile(_ context.Context, source WindowsP
 	return p, nil
 }
 func (s *downloadsStore) WindowsProfile(_ context.Context, id int64) (WindowsProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, p := range s.profiles {
 		if p.ID == id {
 			return p, nil
@@ -44,6 +48,8 @@ func (s *downloadsStore) SetWindowsProfileResult(ctx context.Context, id int64, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.profiles {
 		if s.profiles[i].ID == id {
 			s.profiles[i].State, s.profiles[i].InstallFile, s.profiles[i].Error = state, install, problem
@@ -53,6 +59,8 @@ func (s *downloadsStore) SetWindowsProfileResult(ctx context.Context, id int64, 
 	return errors.New("missing source")
 }
 func (s *downloadsStore) UpdateInstallation(_ context.Context, item Installation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.installations {
 		if s.installations[i].ID == item.ID {
 			s.installations[i] = item
@@ -62,6 +70,8 @@ func (s *downloadsStore) UpdateInstallation(_ context.Context, item Installation
 	return errors.New("missing download")
 }
 func (s *downloadsStore) SetWindowsProfileWIMInfo(_ context.Context, id int64, info agent.WindowsWIMInfo) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.profiles {
 		if s.profiles[i].ID == id {
 			s.profiles[i].WIMInfo = info
@@ -86,7 +96,10 @@ func (p *downloadPreparer) PrepareWindowsISO(_ context.Context, req agent.Window
 	if p.cancel != nil {
 		p.cancel()
 	}
-	if len(p.store.installations) == 0 {
+	p.store.mu.Lock()
+	installCount := len(p.store.installations)
+	p.store.mu.Unlock()
+	if installCount == 0 {
 		return agent.WindowsISOResult{}, errors.New("download must be saved before preparation")
 	}
 	if req.BootMode == agent.ISOStrelecMode {

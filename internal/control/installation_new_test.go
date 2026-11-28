@@ -76,6 +76,8 @@ func (s *newInstallStore) DriverPackages(context.Context) ([]DriverPackage, erro
 	return s.packages, nil
 }
 func (s *newInstallStore) CreateDriverConfig(_ context.Context, c DriverConfig) (DriverConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c.ID = 40 + int64(len(s.created))
 	s.created = append(s.created, c)
 	s.configs = append(s.configs, c)
@@ -83,17 +85,25 @@ func (s *newInstallStore) CreateDriverConfig(_ context.Context, c DriverConfig) 
 }
 
 func (s *newInstallStore) BootProfiles(context.Context) ([]BootProfile, error) {
-	return s.bootProfiles, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]BootProfile(nil), s.bootProfiles...), nil
 }
 func (s *newInstallStore) Installations(context.Context) ([]Installation, error) {
-	return s.installations, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Installation(nil), s.installations...), nil
 }
 func (s *newInstallStore) CreateInstallation(_ context.Context, item Installation) (Installation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	item.ID = 100 + int64(len(s.installations))
 	s.installations = append(s.installations, item)
 	return item, nil
 }
 func (s *newInstallStore) UpdateInstallation(_ context.Context, item Installation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.installations {
 		if s.installations[i].ID == item.ID {
 			s.installations[i] = item
@@ -120,6 +130,7 @@ func newInstallServer(t *testing.T) (*Server, *newInstallStore) {
 		s.Images.(*fakeImagesAPI).catalog.Images = append(s.Images.(*fakeImagesAPI).catalog.Images, images.Image{StorageID: p.StorageID, Path: p.Path, Size: p.Size, Modified: p.Modified, Present: true})
 	}
 	s.UbuntuReadiness = HTTPUbuntuReadiness{BaseURL: ubuntuBootResources(t, "")}
+	t.Cleanup(func() { waitQueues(t, s) })
 	return s, store
 }
 
@@ -251,6 +262,7 @@ func TestNewInstallationReusesDriverSelection(t *testing.T) {
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 		}
+		waitQueues(t, s)
 		store.configs = append(store.configs, store.created...)
 	}
 	if len(store.created) != 1 || len(store.installations) != 2 || store.installations[0].DriverConfigID != 40 || store.installations[1].DriverConfigID != 40 {
@@ -530,6 +542,8 @@ func TestNewInstallationRequiresRoleAndCSRF(t *testing.T) {
 }
 
 func (s *newInstallStore) SetDriverConfigResult(_ context.Context, id int64, state string, result agent.DriverBuildResult, problem string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.configs {
 		if s.configs[i].ID == id {
 			s.configs[i].State, s.configs[i].Build, s.configs[i].Error = state, result, problem
@@ -539,6 +553,8 @@ func (s *newInstallStore) SetDriverConfigResult(_ context.Context, id int64, sta
 }
 
 func (s *newInstallStore) SetWindowsProfileResult(_ context.Context, id int64, state, install, problem string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.profiles {
 		if s.profiles[i].ID == id {
 			s.profiles[i].State, s.profiles[i].InstallFile, s.profiles[i].Error = state, install, problem

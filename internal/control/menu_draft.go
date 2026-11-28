@@ -69,7 +69,7 @@ func (d MenuDraft) localTimer() int {
 // menuLook is the design buildMenuTreeWithProfiles draws; the script names
 // it in a comment line. A new value makes every published menu show a "new
 // look" change until it is published again.
-const menuLook = "pult-5"
+const menuLook = "pult-6"
 
 const menuLookMarker = "# omb:look "
 

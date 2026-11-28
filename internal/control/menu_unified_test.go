@@ -268,7 +268,7 @@ func TestUnifiedMenuReportsChoiceBeforeBootFiles(t *testing.T) {
 				t.Fatalf("publish=%d", res.Code)
 			}
 			for _, id := range []string{"71", "72", "73"} {
-				report := ":install_" + id + "\nimgfetch --name omb-choice " + testBootURL + "/boot/choice?id=" + id + " && imgfree omb-choice || echo -n\nkernel "
+				report := ":install_" + id + "\nimgfetch --name omb-choice " + testBootURL + "/boot/choice?id=" + id + "&mac=${netX/mac} && imgfree omb-choice || echo -n\nkernel "
 				if strings.Count((*published)[0], report) != 1 {
 					t.Errorf("installation %s does not report exactly one choice before kernel with best-effort request", id)
 				}

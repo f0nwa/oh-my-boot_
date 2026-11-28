@@ -87,6 +87,31 @@ func NormalizeMAC(raw string) (string, bool) {
 	return s, true
 }
 
+// sanitizeIPXEText restricts arbitrary text to a safe single-line printable
+// ASCII string without iPXE variable expansion markers.
+func sanitizeIPXEText(raw string, maxLen int) string {
+	var b strings.Builder
+	prevSpace := true
+	for _, r := range raw {
+		if r == '\r' || r == '\n' || r == '\t' || r == ' ' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		if r == '$' || r == '{' || r == '}' || r < 0x20 || r > 0x7e {
+			continue
+		}
+		b.WriteByte(byte(r))
+		prevSpace = false
+		if maxLen > 0 && b.Len() >= maxLen {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func defaultAfterInstallPolicy() AfterInstallPolicy {
 	return AfterInstallPolicy{
 		ServerMode:   AfterInstallServerPause,

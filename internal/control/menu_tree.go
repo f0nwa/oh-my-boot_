@@ -86,12 +86,19 @@ var menuTheme = menuLookMarker + menuLook + "\n" +
 	menuPadSettings() +
 	"iseq ${platform} efi && set omb_fw UEFI || set omb_fw BIOS\n" +
 	menuVersionSetting + "draft\n" +
-	menuHello
+	menuHello +
+	menuGate
 
 // menuHello reports the machine's maker, model, serial and UUID from SMBIOS
 // to Boot (relative to the menu's own address, so /boot/hello) and frees the
 // empty answer. A failure only skips the report.
 const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform} && imgfree omb-hello || echo -n\n"
+
+// menuGate checks with Boot whether this MAC is marked for local-disk boot.
+// Any failure keeps omb_gate=menu so the normal menu is shown.
+const menuGate = "set omb_gate menu\n" +
+	"chain --autofree gate?mac=${netX/mac}&platform=${platform} || echo -n\n" +
+	"iseq ${omb_gate} local && goto local || echo -n\n"
 
 func menuPadSettings() string {
 	var b strings.Builder
@@ -379,7 +386,7 @@ func buildMenuTreeWithProfilesTimed(title, diagnosticLabel, diagnosticMessage st
 	for _, profile := range profiles {
 		writeProfileBoot(&out, profile)
 	}
-	out.WriteString(":local\nexit\n")
+	out.WriteString(":local\niseq ${platform} efi && exit 1 || exit\n")
 	return []byte(out.String()), nil
 }
 
@@ -449,9 +456,13 @@ func writeMenuNode(out *strings.Builder, node *menuTreeNode, title, diagnosticLa
 func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 	base := profile.base
 	choiceReport := ""
+	installationID := int64(0)
 	if raw, ok := strings.CutPrefix(profile.id, "install_"); ok {
 		// A failed telemetry request must never prevent boot file downloads.
-		choiceReport = "imgfetch --name omb-choice " + base + "/boot/choice?id=" + raw + " && imgfree omb-choice || echo -n\n"
+		choiceReport = "imgfetch --name omb-choice " + base + "/boot/choice?id=" + raw + "&mac=${netX/mac} && imgfree omb-choice || echo -n\n"
+		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
+			installationID = id
+		}
 	}
 	if profile.kind == BootProfileWinPEISO {
 		prefix := base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/"
@@ -480,7 +491,7 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			{name: "omb-setup.cmd", url: base + "/assets/windows-driver-configs/" + configID + "/omb-setup.cmd"},
 		}
 		if profile.driverAnswerID > 0 {
-			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.driverAnswerID, profile.driverAnswerSHA256)})
+			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.driverAnswerID, profile.driverAnswerSHA256, installationID)})
 		}
 		out.WriteString(":" + profile.id + "\n" + choiceReport +
 			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
@@ -499,7 +510,7 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			{name: "omb-setup.cmd", url: startup},
 		}
 		if profile.answerID > 0 {
-			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.answerID, profile.answerSHA256)})
+			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.answerID, profile.answerSHA256, installationID)})
 		}
 		out.WriteString(":" + profile.id + "\n" + choiceReport +
 			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
@@ -569,11 +580,17 @@ func windowsBootWIMURL(base string, profile menuProfile) string {
 	return base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/boot.wim"
 }
 
-func windowsAnswerAssetURL(base string, id int64, sha string) string {
+func windowsAnswerAssetURL(base string, id int64, sha string, installationID ...int64) string {
+	var u string
 	if sha != "" {
-		return base + "/assets/windows-answers/" + fmt.Sprintf("%d", id) + "/" + sha + "/omb-answer.xml"
+		u = base + "/assets/windows-answers/" + fmt.Sprintf("%d", id) + "/" + sha + "/omb-answer.xml"
+	} else {
+		u = base + "/assets/windows-answers/" + fmt.Sprintf("%d", id) + "/omb-answer.xml"
 	}
-	return base + "/assets/windows-answers/" + fmt.Sprintf("%d", id) + "/omb-answer.xml"
+	if len(installationID) > 0 && installationID[0] > 0 {
+		u += "?installation=" + strconv.FormatInt(installationID[0], 10)
+	}
+	return u
 }
 
 func ubuntuAutoinstallSeedPath(installationKey, digest string) string {

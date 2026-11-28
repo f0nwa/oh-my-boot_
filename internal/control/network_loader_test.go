@@ -101,6 +101,67 @@ func TestNetworkPageRendersSettingsAndPreview(t *testing.T) {
 	}
 }
 
+func TestNetworkPageTabbedSectionsLayout(t *testing.T) {
+	for _, tc := range []struct {
+		lang       string
+		tabs       []string
+		dirtyLabel string
+		groups     []string
+	}{
+		{
+			lang:       langRU,
+			tabs:       []string{"Сеть и DHCP", "Доступ и точки выдачи", "Загрузчик и WinPE", "После установки"},
+			dirtyLabel: "Изменено параметров:",
+			groups:     []string{"Загрузчик", "Сеть и доступ", "После установки"},
+		},
+		{
+			lang:       langEN,
+			tabs:       []string{"Network &amp; DHCP", "Access &amp; endpoints", "Bootloader &amp; WinPE", "After installation"},
+			dirtyLabel: "Modified settings:",
+			groups:     []string{"Boot loader", "Network &amp; access", "After installation"},
+		},
+	} {
+		data := samplePageData(tc.lang)
+		data.HasNetwork = true
+		rec := httptest.NewRecorder()
+		render(rec, "network", data)
+		body := rec.Body.String()
+
+		for _, key := range []string{"dhcp", "access", "boot", "after"} {
+			if !strings.Contains(body, `data-net-tab="`+key+`"`) {
+				t.Fatalf("%s: missing tab button %q", tc.lang, key)
+			}
+			if !strings.Contains(body, `data-net-pane="`+key+`"`) {
+				t.Fatalf("%s: missing tab pane %q", tc.lang, key)
+			}
+			if !strings.Contains(body, `data-net-dirty="`+key+`"`) {
+				t.Fatalf("%s: missing dirty dot %q", tc.lang, key)
+			}
+		}
+		for _, label := range tc.tabs {
+			if !strings.Contains(body, label) {
+				t.Fatalf("%s: missing tab label %q", tc.lang, label)
+			}
+		}
+		if !strings.Contains(body, `id="net-dirty-status"`) || !strings.Contains(body, tc.dirtyLabel) {
+			t.Fatalf("%s: missing dirty status footer with %q", tc.lang, tc.dirtyLabel)
+		}
+		for _, grp := range tc.groups {
+			if !strings.Contains(body, `<div class="net-kv-group">`+grp+`</div>`) {
+				t.Fatalf("%s: missing scenario group %q", tc.lang, grp)
+			}
+		}
+
+		data.Info.User.Role = "observer"
+		obs := httptest.NewRecorder()
+		render(obs, "network", data)
+		obsBody := obs.Body.String()
+		if !strings.Contains(obsBody, `class="net-ro-grid"`) {
+			t.Fatalf("%s: observer view should render grouped net-ro-grid", tc.lang)
+		}
+	}
+}
+
 func TestNetworkPageBrowser(t *testing.T) {
 	if os.Getenv("OMB_UI_TEST") != "1" {
 		t.Skip("set OMB_UI_TEST=1 and NODE_PATH to run browser check")

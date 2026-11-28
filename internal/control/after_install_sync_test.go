@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"omb/internal/boot"
 	"omb/internal/network"
@@ -128,5 +130,62 @@ func TestAfterInstallSyncPushesPolicyAndMarksToBoot(t *testing.T) {
 	marks, err = client.LocalBootMarks(context.Background())
 	if err != nil || len(marks) != 0 {
 		t.Fatalf("expected empty marks after clear, got %+v err=%v", marks, err)
+	}
+}
+
+func TestSystemEventMonitorResyncsAfterInstallOnBootRecovery(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "boot.sock")
+	var bootUp atomic.Bool
+	var policyPutCount atomic.Int32
+
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		if !bootUp.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]\n"))
+	})
+	mux.HandleFunc("PUT /after-install/policy", func(w http.ResponseWriter, r *http.Request) {
+		policyPutCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	store := &sysEventTestStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+	}
+	mon := NewSystemEventMonitor(&Server{
+		Store: store,
+		Boot:  NewBootClient(sock),
+	})
+	now := time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC)
+
+	// 1. Boot is down -> serviceUp becomes false, no policy PUT.
+	mon.CheckOnce(context.Background(), now)
+	if policyPutCount.Load() != 0 {
+		t.Fatalf("unexpected policy PUT while boot down: %d", policyPutCount.Load())
+	}
+
+	// 2. Boot recovers -> SyncBootAfterInstall is triggered once.
+	bootUp.Store(true)
+	mon.CheckOnce(context.Background(), now.Add(30*time.Second))
+	if policyPutCount.Load() != 1 {
+		t.Fatalf("expected 1 policy PUT on boot recovery, got %d", policyPutCount.Load())
+	}
+
+	// 3. Steady healthy tick -> no redundant policy PUT.
+	mon.CheckOnce(context.Background(), now.Add(60*time.Second))
+	if policyPutCount.Load() != 1 {
+		t.Fatalf("expected no extra policy PUT on steady tick, got %d", policyPutCount.Load())
 	}
 }

@@ -682,8 +682,14 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 		t.Fatalf("manual pause gate unexpected:\n%s", res.Body.String())
 	}
 
-	// 5. Disk mode -> immediate local boot, no prompt.
+	// 5. Disk mode -> immediate local boot, no prompt; HEAD does not record event.
 	_ = aiMgr.Update(AfterInstallPolicy{ServerMode: AfterInstallServerDisk, PauseSeconds: 4})
+	prevCount := len(recorded)
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodHead, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	if res.Code != http.StatusOK || len(recorded) != prevCount {
+		t.Fatalf("HEAD /boot/gate code=%d recorded=%d want=%d", res.Code, len(recorded), prevCount)
+	}
 	res = httptest.NewRecorder()
 	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
 	if !strings.Contains(res.Body.String(), "echo Booting local disk...") || !strings.Contains(res.Body.String(), "set omb_gate local") || strings.Contains(res.Body.String(), "prompt ") {

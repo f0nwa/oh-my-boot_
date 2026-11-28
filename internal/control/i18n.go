@@ -2763,4 +2763,6 @@ var englishMessages = map[string]string{
 	"переопределено":                                                                                         "overridden",
 	"Для смены порядка загрузки UEFI в Windows нужен скрипт установки (файл ответов).":                       "Changing UEFI boot order in Windows requires an installation script (answer file).",
 	"Клиентская команда добавляется при отдаче скрипта, исходный XML/YAML и его SHA-256 не меняются.":        "The client command is injected on download; the original XML/YAML and its SHA-256 stay unchanged.",
+	"Недопустимая настройка загрузки с диска":                                                                "Invalid local-disk boot setting",
+	"Недопустимая настройка порядка загрузки UEFI":                                                           "Invalid UEFI boot order setting",
 }

@@ -186,7 +186,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		mac, hasMAC := NormalizeMAC(query.Get("mac"))
 		if query.Get("event") == "menu_key" {
 			_, _ = w.Write([]byte("#!ipxe\n"))
-			if record != nil && hasMAC {
+			if record != nil && hasMAC && r.Method == http.MethodGet {
 				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=menu_key&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
 			}
 			return
@@ -209,7 +209,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		switch gate.Mode {
 		case AfterInstallServerDisk:
 			_, _ = w.Write([]byte("#!ipxe\necho Booting local disk...\nset omb_gate local\n"))
-			if record != nil {
+			if record != nil && r.Method == http.MethodGet {
 				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=disk&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
 			}
 		default:
@@ -227,7 +227,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			script.WriteString(":omb_want_local\n")
 			script.WriteString("set omb_gate local\n")
 			_, _ = w.Write([]byte(script.String()))
-			if record != nil {
+			if record != nil && r.Method == http.MethodGet {
 				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=pause&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
 			}
 		}

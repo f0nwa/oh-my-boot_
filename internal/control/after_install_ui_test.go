@@ -147,4 +147,10 @@ func TestAfterInstallUIInstallationFormLabelsAndStates(t *testing.T) {
 			t.Fatalf("EN installation_new missing %q", want)
 		}
 	}
+
+	// Ensure installation_form.js hides after-install-step only for winpe_iso, not all Windows installs.
+	js := string(installationFormJS)
+	if !strings.Contains(js, `var isServiceWinPE = kind === "winpe_iso";`) || strings.Contains(js, "aiStep.hidden = !!winpe") {
+		t.Fatalf("installation_form.js must hide after-install-step only for winpe_iso")
+	}
 }

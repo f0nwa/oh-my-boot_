@@ -29,7 +29,7 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 }
 
 func (s Store) Installations(ctx context.Context) ([]Installation, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0) FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func (s Store) Installations(ctx context.Context) ([]Installation, error) {
 	result := []Installation{}
 	for rows.Next() {
 		var item Installation
-		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID); err != nil {
+		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
@@ -170,6 +170,7 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 	if err := ValidateInstallation(item, profile, answers, configs, files); err != nil {
 		return Installation{}, err
 	}
+	item = normalizeInstallationAfterInstall(item, profile, configs)
 	if profile.Kind == BootProfileWindowsWIM && !bootImgHasSetup {
 		return Installation{}, fmt.Errorf("selected boot.wim does not contain setup.exe")
 	}
@@ -183,11 +184,11 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		}
 	}
 	if update {
-		if _, err := tx.Exec(ctx, `UPDATE installations SET title=$2,folder=$3,autoinstall_id=NULLIF($4,0) WHERE id=$1`, item.ID, item.Title, item.Folder, item.AutoinstallID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE installations SET title=$2,folder=$3,autoinstall_id=NULLIF($4,0),after_install_server=$5,after_install_client=$6 WHERE id=$1`, item.ID, item.Title, item.Folder, item.AutoinstallID, item.AfterInstallServer, item.AfterInstallClient); err != nil {
 			return Installation{}, err
 		}
 	} else {
-		if err := tx.QueryRow(ctx, `INSERT INTO installations(boot_profile_id,title,folder,autoinstall_id) VALUES($1,$2,$3,NULLIF($4,0)) RETURNING id`, item.BootProfileID, item.Title, item.Folder, item.AutoinstallID).Scan(&item.ID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO installations(boot_profile_id,title,folder,autoinstall_id,after_install_server,after_install_client) VALUES($1,$2,$3,NULLIF($4,0),$5,$6) RETURNING id`, item.BootProfileID, item.Title, item.Folder, item.AutoinstallID, item.AfterInstallServer, item.AfterInstallClient).Scan(&item.ID); err != nil {
 			return Installation{}, err
 		}
 	}

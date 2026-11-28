@@ -219,8 +219,12 @@ CREATE TABLE IF NOT EXISTS installations (
  boot_profile_id BIGINT NOT NULL REFERENCES boot_profiles(id) ON DELETE RESTRICT,
  title TEXT NOT NULL CHECK (btrim(title) <> ''),
  folder TEXT NOT NULL DEFAULT '',
- autoinstall_id BIGINT REFERENCES ubuntu_autoinstall_files(id) ON DELETE RESTRICT
+ autoinstall_id BIGINT REFERENCES ubuntu_autoinstall_files(id) ON DELETE RESTRICT,
+ after_install_server TEXT NOT NULL DEFAULT 'inherit' CHECK (after_install_server IN ('inherit', 'on', 'off')),
+ after_install_client TEXT NOT NULL DEFAULT 'inherit' CHECK (after_install_client IN ('inherit', 'on', 'off'))
 );
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS after_install_server TEXT NOT NULL DEFAULT 'inherit' CHECK (after_install_server IN ('inherit', 'on', 'off'));
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS after_install_client TEXT NOT NULL DEFAULT 'inherit' CHECK (after_install_client IN ('inherit', 'on', 'off'));
 CREATE INDEX IF NOT EXISTS installations_boot_profile_idx ON installations (boot_profile_id);
 
 CREATE TABLE IF NOT EXISTS windows_installation_options (

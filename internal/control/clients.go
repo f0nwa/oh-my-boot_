@@ -840,6 +840,39 @@ func (c *BootClient) SetAccess(ctx context.Context, policy boot.ClientAccessPoli
 	return localCall(ctx, c.http, http.MethodPut, "/access", body, nil)
 }
 
+// SetAfterInstallPolicy pushes global + per-installation after-install policy to omb-boot.
+func (c *BootClient) SetAfterInstallPolicy(ctx context.Context, policy boot.AfterInstallPolicy) error {
+	body, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/after-install/policy", body, nil)
+}
+
+// LocalBootMarks returns all MAC local-boot marks currently held by omb-boot.
+func (c *BootClient) LocalBootMarks(ctx context.Context) ([]boot.LocalBootMark, error) {
+	var marks []boot.LocalBootMark
+	err := localCall(ctx, c.http, http.MethodGet, "/after-install/marks", nil, &marks)
+	return marks, err
+}
+
+// SetLocalBootMark manually marks a machine MAC to boot from local disk.
+func (c *BootClient) SetLocalBootMark(ctx context.Context, mac, setBy string) error {
+	body, err := json.Marshal(map[string]string{
+		"source": boot.LocalBootSourceManual,
+		"set_by": setBy,
+	})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/after-install/marks/"+url.PathEscape(mac), body, nil)
+}
+
+// ClearLocalBootMark removes a machine MAC's local-boot mark so it sees the menu again.
+func (c *BootClient) ClearLocalBootMark(ctx context.Context, mac string) error {
+	return localCall(ctx, c.http, http.MethodDelete, "/after-install/marks/"+url.PathEscape(mac), nil, nil)
+}
+
 // BuildUEFICAUSB has the Agent build (or find in its cache) the
 // "enable the Microsoft UEFI CA key" USB stick archive of a profile.
 func (c *AgentClient) BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {

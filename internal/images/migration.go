@@ -65,8 +65,12 @@ func NewMigrationEngine(repo APIRepository) *MigrationEngine {
 }
 
 func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID int64, relPath string, srcDeleteRoot string, targetStorageID int64, targetWriteRoot string) (*MigrationJob, error) {
-	relPath = filepath.Clean(relPath)
-	if sourceStorageID <= 0 || targetStorageID <= 0 || relPath == "" || strings.HasPrefix(relPath, "..") {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" || filepath.IsAbs(trimmed) || strings.HasPrefix(filepath.ToSlash(trimmed), "/") {
+		return nil, errors.New("invalid migration parameters")
+	}
+	relPath = filepath.Clean(trimmed)
+	if sourceStorageID <= 0 || targetStorageID <= 0 || relPath == "" || relPath == "." || strings.HasPrefix(relPath, "..") {
 		return nil, errors.New("invalid migration parameters")
 	}
 	if sourceStorageID == targetStorageID {
@@ -159,11 +163,12 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 	e.jobs[jobID] = job
 	e.active[srcKey] = jobID
 	e.active[dstKey] = jobID
+	snapshot := *job
 	e.mu.Unlock()
 
 	go e.runCopy(jobCtx, job, tempFile, targetStorage)
 
-	return job, nil
+	return &snapshot, nil
 }
 
 func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFile *os.File, targetStorage Storage) {

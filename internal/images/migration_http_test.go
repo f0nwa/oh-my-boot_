@@ -145,3 +145,21 @@ func TestMigrationHTTPStartRejectsReadOnlySMBSourceBeforeCopy(t *testing.T) {
 		t.Fatalf("expected no migration job created for read-only SMB source, got %+v", jobs)
 	}
 }
+
+func TestMigrationRejectsAbsolutePath(t *testing.T) {
+	srcDir := realTempDir(t)
+	dstDir := realTempDir(t)
+	if err := os.WriteFile(filepath.Join(srcDir, "test.iso"), []byte("ISO"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	repo := &memoryMigrationRepo{
+		storages: map[int64]Storage{
+			1: {ID: 1, Kind: "local", Root: srcDir, State: "ready"},
+			2: {ID: 2, Kind: "local", Root: dstDir, State: "ready", UploadsEnabled: true},
+		},
+	}
+	engine := NewMigrationEngine(repo)
+	if _, err := engine.StartMigration(t.Context(), 1, "/test.iso", srcDir, 2, dstDir); err == nil {
+		t.Fatalf("expected error for leading slash relPath")
+	}
+}

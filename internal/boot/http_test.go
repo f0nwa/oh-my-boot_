@@ -506,3 +506,190 @@ func TestWinPESplitInstallStartupIsLimitedToPXESubnet(t *testing.T) {
 		}
 	}
 }
+
+func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
+	dir := t.TempDir()
+	assets := filepath.Join(dir, "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiMgr := NewAfterInstallManager("")
+	_ = aiMgr.Update(AfterInstallPolicy{
+		ServerMode:   AfterInstallServerPause,
+		PauseSeconds: 3,
+		Installations: map[int64]AfterInstallInstallationPolicy{
+			10: {ID: 10, Title: "Windows 11", Server: AfterInstallInherit},
+			11: {ID: 11, Title: "Ubuntu 24.04", Server: AfterInstallOn},
+			12: {ID: 12, Title: "Lab Off", Server: AfterInstallOff},
+			13: {ID: 13, Title: "Strelec", IsService: true, Server: AfterInstallInherit},
+		},
+	})
+	store := NewMemoryLocalBootStore()
+	pub.SetAfterInstall(aiMgr)
+	pub.SetLocalBootStore(store)
+
+	var recorded []Event
+	h, err := NewDynamicHandler(assets, pub, func(e Event) { recorded = append(recorded, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mac := "52:54:00:aa:bb:cc"
+
+	// 1. OS install with inherit under pause + valid MAC -> sets mark.
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=10&mac=52:54:00:AA:BB:CC", nil))
+	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
+		t.Fatalf("choice 10: code=%d body=%q", res.Code, res.Body.String())
+	}
+	mark, found, err := store.GetLocalBootMark(t.Context(), mac)
+	if err != nil || !found || mark.InstallationID != 10 || mark.Source != LocalBootSourceChoice {
+		t.Fatalf("expected mark for installation 10, got found=%v mark=%+v err=%v", found, mark, err)
+	}
+	if len(recorded) != 1 || recorded[0].Path != "/boot/choice?id=10" || recorded[0].MAC != mac {
+		t.Fatalf("unexpected choice event: %+v", recorded)
+	}
+
+	// 2. Service WinPE/Strelec -> keeps existing mark untouched.
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=13&mac="+mac, nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 13 status=%d", res.Code)
+	}
+	mark, found, _ = store.GetLocalBootMark(t.Context(), mac)
+	if !found || mark.InstallationID != 10 {
+		t.Fatalf("service choice altered mark: found=%v mark=%+v", found, mark)
+	}
+
+	// 3. Another OS install -> updates mark.
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=11&mac="+mac, nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 11 status=%d", res.Code)
+	}
+	mark, found, _ = store.GetLocalBootMark(t.Context(), mac)
+	if !found || mark.InstallationID != 11 {
+		t.Fatalf("expected updated mark 11, got found=%v mark=%+v", found, mark)
+	}
+
+	// 4. OS install with explicit off -> clears existing mark.
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=12&mac="+mac, nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 12 status=%d", res.Code)
+	}
+	_, found, _ = store.GetLocalBootMark(t.Context(), mac)
+	if found {
+		t.Fatalf("expected mark to be cleared on choice 12 (off)")
+	}
+
+	// 5. Missing MAC -> no mark set, 200 #!ipxe.
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=10", nil))
+	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
+		t.Fatalf("choice without mac: code=%d body=%q", res.Code, res.Body.String())
+	}
+	marks, _ := store.ListLocalBootMarks(t.Context())
+	if len(marks) != 0 {
+		t.Fatalf("choice without mac should not create marks, got %+v", marks)
+	}
+}
+
+func TestBootGateResponsesAndSanitization(t *testing.T) {
+	dir := t.TempDir()
+	assets := filepath.Join(dir, "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiMgr := NewAfterInstallManager("")
+	_ = aiMgr.Update(AfterInstallPolicy{
+		ServerMode:   AfterInstallServerPause,
+		PauseSeconds: 4,
+		Installations: map[int64]AfterInstallInstallationPolicy{
+			10: {ID: 10, Title: "Win11\nset x ${bad} тест", Server: AfterInstallInherit},
+		},
+	})
+	store := NewMemoryLocalBootStore()
+	pub.SetAfterInstall(aiMgr)
+	pub.SetLocalBootStore(store)
+
+	var recorded []Event
+	h, err := NewDynamicHandler(assets, pub, func(e Event) { recorded = append(recorded, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mac := "52:54:00:11:22:33"
+
+	// 1. No mark -> menu, no local_boot event.
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\nset omb_gate menu\n" {
+		t.Fatalf("unmarked gate: code=%d body=%q", res.Code, res.Body.String())
+	}
+	if len(recorded) != 0 {
+		t.Fatalf("unmarked gate should not record local_boot event: %+v", recorded)
+	}
+
+	// 2. Pause mode with dirty installation title -> sanitized ASCII + prompt --key m --timeout 4000.
+	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, InstallationID: 10, Source: LocalBootSourceChoice})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	body := res.Body.String()
+	if res.Code != http.StatusOK {
+		t.Fatalf("pause gate code=%d", res.Code)
+	}
+	if strings.Contains(body, "${bad}") || strings.Contains(body, "тест") || strings.Contains(body, "\nset x") {
+		t.Fatalf("unsanitized title leaked into iPXE script:\n%s", body)
+	}
+	for _, want := range []string{
+		"echo System installed: Win11 set x bad",
+		"prompt --key m --timeout 4000 Press M for menu && goto omb_want_menu || goto omb_want_local",
+		"gate?event=menu_key&mac=" + mac,
+		"set omb_gate local",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("pause gate missing %q:\n%s", want, body)
+		}
+	}
+	if len(recorded) != 1 || recorded[0].Kind != "local_boot" || !strings.Contains(recorded[0].Path, "mode=pause") || recorded[0].MAC != mac {
+		t.Fatalf("unexpected pause event: %+v", recorded)
+	}
+
+	// 3. event=menu_key telemetry.
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?event=menu_key&mac="+mac, nil))
+	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
+		t.Fatalf("menu_key response: code=%d body=%q", res.Code, res.Body.String())
+	}
+	if len(recorded) != 2 || recorded[1].Kind != "local_boot" || !strings.Contains(recorded[1].Path, "mode=menu_key") {
+		t.Fatalf("unexpected menu_key event: %+v", recorded)
+	}
+
+	// 4. Manual mark in pause mode -> no "System installed:" line.
+	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin"})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=pcbios", nil))
+	if strings.Contains(res.Body.String(), "System installed:") || !strings.Contains(res.Body.String(), "prompt --key m --timeout 4000") {
+		t.Fatalf("manual pause gate unexpected:\n%s", res.Body.String())
+	}
+
+	// 5. Disk mode -> immediate local boot, no prompt.
+	_ = aiMgr.Update(AfterInstallPolicy{ServerMode: AfterInstallServerDisk, PauseSeconds: 4})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	if !strings.Contains(res.Body.String(), "echo Booting local disk...") || !strings.Contains(res.Body.String(), "set omb_gate local") || strings.Contains(res.Body.String(), "prompt ") {
+		t.Fatalf("disk gate unexpected:\n%s", res.Body.String())
+	}
+	if recorded[len(recorded)-1].Kind != "local_boot" || !strings.Contains(recorded[len(recorded)-1].Path, "mode=disk") {
+		t.Fatalf("unexpected disk event: %+v", recorded[len(recorded)-1])
+	}
+}

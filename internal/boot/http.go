@@ -149,11 +149,87 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			http.Error(w, "invalid installation ID", http.StatusBadRequest)
 			return
 		}
+		mac, hasMAC := NormalizeMAC(query.Get("mac"))
+		if hasMAC {
+			if store := publisher.LocalBootStore(); store != nil {
+				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
+					switch action {
+					case "set":
+						_ = store.SetLocalBootMark(r.Context(), LocalBootMark{
+							MAC:            mac,
+							InstallationID: id,
+							Source:         LocalBootSourceChoice,
+							SetAt:          time.Now().UTC(),
+						})
+					case "clear":
+						_ = store.DeleteLocalBootMark(r.Context(), mac)
+					}
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("#!ipxe\n"))
 		if record != nil {
-			record(Event{Kind: "choice", Path: "/boot/choice?id=" + strconv.FormatInt(id, 10), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
+			record(Event{Kind: "choice", Path: "/boot/choice?id=" + strconv.FormatInt(id, 10), RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+		}
+	})
+	mux.HandleFunc("/boot/gate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		query := r.URL.Query()
+		mac, hasMAC := NormalizeMAC(query.Get("mac"))
+		if query.Get("event") == "menu_key" {
+			_, _ = w.Write([]byte("#!ipxe\n"))
+			if record != nil && hasMAC {
+				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=menu_key&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			}
+			return
+		}
+		store := publisher.LocalBootStore()
+		if !hasMAC || store == nil {
+			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
+			return
+		}
+		mark, found, err := store.GetLocalBootMark(r.Context(), mac)
+		if err != nil || !found {
+			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
+			return
+		}
+		gate := publisher.AfterInstall().ResolveGate(mark, true)
+		if !gate.Active || gate.Mode == AfterInstallServerMenu {
+			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
+			return
+		}
+		switch gate.Mode {
+		case AfterInstallServerDisk:
+			_, _ = w.Write([]byte("#!ipxe\necho Booting local disk...\nset omb_gate local\n"))
+			if record != nil {
+				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=disk&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			}
+		default:
+			var script strings.Builder
+			script.WriteString("#!ipxe\n")
+			if title := sanitizeIPXEText(gate.InstallationTitle, 80); title != "" {
+				script.WriteString("echo System installed: " + title + "\n")
+			}
+			script.WriteString(fmt.Sprintf("echo Booting local disk in %d s...\n", gate.PauseSeconds))
+			script.WriteString(fmt.Sprintf("prompt --key m --timeout %d Press M for menu && goto omb_want_menu || goto omb_want_local\n", gate.PauseSeconds*1000))
+			script.WriteString(":omb_want_menu\n")
+			script.WriteString("imgfetch --name omb-gate-key gate?event=menu_key&mac=" + mac + " && imgfree omb-gate-key || echo -n\n")
+			script.WriteString("set omb_gate menu\n")
+			script.WriteString("exit 0\n")
+			script.WriteString(":omb_want_local\n")
+			script.WriteString("set omb_gate local\n")
+			_, _ = w.Write([]byte(script.String()))
+			if record != nil {
+				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=pause&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			}
 		}
 	})
 	mux.HandleFunc("/boot/menu.ipxe", func(w http.ResponseWriter, r *http.Request) {

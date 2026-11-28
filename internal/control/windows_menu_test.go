@@ -58,7 +58,7 @@ func TestWindowsMenuPublishesSeparateProfilesAndFolders(t *testing.T) {
 	got := string(script)
 	for _, want := range []string{
 		"menu oh my boot_ / Windows" + menuTitleSuffix + "\nitem menu_root .. Back\nitem --gap\nitem install_1017 Windows 10 x64\nitem install_1018 Windows 11 x64\n",
-		":install_1017\nimgfetch --name omb-choice http://10.30.0.10:8080/boot/choice?id=1017 && imgfree omb-choice || echo -n\nkernel http://10.30.0.10:8080/assets/windows/wimboot || goto install_1017_failed\n",
+		":install_1017\nimgfetch --name omb-choice http://10.30.0.10:8080/boot/choice?id=1017&mac=${netX/mac} && imgfree omb-choice || echo -n\nkernel http://10.30.0.10:8080/assets/windows/wimboot || goto install_1017_failed\n",
 		"initrd -n omb-setup.cmd http://10.30.0.10:8080/assets/windows-profiles/17/omb-setup.cmd || goto install_1017_failed\n",
 		"initrd http://10.30.0.10:8080/assets/windows-profiles/18/boot.wim boot.wim || goto install_1018_failed\n",
 	} {
@@ -144,7 +144,7 @@ func TestWindowsMenuPublishesManualAndTwoAnswersForOneISO(t *testing.T) {
 		"item install_1017 Windows 11 x64\n",
 		"item install_2031 Windows 11 Lab A${sp",
 		"item install_2032 Windows 11 Lab B${sp",
-		"initrd -n omb-answer.xml http://10.30.0.10:8080/assets/windows-answers/31/" + answers[0].SHA256 + "/omb-answer.xml || goto install_2031_failed\n",
+		"initrd -n omb-answer.xml http://10.30.0.10:8080/assets/windows-answers/31/" + answers[0].SHA256 + "/omb-answer.xml?installation=2031 || goto install_2031_failed\n",
 		"initrd -n omb-setup.cmd http://10.30.0.10:8080/assets/windows-profiles/17/omb-answer-setup.cmd || goto install_2031_failed\n",
 		"initrd http://10.30.0.10:8080/assets/windows-profiles/17/boot.wim boot.wim || goto install_1017_failed\n",
 	} {

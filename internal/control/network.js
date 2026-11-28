@@ -43,10 +43,15 @@
   var dynSummary = document.getElementById('dyn-summary');
 
   var initialValues = {};
+  var fieldTab = {};
   var trackedElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
   for (var i = 0; i < trackedElements.length; i++) {
     var el = trackedElements[i];
     if (!el.name) continue;
+    var pane = el.closest ? el.closest('[data-net-pane]') : null;
+    if (pane && pane.dataset.netPane) {
+      fieldTab[el.name] = pane.dataset.netPane;
+    }
     if (el.type === 'checkbox') {
       initialValues[el.name] = el.checked;
     } else if (el.type === 'radio') {
@@ -56,26 +61,118 @@
     }
   }
 
-  function isFormChanged() {
-    for (var i = 0; i < trackedElements.length; i++) {
-      var el = trackedElements[i];
-      if (!el.name) continue;
-      if (el.type === 'checkbox') {
-        if (el.checked !== initialValues[el.name]) return true;
-      } else if (el.type === 'radio') {
-        if (el.checked && el.value !== initialValues[el.name]) return true;
-      } else {
-        if (el.value !== initialValues[el.name]) return true;
+  var tabButtons = document.querySelectorAll('[data-net-tab]');
+  var tabPanes = form.querySelectorAll('[data-net-pane]');
+  var dirtyStatus = document.getElementById('net-dirty-status');
+
+  function activateTab(tabId, updateHash) {
+    var found = false;
+    for (var i = 0; i < tabButtons.length; i++) {
+      if (tabButtons[i].dataset.netTab === tabId) {
+        found = true;
+        break;
       }
     }
-    return false;
+    if (!found && tabButtons.length > 0) {
+      tabId = tabButtons[0].dataset.netTab;
+    }
+    for (var j = 0; j < tabButtons.length; j++) {
+      var btn = tabButtons[j];
+      var active = btn.dataset.netTab === tabId;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
+    }
+    for (var k = 0; k < tabPanes.length; k++) {
+      var pane = tabPanes[k];
+      pane.classList.toggle('hidden', pane.dataset.netPane !== tabId);
+    }
+    if (updateHash && window.history && typeof window.history.replaceState === 'function') {
+      try {
+        window.history.replaceState(null, '', '#tab-' + tabId);
+      } catch (_) {}
+    }
+  }
+
+  if (tabButtons.length > 0) {
+    var initialTab = tabButtons[0].dataset.netTab;
+    if (window.location && window.location.hash && window.location.hash.indexOf('#tab-') === 0) {
+      initialTab = window.location.hash.slice(5);
+    }
+    activateTab(initialTab, false);
+
+    for (var ti = 0; ti < tabButtons.length; ti++) {
+      (function(idx) {
+        var btn = tabButtons[idx];
+        btn.addEventListener('click', function() {
+          activateTab(btn.dataset.netTab, true);
+        });
+        btn.addEventListener('keydown', function(e) {
+          var next = -1;
+          if (e.key === 'ArrowRight') next = (idx + 1) % tabButtons.length;
+          else if (e.key === 'ArrowLeft') next = (idx - 1 + tabButtons.length) % tabButtons.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = tabButtons.length - 1;
+          if (next >= 0) {
+            e.preventDefault();
+            activateTab(tabButtons[next].dataset.netTab, true);
+            tabButtons[next].focus();
+          }
+        });
+      })(ti);
+    }
+  }
+
+  function computeChanges() {
+    var seen = {};
+    var changedCount = 0;
+    var dirtyTabs = {};
+    for (var i = 0; i < trackedElements.length; i++) {
+      var el = trackedElements[i];
+      if (!el.name || seen[el.name]) continue;
+      if (el.type === 'radio') {
+        if (!el.checked) continue;
+        seen[el.name] = true;
+        if (el.value !== initialValues[el.name]) {
+          changedCount++;
+          if (fieldTab[el.name]) dirtyTabs[fieldTab[el.name]] = true;
+        }
+      } else if (el.type === 'checkbox') {
+        seen[el.name] = true;
+        if (el.checked !== initialValues[el.name]) {
+          changedCount++;
+          if (fieldTab[el.name]) dirtyTabs[fieldTab[el.name]] = true;
+        }
+      } else {
+        seen[el.name] = true;
+        if (el.value !== initialValues[el.name]) {
+          changedCount++;
+          if (fieldTab[el.name]) dirtyTabs[fieldTab[el.name]] = true;
+        }
+      }
+    }
+    return { count: changedCount, tabs: dirtyTabs };
   }
 
   function updateSaveButton() {
+    var changes = computeChanges();
+    var dirtyDots = document.querySelectorAll('[data-net-dirty]');
+    for (var i = 0; i < dirtyDots.length; i++) {
+      var dot = dirtyDots[i];
+      dot.classList.toggle('hidden', !changes.tabs[dot.dataset.netDirty]);
+    }
+    if (dirtyStatus) {
+      if (changes.count > 0) {
+        dirtyStatus.className = 'net-dirty-pill';
+        dirtyStatus.innerHTML = '<span class="dot dot-accent"></span>' + (dirtyStatus.dataset.txtChanged || '') + ' ' + changes.count;
+      } else {
+        dirtyStatus.className = 'muted net-footer-note';
+        dirtyStatus.textContent = dirtyStatus.dataset.txtDefault || '';
+      }
+    }
     if (!saveBtn) return;
-    var changed = isFormChanged();
     var valid = typeof form.checkValidity === 'function' ? form.checkValidity() : true;
-    saveBtn.disabled = !changed || !valid;
+    saveBtn.disabled = changes.count === 0 || !valid;
   }
 
   function update() {
@@ -219,6 +316,15 @@
 
   form.addEventListener('change', update);
   form.addEventListener('input', update);
+  form.addEventListener('invalid', function (event) {
+    var target = event.target;
+    if (target && target.closest) {
+      var pane = target.closest('[data-net-pane]');
+      if (pane && pane.dataset.netPane && pane.classList.contains('hidden')) {
+        activateTab(pane.dataset.netPane, true);
+      }
+    }
+  }, true);
   form.addEventListener('submit', function (event) {
     updateSaveButton();
     if (saveBtn && saveBtn.disabled) {

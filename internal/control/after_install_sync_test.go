@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -187,5 +188,85 @@ func TestSystemEventMonitorResyncsAfterInstallOnBootRecovery(t *testing.T) {
 	mon.CheckOnce(context.Background(), now.Add(60*time.Second))
 	if policyPutCount.Load() != 1 {
 		t.Fatalf("expected no extra policy PUT on steady tick, got %d", policyPutCount.Load())
+	}
+}
+
+type failingAfterInstallStore struct {
+	authOnlyStore
+	installErr error
+	profileErr error
+}
+
+func (f failingAfterInstallStore) Installations(context.Context) ([]Installation, error) {
+	if f.installErr != nil {
+		return nil, f.installErr
+	}
+	return nil, nil
+}
+
+func (f failingAfterInstallStore) BootProfiles(context.Context) ([]BootProfile, error) {
+	if f.profileErr != nil {
+		return nil, f.profileErr
+	}
+	return nil, nil
+}
+
+func TestSyncBootAfterInstallSkipsPushOnAgentOrStoreError(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "boot.sock")
+	var putCount atomic.Int32
+
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /after-install/policy", func(w http.ResponseWriter, r *http.Request) {
+		putCount.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	bootClient := NewBootClient(sock)
+	downAgent := NewAgentClient(filepath.Join(dir, "missing-agent.sock"))
+
+	// 1. Agent.Config failure -> error returned, no PUT to omb-boot.
+	sAgentFail := &Server{
+		Store: failingAfterInstallStore{authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}}},
+		Agent: downAgent,
+		Boot:  bootClient,
+	}
+	if err := sAgentFail.SyncBootAfterInstall(context.Background()); err == nil {
+		t.Fatalf("expected error when Agent.Config fails")
+	}
+
+	// 2. Store.Installations failure -> error returned, no PUT to omb-boot.
+	sInstallFail := &Server{
+		Store: failingAfterInstallStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+			installErr:    errors.New("db unavailable"),
+		},
+		Boot: bootClient,
+	}
+	if err := sInstallFail.SyncBootAfterInstall(context.Background()); err == nil {
+		t.Fatalf("expected error when Store.Installations fails")
+	}
+
+	// 3. Store.BootProfiles failure -> error returned, no PUT to omb-boot.
+	sProfileFail := &Server{
+		Store: failingAfterInstallStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+			profileErr:    errors.New("db unavailable"),
+		},
+		Boot: bootClient,
+	}
+	if err := sProfileFail.SyncBootAfterInstall(context.Background()); err == nil {
+		t.Fatalf("expected error when Store.BootProfiles fails")
+	}
+
+	if putCount.Load() != 0 {
+		t.Fatalf("expected 0 PUT /after-install/policy calls on errors, got %d", putCount.Load())
 	}
 }

@@ -97,18 +97,23 @@ func buildAfterInstallPolicy(cfg network.Config, installations []Installation, p
 func (s *Server) currentAfterInstallPolicy(ctx context.Context) (boot.AfterInstallPolicy, network.Config, error) {
 	var cfg network.Config
 	if s.Agent != nil {
-		if loaded, err := s.Agent.Config(ctx); err == nil {
-			cfg = loaded
+		loaded, err := s.Agent.Config(ctx)
+		if err != nil {
+			return boot.AfterInstallPolicy{}, network.Config{}, fmt.Errorf("read network config: %w", err)
 		}
+		cfg = loaded
 	}
 	var installs []Installation
 	var profiles []BootProfile
 	if s.Store != nil {
-		if v, err := s.Store.Installations(ctx); err == nil {
-			installs = v
+		var err error
+		installs, err = s.Store.Installations(ctx)
+		if err != nil {
+			return boot.AfterInstallPolicy{}, cfg, fmt.Errorf("read installations: %w", err)
 		}
-		if v, err := s.Store.BootProfiles(ctx); err == nil {
-			profiles = v
+		profiles, err = s.Store.BootProfiles(ctx)
+		if err != nil {
+			return boot.AfterInstallPolicy{}, cfg, fmt.Errorf("read boot profiles: %w", err)
 		}
 	}
 	return buildAfterInstallPolicy(cfg, installs, profiles), cfg, nil

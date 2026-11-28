@@ -115,7 +115,7 @@ func (m *DriverManager) PrepareConfig(ctx context.Context, req DriverBuildReques
 	if err != nil {
 		return DriverBuildResult{}, err
 	}
-	sourceHash, sourceSize, err := hashFile(source)
+	sourceHash, sourceSize, err := m.cachedHashFile(source)
 	if err != nil {
 		return DriverBuildResult{}, err
 	}
@@ -152,19 +152,14 @@ func (m *DriverManager) CheckConfig(ctx context.Context, req DriverBuildRequest,
 	if err != nil {
 		return err
 	}
-	sourceHash, _, err := hashFile(source)
+	sourceHash, _, err := m.cachedHashFile(source)
 	if err != nil {
 		return err
 	}
 	if driverWIMKey(sourceHash, req.PackageINFs) != result.WIMKey {
 		return fmt.Errorf("driver WIM key differs")
 	}
-	for _, selection := range req.PackageINFs {
-		if err := m.checkPackage(selection.PackageSHA256); err != nil {
-			return err
-		}
-	}
-	actualWIM, _, err := hashFile(filepath.Join(m.WIMRoot, result.WIMKey, "boot.wim"))
+	actualWIM, _, err := m.cachedHashFile(filepath.Join(m.WIMRoot, result.WIMKey, "boot.wim"))
 	if err != nil || actualWIM != result.WIMSHA256 {
 		return fmt.Errorf("derived WinPE WIM differs")
 	}
@@ -193,16 +188,69 @@ func (m *DriverManager) CheckConfig(ctx context.Context, req DriverBuildRequest,
 	return ctx.Err()
 }
 
+// WarmConfigHashes preloads source and derived boot.wim digests into hashCache
+// at startup so initial menu verification avoids recomputing ~600 MB WIM files.
+func (m *DriverManager) WarmConfigHashes(ctx context.Context) {
+	if m == nil || m.ConfigRoot == "" {
+		return
+	}
+	entries, err := os.ReadDir(m.ConfigRoot)
+	if err != nil {
+		return
+	}
+	seen := make(map[string]bool)
+	paths := make([]string, 0, len(entries)*2)
+	addPath := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(m.ConfigRoot, entry.Name(), "build.json"))
+		if err != nil {
+			continue
+		}
+		var manifest driverConfigManifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			continue
+		}
+		if src, err := m.sourceBootWIM(manifest.Request); err == nil {
+			addPath(src)
+		}
+		if m.WIMRoot != "" && validDriverHash(manifest.Result.WIMKey) {
+			addPath(filepath.Join(m.WIMRoot, manifest.Result.WIMKey, "boot.wim"))
+		}
+	}
+	for _, p := range paths {
+		if ctx.Err() != nil {
+			return
+		}
+		_, _, _ = m.cachedHashFile(p)
+	}
+}
+
 func (m *DriverManager) validateBuildRequest(req DriverBuildRequest) error {
 	if req.ConfigID <= 0 || req.ProfileID < 0 || req.BootImageID < 0 || req.BootProfileID < 0 || (req.ProfileID <= 0 && req.BootImageID <= 0 && req.BootProfileID <= 0) || req.InstallImageID < 0 || req.AnswerID < 0 || len(req.PackageINFs) == 0 || len(req.PackageINFs) > 128 {
 		return fmt.Errorf("invalid driver configuration")
 	}
+	checkedPkg := make(map[string]bool, len(req.PackageINFs))
 	for _, selected := range req.PackageINFs {
 		if !validDriverHash(selected.PackageSHA256) || selected.INFPath == "" || path.IsAbs(selected.INFPath) || path.Clean(selected.INFPath) != selected.INFPath || strings.ContainsAny(selected.INFPath, "\\\x00") {
 			return fmt.Errorf("invalid INF selection")
 		}
-		if err := m.checkPackage(selected.PackageSHA256); err != nil {
-			return err
+		if !checkedPkg[selected.PackageSHA256] {
+			if err := m.checkPackage(selected.PackageSHA256); err != nil {
+				return err
+			}
+			checkedPkg[selected.PackageSHA256] = true
 		}
 		data, err := os.ReadFile(filepath.Join(m.Root, selected.PackageSHA256, "inventory.json"))
 		if err != nil {
@@ -282,7 +330,7 @@ func driverWIMKey(sourceHash string, selected []SelectedINF) string {
 func (m *DriverManager) ensureDriverWIM(ctx context.Context, source string, sourceSize int64, key string, selected []SelectedINF) (string, error) {
 	final := filepath.Join(m.WIMRoot, key)
 	if _, err := os.Lstat(final); err == nil {
-		return readCachedDriverWIM(final)
+		return m.readCachedDriverWIM(final)
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
@@ -365,7 +413,7 @@ func (m *DriverManager) ensureDriverWIM(ctx context.Context, source string, sour
 	return wimHash, nil
 }
 
-func readCachedDriverWIM(root string) (string, error) {
+func (m *DriverManager) readCachedDriverWIM(root string) (string, error) {
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("cached WinPE WIM is unavailable")
@@ -377,7 +425,7 @@ func readCachedDriverWIM(root string) (string, error) {
 	if !validDriverHash(string(want)) {
 		return "", fmt.Errorf("cached WinPE WIM hash is invalid")
 	}
-	actual, _, err := hashFile(filepath.Join(root, "boot.wim"))
+	actual, _, err := m.cachedHashFile(filepath.Join(root, "boot.wim"))
 	if err != nil || actual != string(want) {
 		return "", fmt.Errorf("cached WinPE WIM differs")
 	}

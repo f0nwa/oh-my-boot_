@@ -99,6 +99,7 @@ func main() {
 	if journal.Store != nil {
 		go journal.Run(ctx)
 	}
+	go ubuntuRegistry.Warm(ctx)
 	go func() {
 		if err := controlServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("Boot control API failed: %v", err)

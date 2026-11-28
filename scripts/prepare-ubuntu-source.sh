@@ -14,7 +14,7 @@ while [ "$#" -gt 0 ]; do
 done
 [[ "$iso" = /* && "$assets" = /* && -f "$iso" && ! -L "$iso" && ! -L "$assets" ]] || { echo 'regular ISO and absolute asset directory required' >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo 'run as root on the Ubuntu server' >&2; exit 1; }
-for utility in mount umount sha256sum stat; do command -v "$utility" >/dev/null; done
+for utility in mount umount sha256sum stat python3; do command -v "$utility" >/dev/null; done
 mkdir -p -- "$assets"
 target="$assets/ubuntu"
 stage_root="$assets"
@@ -66,6 +66,7 @@ trap 'exit 143' TERM
 iso_hash=$(sha256sum -- "$iso"); iso_hash=${iso_hash%% *}
 [ -z "$expected_sha" ] || [ "$iso_hash" = "$expected_sha" ] || { echo 'ISO digest does not match source identity' >&2; exit 1; }
 iso_size=$(stat -c %s -- "$iso")
+iso_mtime_ns=$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$iso")
 mount -o loop,ro -- "$iso" "$mountpoint"
 mounted=true
 for directory in casper EFI EFI/boot; do [ ! -L "$mountpoint/$directory" ] || { echo 'symlink in ISO source' >&2; exit 1; }; done
@@ -82,9 +83,11 @@ for pair in casper/vmlinuz:vmlinuz casper/initrd:initrd EFI/boot/bootx64.efi:boo
 done
 # A modified ISO during preparation must not produce a trusted manifest.
 final_hash=$(sha256sum -- "$iso"); final_hash=${final_hash%% *}
-[ "$final_hash" = "$iso_hash" ] || { echo 'ISO changed during preparation' >&2; exit 1; }
+final_size=$(stat -c %s -- "$iso")
+final_mtime_ns=$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$iso")
+[ "$final_hash" = "$iso_hash" ] && [ "$final_size" = "$iso_size" ] && [ "$final_mtime_ns" = "$iso_mtime_ns" ] || { echo 'ISO changed during preparation' >&2; exit 1; }
 {
-  printf '{"version":1,"iso_sha256":"%s","iso_size":%s,"files":{' "$iso_hash" "$iso_size"
+  printf '{"version":1,"iso_sha256":"%s","iso_size":%s,"iso_mtime_ns":%s,"files":{' "$iso_hash" "$iso_size" "$iso_mtime_ns"
   separator=
   for name in vmlinuz initrd bootx64.efi install-sources.yaml; do
     digest=$(sha256sum -- "$stage/$name"); digest=${digest%% *}

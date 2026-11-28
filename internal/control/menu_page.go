@@ -801,6 +801,7 @@ func (s *Server) verifyMenuWindowsProfiles(ctx context.Context, script string, e
 		for _, answer := range answers {
 			answersByID[answer.ID] = answer
 		}
+		checkedPackages := map[string]bool{}
 		for _, config := range configs {
 			ref, ok := driverRefs[config.ID]
 			if !ok {
@@ -819,9 +820,13 @@ func (s *Server) verifyMenuWindowsProfiles(ctx context.Context, script string, e
 				}
 			}
 			for _, inf := range config.PackageINFs {
+				if checkedPackages[inf.PackageSHA256] {
+					continue
+				}
 				if err := s.DriverPackages.CheckDriverPackage(ctx, inf.PackageSHA256); err != nil {
 					return fmt.Errorf("пакет драйверов %s недоступен", inf.PackageSHA256)
 				}
+				checkedPackages[inf.PackageSHA256] = true
 			}
 			checkReq := agent.DriverBuildRequest{
 				ConfigID:       config.ID,

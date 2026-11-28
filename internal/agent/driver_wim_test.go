@@ -4,12 +4,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"omb/internal/winpe"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeDriverRunner struct {
@@ -355,5 +358,102 @@ func TestDriverWIMSplitInstallStartupAndFailFast(t *testing.T) {
 		if !strings.Contains(string(script), want) {
 			t.Fatalf("bare split driver script missing %q:\n%s", want, script)
 		}
+	}
+}
+
+func TestDriverHashCacheReusesStatAndInvalidatesOnChange(t *testing.T) {
+	dir := t.TempDir()
+	smallPath := filepath.Join(dir, "small.bin")
+	if err := os.WriteFile(smallPath, []byte("small-payload"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var defaultCache fileHashCache
+	if _, _, err := defaultCache.hashFile(smallPath); err != nil {
+		t.Fatal(err)
+	}
+	if len(defaultCache.entries) != 0 {
+		t.Fatalf("small file cached under default threshold: %d entries", len(defaultCache.entries))
+	}
+
+	bigPath := filepath.Join(dir, "boot.wim")
+	bigData := bytes.Repeat([]byte("A"), int(defaultDriverHashCacheMinBytes))
+	if err := os.WriteFile(bigPath, bigData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256(bigData)
+	wantHex := hex.EncodeToString(wantSum[:])
+	gotHex, gotSize, err := defaultCache.hashFile(bigPath)
+	if err != nil || gotHex != wantHex || gotSize != int64(len(bigData)) {
+		t.Fatalf("initial cached hash = (%q, %d, %v), want (%q, %d, nil)", gotHex, gotSize, err, wantHex, len(bigData))
+	}
+
+	// Prove a stat-matching lookup hits the in-memory entry instead of re-reading bytes.
+	entry := defaultCache.entries[bigPath]
+	entry.hash = "cached-sentinel"
+	defaultCache.entries[bigPath] = entry
+	hitHex, _, err := defaultCache.hashFile(bigPath)
+	if err != nil || hitHex != "cached-sentinel" {
+		t.Fatalf("stat-matching lookup bypassed cache: hash=%q err=%v", hitHex, err)
+	}
+
+	// Changing mtime must invalidate the cache and re-hash the file.
+	later := entry.info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(bigPath, later, later); err != nil {
+		t.Fatal(err)
+	}
+	missHex, _, err := defaultCache.hashFile(bigPath)
+	if err != nil || missHex != wantHex {
+		t.Fatalf("mtime change did not invalidate cache: hash=%q err=%v", missHex, err)
+	}
+
+	// End-to-end CheckConfig: cached derived WIM succeeds once cached, then rejects tampering.
+	m, hash := setupDriverBuild(t)
+	m.hashCache.minBytes = 1
+	req := DriverBuildRequest{ConfigID: 41, ProfileID: 17, PackageINFs: []SelectedINF{{PackageSHA256: hash, INFPath: "net.inf"}}}
+	result, err := m.PrepareConfig(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CheckConfig(context.Background(), req, result); err != nil {
+		t.Fatalf("CheckConfig after PrepareConfig: %v", err)
+	}
+	derivedPath := filepath.Join(m.WIMRoot, result.WIMKey, "boot.wim")
+	if err := os.WriteFile(derivedPath, []byte("corrupt-derived-wim"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CheckConfig(context.Background(), req, result); err == nil {
+		t.Fatal("CheckConfig accepted tampered cached derived WIM")
+	}
+}
+
+func TestDriverWarmConfigHashesPreloadsCache(t *testing.T) {
+	m, hash := setupDriverBuild(t)
+	req := DriverBuildRequest{ConfigID: 42, ProfileID: 17, PackageINFs: []SelectedINF{{PackageSHA256: hash, INFPath: "net.inf"}}}
+	result, err := m.PrepareConfig(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	warmed := &DriverManager{Root: m.Root, ProfileRoot: m.ProfileRoot, WIMRoot: m.WIMRoot, ConfigRoot: m.ConfigRoot}
+	warmed.hashCache.minBytes = 1
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	warmed.WarmConfigHashes(cancelled)
+	if len(warmed.hashCache.entries) != 0 {
+		t.Fatalf("cancelled WarmConfigHashes populated %d entries", len(warmed.hashCache.entries))
+	}
+
+	warmed.WarmConfigHashes(context.Background())
+	sourcePath := filepath.Join(m.ProfileRoot, "17", "boot.wim")
+	derivedPath := filepath.Join(m.WIMRoot, result.WIMKey, "boot.wim")
+	if _, ok := warmed.hashCache.entries[sourcePath]; !ok {
+		t.Fatalf("source boot.wim %s was not preloaded by WarmConfigHashes", sourcePath)
+	}
+	if got, ok := warmed.hashCache.entries[derivedPath]; !ok || got.hash != result.WIMSHA256 {
+		t.Fatalf("derived boot.wim cache = (%+v, %v), want hash %s", got, ok, result.WIMSHA256)
+	}
+	if err := warmed.CheckConfig(context.Background(), req, result); err != nil {
+		t.Fatalf("CheckConfig after WarmConfigHashes: %v", err)
 	}
 }

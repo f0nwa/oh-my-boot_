@@ -165,6 +165,31 @@ func TestDriverMenuVerifierChecksAnswerVariant(t *testing.T) {
 	}
 }
 
+func TestDriverMenuVerifierDeduplicatesPackageChecks(t *testing.T) {
+	profile, answer, configs := driverMenuFixture()
+	sharedHash := strings.Repeat("a", 64)
+	configs[1].PackageINFs = []agent.SelectedINF{{PackageSHA256: sharedHash, INFPath: "storage.inf"}}
+	form := url.Values{"title": {"PXE"}, "label": {"Diagnostics"}, "message": {"Ready"}, "install_3001": {"on"}, "install_3002": {"on"}}
+	script, err := buildTestMenuWithDrivers(form, "http://10.30.0.10:8080", []WindowsProfile{profile}, []WindowsAnswerVariant{answer}, configs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := driverMenuStore{windowsMenuPageStore: windowsMenuPageStore{profiles: []WindowsProfile{profile}, answers: []WindowsAnswerVariant{answer}}, configs: configs}
+	iso := &fakeImagesAPI{catalog: images.Catalog{Storages: []images.Storage{{ID: 7, Kind: "smb", Root: profile.StorageRoot, State: "ready"}}, Images: []images.Image{{StorageID: 7, Path: profile.Path, Size: profile.Size, Modified: profile.Modified, Present: true}}}}
+	check := &recordingDriverCheck{}
+	pkg := &recordingPackageCheck{}
+	s := &Server{Store: store, Images: iso, WindowsISO: &recordingWindowsISOAPI{}, WindowsAnswers: &answerAgent{}, DriverConfigs: check, DriverPackages: pkg}
+	if err := s.verifyMenuWindowsProfiles(context.Background(), string(script), menuProfile{windowsISOID: 17, driverConfigID: 1}, menuProfile{windowsISOID: 17, driverConfigID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if len(check.calls) != 2 {
+		t.Fatalf("driver config checks = %d, want 2", len(check.calls))
+	}
+	if len(pkg.hashes) != 1 || pkg.hashes[0] != sharedHash {
+		t.Fatalf("driver package checks = %+v, want [%s]", pkg.hashes, sharedHash)
+	}
+}
+
 func (s driverMenuStore) Installations(context.Context) ([]Installation, error) {
 	return testInstallationSources(s.profiles, s.answers, s.configs).Installations, nil
 }

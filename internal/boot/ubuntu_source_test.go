@@ -113,3 +113,89 @@ func TestUbuntuSourceReadCannotReplaceVerifiedSnapshot(t *testing.T) {
 		t.Fatal("mutated catalog accepted under old manifest")
 	}
 }
+
+func TestUbuntuSourceStatISOWithMTime(t *testing.T) {
+	iso, assets := sourceFixture(t)
+	// Overwrite ISO with different bytes of the exact same size to prove
+	// iso_mtime_ns skips re-hashing the multi-gigabyte ISO on startup.
+	if err := os.WriteFile(iso, []byte("not-hash"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(iso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(assets, "ubuntu", "manifest.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["iso_mtime_ns"] = info.ModTime().UnixNano()
+	updated, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, updated, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewUbuntuSource(iso, assets)
+	if _, err := s.Catalog(); err != nil {
+		t.Fatalf("stat-verified source failed: %v", err)
+	}
+
+	// Changing mtime must invalidate both loaded and newly created sources.
+	later := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(iso, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Catalog(); err == nil {
+		t.Fatal("loaded source accepted changed ISO mtime")
+	}
+	if _, err := NewUbuntuSource(iso, assets).Catalog(); err == nil {
+		t.Fatal("new source accepted changed ISO mtime")
+	}
+
+	// Changing size must also be rejected even if mtime matches manifest.
+	if err := os.WriteFile(iso, []byte("longer-size"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(iso, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewUbuntuSource(iso, assets).Catalog(); err == nil {
+		t.Fatal("accepted changed ISO size")
+	}
+
+	// Negative iso_mtime_ns must be rejected as corrupt manifest.
+	manifest["iso_mtime_ns"] = -1
+	badManifest, _ := json.Marshal(manifest)
+	if err := os.WriteFile(manifestPath, badManifest, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewUbuntuSource(iso, assets).Catalog(); err == nil {
+		t.Fatal("accepted negative iso_mtime_ns")
+	}
+
+	// Symlinked ISO must be rejected even with valid manifest.
+	manifest["iso_mtime_ns"] = info.ModTime().UnixNano()
+	validManifest, _ := json.Marshal(manifest)
+	if err := os.WriteFile(manifestPath, validManifest, 0644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(filepath.Dir(iso), "real.iso")
+	if err := os.WriteFile(target, []byte("not-hash"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(iso)
+	if err := os.Symlink(target, iso); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewUbuntuSource(iso, assets).Catalog(); err == nil {
+		t.Fatal("accepted symlinked ISO")
+	}
+}

@@ -20,10 +20,11 @@ type UbuntuSource struct {
 	err               error
 }
 type ubuntuSourceManifest struct {
-	Version   int               `json:"version"`
-	ISOSHA256 string            `json:"iso_sha256"`
-	ISOSize   int64             `json:"iso_size"`
-	Files     map[string]string `json:"files"`
+	Version    int               `json:"version"`
+	ISOSHA256  string            `json:"iso_sha256"`
+	ISOSize    int64             `json:"iso_size"`
+	ISOMTimeNS int64             `json:"iso_mtime_ns,omitempty"`
+	Files      map[string]string `json:"files"`
 }
 
 func NewUbuntuSource(isoPath, assetDir string) *UbuntuSource {
@@ -97,6 +98,23 @@ func (s *UbuntuSource) hash(path, want string, limit int64) error {
 	s.info[path] = opened
 	return nil
 }
+func (s *UbuntuSource) statISO(path string, wantSize, wantMTimeNS int64) error {
+	info, e := os.Lstat(path)
+	if e != nil || !info.Mode().IsRegular() || info.Size() != wantSize || info.ModTime().UnixNano() != wantMTimeNS {
+		return errUbuntuSource
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return errUbuntuSource
+	}
+	defer f.Close()
+	opened, e := f.Stat()
+	if e != nil || !os.SameFile(info, opened) || opened.Size() != wantSize || opened.ModTime().UnixNano() != wantMTimeNS {
+		return errUbuntuSource
+	}
+	s.info[path] = opened
+	return nil
+}
 func (s *UbuntuSource) load() error {
 	if !filepath.IsAbs(s.isoPath) {
 		return errUbuntuSource
@@ -111,11 +129,17 @@ func (s *UbuntuSource) load() error {
 		return e
 	}
 	var m ubuntuSourceManifest
-	if json.Unmarshal(raw, &m) != nil || m.Version != 1 || m.ISOSize <= 0 || !validSHA256(m.ISOSHA256) || len(m.Files) != 4 {
+	if json.Unmarshal(raw, &m) != nil || m.Version != 1 || m.ISOSize <= 0 || m.ISOMTimeNS < 0 || !validSHA256(m.ISOSHA256) || len(m.Files) != 4 {
 		return errUbuntuSource
 	}
-	if e = s.hash(s.isoPath, m.ISOSHA256, m.ISOSize); e != nil {
-		return e
+	if m.ISOMTimeNS > 0 {
+		if e = s.statISO(s.isoPath, m.ISOSize, m.ISOMTimeNS); e != nil {
+			return e
+		}
+	} else {
+		if e = s.hash(s.isoPath, m.ISOSHA256, m.ISOSize); e != nil {
+			return e
+		}
 	}
 	if s.info[s.isoPath].Size() != m.ISOSize {
 		return errUbuntuSource

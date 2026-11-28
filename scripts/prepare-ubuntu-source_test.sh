@@ -31,6 +31,14 @@ chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH" TEST_MEDIA="$work/media" TEST_UNMOUNT_LOG="$work/unmount.log"
 bash "$repo/scripts/prepare-ubuntu-source.sh" --iso "$work/desktop.iso" --assets "$work/assets"
 test -s "$work/assets/ubuntu/manifest.json"
+python3 - "$work/desktop.iso" "$work/assets/ubuntu/manifest.json" <<'PY'
+import json, os, sys
+iso_path, manifest_path = sys.argv[1], sys.argv[2]
+manifest = json.load(open(manifest_path, encoding="utf-8"))
+want_mtime = os.stat(iso_path).st_mtime_ns
+assert isinstance(manifest.get("iso_mtime_ns"), int) and manifest["iso_mtime_ns"] > 0, manifest
+assert manifest["iso_mtime_ns"] == want_mtime, (manifest["iso_mtime_ns"], want_mtime)
+PY
 test "$(cat "$work/assets/ubuntu/initrd")" = initrd
 test -s "$work/unmount.log"
 cp "$work/assets/ubuntu/manifest.json" "$work/manifest-before"

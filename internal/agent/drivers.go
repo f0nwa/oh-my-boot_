@@ -17,6 +17,7 @@ import (
 
 type DriverManager struct {
 	mu            sync.Mutex
+	hashCache     fileHashCache
 	exporting     map[string]int
 	Root          string
 	WIMRoot       string
@@ -27,6 +28,130 @@ type DriverManager struct {
 	Password      string
 	Runner        DriverCommandRunner
 	FreeBytes     func(string) (uint64, error)
+}
+
+const defaultDriverHashCacheMinBytes int64 = 1 << 20
+
+type cachedFileHash struct {
+	info os.FileInfo
+	hash string
+	size int64
+}
+
+type fileHashCache struct {
+	mu       sync.Mutex
+	entries  map[string]cachedFileHash
+	locks    map[string]*sync.Mutex
+	minBytes int64
+}
+
+func sameDriverFileInfo(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func (c *fileHashCache) minSize() int64 {
+	if c != nil && c.minBytes > 0 {
+		return c.minBytes
+	}
+	return defaultDriverHashCacheMinBytes
+}
+
+func (c *fileHashCache) lockFor(name string) *sync.Mutex {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.locks == nil {
+		c.locks = make(map[string]*sync.Mutex)
+	}
+	lock := c.locks[name]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		c.locks[name] = lock
+	}
+	return lock
+}
+
+func (c *fileHashCache) invalidate(name string) {
+	c.mu.Lock()
+	delete(c.entries, name)
+	c.mu.Unlock()
+}
+
+func (c *fileHashCache) hashFile(name string) (string, int64, error) {
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		if c != nil {
+			c.invalidate(name)
+		}
+		return "", 0, fmt.Errorf("required file is unavailable: %s", name)
+	}
+	if c == nil || info.Size() < c.minSize() {
+		if c != nil {
+			c.invalidate(name)
+		}
+		return hashFile(name)
+	}
+	lock := c.lockFor(name)
+	lock.Lock()
+	defer lock.Unlock()
+
+	info, err = os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		c.invalidate(name)
+		return "", 0, fmt.Errorf("required file is unavailable: %s", name)
+	}
+	if info.Size() < c.minSize() {
+		c.invalidate(name)
+		return hashFile(name)
+	}
+	c.mu.Lock()
+	cached, ok := c.entries[name]
+	c.mu.Unlock()
+	if ok && sameDriverFileInfo(cached.info, info) {
+		return cached.hash, cached.size, nil
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		c.invalidate(name)
+		return "", 0, err
+	}
+	opened, statErr := f.Stat()
+	if statErr != nil || !os.SameFile(info, opened) {
+		f.Close()
+		c.invalidate(name)
+		return "", 0, fmt.Errorf("required file changed: %s", name)
+	}
+	h := sha256.New()
+	size, copyErr := io.Copy(h, f)
+	after, afterErr := f.Stat()
+	closeErr := f.Close()
+	if copyErr != nil || afterErr != nil || closeErr != nil || !sameDriverFileInfo(opened, after) || size != after.Size() {
+		c.invalidate(name)
+		if copyErr != nil {
+			return "", 0, copyErr
+		}
+		if afterErr != nil {
+			return "", 0, afterErr
+		}
+		if closeErr != nil {
+			return "", 0, closeErr
+		}
+		return "", 0, fmt.Errorf("required file changed: %s", name)
+	}
+	digest := hex.EncodeToString(h.Sum(nil))
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]cachedFileHash)
+	}
+	c.entries[name] = cachedFileHash{info: after, hash: digest, size: size}
+	c.mu.Unlock()
+	return digest, size, nil
+}
+
+func (m *DriverManager) cachedHashFile(name string) (string, int64, error) {
+	if m == nil {
+		return hashFile(name)
+	}
+	return m.hashCache.hashFile(name)
 }
 
 func (m *DriverManager) Import(ctx context.Context, src io.Reader, size int64) (drivers.Inventory, error) {
@@ -159,17 +284,11 @@ func (m *DriverManager) checkPackage(hash string) error {
 		if !ok {
 			return fmt.Errorf("driver package contains unexpected file")
 		}
-		f, err := os.Open(name)
+		actualHash, size, err := m.cachedHashFile(name)
 		if err != nil {
-			return err
-		}
-		h := sha256.New()
-		size, copyErr := io.Copy(h, f)
-		closeErr := f.Close()
-		if copyErr != nil || closeErr != nil {
 			return fmt.Errorf("driver package file read failed")
 		}
-		if size != expected.Size || hex.EncodeToString(h.Sum(nil)) != expected.SHA256 {
+		if size != expected.Size || actualHash != expected.SHA256 {
 			return fmt.Errorf("driver package file differs: %s", rel)
 		}
 		seen[rel] = true

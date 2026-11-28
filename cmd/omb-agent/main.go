@@ -128,6 +128,7 @@ func main() {
 	go recovery.Run(ctx)
 	// Follow WinPE clients on the install share to show Setup progress.
 	go smbSessions.Run(ctx)
+	go driverManager.WarmConfigHashes(ctx)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -2,6 +2,7 @@ package boot
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -109,34 +110,76 @@ func (r *ubuntuRegistry) serveLegacy(w http.ResponseWriter, req *http.Request, n
 	r.serve(w, clone, false)
 }
 
-func (r *ubuntuRegistry) source(id int64, digest string) (*UbuntuSource, error) {
-	if id <= 0 || !validSHA256(digest) || !filepath.IsAbs(r.root) {
-		return nil, errUbuntuSource
+func readUbuntuRegistryConfig(root string, id int64) (ubuntuRegistryConfig, error) {
+	var config ubuntuRegistryConfig
+	if id <= 0 || !filepath.IsAbs(root) {
+		return config, errUbuntuSource
 	}
-	configPath := filepath.Join(r.root, strconv.FormatInt(id, 10)+".json")
+	configPath := filepath.Join(root, strconv.FormatInt(id, 10)+".json")
 	info, err := os.Lstat(configPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 4096 {
-		return nil, errUbuntuSource
+		return config, errUbuntuSource
 	}
 	f, err := os.Open(configPath)
 	if err != nil {
-		return nil, errUbuntuSource
+		return config, errUbuntuSource
 	}
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		f.Close()
-		return nil, errUbuntuSource
+		return config, errUbuntuSource
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	closedInfo, statErr := f.Stat()
 	f.Close()
 	if err != nil || statErr != nil || !sameUbuntuSourceInfo(opened, closedInfo) || len(raw) > 4096 {
-		return nil, errUbuntuSource
+		return config, errUbuntuSource
 	}
-	var config ubuntuRegistryConfig
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&config) != nil || decoder.Decode(new(any)) != io.EOF || config.ID != id || config.SHA256 != digest || !filepath.IsAbs(config.ISOPath) {
+	if decoder.Decode(&config) != nil || decoder.Decode(new(any)) != io.EOF || config.ID != id || !validSHA256(config.SHA256) || !filepath.IsAbs(config.ISOPath) {
+		return ubuntuRegistryConfig{}, errUbuntuSource
+	}
+	return config, nil
+}
+
+// Warm preloads verified Ubuntu sources from the registry directory at startup
+// so the first menu publish or client boot does not wait on initial verification.
+func (r *ubuntuRegistry) Warm(ctx context.Context) {
+	if r == nil || !filepath.IsAbs(r.root) {
+		return
+	}
+	entries, err := os.ReadDir(r.root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		name := entry.Name()
+		if entry.IsDir() || name == "legacy.json" || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		idText := strings.TrimSuffix(name, ".json")
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
+			continue
+		}
+		cfg, err := readUbuntuRegistryConfig(r.root, id)
+		if err != nil {
+			continue
+		}
+		_, _ = r.source(cfg.ID, cfg.SHA256)
+	}
+}
+
+func (r *ubuntuRegistry) source(id int64, digest string) (*UbuntuSource, error) {
+	if !validSHA256(digest) {
+		return nil, errUbuntuSource
+	}
+	config, err := readUbuntuRegistryConfig(r.root, id)
+	if err != nil || config.SHA256 != digest {
 		return nil, errUbuntuSource
 	}
 	key := fmt.Sprintf("%d/%s", id, digest)

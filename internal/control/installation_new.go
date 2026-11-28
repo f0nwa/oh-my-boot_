@@ -332,6 +332,12 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Info: requestInfo(r), Error: pageError(r), Message: r.URL.Query().Get("message")}
 	data.ImageInspectStatus = s.imageInspectManager().Snapshot(requestLang(r))
+	if s.Agent != nil {
+		if cfg, cfgErr := s.Agent.Config(r.Context()); cfgErr == nil {
+			data.Network = cfg
+			data.HasNetwork = true
+		}
+	}
 	profiles, answers, _, err := s.menuSources(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -385,7 +391,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}}
 				if item.BootImageID > 0 {
 					data.Form.Set("boot_image_id", strconv.FormatInt(item.BootImageID, 10))
 				}
@@ -837,8 +843,18 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	afterServer, err := normalizeAfterInstallSetting(r.FormValue("after_install_server"))
+	if err != nil {
+		http.Error(w, "Недопустимая настройка загрузки с диска", http.StatusBadRequest)
+		return
+	}
+	afterClient, err := normalizeAfterInstallSetting(r.FormValue("after_install_client"))
+	if err != nil {
+		http.Error(w, "Недопустимая настройка порядка загрузки UEFI", http.StatusBadRequest)
+		return
+	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}
@@ -966,6 +982,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	// runs in a background queue so the user can close the tab immediately.
 	s.draftMu.Unlock()
 	locked = false
+	_ = s.SyncBootAfterInstall(r.Context())
 	addToMenu := editID == 0 && r.FormValue("add_to_menu") == "1"
 	message := "Загрузка создана"
 	if editID > 0 {

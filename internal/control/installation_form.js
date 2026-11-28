@@ -1176,6 +1176,28 @@
     text("menu-step-no", windows ? "4" : winpe ? "3" : isUbuntu ? "3" : "2");
     var answer = windows ? checked("answer_id") : null;
     var autoinstall = isUbuntu ? checked("autoinstall_id") : null;
+
+    var aiStep = document.getElementById("after-install-step");
+    if (aiStep) {
+      aiStep.hidden = !!winpe;
+      aiStep.disabled = !!winpe;
+      text("after-install-step-no", windows ? "5" : isUbuntu ? "4" : "3");
+      var winNoAnswer = !!(windows && (!answer || answer.value === "0"));
+      var aiClientRow = document.getElementById("after-install-client-row");
+      var aiWinHint = document.getElementById("after-install-win-no-answer-hint");
+      if (aiClientRow) aiClientRow.classList.toggle("is-disabled", winNoAnswer);
+      if (aiWinHint) aiWinHint.hidden = !winNoAnswer;
+      var cliRadios = form.querySelectorAll('input[name="after_install_client"]');
+      for (var ci = 0; ci < cliRadios.length; ci++) {
+        cliRadios[ci].disabled = winNoAnswer;
+      }
+      var srvVal = checked("after_install_server");
+      var cliVal = checked("after_install_client");
+      var srvBadge = form.querySelector('[data-ai-override-badge="server"]');
+      var cliBadge = form.querySelector('[data-ai-override-badge="client"]');
+      if (srvBadge) srvBadge.hidden = !srvVal || srvVal.value === "inherit";
+      if (cliBadge) cliBadge.hidden = winNoAnswer || !cliVal || cliVal.value === "inherit";
+    }
     var scriptTitle = "";
     if (answer && answer.value !== "0") {
       scriptTitle = answer.dataset.title || "";

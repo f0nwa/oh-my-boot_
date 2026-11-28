@@ -80,9 +80,12 @@ func networkForm(r *http.Request) network.Config {
 		BootURL:              r.FormValue("boot_url"), TFTPRoot: r.FormValue("tftp_root"),
 		DefaultDriver:        r.FormValue("default_driver"),
 		ReuseFirmwareNetwork: r.FormValue("reuse_firmware_network") == "true",
-		WinPETimeoutSeconds:  parseWinPEFormInt(r.FormValue("winpe_timeout")),
-		WinPERetrySeconds:    parseWinPEFormInt(r.FormValue("winpe_retry")),
-		WinPEExitAction:      strings.TrimSpace(r.FormValue("winpe_exit_action")),
+		WinPETimeoutSeconds:         parseWinPEFormInt(r.FormValue("winpe_timeout")),
+		WinPERetrySeconds:           parseWinPEFormInt(r.FormValue("winpe_retry")),
+		WinPEExitAction:             strings.TrimSpace(r.FormValue("winpe_exit_action")),
+		AfterInstallServerMode:      strings.TrimSpace(r.FormValue("after_install_server_mode")),
+		AfterInstallPauseSeconds:    parseWinPEFormInt(r.FormValue("after_install_pause")),
+		AfterInstallClientUEFIFirst: r.FormValue("after_install_client_uefi_first") == "true",
 	}
 }
 
@@ -230,6 +233,9 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 	if err == nil && s.Boot != nil {
 		err = s.Boot.SetAccess(r.Context(), bootAccessPolicyFromNetwork(c))
 	}
+	if err == nil && s.Boot != nil {
+		err = s.SyncBootAfterInstall(r.Context())
+	}
 	if err == nil {
 		err = s.syncWinPEDriverScripts(r.Context(), updates)
 	}
@@ -237,7 +243,7 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result = "error"
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction()))
+	_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_client=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.AfterInstallClientUEFIFirst))
 	active, readErr := s.Agent.Config(r.Context())
 	data := pageData{Info: info, Network: active, HasNetwork: readErr == nil}
 	if readErr == nil {
@@ -308,6 +314,18 @@ func (p pageData) NetworkChangedWinPEExitAction() bool {
 	return p.OldNetwork.EffectiveWinPEExitAction() != p.Network.EffectiveWinPEExitAction()
 }
 
+func (p pageData) NetworkChangedAfterInstallServer() bool {
+	return p.OldNetwork.EffectiveAfterInstallServerMode() != p.Network.EffectiveAfterInstallServerMode()
+}
+
+func (p pageData) NetworkChangedAfterInstallPause() bool {
+	return p.OldNetwork.EffectiveAfterInstallPause() != p.Network.EffectiveAfterInstallPause()
+}
+
+func (p pageData) NetworkChangedAfterInstallClient() bool {
+	return p.OldNetwork.AfterInstallClientUEFIFirst != p.Network.AfterInstallClientUEFIFirst
+}
+
 func (p pageData) NetworkChangedDHCPPool() bool {
 	return p.OldNetwork.DHCPStart != p.Network.DHCPStart || p.OldNetwork.DHCPEnd != p.Network.DHCPEnd
 }
@@ -374,6 +392,15 @@ func (p pageData) NetworkChangesCount() int {
 		count++
 	}
 	if p.NetworkChangedWinPEExitAction() {
+		count++
+	}
+	if p.NetworkChangedAfterInstallServer() {
+		count++
+	}
+	if p.NetworkChangedAfterInstallPause() {
+		count++
+	}
+	if p.NetworkChangedAfterInstallClient() {
 		count++
 	}
 	if p.NetworkChangedDHCPPool() {

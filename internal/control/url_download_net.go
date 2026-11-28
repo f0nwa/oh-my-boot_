@@ -95,7 +95,7 @@ func NewURLDownloadHTTPClient(insecureTLS bool, timeout time.Duration, isBlocked
 		KeepAlive: 30 * time.Second,
 	}
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 nil,
 		ResponseHeaderTimeout: 30 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		IdleConnTimeout:       60 * time.Second,

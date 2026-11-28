@@ -205,3 +205,42 @@ func TestInstallPrepareEndpointsAndSSRBar(t *testing.T) {
 		t.Fatalf("cancel queued job = %d, want 200", c2Rec.Code)
 	}
 }
+
+func TestInstallPrepareManagerCancelForInstallation(t *testing.T) {
+	mgr := NewInstallPrepareManager()
+	activeStarted := make(chan struct{})
+	activeCanceled := make(chan struct{})
+
+	_, ok := mgr.Enqueue(Installation{ID: 10, Title: "Active"}, "admin", func(ctx context.Context, _ func(string)) error {
+		close(activeStarted)
+		<-ctx.Done()
+		close(activeCanceled)
+		return ctx.Err()
+	})
+	if !ok {
+		t.Fatal("failed to enqueue active")
+	}
+	_, ok = mgr.Enqueue(Installation{ID: 20, Title: "Queued"}, "admin", func(context.Context, func(string)) error {
+		return nil
+	})
+	if !ok {
+		t.Fatal("failed to enqueue queued")
+	}
+
+	<-activeStarted
+	mgr.CancelForInstallation(20)
+	snap := mgr.Snapshot("ru")
+	if snap.QueuedCount != 0 {
+		t.Fatalf("expected queued job for installation 20 to be removed, got %+v", snap.Queue)
+	}
+
+	mgr.CancelForInstallation(10)
+	select {
+	case <-activeCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected active job for installation 10 to be canceled")
+	}
+	if !mgr.WaitIdle(2 * time.Second) {
+		t.Fatal("manager did not become idle")
+	}
+}

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -637,6 +638,55 @@ func TestTrustedBrowser2FAEndToEndFlow(t *testing.T) {
 		if c.Name == "omb_2fa_trust" && c.MaxAge >= 0 {
 			t.Fatal("omb_2fa_trust should not be issued when trust_browser is unchecked")
 		}
+	}
+}
+
+func TestAccount2FAPendingTokenExpiresAfterTTL(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 7)
+	}
+	box, err := NewSecretBox(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSecret, _, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(pendingTOTPPayload{
+		Secret:    rawSecret,
+		ExpiresAt: time.Now().Add(-1 * time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := box.Encrypt(totpPendingAAD(1), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	u := User{ID: 1, Username: "admin", AuthSource: AuthSourceLocal, Role: "admin", Enabled: true, Language: "ru", PasswordChangedAt: time.Now()}
+	store := newFakeTOTPStore(u, "StrongPass123!")
+	srv := &Server{Store: store, Secrets: box}
+	h := srv.Handler()
+
+	csrf := CSRFToken("tok-1")
+	form := url.Values{
+		"csrf":          {csrf},
+		"pending_token": {base64.RawURLEncoding.EncodeToString(enc)},
+		"code":          {totp.GenerateCode(rawSecret, time.Now())},
+	}
+	req := httptest.NewRequest("POST", "/account/2fa/enable", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "tok-1"})
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for expired pending_token, got %d: %s", res.Code, res.Body.String())
+	}
+	if store.user.TOTPEnabled {
+		t.Fatalf("expired pending_token must not enable 2FA")
 	}
 }
 

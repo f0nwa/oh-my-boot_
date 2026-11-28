@@ -171,8 +171,7 @@
       }
     }
     if (!saveBtn) return;
-    var valid = typeof form.checkValidity === 'function' ? form.checkValidity() : true;
-    saveBtn.disabled = changes.count === 0 || !valid;
+    saveBtn.disabled = changes.count === 0;
   }
 
   function update() {

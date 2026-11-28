@@ -489,6 +489,10 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 					continue
 				}
 			}
+			if len(handles) >= 64 {
+				_ = sendSFTPStatus(ch, id, sftpStatusFailure, "too many open handles")
+				continue
+			}
 
 			osFlags := 0
 			if (flags&sftpFXFRead != 0) && (flags&sftpFXFWrite != 0) {
@@ -644,6 +648,10 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				continue
 			}
+			if s.isProtected(ctx, h.relPath) {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
+				continue
+			}
 			data := []byte(dataStr)
 			_, err = h.file.WriteAt(data, int64(offset))
 			if err != nil {
@@ -665,6 +673,10 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			rel, abs, status := s.sanitizePath(pathStr)
 			if status != sftpStatusOK {
 				_ = sendSFTPStatus(ch, id, status, "permission denied")
+				continue
+			}
+			if len(handles) >= 64 {
+				_ = sendSFTPStatus(ch, id, sftpStatusFailure, "too many open handles")
 				continue
 			}
 			entries, err := os.ReadDir(abs)

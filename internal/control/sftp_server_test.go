@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1266,5 +1267,71 @@ func assertStatusError(t *testing.T, err error, expectedCode uint32, op string) 
 	}
 	if se.Code != expectedCode {
 		t.Fatalf("expected status code %d for %s, got code=%d (msg=%s)", expectedCode, op, se.Code, se.Msg)
+	}
+}
+
+func TestLocalSFTPServerLimitsOpenHandlesAndWriteChecksProtectedISO(t *testing.T) {
+	rootDir := t.TempDir()
+	keyPath := filepath.Join(t.TempDir(), "host_ed25519")
+	if err := os.WriteFile(filepath.Join(rootDir, "iso.iso"), []byte("seed"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var protected atomic.Bool
+	server := NewLocalSFTPServer(rootDir, keyPath, SFTPHooks{
+		Authenticate: func(_ context.Context, username, password string) (User, error) {
+			if username == "alice" && password == "secret-rw-pass12" {
+				return User{ID: 1, Username: "alice", Enabled: true, FSAccessMode: "rw"}, nil
+			}
+			return User{}, errors.New("bad credentials")
+		},
+		IsISOProtected: func(_ context.Context, relPath string) bool {
+			return protected.Load() && relPath == "iso.iso"
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+	client, err := dialTestSFTP(t, addr, "alice", "secret-rw-pass12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	// 1. Mid-write protection check rejects Write after ISO becomes protected.
+	fh, err := client.Open("/iso.iso", sftpFXFWrite)
+	if err != nil {
+		t.Fatalf("open write failed: %v", err)
+	}
+	protected.Store(true)
+	if err := client.Write(fh, 0, []byte("overwrite")); err == nil {
+		t.Fatalf("expected Write to fail once ISO became protected")
+	}
+	_ = client.CloseHandle(fh)
+
+	// 2. Open handle cap (64) rejects the 65th concurrent handle until one is closed.
+	var opened []string
+	for i := 0; i < 64; i++ {
+		h, err := client.Opendir("/")
+		if err != nil {
+			t.Fatalf("Opendir #%d failed unexpectedly: %v", i+1, err)
+		}
+		opened = append(opened, h)
+	}
+	if _, err := client.Opendir("/"); err == nil {
+		t.Fatalf("expected 65th open handle to be rejected")
+	}
+	if err := client.CloseHandle(opened[0]); err != nil {
+		t.Fatal(err)
+	}
+	hReuse, err := client.Opendir("/")
+	if err != nil {
+		t.Fatalf("expected Opendir after closing one handle to succeed, got %v", err)
+	}
+	_ = client.CloseHandle(hReuse)
+	for _, h := range opened[1:] {
+		_ = client.CloseHandle(h)
 	}
 }

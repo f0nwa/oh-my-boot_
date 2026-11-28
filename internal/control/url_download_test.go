@@ -335,3 +335,16 @@ func TestImagesPageURLModeSubmitLabelNotPercentEncoded(t *testing.T) {
 	}
 }
 
+func TestNewURLDownloadHTTPClientDisablesProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	client := NewURLDownloadHTTPClient(false, time.Second, nil)
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", client.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatalf("expected Transport.Proxy to be nil so DialContext SSRF checks cannot be bypassed by env proxy")
+	}
+}
+

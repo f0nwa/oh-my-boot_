@@ -326,14 +326,18 @@ func TestHandlerRecordsInstallationChoice(t *testing.T) {
 	}
 	for _, raw := range []string{"", "0", "-1", "abc", "1.5", "+1", "01", "9223372036854775808", "1&id=2"} {
 		res := httptest.NewRecorder()
-		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id="+raw, nil))
+		req := httptest.NewRequest(http.MethodGet, "/boot/choice?id="+raw, nil)
+		req.RemoteAddr = "10.30.0.19:1234"
+		h.ServeHTTP(res, req)
 		if res.Code != http.StatusBadRequest {
 			t.Errorf("id=%q: status=%d", raw, res.Code)
 		}
 	}
 	for _, method := range []string{http.MethodPost, http.MethodHead} {
 		res := httptest.NewRecorder()
-		h.ServeHTTP(res, httptest.NewRequest(method, "/boot/choice?id=73", nil))
+		req := httptest.NewRequest(method, "/boot/choice?id=73", nil)
+		req.RemoteAddr = "10.30.0.19:1234"
+		h.ServeHTTP(res, req)
 		if res.Code != http.StatusMethodNotAllowed || res.Header().Get("Allow") != "GET" {
 			t.Errorf("method=%s: status=%d allow=%q", method, res.Code, res.Header().Get("Allow"))
 		}
@@ -539,10 +543,15 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 	}
 
 	mac := "52:54:00:aa:bb:cc"
+	pxeReq := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		r.RemoteAddr = "10.30.0.19:1234"
+		return r
+	}
 
 	// 1. OS install with inherit under pause + valid MAC -> sets mark.
 	res := httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=10&mac=52:54:00:AA:BB:CC", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=10&mac=52:54:00:AA:BB:CC"))
 	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
 		t.Fatalf("choice 10: code=%d body=%q", res.Code, res.Body.String())
 	}
@@ -556,7 +565,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 
 	// 2. Service WinPE/Strelec -> keeps existing mark untouched.
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=13&mac="+mac, nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=13&mac="+mac))
 	if res.Code != http.StatusOK {
 		t.Fatalf("choice 13 status=%d", res.Code)
 	}
@@ -567,7 +576,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 
 	// 3. Another OS install -> updates mark.
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=11&mac="+mac, nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=11&mac="+mac))
 	if res.Code != http.StatusOK {
 		t.Fatalf("choice 11 status=%d", res.Code)
 	}
@@ -578,7 +587,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 
 	// 4. OS install with explicit off -> clears existing mark.
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=12&mac="+mac, nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=12&mac="+mac))
 	if res.Code != http.StatusOK {
 		t.Fatalf("choice 12 status=%d", res.Code)
 	}
@@ -589,7 +598,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 
 	// 5. Missing MAC -> no mark set, 200 #!ipxe.
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/choice?id=10", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=10"))
 	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
 		t.Fatalf("choice without mac: code=%d body=%q", res.Code, res.Body.String())
 	}
@@ -628,10 +637,15 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	}
 
 	mac := "52:54:00:11:22:33"
+	pxeReq := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		r.RemoteAddr = "10.30.0.19:1234"
+		return r
+	}
 
 	// 1. No mark -> menu, no local_boot event.
 	res := httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi"))
 	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\nset omb_gate menu\n" {
 		t.Fatalf("unmarked gate: code=%d body=%q", res.Code, res.Body.String())
 	}
@@ -642,7 +656,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	// 2. Pause mode with dirty installation title -> sanitized ASCII + prompt --key m --timeout 4000.
 	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, InstallationID: 10, Source: LocalBootSourceChoice})
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi"))
 	body := res.Body.String()
 	if res.Code != http.StatusOK {
 		t.Fatalf("pause gate code=%d", res.Code)
@@ -666,7 +680,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 
 	// 3. event=menu_key telemetry.
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?event=menu_key&mac="+mac, nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?event=menu_key&mac="+mac))
 	if res.Code != http.StatusOK || res.Body.String() != "#!ipxe\n" {
 		t.Fatalf("menu_key response: code=%d body=%q", res.Code, res.Body.String())
 	}
@@ -677,7 +691,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	// 4. Manual mark in pause mode -> no "System installed:" line.
 	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin"})
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=pcbios", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=pcbios"))
 	if strings.Contains(res.Body.String(), "System installed:") || !strings.Contains(res.Body.String(), "prompt --key m --timeout 4000") {
 		t.Fatalf("manual pause gate unexpected:\n%s", res.Body.String())
 	}
@@ -686,16 +700,84 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	_ = aiMgr.Update(AfterInstallPolicy{ServerMode: AfterInstallServerDisk, PauseSeconds: 4})
 	prevCount := len(recorded)
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodHead, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodHead, "/boot/gate?mac="+mac+"&platform=efi"))
 	if res.Code != http.StatusOK || len(recorded) != prevCount {
 		t.Fatalf("HEAD /boot/gate code=%d recorded=%d want=%d", res.Code, len(recorded), prevCount)
 	}
 	res = httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi", nil))
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi"))
 	if !strings.Contains(res.Body.String(), "echo Booting local disk...") || !strings.Contains(res.Body.String(), "set omb_gate local") || strings.Contains(res.Body.String(), "prompt ") {
 		t.Fatalf("disk gate unexpected:\n%s", res.Body.String())
 	}
 	if recorded[len(recorded)-1].Kind != "local_boot" || !strings.Contains(recorded[len(recorded)-1].Path, "mode=disk") {
 		t.Fatalf("unexpected disk event: %+v", recorded[len(recorded)-1])
+	}
+}
+
+func TestBootChoiceAndGateEnforceAccessPolicyAndRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	assets := filepath.Join(dir, "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiMgr := NewAfterInstallManager(filepath.Join(dir, "after-install.json"))
+	_ = aiMgr.Update(AfterInstallPolicy{
+		ServerMode: AfterInstallServerDisk,
+		Installations: map[int64]AfterInstallInstallationPolicy{
+			10: {ID: 10, Title: "Win11", Server: AfterInstallInherit},
+		},
+	})
+	store := NewMemoryLocalBootStore()
+	pub.SetAfterInstall(aiMgr)
+	pub.SetLocalBootStore(store)
+
+	h, err := NewDynamicHandler(assets, pub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mac := "52:54:00:aa:bb:cc"
+
+	// 1. Disallowed client on /boot/choice and /boot/gate -> 403 and no store mutation.
+	reqChoiceDenied := httptest.NewRequest(http.MethodGet, "/boot/choice?id=10&mac="+mac, nil)
+	reqChoiceDenied.RemoteAddr = "192.0.2.50:5555"
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, reqChoiceDenied)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("disallowed /boot/choice code=%d, want 403", res.Code)
+	}
+	if _, found, _ := store.GetLocalBootMark(t.Context(), mac); found {
+		t.Fatalf("disallowed /boot/choice must not write local boot mark")
+	}
+
+	reqGateDenied := httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac, nil)
+	reqGateDenied.RemoteAddr = "192.0.2.50:5555"
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, reqGateDenied)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("disallowed /boot/gate code=%d, want 403", res.Code)
+	}
+
+	// 2. Burst of mutating /boot/choice calls from one allowed IP gets rate-limited (429).
+	limited := false
+	for i := 0; i < 40; i++ {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/boot/choice?id=10&mac=52:54:00:00:00:%02x", i), nil)
+		req.RemoteAddr = "10.30.0.44:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unexpected status on iteration %d: %d", i, rec.Code)
+		}
+	}
+	if !limited {
+		t.Fatalf("expected 429 Too Many Requests on burst of mutating /boot/choice calls")
 	}
 }

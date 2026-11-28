@@ -323,3 +323,32 @@ func TestApplierApplyRollsBackOnLocalSMBFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyAfterInstallChangeSkipsDnsmasqRestart(t *testing.T) {
+	dir := t.TempDir()
+	runner := &fakeRunner{}
+	applier, err := NewApplier(filepath.Join(dir, "dnsmasq.conf"), filepath.Join(dir, "network.json"), filepath.Join(dir, "dhcp", "hosts"), runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := agentConfig()
+	if err := applier.Apply(context.Background(), first); err != nil {
+		t.Fatalf("first Apply failed: %v", err)
+	}
+	runner.restarts = 0
+
+	second := first
+	second.AfterInstallServerMode = network.AfterInstallServerDisk
+	second.AfterInstallPauseSeconds = 7
+	second.AfterInstallClientUEFIFirst = true
+	if err := applier.Apply(context.Background(), second); err != nil {
+		t.Fatalf("second Apply failed: %v", err)
+	}
+	if runner.restarts != 0 {
+		t.Fatalf("expected 0 dnsmasq restarts when only after-install settings changed, got %d", runner.restarts)
+	}
+	cur, applied := applier.CurrentConfig()
+	if !applied || cur.AfterInstallServerMode != network.AfterInstallServerDisk || cur.AfterInstallPauseSeconds != 7 || !cur.AfterInstallClientUEFIFirst {
+		t.Fatalf("unexpected saved config: applied=%v cur=%+v", applied, cur)
+	}
+}

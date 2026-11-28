@@ -1179,8 +1179,9 @@
 
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
-      aiStep.hidden = !!winpe;
-      aiStep.disabled = !!winpe;
+      var isServiceWinPE = kind === "winpe_iso";
+      aiStep.hidden = isServiceWinPE;
+      aiStep.disabled = isServiceWinPE;
       text("after-install-step-no", windows ? "5" : isUbuntu ? "4" : "3");
       var winNoAnswer = !!(windows && (!answer || answer.value === "0"));
       var aiClientRow = document.getElementById("after-install-client-row");

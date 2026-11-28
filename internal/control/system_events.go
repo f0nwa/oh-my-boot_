@@ -268,12 +268,16 @@ func (m *SystemEventMonitor) checkBoot(ctx context.Context, store SystemEventSto
 	if m.server.Boot == nil {
 		return nil, false
 	}
+	prev, known := m.serviceUp["omb-boot"]
 	ev, err := m.server.Boot.Events(ctx, 200)
 	if err != nil {
 		m.recordServiceTransition(ctx, store, "omb-boot", "omb-boot", false, err.Error(), now)
 		return nil, false
 	}
 	m.recordServiceTransition(ctx, store, "omb-boot", "omb-boot", true, "", now)
+	if known && !prev {
+		_ = m.server.SyncBootAfterInstall(ctx)
+	}
 	return ev, true
 }
 

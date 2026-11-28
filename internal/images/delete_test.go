@@ -176,3 +176,28 @@ func TestDeleteISORejectsTraversalAndSymlinks(t *testing.T) {
 		t.Fatalf("outside file changed: %v", err)
 	}
 }
+
+func TestDeleteISONotifiesHashIndexer(t *testing.T) {
+	root := realTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "win.iso"), []byte("ISO"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo := &deleteRepository{httpRepository: httpRepository{memoryRepository: memoryRepository{
+		storages: map[int64]Storage{3: {ID: 3, Kind: "local", Root: root, State: "ready"}},
+		images:   map[int64]map[string]Image{3: {"win.iso": {StorageID: 3, Path: "win.iso", Present: true}}},
+		state:    map[int64]string{3: "ready"},
+	}}}
+	server := NewServer(repo)
+	server.hashIndexer = NewHashIndexer(nil, nil)
+
+	res := httptest.NewRecorder()
+	server.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodDelete, "/storages/3/images", strings.NewReader(`{"path":"win.iso"}`)))
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	select {
+	case <-server.hashIndexer.notifyCh:
+	default:
+		t.Fatalf("expected deleteISO to notify hash indexer")
+	}
+}

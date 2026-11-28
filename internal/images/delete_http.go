@@ -114,5 +114,6 @@ func (s *Server) deleteISO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ISO deleted; catalog update failed", http.StatusInternalServerError)
 		return
 	}
+	s.notifyHashIndexer()
 	w.WriteHeader(http.StatusNoContent)
 }

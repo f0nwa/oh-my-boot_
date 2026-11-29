@@ -230,7 +230,7 @@ func NewSMBWatcher(path string) *SMBWatcher {
 
 func disconnectSMBClient(ctx context.Context, ip, pid string) error {
 	if pid != "" {
-		if _, err := strconv.Atoi(pid); err != nil {
+		if n, err := strconv.Atoi(pid); err != nil || n <= 0 {
 			return fmt.Errorf("invalid smb pid")
 		}
 	}

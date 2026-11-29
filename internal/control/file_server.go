@@ -202,12 +202,19 @@ func (s *Server) SyncLocalFileServer(ctx context.Context) error {
 	isLocalMaint := s.IsLocalMaintenance(ctx)
 
 	var smbUsers []agent.LocalSMBUser
+	seenSMBName := make(map[string]struct{}, len(users))
 	for _, u := range users {
 		if u.Enabled && u.HasPassword && (u.Mode == FSAccessRO || u.Mode == FSAccessRW) {
 			if !agent.IsValidLocalSMBUsername(u.Username) {
 				log.Printf("sync local smb: skipping user id=%d with unsupported SMB username %q", u.ID, u.Username)
 				continue
 			}
+			lower := strings.ToLower(u.Username)
+			if _, dup := seenSMBName[lower]; dup {
+				log.Printf("sync local smb: skipping user id=%d with duplicate SMB username %q", u.ID, u.Username)
+				continue
+			}
+			seenSMBName[lower] = struct{}{}
 			smbUsers = append(smbUsers, agent.LocalSMBUser{
 				ID:       u.ID,
 				Username: u.Username,

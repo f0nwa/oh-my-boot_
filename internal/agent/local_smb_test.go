@@ -1026,3 +1026,131 @@ func TestLocalSMBManagerApplyConfigValidatesTestparmEnablesSmbdAndSkipsExistingU
 		t.Fatalf("expected error on invalid ListenIP")
 	}
 }
+
+func TestIsValidLocalSMBUsernameRejectsWildcardsGroupsAndReserved(t *testing.T) {
+	bad := []string{
+		"*", "a*b", "user?", "@admins", "&group", "+nis",
+		"omb-iso", "OMB-ISO", "omb-images", "root", "ROOT", "omb-fs-1", "OMB-FS-99",
+	}
+	for _, u := range bad {
+		if IsValidLocalSMBUsername(u) {
+			t.Errorf("IsValidLocalSMBUsername(%q) = true, want false", u)
+		}
+	}
+	good := []string{"user@corp.local", "Ivan Petrov", "ab", "admin"}
+	for _, u := range good {
+		if !IsValidLocalSMBUsername(u) {
+			t.Errorf("IsValidLocalSMBUsername(%q) = false, want true", u)
+		}
+	}
+}
+
+func TestLocalSMBApplyConfigRejectsDuplicateIDAndUsername(t *testing.T) {
+	dir := t.TempDir()
+	mgr := &LocalSMBManager{
+		SMBConfPath:  filepath.Join(dir, "smb.conf"),
+		UserMapPath:  filepath.Join(dir, "samba-usermap.conf"),
+		StatePath:    filepath.Join(dir, "local-smb.json"),
+		LocalISORoot: filepath.Join(dir, "iso"),
+		Runner:       &fakeLocalSMBRunner{},
+	}
+	if err := mgr.ApplyConfig(context.Background(), LocalSMBConfig{
+		Enabled: true,
+		Users: []LocalSMBUser{
+			{ID: 1, Username: "alice", Mode: "rw"},
+			{ID: 1, Username: "bob", Mode: "ro"},
+		},
+	}); err == nil {
+		t.Fatal("expected error for duplicate user ID")
+	}
+	if err := mgr.ApplyConfig(context.Background(), LocalSMBConfig{
+		Enabled: true,
+		Users: []LocalSMBUser{
+			{ID: 1, Username: "Admin", Mode: "rw"},
+			{ID: 2, Username: "admin", Mode: "ro"},
+		},
+	}); err == nil {
+		t.Fatal("expected error for case-insensitive duplicate username")
+	}
+}
+
+func TestLocalSMBApplyConfigRollsBackOnFailureAndPropagatesDisableError(t *testing.T) {
+	dir := t.TempDir()
+	smbConf := filepath.Join(dir, "smb.conf")
+	userMap := filepath.Join(dir, "samba-usermap.conf")
+	statePath := filepath.Join(dir, "local-smb.json")
+	if err := os.WriteFile(smbConf, []byte("# old-smb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userMap, []byte("# old-map\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, []byte(`{"enabled":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := &LocalSMBManager{
+		SMBConfPath:  smbConf,
+		UserMapPath:  userMap,
+		StatePath:    statePath,
+		LocalISORoot: filepath.Join(dir, "iso"),
+		Runner: &fakeLocalSMBRunner{
+			runFn: func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
+				if name == "systemctl" && len(args) > 0 && args[0] == "enable" {
+					return []byte("smbd failed"), fmt.Errorf("exit status 1")
+				}
+				return nil, nil
+			},
+		},
+	}
+	err := mgr.ApplyConfig(context.Background(), LocalSMBConfig{
+		Enabled: true,
+		Users:   []LocalSMBUser{{ID: 1, Username: "alice", Mode: "rw"}},
+	})
+	if err == nil {
+		t.Fatal("expected error when systemctl enable --now smbd fails")
+	}
+	if got, _ := os.ReadFile(userMap); string(got) != "# old-map\n" {
+		t.Fatalf("samba-usermap.conf was not rolled back: %q", string(got))
+	}
+	if got, _ := os.ReadFile(smbConf); string(got) != "# old-smb\n" {
+		t.Fatalf("smb.conf was not rolled back: %q", string(got))
+	}
+	if got, _ := os.ReadFile(statePath); string(got) != `{"enabled":false}` {
+		t.Fatalf("local-smb.json was not rolled back: %q", string(got))
+	}
+
+	// Disable branch must propagate try-restart error when smbd is active.
+	mgr.Runner = &fakeLocalSMBRunner{
+		runFn: func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
+			if name == "systemctl" && len(args) >= 2 && args[0] == "is-active" && args[1] == "smbd" {
+				return []byte("active\n"), nil
+			}
+			if name == "systemctl" && len(args) >= 2 && args[0] == "try-restart" && args[1] == "smbd" {
+				return []byte("restart failed"), fmt.Errorf("exit status 1")
+			}
+			return nil, nil
+		},
+	}
+	if err := mgr.ApplyConfig(context.Background(), LocalSMBConfig{Enabled: false}); err == nil {
+		t.Fatal("expected error when smbd is active and try-restart fails during disable")
+	}
+}
+
+func TestLocalSMBHTTPRejectsInvalidListenIPWith400(t *testing.T) {
+	dir := t.TempDir()
+	mgr := &LocalSMBManager{
+		SMBConfPath:  filepath.Join(dir, "smb.conf"),
+		UserMapPath:  filepath.Join(dir, "samba-usermap.conf"),
+		StatePath:    filepath.Join(dir, "local-smb.json"),
+		LocalISORoot: filepath.Join(dir, "iso"),
+		Runner:       &fakeLocalSMBRunner{},
+	}
+	h := HandlerWithLocalSMB(http.NotFoundHandler(), mgr)
+	req := httptest.NewRequest(http.MethodPut, "/local-smb/config", strings.NewReader(`{"enabled":true,"listen_ip":"not-an-ip"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT /local-smb/config with invalid listen_ip: status=%d want 400, body=%s", rec.Code, rec.Body.String())
+	}
+}

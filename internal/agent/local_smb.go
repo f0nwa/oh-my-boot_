@@ -24,16 +24,54 @@ func IsValidLocalSMBUsername(name string) bool {
 	if utf8.RuneCountInString(name) > 64 {
 		return false
 	}
+	switch name[0] {
+	case '@', '&', '+':
+		return false
+	}
+	lower := strings.ToLower(name)
+	if lower == "omb-iso" || lower == "omb-images" || lower == "root" || strings.HasPrefix(lower, "omb-fs-") {
+		return false
+	}
 	for _, r := range name {
 		if r < 0x20 || r == 0x7f {
 			return false
 		}
 		switch r {
-		case '"', '=', ';', '#', '\\', '/':
+		case '"', '=', ';', '#', '\\', '/', '*', '?':
 			return false
 		}
 	}
 	return true
+}
+
+// ValidateLocalSMBConfig checks config fields before applying or accepting over HTTP.
+func ValidateLocalSMBConfig(cfg LocalSMBConfig) error {
+	if cfg.ListenIP != "" && net.ParseIP(cfg.ListenIP) == nil {
+		return fmt.Errorf("invalid listen IP")
+	}
+	seenID := make(map[int64]struct{}, len(cfg.Users))
+	seenName := make(map[string]struct{}, len(cfg.Users))
+	for _, u := range cfg.Users {
+		if u.ID <= 0 {
+			return fmt.Errorf("invalid user ID")
+		}
+		if _, dup := seenID[u.ID]; dup {
+			return fmt.Errorf("duplicate user ID")
+		}
+		seenID[u.ID] = struct{}{}
+		if !IsValidLocalSMBUsername(u.Username) {
+			return fmt.Errorf("invalid username")
+		}
+		lower := strings.ToLower(u.Username)
+		if _, dup := seenName[lower]; dup {
+			return fmt.Errorf("duplicate username")
+		}
+		seenName[lower] = struct{}{}
+		if u.Mode != "ro" && u.Mode != "rw" {
+			return fmt.Errorf("invalid user access mode")
+		}
+	}
+	return nil
 }
 
 type LocalSMBUser struct {
@@ -168,9 +206,42 @@ func (m *LocalSMBManager) readNetworkConfig() (iface, hostsAllow string) {
 	return iface, hostsAllow
 }
 
+type localSMBFileSnapshot struct {
+	path   string
+	data   []byte
+	mode   os.FileMode
+	exists bool
+}
+
+func captureLocalSMBSnapshot(path string, defaultMode os.FileMode) localSMBFileSnapshot {
+	snap := localSMBFileSnapshot{path: path, mode: defaultMode}
+	info, err := os.Stat(path)
+	if err != nil {
+		return snap
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return snap
+	}
+	snap.data = data
+	snap.mode = info.Mode().Perm()
+	snap.exists = true
+	return snap
+}
+
+func restoreLocalSMBSnapshots(snaps ...localSMBFileSnapshot) {
+	for _, s := range snaps {
+		if s.exists {
+			_ = writeAtomic(s.path, s.data, s.mode)
+		} else {
+			_ = os.Remove(s.path)
+		}
+	}
+}
+
 func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) error {
-	if cfg.ListenIP != "" && net.ParseIP(cfg.ListenIP) == nil {
-		return fmt.Errorf("invalid listen IP")
+	if err := ValidateLocalSMBConfig(cfg); err != nil {
+		return err
 	}
 
 	m.mu.Lock()
@@ -179,17 +250,33 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	pxeIface, pxeSubnet := m.readNetworkConfig()
 	runner := m.runner()
 
+	smbSnap := captureLocalSMBSnapshot(m.smbConfPath(), 0o644)
+	mapSnap := captureLocalSMBSnapshot(m.userMapPath(), 0o600)
+	stateSnap := captureLocalSMBSnapshot(m.statePath(), 0o644)
+
 	if !cfg.Enabled {
 		conf := renderDisabledSMBConf(pxeIface, pxeSubnet)
 		if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
+			restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 			return err
 		}
 		if err := m.saveState(cfg); err != nil {
+			restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 			return err
 		}
 
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
-		_, _ = runner.Run(ctx, "", "systemctl", "try-restart", "smbd")
+		_, activeErr := runner.Run(ctx, "", "systemctl", "is-active", "smbd")
+		if out, err := runner.Run(ctx, "", "systemctl", "try-restart", "smbd"); err != nil {
+			if activeErr == nil {
+				restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
+				msg := strings.TrimSpace(string(out))
+				if msg != "" {
+					return fmt.Errorf("restart smbd after disable: %w: %s", err, msg)
+				}
+				return fmt.Errorf("restart smbd after disable: %w", err)
+			}
+		}
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "reload-config")
 		return nil
 	}
@@ -198,17 +285,6 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	sort.Slice(users, func(i, j int) bool {
 		return users[i].ID < users[j].ID
 	})
-	for _, u := range users {
-		if u.ID <= 0 {
-			return fmt.Errorf("invalid user ID")
-		}
-		if !IsValidLocalSMBUsername(u.Username) {
-			return fmt.Errorf("invalid username")
-		}
-		if u.Mode != "ro" && u.Mode != "rw" {
-			return fmt.Errorf("invalid user access mode")
-		}
-	}
 
 	if err := os.MkdirAll(m.localISORoot(), 0770); err != nil && !os.IsPermission(err) {
 		return fmt.Errorf("create local iso directory: %w", err)
@@ -247,18 +323,24 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	})
 
 	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
+		restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 		return err
 	}
 	savedCfg := cfg
 	savedCfg.Users = users
 	if err := m.saveState(savedCfg); err != nil {
+		restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 		return err
 	}
 
 	if validCount == 0 {
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
 	}
-	return m.enableAndReloadSMBD(ctx)
+	if err := m.enableAndReloadSMBD(ctx); err != nil {
+		restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
+		return err
+	}
+	return nil
 }
 
 func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {

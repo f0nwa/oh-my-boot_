@@ -789,19 +789,9 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 		if !decodeAgentRequest(w, r, &cfg, 64<<10) {
 			return
 		}
-		for _, u := range cfg.Users {
-			if u.ID <= 0 {
-				http.Error(w, "invalid user ID", http.StatusBadRequest)
-				return
-			}
-			if !IsValidLocalSMBUsername(u.Username) {
-				http.Error(w, "invalid username", http.StatusBadRequest)
-				return
-			}
-			if u.Mode != "ro" && u.Mode != "rw" {
-				http.Error(w, "invalid user access mode", http.StatusBadRequest)
-				return
-			}
+		if err := ValidateLocalSMBConfig(cfg); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		if err := manager.ApplyConfig(r.Context(), cfg); err != nil {
 			http.Error(w, "local SMB apply failed: "+err.Error(), http.StatusInternalServerError)

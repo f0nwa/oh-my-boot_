@@ -163,3 +163,13 @@ func TestMigrationRejectsAbsolutePath(t *testing.T) {
 		t.Fatalf("expected error for leading slash relPath")
 	}
 }
+
+func TestMigrationStartRejectsUnknownJSONFields(t *testing.T) {
+	repo := &memoryMigrationRepo{storages: map[int64]Storage{}}
+	srv := NewServer(repo)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/images/migrate", bytes.NewBufferString(`{"source_storage_id":1,"path":"a.iso","target_storage_id":2,"extra":true}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown JSON field, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

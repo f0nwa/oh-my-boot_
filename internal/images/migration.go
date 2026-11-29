@@ -64,13 +64,61 @@ func NewMigrationEngine(repo APIRepository) *MigrationEngine {
 	}
 }
 
+func validateNoSymlinks(root, relPath string) error {
+	curr := filepath.Clean(root)
+	for _, seg := range strings.Split(filepath.ToSlash(relPath), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return errors.New("invalid migration path segment")
+		}
+		curr = filepath.Join(curr, seg)
+		info, err := os.Lstat(curr)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("symlinks are not allowed in migration path")
+		}
+	}
+	return nil
+}
+
+const maxRetainedFinishedMigrations = 200
+
+func (e *MigrationEngine) pruneFinishedJobsLocked() {
+	if len(e.jobs) <= maxRetainedFinishedMigrations {
+		return
+	}
+	type candidate struct {
+		id      string
+		updated time.Time
+	}
+	var finished []candidate
+	for id, j := range e.jobs {
+		if j.State == "completed" || j.State == "failed" || j.State == "canceled" {
+			finished = append(finished, candidate{id: id, updated: j.UpdatedAt})
+		}
+	}
+	sort.Slice(finished, func(i, j int) bool {
+		return finished[i].updated.Before(finished[j].updated)
+	})
+	for i := 0; i < len(finished) && len(e.jobs) > maxRetainedFinishedMigrations; i++ {
+		delete(e.jobs, finished[i].id)
+	}
+}
+
 func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID int64, relPath string, srcDeleteRoot string, targetStorageID int64, targetWriteRoot string) (*MigrationJob, error) {
 	trimmed := strings.TrimSpace(relPath)
-	if trimmed == "" || filepath.IsAbs(trimmed) || strings.HasPrefix(filepath.ToSlash(trimmed), "/") {
+	if trimmed == "" || filepath.IsAbs(trimmed) || strings.HasPrefix(filepath.ToSlash(trimmed), "/") || strings.Contains(trimmed, `\`) {
 		return nil, errors.New("invalid migration parameters")
 	}
-	relPath = filepath.Clean(trimmed)
-	if sourceStorageID <= 0 || targetStorageID <= 0 || relPath == "" || relPath == "." || strings.HasPrefix(relPath, "..") {
+	relPath = filepath.ToSlash(filepath.Clean(trimmed))
+	if sourceStorageID <= 0 || targetStorageID <= 0 || relPath == "" || relPath == "." || strings.HasPrefix(relPath, "..") || strings.HasPrefix(relPath, "/") {
+		return nil, errors.New("invalid migration parameters")
+	}
+	if !ValidImageName(filepath.Base(relPath), "any") {
 		return nil, errors.New("invalid migration parameters")
 	}
 	if sourceStorageID == targetStorageID {
@@ -86,12 +134,15 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 		return nil, fmt.Errorf("target storage error: %w", err)
 	}
 
-	srcFullPath := filepath.Join(srcStorage.Root, relPath)
-	srcInfo, err := os.Stat(srcFullPath)
+	if err := validateNoSymlinks(srcStorage.Root, relPath); err != nil {
+		return nil, err
+	}
+	srcFullPath := filepath.Join(srcStorage.Root, filepath.FromSlash(relPath))
+	srcInfo, err := os.Lstat(srcFullPath)
 	if err != nil {
 		return nil, ErrSourceNotFound
 	}
-	if !srcInfo.Mode().IsRegular() {
+	if srcInfo.Mode()&os.ModeSymlink != 0 || !srcInfo.Mode().IsRegular() {
 		return nil, errors.New("source is not a regular file")
 	}
 	totalBytes := srcInfo.Size()
@@ -100,15 +151,24 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 	if srcCheckRoot == "" {
 		srcCheckRoot = srcStorage.Root
 	}
-	if err := probeDirWritable(filepath.Dir(filepath.Join(srcCheckRoot, relPath))); err != nil {
+	if err := validateNoSymlinks(srcCheckRoot, relPath); err != nil {
+		return nil, err
+	}
+	if err := probeDirWritable(filepath.Dir(filepath.Join(srcCheckRoot, filepath.FromSlash(relPath)))); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSourceNotWritable, err)
 	}
 
-	dstFinalPath := filepath.Join(targetWriteRoot, relPath)
-	if _, err := os.Stat(dstFinalPath); err == nil {
+	if err := validateNoSymlinks(targetWriteRoot, relPath); err != nil {
+		return nil, err
+	}
+	dstFinalPath := filepath.Join(targetWriteRoot, filepath.FromSlash(relPath))
+	if _, err := os.Lstat(dstFinalPath); err == nil {
 		return nil, ErrTargetExists
 	} else if !os.IsNotExist(err) {
 		return nil, err
+	}
+	if _, free, ok := Space(targetWriteRoot); ok && free < totalBytes {
+		return nil, errors.New("insufficient free space on target storage")
 	}
 
 	// Prepare destination directory
@@ -160,6 +220,7 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 		srcDeleteRoot:    srcDeleteRoot,
 	}
 
+	e.pruneFinishedJobsLocked()
 	e.jobs[jobID] = job
 	e.active[srcKey] = jobID
 	e.active[dstKey] = jobID
@@ -172,10 +233,18 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 }
 
 func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFile *os.File, targetStorage Storage) {
-	defer tempFile.Close()
+	tempClosed := false
+	closeTemp := func() {
+		if !tempClosed {
+			tempClosed = true
+			_ = tempFile.Close()
+		}
+	}
+	defer closeTemp()
 
 	srcFile, err := os.Open(job.srcFullPath)
 	if err != nil {
+		closeTemp()
 		e.failJob(job, fmt.Sprintf("cannot open source file: %v", err))
 		return
 	}
@@ -189,6 +258,7 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 	for {
 		select {
 		case <-ctx.Done():
+			closeTemp()
 			e.cancelJob(job)
 			return
 		default:
@@ -198,10 +268,12 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 		if nr > 0 {
 			nw, writeErr := tempFile.Write(buf[:nr])
 			if writeErr != nil {
+				closeTemp()
 				e.failJob(job, fmt.Sprintf("write error: %v", writeErr))
 				return
 			}
 			if nr != nw {
+				closeTemp()
 				e.failJob(job, "short write")
 				return
 			}
@@ -228,21 +300,40 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
+			closeTemp()
 			e.failJob(job, fmt.Sprintf("read error: %v", readErr))
 			return
 		}
 	}
 
+	if ctx.Err() != nil {
+		closeTemp()
+		e.cancelJob(job)
+		return
+	}
+
 	// Flush and close temp file before renaming
 	if err := tempFile.Sync(); err != nil {
+		closeTemp()
 		e.failJob(job, fmt.Sprintf("sync error: %v", err))
 		return
 	}
-	_ = tempFile.Close()
+	closeTemp()
+
+	if ctx.Err() != nil {
+		e.cancelJob(job)
+		return
+	}
 
 	// Atomic rename to final path
 	if err := promoteNoReplace(job.tempFilePath, job.dstFinalPath); err != nil {
 		e.failJob(job, fmt.Sprintf("promote error: %v", err))
+		return
+	}
+
+	if ctx.Err() != nil {
+		_ = os.Remove(job.dstFinalPath)
+		e.cancelJob(job)
 		return
 	}
 
@@ -267,7 +358,15 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 		SHA256:    hex.EncodeToString(hasher.Sum(nil)),
 	}
 	if err := e.repo.RecordUpload(context.Background(), img); err != nil {
+		_ = os.Remove(job.dstFinalPath)
 		e.failJob(job, fmt.Sprintf("catalog record error: %v", err))
+		return
+	}
+
+	if ctx.Err() != nil {
+		_ = os.Remove(job.dstFinalPath)
+		_ = e.repo.DeleteImage(context.Background(), job.TargetStorageID, job.Path)
+		e.cancelJob(job)
 		return
 	}
 

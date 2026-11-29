@@ -14,7 +14,9 @@ type MigrateRequest struct {
 
 func (s *Server) startMigration(w http.ResponseWriter, r *http.Request) {
 	var req MigrateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -120,5 +122,6 @@ func (s *Server) commitMigration(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.notifyHashIndexer()
 	w.WriteHeader(http.StatusNoContent)
 }

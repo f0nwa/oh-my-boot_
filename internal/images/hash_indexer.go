@@ -274,6 +274,13 @@ func (h *HashIndexer) hashCandidate(ctx context.Context, settings CatalogSetting
 		return err
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, opened) || !opened.Mode().IsRegular() {
+		return fmt.Errorf("file replaced before hashing")
+	}
 
 	fileCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -397,7 +404,7 @@ func (h *HashIndexer) hashCandidate(ctx context.Context, settings CatalogSetting
 	if err != nil {
 		return err
 	}
-	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+	if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return fmt.Errorf("file changed during hashing")
 	}
 
@@ -434,10 +441,22 @@ func (h *HashIndexer) backoffKey(storageID int64, path string) string {
 }
 
 func (h *HashIndexer) inBackoff(storageID int64, path string, now time.Time) bool {
+	key := h.backoffKey(storageID, path)
 	h.mu.RLock()
-	until, ok := h.backoff[h.backoffKey(storageID, path)]
+	until, ok := h.backoff[key]
 	h.mu.RUnlock()
-	return ok && now.Before(until)
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		h.mu.Lock()
+		if cur, exists := h.backoff[key]; exists && !now.Before(cur) {
+			delete(h.backoff, key)
+		}
+		h.mu.Unlock()
+		return false
+	}
+	return true
 }
 
 func (h *HashIndexer) markBackoff(storageID int64, path string, now time.Time) {
@@ -446,6 +465,11 @@ func (h *HashIndexer) markBackoff(storageID int64, path string, now time.Time) {
 		d = 60 * time.Second
 	}
 	h.mu.Lock()
+	for k, until := range h.backoff {
+		if !now.Before(until) {
+			delete(h.backoff, k)
+		}
+	}
 	h.backoff[h.backoffKey(storageID, path)] = now.Add(d)
 	h.mu.Unlock()
 }

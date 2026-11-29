@@ -150,7 +150,7 @@ func Scan(root string) (ScanResult, error) {
 		}
 		kind, ok := ImageKindFromPath(name)
 		if !ok {
-			if strings.HasPrefix(name, ".omb-upload-") && strings.HasSuffix(name, ".part") {
+			if (strings.HasPrefix(name, ".omb-upload-") || strings.HasPrefix(name, ".omb-migrate-")) && strings.HasSuffix(name, ".part") {
 				return nil
 			}
 			otherBytes += fileInfo.Size()

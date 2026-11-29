@@ -341,3 +341,12 @@ func TestSMBWatcherKeepsSingleSessionAcrossNonRFC3339AndMissingCreationTime(t *t
 		})
 	}
 }
+
+func TestDisconnectSMBClientRejectsNonPositivePID(t *testing.T) {
+	for _, pid := range []string{"0", "-1", "-42"} {
+		err := disconnectSMBClient(context.Background(), "", pid)
+		if err == nil || !strings.Contains(err.Error(), "invalid smb pid") {
+			t.Fatalf("disconnectSMBClient(pid=%q) = %v, want invalid smb pid error", pid, err)
+		}
+	}
+}

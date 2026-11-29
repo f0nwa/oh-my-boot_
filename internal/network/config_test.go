@@ -112,3 +112,28 @@ func TestClientAccessPoliciesAndParsing(t *testing.T) {
 		t.Fatalf("any allowed subnets = %v, want nil", got)
 	}
 }
+
+func TestValidateRejectsUnsafeBootURLTFTPRootAndInterface(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{"BootURL comma", func(c *Config) { c.BootURL = "http://192.0.2.10:8080/menu.ipxe,extra" }},
+		{"BootURL hash", func(c *Config) { c.BootURL = "http://192.0.2.10:8080/menu.ipxe#comment" }},
+		{"BootURL space", func(c *Config) { c.BootURL = "http://192.0.2.10:8080/menu .ipxe" }},
+		{"TFTPRoot hash", func(c *Config) { c.TFTPRoot = "/srv/omb/tftp#bad" }},
+		{"TFTPRoot space", func(c *Config) { c.TFTPRoot = "/srv/omb/tftp bad" }},
+		{"Interface lo", func(c *Config) { c.Interface = "lo" }},
+		{"Interface leading dash", func(c *Config) { c.Interface = "-eth0" }},
+		{"Interface too long", func(c *Config) { c.Interface = "eth0123456789012" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fullConfig()
+			tc.mutate(&c)
+			if err := Validate(c); err == nil {
+				t.Fatalf("Validate(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+}

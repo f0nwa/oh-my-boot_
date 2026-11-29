@@ -659,10 +659,20 @@ func HandlerWithNFS(inner http.Handler, nfs *NFSManager) http.Handler {
 			http.Error(w, "invalid NFS request", http.StatusBadRequest)
 			return
 		}
+		var stoppedProfiles []string
+		if nfs.Windows != nil && nfs.MountRoot != "" && nfs.UnitDir != "" {
+			target := filepath.Join(nfs.MountRoot, req.Key)
+			if _, err := os.Lstat(filepath.Join(nfs.UnitDir, systemdMountUnitName(target))); err == nil {
+				stoppedProfiles, _ = nfs.Windows.StopProfilesOn(r.Context(), []string{target})
+			}
+		}
 		result, err := nfs.Mount(r.Context(), req)
 		if err != nil {
 			http.Error(w, "NFS mount failed: "+err.Error(), http.StatusServiceUnavailable)
 			return
+		}
+		if nfs.Windows != nil && len(stoppedProfiles) > 0 {
+			_, _ = nfs.Windows.RecoverProfiles(r.Context())
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result)

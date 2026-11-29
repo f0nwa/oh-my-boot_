@@ -221,10 +221,16 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 			if a.status.Applied {
 				natRollbackErr = a.NAT.Sync(ctx, a.current)
 			}
+			stateRollbackErr := rollbackState()
+			var smbRollbackErr error
+			if (!dnsmasqUnchanged || clientAccessChanged) && a.LocalSMB != nil {
+				smbRollbackErr = a.LocalSMB.SyncPXENetwork(ctx)
+			}
 			return errors.Join(
 				fmt.Errorf("sync PXE NAT: %w", err),
 				natRollbackErr,
-				rollbackState(),
+				stateRollbackErr,
+				smbRollbackErr,
 				a.rollback(ctx, previous, previousExists),
 				winpeRollback(),
 			)

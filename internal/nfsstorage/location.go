@@ -52,10 +52,18 @@ func NormalizeExportPath(raw string) (string, error) {
 	return trimmed, nil
 }
 
-// Validate validates key, server, export path, and NFS protocol version.
-func Validate(key, server, exportPath, version string) error {
+// ValidateKey checks that key is a safe single-segment storage key.
+func ValidateKey(key string) error {
 	if !keyPattern.MatchString(key) {
 		return fmt.Errorf("invalid storage key")
+	}
+	return nil
+}
+
+// Validate validates key, server, export path, and NFS protocol version.
+func Validate(key, server, exportPath, version string) error {
+	if err := ValidateKey(key); err != nil {
+		return err
 	}
 	if err := validateServer(server); err != nil {
 		return err

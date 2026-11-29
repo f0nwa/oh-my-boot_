@@ -271,6 +271,10 @@ func TestSMBEnableUploadRejectsShareWithoutWriteAccess(t *testing.T) {
 	if err := manager.EnableUpload(context.Background(), req.Key, req.Server, req.Share, req.Subpath); err == nil || !probed {
 		t.Fatalf("read-only share passed: err=%v probed=%v", err, probed)
 	}
+	rwUnit := filepath.Join(manager.UnitDir, smbUnitName(filepath.Join(manager.UploadRoot, req.Key)))
+	if _, err := os.Stat(rwUnit); !os.IsNotExist(err) {
+		t.Fatalf("expected RW upload unit %s to be removed after failed write probe, err=%v", rwUnit, err)
+	}
 }
 
 func TestSMBWriteProbeWritesReadsAndRemovesTemporaryFile(t *testing.T) {

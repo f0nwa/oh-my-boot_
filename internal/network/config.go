@@ -169,7 +169,7 @@ func Validate(c Config) error {
 	if c.Mode != "full" && c.Mode != "proxy" {
 		return fmt.Errorf("mode must be full or proxy")
 	}
-	if !interfaceName.MatchString(c.Interface) {
+	if len(c.Interface) > 15 || c.Interface == "lo" || strings.HasPrefix(c.Interface, "-") || !interfaceName.MatchString(c.Interface) {
 		return fmt.Errorf("invalid network interface")
 	}
 	prefix, err := netip.ParsePrefix(c.Subnet)
@@ -185,7 +185,9 @@ func Validate(c Config) error {
 		return fmt.Errorf("server IP is a network or broadcast address")
 	}
 	u, err := url.Parse(c.BootURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" || strings.ContainsAny(c.BootURL, "\n\r") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" ||
+		strings.ContainsAny(c.BootURL, "\n\r,#") ||
+		strings.ContainsFunc(c.BootURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return fmt.Errorf("invalid HTTP boot URL")
 	}
 	if c.ReuseFirmwareNetwork {
@@ -196,7 +198,7 @@ func Validate(c Config) error {
 			return fmt.Errorf("boot URL is too long or contains characters unsafe for firmware network startup; use a shorter, percent-encoded URL")
 		}
 	}
-	if !filepath.IsAbs(c.TFTPRoot) || strings.ContainsAny(c.TFTPRoot, "\n\r,") {
+	if !filepath.IsAbs(c.TFTPRoot) || strings.ContainsAny(c.TFTPRoot, "\n\r,#") || strings.ContainsFunc(c.TFTPRoot, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return fmt.Errorf("TFTP root must be an absolute path without separators")
 	}
 	if c.Mode == "proxy" {

@@ -236,6 +236,7 @@ type Server struct {
 	ubuntuCache       *ubuntuReadinessCache
 	authorsCache      resourceAuthorsCache
 	navBadgesCache    navBadgeCache
+	urlDownloadsOnce  sync.Once
 	urlDownloads      *URLDownloadManager
 	urlDownloadClient func(insecureTLS bool, timeout time.Duration) *http.Client
 	prepareQueueOnce  sync.Once
@@ -523,7 +524,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		if !user.IsLocal() {
+		if !user.IsLocal() && !(r.Method == http.MethodPost && (r.Pattern == "POST /logout" || r.URL.Path == "/logout")) {
 			var statusCode int
 			var errMsg string
 			user, statusCode, errMsg = s.verifyExternalSession(r.Context(), user, r.Method)

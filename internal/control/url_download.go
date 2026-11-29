@@ -252,9 +252,11 @@ func (s *Server) urlDownloadHTTPClient(insecureTLS bool, timeout time.Duration) 
 }
 
 func (s *Server) urlDownloadsManager() *URLDownloadManager {
-	if s.urlDownloads == nil {
-		s.urlDownloads = NewURLDownloadManager()
-	}
+	s.urlDownloadsOnce.Do(func() {
+		if s.urlDownloads == nil {
+			s.urlDownloads = NewURLDownloadManager()
+		}
+	})
 	return s.urlDownloads
 }
 

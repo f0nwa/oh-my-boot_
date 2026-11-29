@@ -2351,6 +2351,7 @@ var englishMessages = map[string]string{
 	"Не удалось отключить 2FA":                                                                                                                          "Failed to disable 2FA",
 	"Двухфакторная аутентификация отключена":                                                                                                            "Two-factor authentication disabled",
 	"2FA не включена":                                                                                                                                   "2FA is not enabled",
+	"2FA уже включена":                                                                                                                                  "2FA is already enabled",
 	"Не удалось обновить резервные коды":                                                                                                                "Failed to regenerate recovery codes",
 	"Неверный пользователь":                                                                                                                             "Invalid user",
 	"Не удалось сбросить 2FA":                                                                                                                           "Failed to reset 2FA",

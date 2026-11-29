@@ -149,8 +149,8 @@ func (s *Server) login2FASubmit(w http.ResponseWriter, r *http.Request) {
 			verified = true
 			method = "recovery"
 		}
-	} else if s.Secrets != nil && len(ch.SecretEnc) > 0 {
-		secret, err := s.Secrets.Decrypt(totpUserAAD(ch.User.ID), ch.SecretEnc)
+	} else if box := s.secretBox(); box != nil && len(ch.SecretEnc) > 0 {
+		secret, err := box.Decrypt(totpUserAAD(ch.User.ID), ch.SecretEnc)
 		if err == nil {
 			if step, ok := totp.VerifyCode(secret, code, time.Now(), ch.User.TOTPLastStep); ok {
 				if err := ts.UpdateTOTPLastStep(r.Context(), ch.User.ID, step); err == nil {
@@ -220,7 +220,12 @@ func (s *Server) account2FABegin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "2FA доступна только для локальных учётных записей"))
 		return
 	}
-	if s.Secrets == nil {
+	if info.User.TOTPEnabled {
+		writeJSONError(w, http.StatusConflict, translate(lang, "2FA уже включена"))
+		return
+	}
+	box, err := s.ensureSecretBox()
+	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, translate(lang, "Ключ шифрования секретов не настроен на сервере"))
 		return
 	}
@@ -237,7 +242,7 @@ func (s *Server) account2FABegin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сгенерировать ключ 2FA"))
 		return
 	}
-	enc, err := s.Secrets.Encrypt(totpPendingAAD(info.User.ID), payloadBytes)
+	enc, err := box.Encrypt(totpPendingAAD(info.User.ID), payloadBytes)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось зашифровать ключ 2FA"))
 		return
@@ -262,7 +267,16 @@ func (s *Server) account2FAEnable(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	lang := normalizeLanguage(info.User.Language)
 	ts := s.totpStore()
-	if !info.User.IsLocal() || ts == nil || s.Secrets == nil {
+	if !info.User.IsLocal() {
+		writeJSONError(w, http.StatusServiceUnavailable, translate(lang, "Настройка 2FA недоступна"))
+		return
+	}
+	if info.User.TOTPEnabled {
+		writeJSONError(w, http.StatusConflict, translate(lang, "2FA уже включена"))
+		return
+	}
+	box := s.secretBox()
+	if ts == nil || box == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, translate(lang, "Настройка 2FA недоступна"))
 		return
 	}
@@ -271,7 +285,7 @@ func (s *Server) account2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Сессия настройки 2FA недействительна. Начните заново."))
 		return
 	}
-	decrypted, err := s.Secrets.Decrypt(totpPendingAAD(info.User.ID), pendingEnc)
+	decrypted, err := box.Decrypt(totpPendingAAD(info.User.ID), pendingEnc)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Сессия настройки 2FA недействительна. Начните заново."))
 		return
@@ -287,7 +301,7 @@ func (s *Server) account2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Неверный 6-значный код из приложения"))
 		return
 	}
-	storedEnc, err := s.Secrets.Encrypt(totpUserAAD(info.User.ID), rawSecret)
+	storedEnc, err := box.Encrypt(totpUserAAD(info.User.ID), rawSecret)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сохранить ключ 2FA"))
 		return

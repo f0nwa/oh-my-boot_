@@ -752,3 +752,53 @@ func TestImageMigrationStartMapsSourceNotWritableToLocalizedError(t *testing.T) 
 		t.Fatalf("expected localized read-only source error, got: %s", rec.Body.String())
 	}
 }
+
+func TestImageMigrateRebindFailsOnDBError(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := context.Background()
+
+	mockImg := &migrationMockImages{
+		fakeImagesAPI: fakeImagesAPI{
+			catalog: images.Catalog{
+				Storages: []images.Storage{
+					{ID: 1, Name: "Local", Kind: "local", Root: "/srv/omb/iso", State: "ready", Uploads: true},
+					{ID: 2, Name: "NAS", Kind: "nfs", Root: "/mnt/omb-nfs/nas", State: "ready", Uploads: true, Free: 100 << 30},
+				},
+				Images: []images.Image{
+					{StorageID: 1, Path: "win.iso", Size: 4 << 30, Present: true},
+				},
+			},
+		},
+	}
+	mockAgent := &migrationMockAgent{}
+	coordinator := NewMigrationCoordinator(store, mockImg, mockAgent, mockAgent, mockAgent)
+
+	if err := store.CreateUser(ctx, "admin_err", "AdminPass123!", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	users, err := store.Users(ctx)
+	if err != nil || len(users) == 0 {
+		t.Fatalf("Users: %v", err)
+	}
+	job, err := coordinator.StartMigration(ctx, users[0], 1, "win.iso", 2)
+	if err != nil {
+		t.Fatalf("StartMigration: %v", err)
+	}
+	job.State = "ready_to_rebind"
+
+	// Simulate DB failure when reading ubuntu_sources during rebind.
+	if _, err := store.Pool.Exec(ctx, `ALTER TABLE ubuntu_sources RENAME TO ubuntu_sources_broken`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = store.Pool.Exec(ctx, `ALTER TABLE ubuntu_sources_broken RENAME TO ubuntu_sources`)
+	}()
+
+	err = coordinator.ProcessCompletedMigration(ctx, job.ID)
+	if err == nil {
+		t.Fatal("expected ProcessCompletedMigration to fail when ubuntu_sources query fails")
+	}
+	if len(mockImg.committed) != 0 {
+		t.Fatalf("source ISO must not be deleted on rebind DB error, committed=%v", mockImg.committed)
+	}
+}

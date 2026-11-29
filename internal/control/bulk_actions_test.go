@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"omb/internal/boot"
 )
@@ -185,5 +187,72 @@ func TestBootAndInstallWIMDeleteBatch(t *testing.T) {
 	}
 	if len(store.installImages) != 0 {
 		t.Fatalf("expected install 3 removed, got %+v", store.installImages)
+	}
+}
+
+type bulkDeleteInstallStore struct {
+	authOnlyStore
+	mu      sync.Mutex
+	deleted []int64
+}
+
+func (s *bulkDeleteInstallStore) Installations(context.Context) ([]Installation, error) {
+	return []Installation{{ID: 10, Title: "Win 11"}}, nil
+}
+
+func (s *bulkDeleteInstallStore) ActiveMenu(context.Context) (MenuVersion, bool, error) {
+	return MenuVersion{}, false, nil
+}
+
+func (s *bulkDeleteInstallStore) MenuVersions(context.Context) ([]MenuVersion, error) {
+	return nil, nil
+}
+
+func (s *bulkDeleteInstallStore) DeleteInstallation(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleted = append(s.deleted, id)
+	return nil
+}
+
+func TestInstallationsDeleteBatchCancelsPrepareQueue(t *testing.T) {
+	st := &bulkDeleteInstallStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Enabled: true}},
+	}
+	s := &Server{
+		Store:        st,
+		BootBaseURL:  "http://192.0.2.10:8080",
+		DeletionMenu: bulkInitialMenuStub{baseURL: "http://192.0.2.10:8080"},
+	}
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	s.installPrepareManager().Enqueue(Installation{ID: 10, Title: "Win 11"}, "admin", func(ctx context.Context, _ func(string)) error {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	})
+	<-started
+
+	form := url.Values{
+		"item": {"10"},
+		"csrf": {CSRFToken("tok")},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/installations/delete-batch", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "tok"})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete-batch status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected prepare job for installation 10 to be canceled by delete-batch")
+	}
+	if !s.installPrepareManager().WaitIdle(2 * time.Second) {
+		t.Fatal("prepare manager did not become idle")
 	}
 }

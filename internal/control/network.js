@@ -223,7 +223,12 @@
     if (dynNAT) {
       if (isNAT && selNATIface && selNATIface.value) {
         var pxeName = inpInterface ? inpInterface.value.trim() : '';
-        dynNAT.innerHTML = '<span class="dot dot-accent"></span><span class="mono">' + pxeName + ' → ' + selNATIface.value + '</span>';
+        var dot = document.createElement('span');
+        dot.className = 'dot dot-accent';
+        var label = document.createElement('span');
+        label.className = 'mono';
+        label.textContent = pxeName + ' → ' + selNATIface.value;
+        dynNAT.replaceChildren(dot, label);
       } else {
         dynNAT.textContent = card.dataset.txtNatOff || 'Off';
       }

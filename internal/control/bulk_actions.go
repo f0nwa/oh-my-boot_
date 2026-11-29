@@ -702,6 +702,7 @@ func (s *Server) installationsDeleteBatch(w http.ResponseWriter, r *http.Request
 			}
 			continue
 		}
+		s.installPrepareManager().CancelForInstallation(id)
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.delete", "ok", fmt.Sprintf("id=%d", id))
 		deleted++
 	}

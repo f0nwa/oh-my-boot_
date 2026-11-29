@@ -200,3 +200,16 @@ func TestNetworkPageBrowser(t *testing.T) {
 		t.Fatalf("browser check: %v, output: %s", err, string(out))
 	}
 }
+
+func TestNetworkScriptAvoidsDynamicInnerHTML(t *testing.T) {
+	s := &Server{}
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/assets/network.js", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /assets/network.js status=%d", res.Code)
+	}
+	body := res.Body.String()
+	if strings.Contains(body, "dynNAT.innerHTML") {
+		t.Fatal("network.js must not assign dynNAT.innerHTML with dynamic interface names")
+	}
+}

@@ -308,7 +308,11 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 	}
 
 	// 1. Rebind in agent: Windows
-	profiles, _ := c.store.WindowsProfiles(ctx)
+	profiles, err := c.store.WindowsProfiles(ctx)
+	if err != nil {
+		_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+		return fmt.Errorf("не удалось прочитать профили Windows: %w", err)
+	}
 	if c.windowsISO != nil {
 		for _, p := range profiles {
 			if p.StorageID == job.SourceStorageID && p.Path == job.Path {
@@ -329,33 +333,43 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 	// 2. Rebind in agent: Ubuntu
 	if c.ubuntuISO != nil {
 		rows, err := c.store.Pool.Query(ctx, `SELECT boot_profile_id, sha256 FROM ubuntu_sources WHERE storage_id=$1 AND path=$2`, job.SourceStorageID, job.Path)
-		if err == nil {
-			type ubSource struct {
-				bootProfileID int64
-				digest        string
+		if err != nil {
+			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+			return fmt.Errorf("не удалось прочитать источники Ubuntu: %w", err)
+		}
+		type ubSource struct {
+			bootProfileID int64
+			digest        string
+		}
+		var ubs []ubSource
+		for rows.Next() {
+			var u ubSource
+			if err := rows.Scan(&u.bootProfileID, &u.digest); err != nil {
+				rows.Close()
+				_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+				return fmt.Errorf("не удалось разобрать источник Ubuntu: %w", err)
 			}
-			var ubs []ubSource
-			for rows.Next() {
-				var u ubSource
-				if err := rows.Scan(&u.bootProfileID, &u.digest); err == nil {
-					ubs = append(ubs, u)
-				}
-			}
+			ubs = append(ubs, u)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
+			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+			return fmt.Errorf("ошибка чтения источников Ubuntu: %w", err)
+		}
+		rows.Close()
 
-			for _, u := range ubs {
-				req := agent.UbuntuISORequest{
-					WindowsISORequest: agent.WindowsISORequest{
-						ID:           u.bootProfileID,
-						StorageRoot:  targetRoot,
-						RelativePath: job.Path,
-					},
-					SHA256: u.digest,
-				}
-				if err := c.ubuntuISO.RebindUbuntuISO(ctx, req); err != nil {
-					_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-					return fmt.Errorf("ошибка перепривязки Ubuntu ISO в агенте: %w", err)
-				}
+		for _, u := range ubs {
+			req := agent.UbuntuISORequest{
+				WindowsISORequest: agent.WindowsISORequest{
+					ID:           u.bootProfileID,
+					StorageRoot:  targetRoot,
+					RelativePath: job.Path,
+				},
+				SHA256: u.digest,
+			}
+			if err := c.ubuntuISO.RebindUbuntuISO(ctx, req); err != nil {
+				_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+				return fmt.Errorf("ошибка перепривязки Ubuntu ISO в агенте: %w", err)
 			}
 		}
 	}
@@ -368,20 +382,23 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		}
 	}
 	if wimAPI != nil && c.store.Pool != nil {
-		if installImgs, err := c.store.ListWindowsInstallImages(ctx); err == nil {
-			for _, img := range installImgs {
-				if img.StorageID == job.SourceStorageID && img.Path == job.Path && img.State == "ready" {
-					req := agent.WindowsInstallImageRequest{
-						ID:           img.ID,
-						StorageRoot:  targetRoot,
-						RelativePath: job.Path,
-						Size:         img.Size,
-						Modified:     img.Modified,
-					}
-					if _, err := wimAPI.PrepareInstallImage(ctx, req); err != nil {
-						_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-						return fmt.Errorf("ошибка перепривязки install.wim в агенте: %w", err)
-					}
+		installImgs, err := c.store.ListWindowsInstallImages(ctx)
+		if err != nil {
+			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+			return fmt.Errorf("не удалось прочитать образы install.wim: %w", err)
+		}
+		for _, img := range installImgs {
+			if img.StorageID == job.SourceStorageID && img.Path == job.Path && img.State == "ready" {
+				req := agent.WindowsInstallImageRequest{
+					ID:           img.ID,
+					StorageRoot:  targetRoot,
+					RelativePath: job.Path,
+					Size:         img.Size,
+					Modified:     img.Modified,
+				}
+				if _, err := wimAPI.PrepareInstallImage(ctx, req); err != nil {
+					_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
+					return fmt.Errorf("ошибка перепривязки install.wim в агенте: %w", err)
 				}
 			}
 		}

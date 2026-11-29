@@ -186,3 +186,65 @@ func TestRenderIntegrationsUsersAndAccountForExternalUsers(t *testing.T) {
 		t.Error("/account must show external source and preserve SMB/SFTP card")
 	}
 }
+
+type logoutTrackingStore struct {
+	authOnlyStore
+	loggedOutToken string
+}
+
+func (s *logoutTrackingStore) Logout(_ context.Context, token string) error {
+	s.loggedOutToken = token
+	return nil
+}
+
+func TestExternalUserCanLogoutWhenProviderUnavailable(t *testing.T) {
+	checker := &stubExternalChecker{
+		err: errors.New("ldap connection refused"),
+	}
+	st := &logoutTrackingStore{
+		authOnlyStore: authOnlyStore{
+			user: User{
+				ID:         12,
+				Username:   "ext.user",
+				AuthSource: AuthSourceLDAP,
+				ExternalID: "ad-1:ext",
+				Role:       "operator",
+				Enabled:    true,
+				Language:   "ru",
+			},
+		},
+	}
+	srv := &Server{
+		Store:           st,
+		ExternalChecker: checker,
+	}
+	h := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/logout", strings.NewReader("csrf="+CSRFToken("ext-tok")))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "ext-tok"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /logout when LDAP unavailable: status=%d want 303, body=%s", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Fatalf("Location=%q want /login", loc)
+	}
+	if st.loggedOutToken != "ext-tok" {
+		t.Fatalf("loggedOutToken=%q want ext-tok", st.loggedOutToken)
+	}
+	if got := checker.calls.Load(); got != 0 {
+		t.Fatalf("external checker must not be called on POST /logout, got %d calls", got)
+	}
+	var cleared bool
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "omb_session" && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("expected omb_session cookie to be cleared")
+	}
+}

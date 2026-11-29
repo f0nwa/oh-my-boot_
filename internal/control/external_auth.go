@@ -286,6 +286,12 @@ func (s *Server) recordAuthProviderEvent(ctx context.Context, provider string, h
 	})
 }
 
+func (s *Server) secretBox() *SecretBox {
+	s.secretsMu.Lock()
+	defer s.secretsMu.Unlock()
+	return s.Secrets
+}
+
 func (s *Server) ensureSecretBox() (*SecretBox, error) {
 	s.secretsMu.Lock()
 	defer s.secretsMu.Unlock()

@@ -129,22 +129,24 @@ func main() {
 		BootBaseURL:       os.Getenv("OMB_CONTROL_BOOT_BASE_URL"),
 		ReleaseInfoPath:   *releaseInfo,
 	}
-	if err := server.SyncBootDrivers(pingCtx); err != nil {
+	syncCtx, syncCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer syncCancel()
+	if err := server.SyncBootDrivers(syncCtx); err != nil {
 		log.Printf("boot driver synchronization: %v", err)
 	}
-	if err := server.SyncBootAccess(pingCtx); err != nil {
+	if err := server.SyncBootAccess(syncCtx); err != nil {
 		log.Printf("boot access synchronization: %v", err)
 	}
-	if err := server.SyncBootAfterInstall(pingCtx); err != nil {
+	if err := server.SyncBootAfterInstall(syncCtx); err != nil {
 		log.Printf("boot after-install synchronization: %v", err)
 	}
-	if err := server.SyncMaintenance(pingCtx); err != nil {
+	if err := server.SyncMaintenance(syncCtx); err != nil {
 		log.Printf("maintenance synchronization: %v", err)
 	}
-	if err := server.SyncLocalFileServer(pingCtx); err != nil {
+	if err := server.SyncLocalFileServer(syncCtx); err != nil {
 		log.Printf("local file server synchronization: %v", err)
 	}
-	if err := server.SyncWinPEShare(pingCtx); err != nil {
+	if err := server.SyncWinPEShare(syncCtx); err != nil {
 		log.Printf("WinPE share migration synchronization: %v", err)
 	}
 	httpServer := &http.Server{Addr: *listen, Handler: server.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}

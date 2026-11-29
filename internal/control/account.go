@@ -50,7 +50,7 @@ func (s *Server) accountPage(w http.ResponseWriter, r *http.Request) {
 		FileServer:          s.localFileServerState(r.Context(), r.Host),
 		TOTPUnusedCodes:     unused,
 		TOTPRequired:        info.PasswordPolicy.RequiresTOTP(info.User),
-		TOTPConfigured:      s.Secrets != nil,
+		TOTPConfigured:      s.secretBox() != nil || s.SecretsKeyPath != "",
 		TOTPTrustedBrowsers: trustedCount,
 		TOTPThisBrowser:     thisBrowserTrusted,
 	})

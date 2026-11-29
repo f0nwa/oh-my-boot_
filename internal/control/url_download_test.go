@@ -348,3 +348,29 @@ func TestNewURLDownloadHTTPClientDisablesProxy(t *testing.T) {
 	}
 }
 
+func TestURLDownloadsManagerConcurrentInit(t *testing.T) {
+	s := &Server{}
+	const workers = 16
+	ptrs := make([]*URLDownloadManager, workers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			ptrs[idx] = s.urlDownloadsManager()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if ptrs[0] == nil {
+		t.Fatal("urlDownloadsManager returned nil")
+	}
+	for i := 1; i < workers; i++ {
+		if ptrs[i] != ptrs[0] {
+			t.Fatalf("goroutine %d got different URLDownloadManager pointer", i)
+		}
+	}
+}
+

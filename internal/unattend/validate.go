@@ -2,7 +2,23 @@ package unattend
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+)
+
+var (
+	hexColorPattern           = regexp.MustCompile(`^#?[0-9A-Fa-f]{6}$`)
+	componentIdentPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	importedScriptNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	allowedComponentPasses    = map[string]bool{
+		"windowsPE":        true,
+		"offlineServicing": true,
+		"generalize":       true,
+		"specialize":       true,
+		"auditSystem":      true,
+		"auditUser":        true,
+		"oobeSystem":       true,
+	}
 )
 
 // validateConfig repeats the checks the original makes in constructors of
@@ -54,6 +70,29 @@ func validateConfig(d *Data, c Config) error {
 	for _, s := range c.ScriptSettings.Scripts {
 		if s.Phase == "DefaultUser" && s.Type == "Vbs" {
 			try(configError("Scripts in phase '%s' must not have type '%s'.", s.Phase, s.Type))
+		}
+	}
+	if cs, ok := c.ColorSettings.(CustomColorSettings); ok {
+		if !hexColorPattern.MatchString(cs.AccentColor) {
+			try(configError("Accent color '%s' is invalid.", cs.AccentColor))
+		}
+	}
+	if ws, ok := c.WallpaperSettings.(SolidWallpaperSettings); ok {
+		if !hexColorPattern.MatchString(ws.Color) {
+			try(configError("Wallpaper color '%s' is invalid.", ws.Color))
+		}
+	}
+	for _, s := range c.ImportedScripts {
+		if s.Name == "" || strings.Contains(s.Name, "..") || !importedScriptNamePattern.MatchString(s.Name) {
+			try(configError("Imported script name '%s' is invalid.", s.Name))
+		}
+	}
+	for _, item := range c.Components {
+		if !allowedComponentPasses[string(item.Key.Pass)] {
+			try(configError("Component pass '%s' is invalid.", item.Key.Pass))
+		}
+		if !componentIdentPattern.MatchString(string(item.Key.Component)) {
+			try(configError("Component name '%s' is invalid.", item.Key.Component))
 		}
 	}
 	return err

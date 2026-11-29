@@ -815,3 +815,26 @@ func TestSyncLocalFileServerSkipsInvalidSMBUsernameWithoutBlockingOthers(t *test
 		t.Fatalf("expected valid LDAP/OIDC username kept and quote-containing username skipped, got %+v", last.Users)
 	}
 }
+
+func TestIsLocalISOProtectedMatchesParentDirectory(t *testing.T) {
+	st := newFakeFileServerStore()
+	srv := &Server{
+		Store: st,
+		Images: &fakeImagesAPI{
+			catalog: images.Catalog{
+				Storages: []images.Storage{{ID: 1, Name: "Local", Kind: "local"}},
+			},
+		},
+	}
+	st.maintLocks = []MaintenanceLock{{ID: 1, Scope: "image", StorageID: 1, ImagePath: "windows/win11.iso"}}
+
+	if !srv.IsLocalISOProtected(context.Background(), "windows/win11.iso") {
+		t.Fatal("expected exact ISO path to be protected")
+	}
+	if !srv.IsLocalISOProtected(context.Background(), "windows") {
+		t.Fatal("expected parent directory of protected ISO to be protected")
+	}
+	if srv.IsLocalISOProtected(context.Background(), "win") {
+		t.Fatal("expected unrelated prefix 'win' not to be protected")
+	}
+}

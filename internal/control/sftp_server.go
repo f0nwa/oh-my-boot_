@@ -28,6 +28,11 @@ type SFTPHooks struct {
 	OnISOUploaded      func(ctx context.Context, user User, relPath string)
 }
 
+type sftpConnInfo struct {
+	userID int64
+	mode   string
+}
+
 type LocalSFTPServer struct {
 	rootDir             string
 	hostKeyPath         string
@@ -39,7 +44,7 @@ type LocalSFTPServer struct {
 	listener   net.Listener
 	running    bool
 	listenAddr string
-	conns      map[net.Conn]struct{}
+	conns      map[net.Conn]sftpConnInfo
 	cancel     context.CancelFunc
 }
 
@@ -52,7 +57,7 @@ func NewLocalSFTPServer(rootDir, hostKeyPath string, hooks SFTPHooks) *LocalSFTP
 		rootDir:     cleanRoot,
 		hostKeyPath: filepath.Clean(hostKeyPath),
 		hooks:       hooks,
-		conns:       make(map[net.Conn]struct{}),
+		conns:       make(map[net.Conn]sftpConnInfo),
 	}
 	s.initHostKeyAndConfig()
 	return s
@@ -156,7 +161,7 @@ func (s *LocalSFTPServer) Apply(enabled bool, host string, port int) error {
 			for c := range s.conns {
 				_ = c.Close()
 			}
-			s.conns = make(map[net.Conn]struct{})
+			s.conns = make(map[net.Conn]sftpConnInfo)
 		}
 		return nil
 	}
@@ -178,7 +183,7 @@ func (s *LocalSFTPServer) Apply(enabled bool, host string, port int) error {
 	for c := range s.conns {
 		_ = c.Close()
 	}
-	s.conns = make(map[net.Conn]struct{})
+	s.conns = make(map[net.Conn]sftpConnInfo)
 
 	l, err := net.Listen("tcp", target)
 	if err != nil {
@@ -206,9 +211,71 @@ func (s *LocalSFTPServer) trackConn(c net.Conn, add bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if add {
-		s.conns[c] = struct{}{}
+		s.conns[c] = sftpConnInfo{}
 	} else {
 		delete(s.conns, c)
+	}
+}
+
+func (s *LocalSFTPServer) setConnUser(c net.Conn, userID int64, mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.conns[c]; ok {
+		s.conns[c] = sftpConnInfo{userID: userID, mode: mode}
+	}
+}
+
+func (s *LocalSFTPServer) DisconnectUsers(userIDs ...int64) {
+	if len(userIDs) == 0 {
+		return
+	}
+	drop := make(map[int64]struct{}, len(userIDs))
+	for _, id := range userIDs {
+		drop[id] = struct{}{}
+	}
+	s.mu.Lock()
+	var toClose []net.Conn
+	for c, info := range s.conns {
+		if _, ok := drop[info.userID]; ok {
+			toClose = append(toClose, c)
+			delete(s.conns, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+}
+
+func (s *LocalSFTPServer) DisconnectAll() {
+	s.mu.Lock()
+	toClose := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		toClose = append(toClose, c)
+	}
+	s.conns = make(map[net.Conn]sftpConnInfo)
+	s.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+}
+
+func (s *LocalSFTPServer) ReconcileUsers(allowed map[int64]string) {
+	s.mu.Lock()
+	var toClose []net.Conn
+	for c, info := range s.conns {
+		if info.userID == 0 {
+			continue
+		}
+		mode, ok := allowed[info.userID]
+		if !ok || mode != info.mode {
+			toClose = append(toClose, c)
+			delete(s.conns, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
 	}
 }
 
@@ -260,6 +327,7 @@ func (s *LocalSFTPServer) handleSSHConn(ctx context.Context, conn net.Conn) {
 			user.ID = id
 		}
 	}
+	s.setConnUser(conn, user.ID, user.FSAccessMode)
 
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
@@ -819,7 +887,10 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			if status != sftpStatusOK && isVetoName(filepath.Base(pathStr)) {
 				rel, abs, status = s.sanitizePathAllowVeto(pathStr)
 			}
-			if status != sftpStatusOK {
+			if status != sftpStatusOK || rel == "" {
+				if status == sftpStatusOK {
+					status = sftpStatusPermissionDenied
+				}
 				_ = sendSFTPStatus(ch, id, status, "permission denied")
 				continue
 			}
@@ -860,12 +931,18 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				continue
 			}
 			oldRel, oldAbs, statusOld := s.sanitizePath(oldPathStr)
-			if statusOld != sftpStatusOK {
+			if statusOld != sftpStatusOK || oldRel == "" {
+				if statusOld == sftpStatusOK {
+					statusOld = sftpStatusPermissionDenied
+				}
 				_ = sendSFTPStatus(ch, id, statusOld, "permission denied")
 				continue
 			}
 			newRel, newAbs, statusNew := s.sanitizePath(newPathStr)
-			if statusNew != sftpStatusOK {
+			if statusNew != sftpStatusOK || newRel == "" {
+				if statusNew == sftpStatusOK {
+					statusNew = sftpStatusPermissionDenied
+				}
 				_ = sendSFTPStatus(ch, id, statusNew, "permission denied")
 				continue
 			}
@@ -900,13 +977,20 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusBadMessage, "bad path")
 				continue
 			}
-			_, abs, status := s.sanitizePath(pathStr)
-			if status != sftpStatusOK {
+			rel, abs, status := s.sanitizePath(pathStr)
+			if status != sftpStatusOK || rel == "" {
+				if status == sftpStatusOK {
+					status = sftpStatusPermissionDenied
+				}
 				_ = sendSFTPStatus(ch, id, status, "permission denied")
 				continue
 			}
 			if !s.canWrite(ctx, user) {
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			if s.isProtected(ctx, rel) {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
 			err = os.Mkdir(abs, 0770)
@@ -933,13 +1017,20 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusBadMessage, "bad path")
 				continue
 			}
-			_, abs, status := s.sanitizePath(pathStr)
-			if status != sftpStatusOK {
+			rel, abs, status := s.sanitizePath(pathStr)
+			if status != sftpStatusOK || rel == "" {
+				if status == sftpStatusOK {
+					status = sftpStatusPermissionDenied
+				}
 				_ = sendSFTPStatus(ch, id, status, "permission denied")
 				continue
 			}
 			if !s.canWrite(ctx, user) {
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			if s.isProtected(ctx, rel) {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
 			err = os.Remove(abs)

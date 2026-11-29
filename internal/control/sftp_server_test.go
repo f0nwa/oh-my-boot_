@@ -1335,3 +1335,124 @@ func TestLocalSFTPServerLimitsOpenHandlesAndWriteChecksProtectedISO(t *testing.T
 		_ = client.CloseHandle(h)
 	}
 }
+
+func TestSFTPRejectsRootRemoveRmdirRename(t *testing.T) {
+	parent := t.TempDir()
+	rootDir := filepath.Join(parent, "iso-root")
+	if err := os.Mkdir(rootDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "sample.iso"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "host_ed25519")
+	server := NewLocalSFTPServer(rootDir, keyPath, SFTPHooks{
+		Authenticate: func(_ context.Context, username, password string) (User, error) {
+			return User{ID: 1, Username: username, Enabled: true, FSAccessMode: "rw"}, nil
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+	client, err := dialTestSFTP(t, addr, "alice", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	assertPermDenied := func(name string, err error) {
+		t.Helper()
+		var se *sftpStatusError
+		if !errors.As(err, &se) || se.Code != testFXPermissionDenied {
+			t.Fatalf("%s: got err=%v, want PermissionDenied (%d)", name, err, testFXPermissionDenied)
+		}
+	}
+
+	assertPermDenied("Remove /", client.Remove("/"))
+	assertPermDenied("Rmdir /", client.Rmdir("/"))
+	assertPermDenied("Rename / -> /moved", client.Rename("/", "/moved"))
+	assertPermDenied("Rename /sample.iso -> /", client.Rename("/sample.iso", "/"))
+
+	if _, err := os.Stat(rootDir); err != nil {
+		t.Fatalf("rootDir disappeared: %v", err)
+	}
+}
+
+func TestSFTPRejectsRenameOfDirectoryContainingProtectedISO(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "windows"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "windows", "win11.iso"), []byte("iso"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "host_ed25519")
+	server := NewLocalSFTPServer(rootDir, keyPath, SFTPHooks{
+		Authenticate: func(_ context.Context, username, password string) (User, error) {
+			return User{ID: 1, Username: username, Enabled: true, FSAccessMode: "rw"}, nil
+		},
+		IsISOProtected: func(_ context.Context, relPath string) bool {
+			return relPath == "windows/win11.iso" || strings.HasPrefix("windows/win11.iso", relPath+"/")
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+	client, err := dialTestSFTP(t, addr, "alice", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	err = client.Rename("/windows", "/windows_old")
+	var se *sftpStatusError
+	if !errors.As(err, &se) || se.Code != testFXPermissionDenied {
+		t.Fatalf("Rename protected directory: got err=%v, want PermissionDenied", err)
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, "windows", "win11.iso")); err != nil {
+		t.Fatalf("protected ISO moved despite rejection: %v", err)
+	}
+}
+
+func TestSFTPRevokesActiveSessionOnAccessChange(t *testing.T) {
+	rootDir := t.TempDir()
+	keyPath := filepath.Join(t.TempDir(), "host_ed25519")
+	server := NewLocalSFTPServer(rootDir, keyPath, SFTPHooks{
+		Authenticate: func(_ context.Context, username, password string) (User, error) {
+			if username == "alice" {
+				return User{ID: 42, Username: "alice", Enabled: true, FSAccessMode: "rw"}, nil
+			}
+			return User{ID: 43, Username: "bob", Enabled: true, FSAccessMode: "rw"}, nil
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+
+	alice, err := dialTestSFTP(t, addr, "alice", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alice.Close()
+	bob, err := dialTestSFTP(t, addr, "bob", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bob.Close()
+
+	// Disconnect only alice (ID 42); bob (ID 43) must stay connected.
+	server.DisconnectUsers(42)
+
+	if err := alice.Stat("/"); err == nil {
+		t.Fatal("expected alice's active SFTP session to be disconnected")
+	}
+	if err := bob.Stat("/"); err != nil {
+		t.Fatalf("expected bob's SFTP session to remain active, got %v", err)
+	}
+}

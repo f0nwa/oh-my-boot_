@@ -127,9 +127,22 @@ func (s *Server) IsLocalMaintenance(ctx context.Context) bool {
 
 func (s *Server) IsLocalISOProtected(ctx context.Context, relPath string) bool {
 	localID := s.localStorageID(ctx)
-	relPath = strings.TrimPrefix(filepath.Clean(relPath), "/")
-	if _, _, locked := s.loadMaintenanceLookup(ctx).ImageLock(localID, relPath); locked {
+	relPath = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(relPath)), "/")
+	if relPath == "" || relPath == "." {
+		return false
+	}
+	dirPrefix := relPath + "/"
+	lookup := s.loadMaintenanceLookup(ctx)
+	if _, _, locked := lookup.ImageLock(localID, relPath); locked {
 		return true
+	}
+	for _, lock := range lookup.locks {
+		if lock.Scope == "image" && lock.StorageID == localID {
+			cleanLock := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(lock.ImagePath)), "/")
+			if strings.HasPrefix(cleanLock, dirPrefix) {
+				return true
+			}
+		}
 	}
 	if s.Store == nil {
 		return false
@@ -143,7 +156,16 @@ func (s *Server) IsLocalISOProtected(ctx context.Context, relPath string) bool {
 		return false
 	}
 	uses := imageDownloadsBySource(profiles, sources)
-	return len(uses[imageAuthorKey(localID, relPath)]) > 0
+	if len(uses[imageAuthorKey(localID, relPath)]) > 0 {
+		return true
+	}
+	keyPrefix := imageAuthorKey(localID, dirPrefix)
+	for k, list := range uses {
+		if len(list) > 0 && strings.HasPrefix(k, keyPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) OnISOUploaded(ctx context.Context, user User, relPath string) {
@@ -226,6 +248,18 @@ func (s *Server) SyncLocalFileServer(ctx context.Context) error {
 		}
 		if err := s.SFTPServer.Apply(settings.SFTPEnabled, listenHost, port); err != nil {
 			sftpErr = fmt.Errorf("apply local sftp: %w", err)
+		} else if settings.SFTPEnabled {
+			allowed := make(map[int64]string, len(users))
+			for _, u := range users {
+				if u.Enabled && u.HasPassword && (u.Mode == FSAccessRO || u.Mode == FSAccessRW) {
+					mode := u.Mode
+					if isLocalMaint && mode == FSAccessRW {
+						mode = FSAccessRO
+					}
+					allowed[u.ID] = mode
+				}
+			}
+			s.SFTPServer.ReconcileUsers(allowed)
 		}
 	}
 

@@ -51,6 +51,7 @@ func (i LocalInstaller) Apply(repo string, release Release, progress func(string
 		return err
 	}
 	scanner := bufio.NewScanner(out)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if phase, ok := strings.CutPrefix(line, "OMB_UPDATE_PHASE="); ok {

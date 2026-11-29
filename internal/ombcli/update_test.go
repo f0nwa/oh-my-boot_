@@ -643,3 +643,106 @@ func TestUpdateGuardsDeploymentLockAndPending(t *testing.T) {
 		t.Fatalf("pending update error = %v", err)
 	}
 }
+
+func TestUpdateRejectsInvalidRepoBeforeNetwork(t *testing.T) {
+	app := &App{
+		RootDir: t.TempDir(),
+		Lang:    "en",
+		Out:     &bytes.Buffer{},
+		ErrOut:  &bytes.Buffer{},
+		Euid:    func() int { return 0 },
+	}
+	for _, bad := range []string{"../evil", "owner/repo?foo=bar", "no-slash", "a/b/c"} {
+		err := app.Update(context.Background(), UpdateOptions{Repo: bad, Yes: true})
+		if err == nil || !strings.Contains(err.Error(), "invalid repository") {
+			t.Fatalf("Update(Repo=%q) = %v, want invalid repository error", bad, err)
+		}
+	}
+}
+
+func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStableDowngrade(t *testing.T) {
+	debBytes := []byte("stable-deb-payload")
+	debSHA := sha256Hex(debBytes)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/f0nwa/oh-my-boot_/releases/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v0.2.9"}`))
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.9/SHA256SUMS":
+			_, _ = fmt.Fprintf(w, "%s  omb_0.2.9_amd64.deb\n", debSHA)
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.9/omb_0.2.9_amd64.deb":
+			_, _ = w.Write(debBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	writeTestControlEnv(t, root)
+	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates prior `omb channel stable --no-update` while dev package is still installed.
+	if err := os.WriteFile(filepath.Join(stateDir, "CHANNEL"), []byte("stable\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "etc", "omb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var order []string
+	var sawAllowDowngrades, sawRestartAfterFail bool
+	runner := &mockRunner{
+		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			joined := strings.Join(spec.Args, " ")
+			switch {
+			case spec.Name == "dpkg-query":
+				return []byte("installed\t0.2.10~dev.17\t1111111111111111111111111111111111111111\n"), nil
+			case spec.Name == "systemctl" && strings.HasPrefix(joined, "stop "):
+				order = append(order, "stop")
+				return nil, nil
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_dump"):
+				order = append(order, "pg_dump")
+				return []byte("PGDMP"), nil
+			case spec.Name == "apt-get":
+				order = append(order, "apt-get")
+				if strings.Contains(joined, "--allow-downgrades") {
+					sawAllowDowngrades = true
+				}
+				return nil, fmt.Errorf("simulated apt-get failure")
+			case spec.Name == "systemctl" && strings.HasPrefix(joined, "start "):
+				sawRestartAfterFail = true
+				order = append(order, "start")
+				return nil, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	app := &App{
+		RootDir:         root,
+		Lang:            "en",
+		Out:             &bytes.Buffer{},
+		ErrOut:          &bytes.Buffer{},
+		Euid:            func() int { return 0 },
+		Runner:          runner,
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+	}
+	err := app.Update(context.Background(), UpdateOptions{Yes: true})
+	if err == nil {
+		t.Fatal("expected Update to fail on simulated apt-get failure")
+	}
+	if len(order) < 2 || order[0] != "stop" || order[1] != "pg_dump" {
+		t.Fatalf("expected systemctl stop before pg_dump, got order=%v", order)
+	}
+	if !sawAllowDowngrades {
+		t.Fatal("expected --allow-downgrades when installed version is ~dev and target is stable")
+	}
+	if !sawRestartAfterFail {
+		t.Fatal("expected OMB services to be restarted after apt-get failure")
+	}
+}

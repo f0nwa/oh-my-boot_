@@ -122,3 +122,31 @@ func TestChannelInvalidAndNonRoot(t *testing.T) {
 		t.Fatalf("expected root error, got %v", err)
 	}
 }
+
+func TestChannelOfflineHintIncludesManagementIP(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "CHANNEL"), []byte("stable\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "INSTALL_MODE"), []byte("offline\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	app := &App{
+		RootDir: root,
+		Lang:    "en",
+		Euid:    func() int { return 0 },
+		Out:     &out,
+		Runner:  &mockRunner{},
+	}
+	if err := app.Channel(context.Background(), ChannelOptions{Target: "dev"}); err != nil {
+		t.Fatalf("Channel(dev) failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "<management-ip>") {
+		t.Fatalf("expected offline update hint to include <management-ip>, got:\n%s", out.String())
+	}
+}

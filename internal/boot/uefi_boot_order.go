@@ -178,6 +178,13 @@ func windowsDeploymentComponentSnippet(arch string, needWCMNS bool) string {
 	)
 }
 
+var (
+	xmlSettingsCloseRe  = regexp.MustCompile(`(?i)</settings>`)
+	xmlComponentCloseRe = regexp.MustCompile(`(?i)</component>`)
+	xmlRunSyncCloseRe   = regexp.MustCompile(`(?i)</runsynchronous>`)
+	xmlUnattendCloseRe  = regexp.MustCompile(`(?i)</unattend>`)
+)
+
 // injectWindowsUEFIBootFirst inserts a specialize RunSynchronousCommand that
 // moves {bootmgr} first in {fwbootmgr} displayorder. Returns xmlData untouched
 // if invalid or already containing a fwbootmgr displayorder command.
@@ -205,12 +212,12 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 				windowsDeploymentComponentSnippet(arch, !hasWCMNS) + "\n  </settings>"
 			result = text[:specLoc[0]] + expanded + text[specLoc[1]:]
 		} else {
-			specEndRel := strings.Index(strings.ToLower(text[specLoc[1]:]), "</settings>")
-			if specEndRel < 0 {
+			specEndLoc := xmlSettingsCloseRe.FindStringIndex(text[specLoc[1]:])
+			if specEndLoc == nil {
 				return xmlData
 			}
 			specBodyStart := specLoc[1]
-			specBodyEnd := specBodyStart + specEndRel
+			specBodyEnd := specBodyStart + specEndLoc[0]
 			specBody := text[specBodyStart:specBodyEnd]
 
 			if compLoc := xmlDeployCompOpenRe.FindStringIndex(specBody); compLoc != nil {
@@ -224,12 +231,12 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 						">\n      <RunSynchronous>" + windowsRunSyncCommandSnippet(1) + "\n      </RunSynchronous>\n    </component>"
 					result = text[:specBodyStart+compLoc[0]] + expanded + text[specBodyStart+compLoc[1]:]
 				} else {
-					compEndRel := strings.Index(strings.ToLower(specBody[compLoc[1]:]), "</component>")
-					if compEndRel < 0 {
+					compEndLoc := xmlComponentCloseRe.FindStringIndex(specBody[compLoc[1]:])
+					if compEndLoc == nil {
 						return xmlData
 					}
 					compBodyStart := specBodyStart + compLoc[1]
-					compBodyEnd := compBodyStart + compEndRel
+					compBodyEnd := compBodyStart + compEndLoc[0]
 					compBody := text[compBodyStart:compBodyEnd]
 
 					// Ensure xmlns:wcm is visible on the component if absent from document.
@@ -245,18 +252,18 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 							expanded := "<RunSynchronous>" + windowsRunSyncCommandSnippet(1) + "\n      </RunSynchronous>"
 							result = prefix + compBody[:rsLoc[0]] + expanded + compBody[rsLoc[1]:] + text[compBodyEnd:]
 						} else {
-							rsEndRel := strings.Index(strings.ToLower(compBody[rsLoc[1]:]), "</runsynchronous>")
-							if rsEndRel < 0 {
+							rsEndLoc := xmlRunSyncCloseRe.FindStringIndex(compBody[rsLoc[1]:])
+							if rsEndLoc == nil {
 								return xmlData
 							}
-							rsInner := compBody[rsLoc[1] : rsLoc[1]+rsEndRel]
+							rsInner := compBody[rsLoc[1] : rsLoc[1]+rsEndLoc[0]]
 							maxOrder := 0
 							for _, m := range xmlOrderTagPattern.FindAllStringSubmatch(rsInner, -1) {
 								if n, err := strconv.Atoi(m[1]); err == nil && n > maxOrder {
 									maxOrder = n
 								}
 							}
-							insertPos := rsLoc[1] + rsEndRel
+							insertPos := rsLoc[1] + rsEndLoc[0]
 							result = prefix + compBody[:insertPos] + windowsRunSyncCommandSnippet(maxOrder+1) + "\n      " + compBody[insertPos:] + text[compBodyEnd:]
 						}
 					} else {
@@ -268,10 +275,11 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 			}
 		}
 	} else {
-		closeIdx := strings.LastIndex(lower, "</unattend>")
-		if closeIdx < 0 {
+		allCloses := xmlUnattendCloseRe.FindAllStringIndex(text, -1)
+		if len(allCloses) == 0 {
 			return xmlData
 		}
+		closeIdx := allCloses[len(allCloses)-1][0]
 		block := fmt.Sprintf("  <settings pass=\"specialize\">%s\n  </settings>\n", windowsDeploymentComponentSnippet(arch, !hasWCMNS))
 		result = text[:closeIdx] + block + text[closeIdx:]
 	}

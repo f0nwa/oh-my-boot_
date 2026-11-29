@@ -307,8 +307,8 @@ func (r *ubuntuRegistry) serve(w http.ResponseWriter, req *http.Request, iso boo
 	sw := &statusWriter{ResponseWriter: w}
 	if r.transfers != nil {
 		id, live := r.transfers.startWithCancel(req.URL.Path, req.RemoteAddr, info.Size(), cancelWriterDeadline(w))
+		defer r.transfers.finish(id)
 		http.ServeContent(sw, req, info.Name(), info.ModTime(), countingFile{File: f, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
-		r.transfers.finish(id)
 	} else {
 		http.ServeContent(sw, req, info.Name(), info.ModTime(), f)
 	}

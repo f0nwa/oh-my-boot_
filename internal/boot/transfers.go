@@ -83,8 +83,8 @@ func (t *Transfers) Cancel(id int) bool {
 		return false
 	}
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	live := t.active[id]
-	t.mu.Unlock()
 	if live == nil {
 		return false
 	}

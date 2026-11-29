@@ -121,9 +121,9 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, openedInfo.Size(), cancelWriterDeadline(w))
+			defer transfers.finish(id)
 			sw := &statusWriter{ResponseWriter: w}
 			http.ServeContent(sw, r, "ubuntu-desktop.iso", openedInfo.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
-			transfers.finish(id)
 			if record != nil {
 				event := Event{Kind: "iso", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
 				if r.Method == http.MethodGet {
@@ -134,6 +134,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		})
 	}
 	choiceLimiter := newBootRateLimiter(30, time.Minute, 1024)
+	gateLimiter := newBootRateLimiter(60, time.Minute, 1024)
 	mux.HandleFunc("/boot/choice", func(w http.ResponseWriter, r *http.Request) {
 		if !publisher.Access().Allows(r.RemoteAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -142,6 +143,10 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !choiceLimiter.allow(clientIPKey(r.RemoteAddr)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
@@ -159,10 +164,6 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		if hasMAC {
 			if store := publisher.LocalBootStore(); store != nil {
 				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
-					if !choiceLimiter.allow(clientIPKey(r.RemoteAddr)) {
-						http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
-						return
-					}
 					switch action {
 					case "set":
 						_ = store.SetLocalBootMark(r.Context(), LocalBootMark{
@@ -192,6 +193,10 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !gateLimiter.allow(clientIPKey(r.RemoteAddr)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -342,6 +347,10 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			// Generic asset aliases must not bypass the NoCloud path validator or
 			// subnet policy by resolving into its private namespace.
 			resolvedName := filepath.ToSlash(rel)
+			if publisher.Maintenance().IsPathBlocked("/assets/" + resolvedName) {
+				http.Error(w, "installation is in maintenance mode", http.StatusServiceUnavailable)
+				return
+			}
 			if resolvedName == "ubuntu-sources" || strings.HasPrefix(resolvedName, "ubuntu-sources/") {
 				notFound()
 				return
@@ -349,6 +358,17 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			if (resolvedName == "ubuntu-autoinstall" || strings.HasPrefix(resolvedName, "ubuntu-autoinstall/")) && (!autoinstall || resolvedName != name) {
 				notFound()
 				return
+			}
+			if strings.HasPrefix(resolvedName, "windows-answers/") && !validWindowsAnswerAsset(resolvedName) {
+				notFound()
+				return
+			}
+			if !private && (privateWinPEScript(resolvedName) || validWindowsAnswerAsset(resolvedName)) {
+				if !publisher.Access().Allows(r.RemoteAddr) {
+					notFound()
+					return
+				}
+				w.Header().Set("Cache-Control", "no-store")
 			}
 			if autoinstall {
 				file, err = openPublicAutoinstallAsset(root, name)
@@ -409,9 +429,9 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			}
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
+		defer transfers.finish(id)
 		sw := &statusWriter{ResponseWriter: w}
 		http.ServeContent(sw, r, info.Name(), info.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
-		transfers.finish(id)
 		if record != nil {
 			event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
 			if r.Method == http.MethodGet {

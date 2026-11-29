@@ -781,3 +781,77 @@ func TestBootChoiceAndGateEnforceAccessPolicyAndRateLimit(t *testing.T) {
 		t.Fatalf("expected 429 Too Many Requests on burst of mutating /boot/choice calls")
 	}
 }
+
+func TestBootGateAndChoiceWithoutMACRateLimitedAndSymlinkEnforcesPrivatePolicy(t *testing.T) {
+	root := t.TempDir()
+	privDir := filepath.Join(root, "windows-driver-configs", "9")
+	if err := os.MkdirAll(privDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(privDir, "omb-setup.cmd"), []byte("secret-winpe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(privDir, "omb-setup.cmd"), filepath.Join(root, "public-alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	pub, err := NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager("10.30.0.0/24", ""))
+	h, err := NewDynamicHandler(root, pub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Symlink to private WinPE script must be blocked from outside PXE subnet.
+	reqAlias := httptest.NewRequest(http.MethodGet, "/assets/public-alias.txt", nil)
+	reqAlias.RemoteAddr = "192.168.10.99:5555"
+	recAlias := httptest.NewRecorder()
+	h.ServeHTTP(recAlias, reqAlias)
+	if recAlias.Code != http.StatusNotFound {
+		t.Fatalf("symlink to private script from outside subnet: status=%d want 404", recAlias.Code)
+	}
+
+	// From allowed subnet it must set Cache-Control: no-store.
+	reqAliasOK := httptest.NewRequest(http.MethodGet, "/assets/public-alias.txt", nil)
+	reqAliasOK.RemoteAddr = "10.30.0.20:5555"
+	recAliasOK := httptest.NewRecorder()
+	h.ServeHTTP(recAliasOK, reqAliasOK)
+	if recAliasOK.Code != http.StatusOK || recAliasOK.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("symlink to private script from PXE subnet: status=%d cache=%q", recAliasOK.Code, recAliasOK.Header().Get("Cache-Control"))
+	}
+
+	// 2. /boot/gate burst from one IP gets 429.
+	gateLimited := false
+	for i := 0; i < 70; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/gate?mac=52:54:00:00:00:01", nil)
+		req.RemoteAddr = "10.30.0.55:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			gateLimited = true
+			break
+		}
+	}
+	if !gateLimited {
+		t.Fatal("expected 429 Too Many Requests on /boot/gate burst")
+	}
+
+	// 3. /boot/choice without mac also gets 429 on burst.
+	choiceLimited := false
+	for i := 0; i < 40; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/choice?id=1", nil)
+		req.RemoteAddr = "10.30.0.56:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			choiceLimited = true
+			break
+		}
+	}
+	if !choiceLimited {
+		t.Fatal("expected 429 Too Many Requests on /boot/choice without mac")
+	}
+}

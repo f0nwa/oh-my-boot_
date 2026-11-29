@@ -21,28 +21,59 @@ func IsVetoName(name string) bool {
 
 // ensureDirMode creates directories and applies the requested mode and setgid bit
 // to all directory levels between root and dir (inclusive of dir, exclusive of root).
+// It rejects any symlink component along the path and refuses to leave root.
 func ensureDirMode(dir, root string, mode os.FileMode) error {
 	cleanRoot := filepath.Clean(root)
 	cleanDir := filepath.Clean(dir)
 
-	if r, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-		cleanRoot = r
-	}
-	if r, err := filepath.EvalSymlinks(cleanDir); err == nil {
-		cleanDir = r
+	rel, err := filepath.Rel(cleanRoot, cleanDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return os.ErrPermission
 	}
 
-	if err := os.MkdirAll(cleanDir, mode); err != nil {
+	realRoot := cleanRoot
+	if r, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		realRoot = r
+	}
+
+	if rel != "." {
+		curr := realRoot
+		for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+			if seg == "" || seg == "." {
+				continue
+			}
+			curr = filepath.Join(curr, seg)
+			info, statErr := os.Lstat(curr)
+			if statErr == nil {
+				if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+					return os.ErrPermission
+				}
+			} else if !os.IsNotExist(statErr) {
+				return statErr
+			}
+		}
+	}
+
+	targetDir := filepath.Join(realRoot, rel)
+	if err := os.MkdirAll(targetDir, mode); err != nil {
 		return err
 	}
+	realDir, err := filepath.EvalSymlinks(targetDir)
+	if err != nil {
+		return err
+	}
+	realRel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+		return os.ErrPermission
+	}
 
-	curr := cleanDir
+	curr := realDir
 	for {
-		if curr == cleanRoot || len(curr) <= len(cleanRoot) {
+		if curr == realRoot || len(curr) <= len(realRoot) {
 			break
 		}
-		rel, err := filepath.Rel(cleanRoot, curr)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		r, err := filepath.Rel(realRoot, curr)
+		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 			break
 		}
 		_ = os.Chmod(curr, mode)

@@ -2,6 +2,7 @@ package images
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,5 +322,95 @@ func TestStartMigrationRejectsReadOnlySourceDirectoryBeforeCopy(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dstDir); err != nil || len(entries) != 0 {
 		t.Fatalf("expected no destination files created on preflight write probe failure, got entries=%v err=%v", entries, err)
+	}
+}
+
+func TestStartMigrationRejectsSymlinksAndBadPaths(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	outside := t.TempDir()
+
+	outsideFile := filepath.Join(outside, "secret.iso")
+	if err := os.WriteFile(outsideFile, []byte("SECRET"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(srcDir, "link.iso")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(srcDir, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "sub", "ok.iso"), []byte("ISO"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Destination symlink escaping target root.
+	if err := os.Symlink(outside, filepath.Join(dstDir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := &memoryMigrationRepo{
+		storages: map[int64]Storage{
+			1: {ID: 1, Kind: "local", Root: srcDir, State: "ready"},
+			2: {ID: 2, Kind: "local", Root: dstDir, State: "ready", UploadsEnabled: true},
+		},
+	}
+	engine := NewMigrationEngine(repo)
+
+	if _, err := engine.StartMigration(context.Background(), 1, "link.iso", srcDir, 2, dstDir); err == nil {
+		t.Fatal("expected StartMigration to reject symlink source file")
+	}
+	if _, err := engine.StartMigration(context.Background(), 1, "sub/ok.iso", srcDir, 2, dstDir); err == nil {
+		t.Fatal("expected StartMigration to reject symlink in destination path")
+	}
+	if _, err := engine.StartMigration(context.Background(), 1, `sub\ok.iso`, srcDir, 2, dstDir); err == nil {
+		t.Fatal("expected StartMigration to reject backslash in path")
+	}
+	if _, err := engine.StartMigration(context.Background(), 1, "not-an-image.txt", srcDir, 2, dstDir); err == nil {
+		t.Fatal("expected StartMigration to reject invalid image filename")
+	}
+}
+
+type failingRecordUploadRepo struct {
+	memoryMigrationRepo
+}
+
+func (r *failingRecordUploadRepo) RecordUpload(context.Context, Image) error {
+	return errors.New("db write failed")
+}
+
+func TestMigrationRemovesFinalFileOnRecordUploadError(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	relPath := "win.iso"
+	if err := os.WriteFile(filepath.Join(srcDir, relPath), []byte("ISO-DATA"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	repo := &failingRecordUploadRepo{
+		memoryMigrationRepo: memoryMigrationRepo{
+			storages: map[int64]Storage{
+				1: {ID: 1, Kind: "local", Root: srcDir, State: "ready"},
+				2: {ID: 2, Kind: "local", Root: dstDir, State: "ready", UploadsEnabled: true},
+			},
+		},
+	}
+	engine := NewMigrationEngine(repo)
+	job, err := engine.StartMigration(context.Background(), 1, relPath, srcDir, 2, dstDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _ := engine.GetMigration(job.ID)
+		if got.State == "failed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := engine.GetMigration(job.ID)
+	if got.State != "failed" {
+		t.Fatalf("expected failed state, got %s", got.State)
+	}
+	if _, err := os.Stat(filepath.Join(dstDir, relPath)); !os.IsNotExist(err) {
+		t.Fatalf("expected dstFinalPath to be cleaned up on RecordUpload error, stat err=%v", err)
 	}
 }

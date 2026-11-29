@@ -32,6 +32,14 @@ type WinPEWaitUpdater struct {
 	ProfileRoot           string
 	InstallImageAssetRoot string
 	DriverConfigRoot      string
+	DriverLock            func(func() error) error
+}
+
+func (u *WinPEWaitUpdater) withDriverLock(fn func() error) error {
+	if u.DriverLock != nil {
+		return u.DriverLock(fn)
+	}
+	return fn()
 }
 
 type fileMutation struct {
@@ -70,6 +78,16 @@ func (a *Applier) MigrateWinPEShare(ctx context.Context) ([]DriverScriptUpdate, 
 // the custom template (if present) and all prepared profile, install-image, and
 // driver-configuration scripts without changing IP, wait settings, or exit actions.
 func (u *WinPEWaitUpdater) MigrateShareName(ctx context.Context) ([]DriverScriptUpdate, error) {
+	var updates []DriverScriptUpdate
+	err := u.withDriverLock(func() error {
+		var err error
+		updates, err = u.migrateShareNameLocked(ctx)
+		return err
+	})
+	return updates, err
+}
+
+func (u *WinPEWaitUpdater) migrateShareNameLocked(ctx context.Context) ([]DriverScriptUpdate, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -292,6 +310,23 @@ func (a *Applier) LastDriverUpdates() []DriverScriptUpdate {
 }
 
 func (u *WinPEWaitUpdater) apply(ctx context.Context, attempts, retrySeconds int, exitAction, serverIP string) ([]DriverScriptUpdate, func() error, error) {
+	var updates []DriverScriptUpdate
+	var rollback func() error
+	err := u.withDriverLock(func() error {
+		var err error
+		updates, rollback, err = u.applyLocked(ctx, attempts, retrySeconds, exitAction, serverIP)
+		return err
+	})
+	if rollback != nil && u.DriverLock != nil {
+		rawRollback := rollback
+		rollback = func() error {
+			return u.withDriverLock(rawRollback)
+		}
+	}
+	return updates, rollback, err
+}
+
+func (u *WinPEWaitUpdater) applyLocked(ctx context.Context, attempts, retrySeconds int, exitAction, serverIP string) ([]DriverScriptUpdate, func() error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}

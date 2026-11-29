@@ -70,6 +70,7 @@ func main() {
 		Systemctl:        agent.SMBCommandSystemctl{},
 		WIMCommands:      agent.ExecDriverCommandRunner{},
 	}
+	nfs.Windows = windows
 	driverManager := &agent.DriverManager{
 		Root:          "/var/lib/omb-agent/drivers",
 		ProfileRoot:   "/srv/omb/tftp/windows-profiles",
@@ -83,6 +84,7 @@ func main() {
 		ProfileRoot:           windows.AssetRoot,
 		InstallImageAssetRoot: windows.InstallAssetRoot,
 		DriverConfigRoot:      driverManager.ConfigRoot,
+		DriverLock:            driverManager.WithLock,
 	}
 	ubuntu := &agent.UbuntuISOManager{SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs"}, LocalRoot: agent.LocalISORoot, AssetRoot: "/srv/omb/tftp", ScriptPath: *ubuntuSourceScript, RegistryRoot: boot.DefaultUbuntuRegistryRoot, LegacyConfigPath: "/etc/omb/boot.env", Runner: agent.ExecDriverCommandRunner{}}
 	listener, err := agent.ListenUnix(*socket)

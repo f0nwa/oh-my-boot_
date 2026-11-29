@@ -107,6 +107,9 @@ func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpa
 		probe = probeSMBWrite
 	}
 	if err := probe(target); err != nil {
+		_ = m.Systemctl.Run(ctx, "disable", "--now", unitName)
+		_ = os.Remove(unitPath)
+		_ = m.Systemctl.Run(ctx, "daemon-reload")
 		return fmt.Errorf("SMB share is not writable: %w", err)
 	}
 	return nil

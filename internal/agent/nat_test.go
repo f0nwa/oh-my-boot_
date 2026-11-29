@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,5 +122,38 @@ func TestNATManagerEnableAndDisableLifecycle(t *testing.T) {
 	}
 	if data, err := os.ReadFile(ipForwardPath); err != nil || strings.TrimSpace(string(data)) != "1" {
 		t.Fatalf("host-managed ip_forward should remain 1, got %q (%v)", data, err)
+	}
+}
+
+func TestNATManagerRollsBackSysctlOnApplyRulesetFailure(t *testing.T) {
+	dir := t.TempDir()
+	sysctlPath := filepath.Join(dir, "sysctl.d", "99-omb-pxe-nat.conf")
+	ipForwardPath := filepath.Join(dir, "ip_forward")
+	if err := os.WriteFile(ipForwardPath, []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeNATRunner{applyErr: fmt.Errorf("nft syntax error")}
+	mgr := &NATManager{
+		Runner:          runner,
+		SysctlPath:      sysctlPath,
+		IPForwardPath:   ipForwardPath,
+		InterfaceExists: func(string) bool { return true },
+	}
+	cfg := network.Config{
+		Mode:         "full",
+		Interface:    "ens19",
+		Subnet:       "10.30.0.0/24",
+		ServerIP:     "10.30.0.10",
+		NATEnabled:   true,
+		NATInterface: "ens18",
+	}
+	if err := mgr.Sync(context.Background(), cfg); err == nil {
+		t.Fatal("expected NATManager.Sync error when ApplyRuleset fails")
+	}
+	if _, err := os.Stat(sysctlPath); !os.IsNotExist(err) {
+		t.Fatalf("expected sysctlPath to be removed on rollback, got err=%v", err)
+	}
+	if data, err := os.ReadFile(ipForwardPath); err != nil || strings.TrimSpace(string(data)) != "0" {
+		t.Fatalf("expected ip_forward rolled back to 0, got %q (%v)", data, err)
 	}
 }

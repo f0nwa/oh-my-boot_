@@ -398,6 +398,9 @@ func TestNFSCheckUpload(t *testing.T) {
 	if res.Writable {
 		t.Fatalf("expected initial Writable == false")
 	}
+	if _, err := manager.CheckUpload(context.Background(), "../etc"); err == nil {
+		t.Fatal("expected CheckUpload to reject path traversal key")
+	}
 
 	// Step 2: CheckUpload when still read-only -> returns false, nil
 	writable, err := manager.CheckUpload(context.Background(), req.Key)

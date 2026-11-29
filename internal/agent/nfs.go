@@ -39,6 +39,7 @@ type NFSManager struct {
 	ImagesUID  string
 	ImagesGID  string
 	Systemctl  SMBSystemctl
+	Windows    *WindowsISOManager
 	Probe      func(path string) error
 	WriteProbe func(path string, uid, gid string) error
 }
@@ -301,6 +302,9 @@ func (m *NFSManager) CheckUpload(ctx context.Context, key string) (bool, error) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if err := nfsstorage.ValidateKey(key); err != nil {
+		return false, err
+	}
 	if m.Systemctl == nil || m.ImagesUID == "" || m.ImagesGID == "" {
 		return false, fmt.Errorf("NFS mount manager is not configured")
 	}

@@ -30,6 +30,14 @@ type DriverManager struct {
 	FreeBytes     func(string) (uint64, error)
 }
 
+// WithLock executes fn while holding DriverManager's internal mutex so external
+// updaters (e.g. WinPEWaitUpdater) do not race with config builds or removals.
+func (m *DriverManager) WithLock(fn func() error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return fn()
+}
+
 const defaultDriverHashCacheMinBytes int64 = 1 << 20
 
 type cachedFileHash struct {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -123,7 +124,10 @@ func HandlerWithDriverManager(applier *Applier, manager *SMBManager, windows *Wi
 		}
 		defer exp.Close()
 		w.Header().Set("Content-Type", "application/zip")
-		_ = exp.Stream(r.Context(), w)
+		if err := exp.Stream(r.Context(), w); err != nil {
+			log.Printf("driver export stream failed: %v", err)
+			panic(http.ErrAbortHandler)
+		}
 	})
 	mux.HandleFunc("POST /winpe-drivers/remove-config", func(w http.ResponseWriter, r *http.Request) {
 		if driverManager == nil {

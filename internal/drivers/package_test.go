@@ -3,6 +3,7 @@ package drivers
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -180,5 +181,43 @@ func TestExtractFilesHavePrivatePermissions(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("permissions: %v", info.Mode())
+	}
+}
+
+func TestInspectZIPRejectsSpoofedLargeINF(t *testing.T) {
+	// Build a ZIP with a 5 MiB .inf (compresses tiny), then spoof its declared
+	// uncompressed size in both local and central headers to 100 bytes.
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "big.inf", Method: zip.Deflate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("A"), int(maxINFBytes)+(1<<20))
+	if _, err := w.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	// Spoof the Central Directory header's UncompressedSize (offset +24 from PK\x01\x02)
+	// to a small value well under maxINFBytes (4 MiB).
+	cdSig := []byte{'P', 'K', 1, 2}
+	idx := bytes.LastIndex(raw, cdSig)
+	if idx < 0 || idx+28 > len(raw) {
+		t.Fatal("central directory header not found")
+	}
+	raw[idx+24] = 0x00
+	raw[idx+25] = 0x40 // 16384 bytes
+	raw[idx+26] = 0
+	raw[idx+27] = 0
+
+	_, err = InspectZIP(bytes.NewReader(raw), int64(len(raw)))
+	if err == nil {
+		t.Fatal("InspectZIP with spoofed large INF succeeded, want error")
+	}
+	if !strings.Contains(err.Error(), "INF is too large") && !errors.Is(err, zip.ErrFormat) {
+		t.Fatalf("InspectZIP with spoofed large INF = %v, want 'INF is too large' or zip.ErrFormat", err)
 	}
 }

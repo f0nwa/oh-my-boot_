@@ -76,17 +76,25 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 		h := sha256.New()
 		var dst io.Writer = h
 		var infContent strings.Builder
-		if strings.EqualFold(path.Ext(entry.name), ".inf") {
+		isINF := strings.EqualFold(path.Ext(entry.name), ".inf")
+		readLimit := MaxExtractedBytes - total
+		if isINF {
 			if int64(entry.file.UncompressedSize64) > maxINFBytes {
 				r.Close()
 				return result, fmt.Errorf("INF is too large: %s", entry.name)
 			}
+			if maxINFBytes < readLimit {
+				readLimit = maxINFBytes
+			}
 			dst = io.MultiWriter(h, &infContent)
 		}
-		written, copyErr := io.Copy(dst, io.LimitReader(r, MaxExtractedBytes-total+1))
+		written, copyErr := io.Copy(dst, io.LimitReader(r, readLimit+1))
 		closeErr := r.Close()
 		if copyErr != nil || closeErr != nil {
 			return result, errors.Join(copyErr, closeErr)
+		}
+		if isINF && written > maxINFBytes {
+			return result, fmt.Errorf("INF is too large: %s", entry.name)
 		}
 		if written != int64(entry.file.UncompressedSize64) || written > MaxExtractedBytes-total {
 			return result, fmt.Errorf("driver package member size differs: %s", entry.name)

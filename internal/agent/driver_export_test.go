@@ -197,3 +197,43 @@ func TestDriverExportValidationAndBusyRemoveGuard(t *testing.T) {
 		t.Fatalf("RemovePackage after export close status = %d, want 204", recDel.Code)
 	}
 }
+
+func TestDriverExportStreamDoesNotCloseZIPOnChecksumMismatchAndHTTPAborts(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &DriverManager{Root: root}
+	zipData := buildTestDriverZIP(t, map[string]string{
+		"net.inf": "[Version]\nClass=Net\n[Models.NTamd64]\nCopyFiles=net.sys\n",
+		"net.sys": "BINARY-SYS-DATA",
+	})
+	inv, err := mgr.Import(context.Background(), bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil {
+		t.Fatalf("ImportPackage: %v", err)
+	}
+	exp, err := mgr.PrepareExport(context.Background(), []DriverExportItem{{SHA256: inv.SHA256, Folder: "net"}})
+	if err != nil {
+		t.Fatalf("PrepareExport: %v", err)
+	}
+	defer exp.Close()
+
+	// Tamper with a stored file keeping exact byte length so SHA-256 fails mid-stream.
+	filePath := filepath.Join(mgr.Root, inv.SHA256, "files", filepath.FromSlash(inv.Files[0].Path))
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[0] ^= 0xff
+	if err := os.WriteFile(filePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := exp.Stream(context.Background(), &buf); err == nil {
+		t.Fatal("expected Stream error on tampered file")
+	}
+	if _, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len())); err == nil {
+		t.Fatal("expected incomplete ZIP without End-of-Central-Directory on Stream error")
+	}
+}

@@ -223,18 +223,15 @@ func (e *PreparedDriverExport) Stream(ctx context.Context, dst io.Writer) error 
 	for _, pkg := range e.packages {
 		for _, file := range pkg.files {
 			if err := ctx.Err(); err != nil {
-				_ = zw.Close()
 				return err
 			}
 			full := filepath.Join(pkg.fileRoot, filepath.FromSlash(file.Path))
 			st, err := os.Lstat(full)
 			if err != nil || !st.Mode().IsRegular() || st.Size() != file.Size {
-				_ = zw.Close()
 				return fmt.Errorf("driver package file unavailable: %s", file.Path)
 			}
 			f, err := os.Open(full)
 			if err != nil {
-				_ = zw.Close()
 				return err
 			}
 			hdr := &zip.FileHeader{
@@ -245,18 +242,15 @@ func (e *PreparedDriverExport) Stream(ctx context.Context, dst io.Writer) error 
 			out, err := zw.CreateHeader(hdr)
 			if err != nil {
 				f.Close()
-				_ = zw.Close()
 				return err
 			}
 			h := sha256.New()
 			written, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(f, file.Size+1))
 			closeErr := f.Close()
 			if copyErr != nil || closeErr != nil {
-				_ = zw.Close()
 				return errors.Join(copyErr, closeErr)
 			}
 			if written != file.Size || hex.EncodeToString(h.Sum(nil)) != file.SHA256 {
-				_ = zw.Close()
 				return fmt.Errorf("driver package checksum mismatch: %s", file.Path)
 			}
 		}

@@ -125,6 +125,11 @@ func wifiModifier(m *modifierContext) {
 		"Write-Progress @params -Completed;")
 	m.specialize.append(`netsh.exe wlan add profile filename="` + file + `" user=all;`)
 	if p.connectAutomatically {
-		m.specialize.append(`netsh.exe wlan connect name="` + p.name + `" ssid="` + p.name + `";`)
+		if strings.ContainsAny(p.name, "\"$`\r\n") {
+			quoted := "'" + strings.ReplaceAll(p.name, "'", "''") + "'"
+			m.specialize.append(`netsh.exe wlan connect ('name=' + ` + quoted + `) ('ssid=' + ` + quoted + `);`)
+		} else {
+			m.specialize.append(`netsh.exe wlan connect name="` + p.name + `" ssid="` + p.name + `";`)
+		}
 	}
 }

@@ -268,3 +268,21 @@ func TestHTTPServesInjectedBootOrderWhenEnabled(t *testing.T) {
 		}
 	}
 }
+
+func TestInjectWindowsUEFIBootFirstHandlesTurkishCapitalIUTF8(t *testing.T) {
+	// U+0130 (İ) lowercases to 3 bytes in UTF-8 vs 2 bytes originally, which shifts
+	// byte offsets if strings.ToLower indices are used against the original string.
+	xmlIn := []byte(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="specialize">
+    <!-- İstanbul İstanbul İstanbul -->
+  </settings>
+</unattend>`)
+	out := injectWindowsUEFIBootFirst(xmlIn)
+	if !strings.Contains(string(out), "bcdedit /set {fwbootmgr} displayorder {bootmgr} /addfirst") {
+		t.Fatalf("expected bcdedit injection for XML with U+0130, got:\n%s", string(out))
+	}
+	if !xmlIsWellFormed(out) {
+		t.Fatalf("resulting XML is not well-formed:\n%s", string(out))
+	}
+}

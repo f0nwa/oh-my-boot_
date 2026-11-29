@@ -263,3 +263,18 @@ func TestUbuntuReportWebhookEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestValidReportHostIPv6Brackets(t *testing.T) {
+	if validReportHost("2001:db8::1") {
+		t.Error("bare IPv6 without brackets must be rejected")
+	}
+	if validReportHost("[[2001:db8::1]]") {
+		t.Error("double-bracketed IPv6 must be rejected")
+	}
+	if !validReportHost("[2001:db8::1]") {
+		t.Error("bracketed IPv6 without port should be accepted")
+	}
+	if !validReportHost("[2001:db8::1]:8080") {
+		t.Error("bracketed IPv6 with port should be accepted")
+	}
+}

@@ -189,9 +189,14 @@ func validReportHost(host string) bool {
 	if strings.Contains(host, ":") {
 		parsedHost, port, err := net.SplitHostPort(host)
 		if err != nil {
-			// Might be a bare IPv6 address without port.
-			if net.ParseIP(strings.Trim(host, "[]")) != nil {
-				return true
+			// IPv6 literal without port must be enclosed in single square brackets.
+			if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+				inner := host[1 : len(host)-1]
+				if !strings.ContainsAny(inner, "[]") {
+					if ip := net.ParseIP(inner); ip != nil && ip.To4() == nil {
+						return true
+					}
+				}
 			}
 			return false
 		}

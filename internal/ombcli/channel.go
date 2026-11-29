@@ -106,7 +106,7 @@ func (a *App) Channel(ctx context.Context, opts ChannelOptions) error {
 		))
 		fmt.Fprintf(a.out(), "  %s %s\n",
 			a.muted(a.t("Следующий шаг:", "Next step:")),
-			a.white("sudo bash offline-deploy.sh update --allow-channel-switch <repo> <public-key>"),
+			a.white("sudo bash offline-deploy.sh update --allow-channel-switch <repo> <public-key> <management-ip>"),
 		)
 		return nil
 	}

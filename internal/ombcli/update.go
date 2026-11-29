@@ -430,6 +430,9 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		if repo == "" {
 			repo = a.defaultRepo()
 		}
+		if !validRepo(repo) {
+			return fmt.Errorf("%s: %q", a.t("некорректное имя репозитория (ожидается owner/repo)", "invalid repository name (expected owner/repo)"), repo)
+		}
 
 		a.PrintHeader(a.t("онлайн-обновление OMB", "online OMB update"))
 		a.PrintStep(a.t(
@@ -544,42 +547,63 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		a.PrintOK(a.t("SHA-256 пакета подтверждён.", "Package SHA-256 verified."))
 	}
 
-	// Backup databases and /etc/omb before modifying anything.
+	// Stop OMB services before backing up databases and installing the package
+	// so PostgreSQL dumps are consistent and free of concurrent OMB writes.
 	backupPrefix := "online."
 	if localDeb != "" {
 		backupPrefix = "local."
 	}
 	backupDir := filepath.Join(a.backupBaseDir(), backupPrefix+a.now().Format("20060102T150405Z"))
-	a.PrintStep(a.t(
-		fmt.Sprintf("Резервное копирование БД и /etc/omb в %s...", backupDir),
-		fmt.Sprintf("Backing up databases and /etc/omb to %s...", backupDir),
-	))
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
-		return fmt.Errorf("create backup dir: %w", err)
-	}
-	if err := os.Chmod(backupDir, 0o700); err != nil {
-		return fmt.Errorf("chmod backup dir: %w", err)
-	}
-	for _, db := range migrationOrder {
-		dumpBytes, err := a.run(ctx, "runuser", "-u", "postgres", "--", "pg_dump", "--no-password", "-Fc", "-d", db)
-		if err != nil {
-			return fmt.Errorf("pg_dump %s: %w", db, err)
-		}
-		if err := writeFileAtomic(filepath.Join(backupDir, db+".dump"), dumpBytes, 0o600); err != nil {
-			return fmt.Errorf("write backup %s.dump: %w", db, err)
-		}
-	}
-	if err := backupDirTree(a.resolve("/etc/omb"), filepath.Join(backupDir, "etc-omb")); err != nil {
-		return fmt.Errorf("backup /etc/omb: %w", err)
-	}
-	a.PrintOK(a.t("Резервная копия создана: "+backupDir, "Backup created: "+backupDir))
-
-	// Stop OMB services before package install.
 	a.PrintStep(a.t("Остановка служб OMB...", "Stopping OMB services..."))
 	if _, err := a.run(ctx, "systemctl", "stop",
 		"omb-control.service", "omb-images.service", "omb-boot.service", "omb-agent.service"); err != nil {
 		return fmt.Errorf("stop OMB services: %w", err)
 	}
+	restartServices := func(backupCreated bool) {
+		if backupCreated {
+			a.PrintWarn(a.t(
+				"Ошибка обновления; пытаемся вернуть службы OMB в работу. Резервная копия: "+backupDir,
+				"Update failed; attempting to restart OMB services. Backup: "+backupDir,
+			))
+		} else {
+			a.PrintWarn(a.t(
+				"Ошибка обновления до изменения пакета; запускаем службы OMB обратно...",
+				"Update failed before package changes; restarting OMB services...",
+			))
+		}
+		_, _ = a.run(ctx, "systemctl", "daemon-reload")
+		_, _ = a.run(ctx, "systemctl", "start",
+			"omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service")
+	}
+
+	a.PrintStep(a.t(
+		fmt.Sprintf("Резервное копирование БД и /etc/omb в %s...", backupDir),
+		fmt.Sprintf("Backing up databases and /etc/omb to %s...", backupDir),
+	))
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		restartServices(false)
+		return fmt.Errorf("create backup dir: %w", err)
+	}
+	if err := os.Chmod(backupDir, 0o700); err != nil {
+		restartServices(false)
+		return fmt.Errorf("chmod backup dir: %w", err)
+	}
+	for _, db := range migrationOrder {
+		dumpBytes, err := a.run(ctx, "runuser", "-u", "postgres", "--", "pg_dump", "--no-password", "-Fc", "-d", db)
+		if err != nil {
+			restartServices(false)
+			return fmt.Errorf("pg_dump %s: %w", db, err)
+		}
+		if err := writeFileAtomic(filepath.Join(backupDir, db+".dump"), dumpBytes, 0o600); err != nil {
+			restartServices(false)
+			return fmt.Errorf("write backup %s.dump: %w", db, err)
+		}
+	}
+	if err := backupDirTree(a.resolve("/etc/omb"), filepath.Join(backupDir, "etc-omb")); err != nil {
+		restartServices(false)
+		return fmt.Errorf("backup /etc/omb: %w", err)
+	}
+	a.PrintOK(a.t("Резервная копия создана: "+backupDir, "Backup created: "+backupDir))
 
 	// Install .deb package.
 	a.PrintStep(a.t("Установка пакета "+debName+"...", "Installing package "+debName+"..."))
@@ -587,7 +611,8 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		"-o", "DPkg::Lock::Timeout=60",
 		"install", "-y", "--no-install-recommends",
 	}
-	if opts.AllowChannelSwitch || channelChanged || opts.Version != "" || localDeb != "" {
+	devToStable := installedOK && strings.Contains(installedVersion, "~dev.") && !strings.Contains(targetVersion, "~dev.")
+	if opts.AllowChannelSwitch || channelChanged || devToStable || opts.Version != "" || localDeb != "" {
 		aptArgs = append(aptArgs, "--allow-downgrades")
 	}
 	aptArgs = append(aptArgs, debPath)
@@ -596,6 +621,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		Args: aptArgs,
 		Env:  []string{"DEBIAN_FRONTEND=noninteractive"},
 	}); err != nil {
+		restartServices(true)
 		return fmt.Errorf("install %s: %w", debName, err)
 	}
 
@@ -603,6 +629,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 	a.PrintStep(a.t("Проверка и применение миграций БД...", "Checking and applying database migrations..."))
 	appliedCount, err := a.applyPendingMigrations(ctx)
 	if err != nil {
+		restartServices(true)
 		return err
 	}
 	a.PrintOK(a.t(
@@ -889,14 +916,21 @@ func (a *App) downloadFile(ctx context.Context, rawURL, dst string, mode os.File
 		return "", fmt.Errorf("GET %s returned HTTP %d", rawURL, resp.StatusCode)
 	}
 
+	const maxDebDownloadBytes int64 = 512 << 20
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxDebDownloadBytes+1))
+	if err != nil {
 		f.Close()
 		return "", err
+	}
+	if n > maxDebDownloadBytes {
+		f.Close()
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("download exceeds maximum allowed size (%d bytes)", maxDebDownloadBytes)
 	}
 	if err := f.Chmod(mode); err != nil {
 		f.Close()

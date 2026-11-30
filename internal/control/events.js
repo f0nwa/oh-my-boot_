@@ -136,6 +136,12 @@
         if (nextFilters && filtersNav) {
           filtersNav.replaceChildren(...Array.from(nextFilters.childNodes));
         }
+        const nextResolveAll = doc.querySelector('[data-system-events-resolve-all-open]');
+        const curResolveAll = document.querySelector('[data-system-events-resolve-all-open]');
+        if (nextResolveAll && curResolveAll) {
+          curResolveAll.textContent = nextResolveAll.textContent;
+          curResolveAll.disabled = nextResolveAll.disabled;
+        }
         const contentArea = document.getElementById('events-content');
         if (contentArea && contentArea.hasAttribute('data-events-url')) {
           contentArea.dataset.eventsUrl = fetchUrl.pathname + fetchUrl.search;
@@ -157,6 +163,62 @@
     } else {
       systemSearchTimer = setTimeout(exec, 150);
     }
+  }
+
+  function syncSystemErrorIndicators(activeErrors) {
+    const n = Number(activeErrors) || 0;
+    const tabBadge = document.querySelector('.tabs a[href*="tab=system"] .tab-badge');
+    if (tabBadge) {
+      if (n > 0) {
+        tabBadge.textContent = String(n);
+      } else {
+        tabBadge.remove();
+      }
+    }
+    const navDot = document.querySelector('#topnav a[href="/events"] .nav-dot');
+    if (navDot && n <= 0) {
+      navDot.remove();
+    }
+  }
+
+  function resolveSystemEvents(form) {
+    if (!form) return;
+    if (!window.fetch || !window.FormData) {
+      form.submit();
+      return;
+    }
+    const btn = form.querySelector('button[type="submit"], button:not([type])');
+    if (btn) btn.disabled = true;
+    const body = new URLSearchParams(new FormData(form));
+    fetch(form.getAttribute('action') || '/events/system/resolve', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      body
+    }).then((res) => {
+      if (res.redirected) {
+        location.href = res.url;
+        return null;
+      }
+      if (!res.ok) throw new Error('resolve failed');
+      return res.json();
+    }).then((data) => {
+      if (!data) return;
+      const dlg = form.closest('#system-events-resolve-all-dialog');
+      if (dlg) {
+        if (typeof dlg.close === 'function') dlg.close();
+        else dlg.removeAttribute('open');
+      }
+      syncSystemErrorIndicators(data.active_errors);
+      const filterForm = document.querySelector('.system-events-filter');
+      if (filterForm) {
+        runSystemEventsSearch(filterForm, true);
+      } else {
+        location.reload();
+      }
+    }).catch(() => {
+      if (btn) btn.disabled = false;
+    });
   }
 
   function loadBlock(area) {
@@ -210,6 +272,24 @@
     initJournal();
     document.querySelectorAll('[data-events-url]').forEach(loadBlock);
     document.addEventListener('click', (event) => {
+      const openResolveBtn = event.target.closest('[data-system-events-resolve-all-open]');
+      if (openResolveBtn) {
+        const dlg = document.getElementById('system-events-resolve-all-dialog');
+        if (dlg) {
+          if (typeof dlg.showModal === 'function') dlg.showModal();
+          else dlg.setAttribute('open', '');
+        }
+        return;
+      }
+      const closeResolveBtn = event.target.closest('#system-events-resolve-all-dialog [data-close-dialog]');
+      if (closeResolveBtn) {
+        const dlg = document.getElementById('system-events-resolve-all-dialog');
+        if (dlg) {
+          if (typeof dlg.close === 'function') dlg.close();
+          else dlg.removeAttribute('open');
+        }
+        return;
+      }
       const openBtn = event.target.closest('[data-system-events-clear-open]');
       if (openBtn) {
         const dlg = document.getElementById('system-events-clear-dialog');
@@ -240,6 +320,14 @@
       if (input && input.form) runSystemEventsSearch(input.form, false);
     });
     document.addEventListener('submit', (event) => {
+      const resolveForm = event.target.closest('[data-system-resolve-form]');
+      if (resolveForm) {
+        if (window.fetch && window.FormData) {
+          event.preventDefault();
+          resolveSystemEvents(resolveForm);
+        }
+        return;
+      }
       const form = event.target.closest('.system-events-filter');
       if (!form) return;
       if (window.fetch && window.DOMParser && window.AbortController) {

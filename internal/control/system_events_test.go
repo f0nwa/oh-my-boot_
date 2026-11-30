@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"omb/internal/agent"
 	"omb/internal/images"
 )
 
@@ -117,6 +119,39 @@ func (m *sysEventTestStore) PruneResolvedSystemEvents(_ context.Context) (int64,
 func (m *sysEventTestStore) ClearAllSystemEvents(_ context.Context) (int64, error) {
 	n := int64(len(m.events))
 	m.events = nil
+	return n, nil
+}
+
+func (m *sysEventTestStore) CountResolvableSystemEvents(_ context.Context) (int, error) {
+	n := 0
+	for _, ev := range m.events {
+		if ev.ResolvedAt == nil && (ev.Severity == "error" || ev.Severity == "warning") {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *sysEventTestStore) ResolveSystemEventByID(_ context.Context, id int64, resolvedAt time.Time) (int64, error) {
+	for i := range m.events {
+		if m.events[i].ID == id && m.events[i].ResolvedAt == nil && (m.events[i].Severity == "error" || m.events[i].Severity == "warning") {
+			t := resolvedAt
+			m.events[i].ResolvedAt = &t
+			return 1, nil
+		}
+	}
+	return 0, nil
+}
+
+func (m *sysEventTestStore) ResolveAllActiveSystemEvents(_ context.Context, resolvedAt time.Time) (int64, error) {
+	var n int64
+	for i := range m.events {
+		if m.events[i].ResolvedAt == nil && (m.events[i].Severity == "error" || m.events[i].Severity == "warning") {
+			t := resolvedAt
+			m.events[i].ResolvedAt = &t
+			n++
+		}
+	}
 	return n, nil
 }
 
@@ -552,4 +587,303 @@ func TestSystemEventsLiveSearchMarkupAndNoShowButton(t *testing.T) {
 			t.Fatalf("style.css missing %q", want)
 		}
 	}
+}
+
+func TestSystemEventsManualResolveAndPermissions(t *testing.T) {
+	now := time.Now().UTC()
+	resolvedAt := now.Add(-15 * time.Minute)
+	store := &sysEventTestStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Enabled: true}},
+		events: []SystemEvent{
+			{ID: 1, OccurredAt: now.Add(-20 * time.Minute), Severity: "info", Category: "task", SourceKey: "storage:file_server", Title: "Настройки файлового сервера обновлены", Link: "/storages"},
+			{ID: 2, OccurredAt: now.Add(-10 * time.Minute), Severity: "error", Category: "storage", SourceKey: "storage:1", Title: "Хранилище «NAS» недоступно", ResolvedAt: &resolvedAt},
+			{ID: 3, OccurredAt: now.Add(-5 * time.Minute), Severity: "warning", Category: "network", SourceKey: "stale_smb:11", Title: "Зависшая SMB-сессия WinPE", Link: "/events/machines/aa:bb:cc:dd:ee:ff"},
+			{ID: 4, OccurredAt: now.Add(-1 * time.Minute), Severity: "error", Category: "task", SourceKey: "inspect:install_wim:1:install.wim", Title: "Ошибка проверки install.wim «install.wim»", Link: "/images?tab=install"},
+		},
+	}
+	s := &Server{Store: store}
+	s.RefreshNavBadges(context.Background())
+	h := s.Handler()
+	token := "admin-token"
+
+	// 1. Admin view shows Действия column, Resolve button for active error/warning, Resolve All button + dialog
+	req := httptest.NewRequest("GET", "/events/content?tab=system&sev=all", nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /events/content?tab=system = %d", res.Code)
+	}
+	body := res.Body.String()
+	for _, want := range []string{
+		`<th>Действия</th>`,
+		`data-system-events-resolve-all-open`,
+		`id="system-events-resolve-all-dialog"`,
+		`action="/events/system/resolve"`,
+		`name="id" value="3"`,
+		`name="id" value="4"`,
+		`Разрешить все`,
+		`(2)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected admin system events HTML to contain %q, got:\n%s", want, body)
+		}
+	}
+	// Resolved (ID 2) and info (ID 1) must not have per-row resolve inputs
+	for _, forbid := range []string{`name="id" value="1"`, `name="id" value="2"`} {
+		if strings.Contains(body, forbid) {
+			t.Fatalf("did not expect resolve form %q for resolved/info event", forbid)
+		}
+	}
+
+	// 2. Non-admin (operator) must NOT see resolve controls and gets 403 on POST /events/system/resolve
+	store.authOnlyStore.user.Role = "operator"
+	req = httptest.NewRequest("GET", "/events/content?tab=system&sev=all", nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("operator GET /events/content = %d", res.Code)
+	}
+	opBody := res.Body.String()
+	if strings.Contains(opBody, `data-system-events-resolve-all-open`) || strings.Contains(opBody, `/events/system/resolve`) || !strings.Contains(opBody, `<th>Переход</th>`) {
+		t.Fatalf("operator must not see manual resolve controls: %s", opBody)
+	}
+	form := url.Values{"csrf": {CSRFToken(token)}, "id": {"4"}}
+	req = httptest.NewRequest("POST", "/events/system/resolve", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("operator POST /events/system/resolve = %d, want 403", res.Code)
+	}
+
+	// 3. Admin resolves single error (ID 4) via JSON request
+	store.authOnlyStore.user.Role = "admin"
+	form = url.Values{"csrf": {CSRFToken(token)}, "id": {"4"}}
+	req = httptest.NewRequest("POST", "/events/system/resolve", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("JSON POST /events/system/resolve id=4 = %d (%s)", res.Code, res.Body.String())
+	}
+	var payload struct {
+		OK           bool   `json:"ok"`
+		Resolved     int64  `json:"resolved"`
+		ActiveErrors int    `json:"active_errors"`
+		Resolvable   int    `json:"resolvable"`
+		Message      string `json:"message"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid JSON response: %v (%s)", err, res.Body.String())
+	}
+	if !payload.OK || payload.Resolved != 1 || payload.ActiveErrors != 0 || payload.Resolvable != 1 {
+		t.Fatalf("unexpected resolve JSON payload: %+v", payload)
+	}
+	if store.events[3].ResolvedAt == nil {
+		t.Fatalf("expected event ID 4 to be resolved")
+	}
+	if store.events[2].ResolvedAt != nil {
+		t.Fatalf("expected warning ID 3 to remain active")
+	}
+	if badges := s.navBadges("ru"); badges["/events"].Count != 0 {
+		t.Fatalf("expected /events nav badge count 0 after resolving error, got %+v", badges["/events"])
+	}
+
+	// 4. Admin resolves all remaining active errors/warnings via form redirect preserving return_to
+	form = url.Values{
+		"csrf":      {CSRFToken(token)},
+		"scope":     {"all"},
+		"return_to": {"/events?tab=system&sev=all&cat=network&q=WinPE&evil=1"},
+	}
+	req = httptest.NewRequest("POST", "/events/system/resolve", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("POST /events/system/resolve scope=all = %d, want 303", res.Code)
+	}
+	loc := res.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/events?") || !strings.Contains(loc, "cat=network") || !strings.Contains(loc, "q=WinPE") || strings.Contains(loc, "evil=1") {
+		t.Fatalf("unexpected redirect location: %q", loc)
+	}
+	if store.events[2].ResolvedAt == nil {
+		t.Fatalf("expected warning ID 3 to be resolved by scope=all")
+	}
+	if store.events[0].ResolvedAt != nil {
+		t.Fatalf("info event ID 1 must remain without resolved_at")
+	}
+	if n, _ := store.CountResolvableSystemEvents(context.Background()); n != 0 {
+		t.Fatalf("CountResolvableSystemEvents = %d, want 0", n)
+	}
+}
+
+type wimSysEventTestStore struct {
+	*fakeWIMStore
+	ev *sysEventTestStore
+}
+
+func (w *wimSysEventTestStore) RecordSystemEvent(ctx context.Context, ev SystemEvent) error {
+	return w.ev.RecordSystemEvent(ctx, ev)
+}
+func (w *wimSysEventTestStore) SystemEventsPaged(ctx context.Context, filter SystemEventFilter, limit int) ([]SystemEvent, error) {
+	return w.ev.SystemEventsPaged(ctx, filter, limit)
+}
+func (w *wimSysEventTestStore) CountRecentSystemErrors(ctx context.Context, since time.Time) (int, error) {
+	return w.ev.CountRecentSystemErrors(ctx, since)
+}
+func (w *wimSysEventTestStore) CountActiveSystemErrors(ctx context.Context) (int, error) {
+	return w.ev.CountActiveSystemErrors(ctx)
+}
+func (w *wimSysEventTestStore) CountResolvableSystemEvents(ctx context.Context) (int, error) {
+	return w.ev.CountResolvableSystemEvents(ctx)
+}
+func (w *wimSysEventTestStore) ResolveSystemEvents(ctx context.Context, sourceKey string, resolvedAt time.Time) error {
+	return w.ev.ResolveSystemEvents(ctx, sourceKey, resolvedAt)
+}
+func (w *wimSysEventTestStore) ResolveSystemEventByID(ctx context.Context, id int64, resolvedAt time.Time) (int64, error) {
+	return w.ev.ResolveSystemEventByID(ctx, id, resolvedAt)
+}
+func (w *wimSysEventTestStore) ResolveAllActiveSystemEvents(ctx context.Context, resolvedAt time.Time) (int64, error) {
+	return w.ev.ResolveAllActiveSystemEvents(ctx, resolvedAt)
+}
+func (w *wimSysEventTestStore) ResolveOrphanStorageEvents(ctx context.Context, activeSourceKeys []string, resolvedAt time.Time) error {
+	return w.ev.ResolveOrphanStorageEvents(ctx, activeSourceKeys, resolvedAt)
+}
+func (w *wimSysEventTestStore) PruneSystemEvents(ctx context.Context, olderThan time.Time) error {
+	return w.ev.PruneSystemEvents(ctx, olderThan)
+}
+func (w *wimSysEventTestStore) PruneResolvedSystemEvents(ctx context.Context) (int64, error) {
+	return w.ev.PruneResolvedSystemEvents(ctx)
+}
+func (w *wimSysEventTestStore) ClearAllSystemEvents(ctx context.Context) (int64, error) {
+	return w.ev.ClearAllSystemEvents(ctx)
+}
+func (w *wimSysEventTestStore) DeleteInstallation(_ context.Context, id int64) error {
+	for i := range w.installations {
+		if w.installations[i].ID == id {
+			w.installations = append(w.installations[:i], w.installations[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("not found")
+}
+
+func TestAutoResolveSystemEventsOnLifecycleActions(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run("delete_boot_and_install_wim_resolves_inspect_errors", func(t *testing.T) {
+		s, ws, _ := newFakeWIMStore(t, "admin")
+		evStore := &sysEventTestStore{
+			events: []SystemEvent{
+				{ID: 1, OccurredAt: now, Severity: "error", Category: "task", SourceKey: "inspect:boot_wim:7:wim/boot.wim", Title: "Ошибка проверки boot.wim"},
+				{ID: 2, OccurredAt: now, Severity: "error", Category: "task", SourceKey: "inspect:install_wim:7:wim/install.wim", Title: "Ошибка проверки install.wim"},
+			},
+		}
+		s.Store = &wimSysEventTestStore{fakeWIMStore: ws, ev: evStore}
+		ws.bootImages = []WindowsBootImage{{ID: 11, SourceKind: WIMSourceKindFile, StorageID: 7, Path: "wim/boot.wim", Title: "Bad Boot", State: "error"}}
+		ws.installImages = []WindowsInstallImage{{ID: 21, StorageID: 7, Path: "wim/install.wim", Title: "Bad Install", State: "error"}}
+
+		if res := wimPost(t, s, "/images/boot/delete", url.Values{"id": {"11"}}); res.Code != http.StatusSeeOther {
+			t.Fatalf("boot delete = %d (%s)", res.Code, res.Body.String())
+		}
+		if evStore.events[0].ResolvedAt == nil {
+			t.Fatalf("expected inspect:boot_wim error to be resolved after boot.wim deletion")
+		}
+		if evStore.events[1].ResolvedAt != nil {
+			t.Fatalf("expected unrelated install_wim error to remain active")
+		}
+
+		if res := wimPost(t, s, "/images/install/delete", url.Values{"id": {"21"}}); res.Code != http.StatusSeeOther {
+			t.Fatalf("install delete = %d (%s)", res.Code, res.Body.String())
+		}
+		if evStore.events[1].ResolvedAt == nil {
+			t.Fatalf("expected inspect:install_wim error to be resolved after install.wim deletion")
+		}
+	})
+
+	t.Run("reinspect_boot_and_install_wim_success_resolves_previous_error", func(t *testing.T) {
+		s, ws, api := newFakeWIMStore(t, "admin")
+		evStore := &sysEventTestStore{}
+		s.Store = &wimSysEventTestStore{fakeWIMStore: ws, ev: evStore}
+		s.Images.(*fakeImagesAPI).catalog.Storages = []images.Storage{{ID: 7, Name: "Local", Kind: "local", Root: "/srv/omb/iso", State: "ready"}}
+		s.Images.(*fakeImagesAPI).catalog.Images = []images.Image{
+			{StorageID: 7, Path: "wim/boot.wim", Size: 100, Modified: now, Present: true, Kind: images.ImageKindWIM},
+			{StorageID: 7, Path: "wim/install.wim", Size: 200, Modified: now, Present: true, Kind: images.ImageKindWIM},
+		}
+
+		// 1. Failing inspections record errors
+		api.prepareBootErr = agent.ErrInvalidWIMType
+		api.prepareInstallErr = agent.ErrInvalidWIMType
+		_ = wimPost(t, s, "/images/boot/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/boot.wim"}})
+		_ = wimPost(t, s, "/images/install/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/install.wim"}})
+		waitQueues(t, s)
+		if active, _ := evStore.CountActiveSystemErrors(context.Background()); active != 2 {
+			t.Fatalf("expected 2 active inspect errors, got %d", active)
+		}
+
+		// 2. Successful re-inspections resolve both errors
+		api.prepareBootErr = nil
+		api.prepareBootRes = agent.WindowsBootImageResult{SHA256: strings.Repeat("b", 64), WIMInfo: agent.WindowsWIMInfo{Known: true}}
+		api.prepareInstallErr = nil
+		api.prepareInstallRes = agent.WindowsInstallImageResult{InstallFile: "install.wim", WIMInfo: agent.WindowsWIMInfo{Known: true}}
+		_ = wimPost(t, s, "/images/boot/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/boot.wim"}})
+		_ = wimPost(t, s, "/images/install/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/install.wim"}})
+		waitQueues(t, s)
+		if active, _ := evStore.CountActiveSystemErrors(context.Background()); active != 0 {
+			t.Fatalf("expected 0 active errors after successful re-inspect, got %d (%+v)", active, evStore.events)
+		}
+	})
+
+	t.Run("delete_iso_or_file_resolves_iso_and_wim_inspect_errors", func(t *testing.T) {
+		s, ws, _ := newFakeWIMStore(t, "admin")
+		evStore := &sysEventTestStore{
+			events: []SystemEvent{
+				{ID: 1, OccurredAt: now, Severity: "error", Category: "task", SourceKey: "inspect:iso:7:bad.iso", Title: "Ошибка проверки ISO"},
+				{ID: 2, OccurredAt: now, Severity: "error", Category: "task", SourceKey: "inspect:install_wim:7:wim/install.wim", Title: "Ошибка проверки install.wim"},
+			},
+		}
+		s.Store = &wimSysEventTestStore{fakeWIMStore: ws, ev: evStore}
+		s.Images.(*fakeImagesAPI).catalog.Storages = []images.Storage{{ID: 7, Name: "Local", Kind: "local", Root: "/srv/omb/iso", State: "ready"}}
+		s.Images.(*fakeImagesAPI).catalog.Images = []images.Image{
+			{StorageID: 7, Path: "bad.iso", Size: 100, Modified: now, Present: true, Kind: images.ImageKindISO},
+			{StorageID: 7, Path: "wim/install.wim", Size: 200, Modified: now, Present: true, Kind: images.ImageKindWIM},
+		}
+
+		if res := wimPost(t, s, "/images/delete", url.Values{"storage_id": {"7"}, "path": {"bad.iso"}}); res.Code != http.StatusSeeOther {
+			t.Fatalf("delete bad.iso = %d (%s)", res.Code, res.Body.String())
+		}
+		if res := wimPost(t, s, "/images/delete", url.Values{"storage_id": {"7"}, "path": {"wim/install.wim"}}); res.Code != http.StatusSeeOther {
+			t.Fatalf("delete wim/install.wim = %d (%s)", res.Code, res.Body.String())
+		}
+		if active, _ := evStore.CountActiveSystemErrors(context.Background()); active != 0 {
+			t.Fatalf("expected 0 active errors after deleting ISO/WIM files, got %d (%+v)", active, evStore.events)
+		}
+	})
+
+	t.Run("delete_installation_resolves_prepare_errors", func(t *testing.T) {
+		s, ws, _ := newFakeWIMStore(t, "admin")
+		evStore := &sysEventTestStore{
+			events: []SystemEvent{
+				{ID: 1, OccurredAt: now, Severity: "error", Category: "task", SourceKey: "prepare:15", Title: "Ошибка подготовки загрузки"},
+				{ID: 2, OccurredAt: now, Severity: "warning", Category: "task", SourceKey: "prepare-menu:15", Title: "Не удалось добавить в меню"},
+			},
+		}
+		s.Store = &wimSysEventTestStore{fakeWIMStore: ws, ev: evStore}
+		s.DeletionMenu = bulkInitialMenuStub{baseURL: s.BootBaseURL}
+		ws.installations = []Installation{{ID: 15, Title: "Win11"}}
+		ws.draft = &MenuDraft{Title: "PXE"}
+
+		if res := wimPost(t, s, "/installations/15/delete", url.Values{"confirm": {"yes"}}); res.Code != http.StatusSeeOther {
+			t.Fatalf("delete installation = %d (%s)", res.Code, res.Body.String())
+		}
+		if res, _ := evStore.CountResolvableSystemEvents(context.Background()); res != 0 {
+			t.Fatalf("expected 0 resolvable events after installation delete, got %d (%+v)", res, evStore.events)
+		}
+	})
 }

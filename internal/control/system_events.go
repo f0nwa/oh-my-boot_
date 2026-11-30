@@ -43,7 +43,10 @@ type SystemEventStore interface {
 	SystemEventsPaged(ctx context.Context, filter SystemEventFilter, limit int) ([]SystemEvent, error)
 	CountRecentSystemErrors(ctx context.Context, since time.Time) (int, error)
 	CountActiveSystemErrors(ctx context.Context) (int, error)
+	CountResolvableSystemEvents(ctx context.Context) (int, error)
 	ResolveSystemEvents(ctx context.Context, sourceKey string, resolvedAt time.Time) error
+	ResolveSystemEventByID(ctx context.Context, id int64, resolvedAt time.Time) (int64, error)
+	ResolveAllActiveSystemEvents(ctx context.Context, resolvedAt time.Time) (int64, error)
 	ResolveOrphanStorageEvents(ctx context.Context, activeSourceKeys []string, resolvedAt time.Time) error
 	PruneSystemEvents(ctx context.Context, olderThan time.Time) error
 	PruneResolvedSystemEvents(ctx context.Context) (int64, error)
@@ -61,11 +64,20 @@ func (s *Server) recordSystemEvent(ctx context.Context, ev SystemEvent) {
 	_ = store.RecordSystemEvent(ctx, ev)
 }
 
-func (s *Server) resolveStorageSystemEvents(ctx context.Context, storageID int64) {
+func (s *Server) resolveSystemEventsByKey(ctx context.Context, sourceKeys ...string) {
 	if store, ok := s.Store.(SystemEventStore); ok {
-		_ = store.ResolveSystemEvents(ctx, fmt.Sprintf("storage:%d", storageID), time.Now().UTC())
+		now := time.Now().UTC()
+		for _, key := range sourceKeys {
+			if strings.TrimSpace(key) != "" {
+				_ = store.ResolveSystemEvents(ctx, key, now)
+			}
+		}
 	}
 	s.RefreshNavBadges(ctx)
+}
+
+func (s *Server) resolveStorageSystemEvents(ctx context.Context, storageID int64) {
+	s.resolveSystemEventsByKey(ctx, fmt.Sprintf("storage:%d", storageID))
 }
 
 func (s *Server) activeSystemErrorCount(ctx context.Context) int {
@@ -74,6 +86,18 @@ func (s *Server) activeSystemErrorCount(ctx context.Context) int {
 		return 0
 	}
 	n, err := store.CountActiveSystemErrors(ctx)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func (s *Server) resolvableSystemEventCount(ctx context.Context) int {
+	store, ok := s.Store.(SystemEventStore)
+	if !ok {
+		return 0
+	}
+	n, err := store.CountResolvableSystemEvents(ctx)
 	if err != nil {
 		return 0
 	}

@@ -131,12 +131,14 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			})
 			return ImageInspectResult{}, fmt.Errorf("%s", msg)
 		case "unsupported":
+			s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path))
 			_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=unsupported", storageID, selected.Path))
 			return ImageInspectResult{
 				ResultKind: "unsupported",
 				Summary:    "Поддерживаемая структура ISO не найдена",
 			}, nil
 		case "windows", "strelec":
+			s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path))
 			_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=%s", storageID, selected.Path, kind))
 			summary := "Windows ISO"
 			if kind == "strelec" {
@@ -165,6 +167,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			} else {
 				_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=ubuntu", storageID, selected.Path))
 			}
+			s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path))
 			return ImageInspectResult{
 				ResultKind: "ubuntu",
 				ResultURL:  target,

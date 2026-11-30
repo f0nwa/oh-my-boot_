@@ -337,6 +337,7 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 		if err := store.SetBootImageReady(persistCtx, rec.ID, res.SHA256, res.HasSetupExe, res.WIMInfo); err != nil {
 			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки boot.wim")
 		}
+		s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:boot_wim:%d:%s", storageID, img.Path))
 		_ = s.Store.Audit(persistCtx, actor.ID, "boot-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
 		return ImageInspectResult{
 			ResultKind: "ready",
@@ -444,6 +445,7 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 		if err := store.SetInstallImageReady(persistCtx, rec.ID, res.InstallFile, res.WIMInfo); err != nil {
 			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки install.wim")
 		}
+		s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:install_wim:%d:%s", storageID, img.Path))
 		_ = s.Store.Audit(persistCtx, actor.ID, "install-wim.inspect", "ok", fmt.Sprintf("id=%d storage=%d path=%s", rec.ID, storageID, img.Path))
 		return ImageInspectResult{
 			ResultKind: "ready",
@@ -672,6 +674,9 @@ func (s *Server) deleteBootWIM(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось удалить запись boot.wim", http.StatusServiceUnavailable)
 		return
 	}
+	if rec.StorageID > 0 && rec.Path != "" {
+		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:boot_wim:%d:%s", rec.StorageID, rec.Path))
+	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "ok", fmt.Sprintf("id=%d", id))
 	msg := fmt.Sprintf("Образ boot.wim «%s» удалён", rec.Title)
 	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "boot"), msg)
@@ -747,6 +752,9 @@ func (s *Server) deleteInstallWIM(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "error", fmt.Sprintf("id=%d database", id))
 		http.Error(w, "Не удалось удалить запись install.wim", http.StatusServiceUnavailable)
 		return
+	}
+	if rec.StorageID > 0 && rec.Path != "" {
+		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:install_wim:%d:%s", rec.StorageID, rec.Path))
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "ok", fmt.Sprintf("id=%d", id))
 	msg := fmt.Sprintf("Образ install.wim «%s» удалён", rec.Title)

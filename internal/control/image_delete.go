@@ -274,6 +274,11 @@ func (s *Server) deleteSingleImageItem(r *http.Request, dctx *imageDeleteContext
 	}); ok {
 		_ = store.DeleteImageInspection(r.Context(), storageID, imagePath)
 	}
+	s.resolveSystemEventsByKey(r.Context(),
+		fmt.Sprintf("inspect:iso:%d:%s", storageID, imagePath),
+		fmt.Sprintf("inspect:boot_wim:%d:%s", storageID, imagePath),
+		fmt.Sprintf("inspect:install_wim:%d:%s", storageID, imagePath),
+	)
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "iso.delete", "ok", fmt.Sprintf("%d %s", storageID, imagePath))
 	return storageName, imagePresent, 0, ""
 }

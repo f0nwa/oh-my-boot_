@@ -396,6 +396,7 @@ func (s *Server) enqueueDownloadPreparationWithMenu(item Installation, actor Use
 			})
 			return err
 		}
+		s.resolveSystemEventsByKey(ctx, fmt.Sprintf("prepare:%d", item.ID))
 		if addToMenu {
 			if addErr := s.addPreparedInstallationToMenuDraft(ctx, item.ID, actor.ID); addErr != nil {
 				s.recordSystemEvent(ctx, SystemEvent{
@@ -406,6 +407,8 @@ func (s *Server) enqueueDownloadPreparationWithMenu(item Installation, actor Use
 					Detail:    addErr.Error(),
 					Link:      "/installations",
 				})
+			} else {
+				s.resolveSystemEventsByKey(ctx, fmt.Sprintf("prepare-menu:%d", item.ID))
 			}
 		}
 		return nil

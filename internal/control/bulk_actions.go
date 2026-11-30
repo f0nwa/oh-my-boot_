@@ -418,6 +418,9 @@ func (s *Server) deleteWIMBatch(w http.ResponseWriter, r *http.Request, isBoot b
 				}
 				continue
 			}
+			if rec.StorageID > 0 && rec.Path != "" {
+				s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:boot_wim:%d:%s", rec.StorageID, rec.Path))
+			}
 			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "ok", fmt.Sprintf("id=%d delete_file=%t", id, doDelFile))
 			deleted++
 		} else {
@@ -500,6 +503,9 @@ func (s *Server) deleteWIMBatch(w http.ResponseWriter, r *http.Request, isBoot b
 					firstErr = "Образ используется загрузками"
 				}
 				continue
+			}
+			if rec.StorageID > 0 && rec.Path != "" {
+				s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:install_wim:%d:%s", rec.StorageID, rec.Path))
 			}
 			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "ok", fmt.Sprintf("id=%d delete_file=%t", id, doDelFile))
 			deleted++
@@ -709,6 +715,7 @@ func (s *Server) installationsDeleteBatch(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		s.installPrepareManager().CancelForInstallation(id)
+		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("prepare:%d", id), fmt.Sprintf("prepare-menu:%d", id))
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.delete", "ok", fmt.Sprintf("id=%d", id))
 		deleted++
 	}

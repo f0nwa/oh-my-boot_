@@ -499,3 +499,57 @@ func TestRemoveSMBAndNFSResolvesStorageSystemEvents(t *testing.T) {
 		t.Fatalf("CountActiveSystemErrors = %d, want 0", active)
 	}
 }
+
+func TestSystemEventsLiveSearchMarkupAndNoShowButton(t *testing.T) {
+	now := time.Now().UTC()
+	store := &sysEventTestStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		events: []SystemEvent{
+			{ID: 1, OccurredAt: now.Add(-5 * time.Minute), Severity: "error", Category: "storage", Title: "Хранилище «NAS» недоступно", Detail: "SMB timeout", Link: "/storages"},
+			{ID: 2, OccurredAt: now.Add(-1 * time.Minute), Severity: "warning", Category: "network", Title: "Обнаружен DHCP-флуд от aa:bb:cc:dd:ee:ff", Link: "/events/machines/aa:bb:cc:dd:ee:ff"},
+		},
+	}
+	s := &Server{Store: store}
+	h := s.Handler()
+	token := "admin-token"
+
+	req := httptest.NewRequest("GET", "/events/content?tab=system&q=SMB", nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /events/content?tab=system&q=SMB = %d", res.Code)
+	}
+	body := res.Body.String()
+
+	if strings.Contains(body, `>Показать</button>`) || strings.Contains(body, `>Show</button>`) {
+		t.Fatalf("expected Show/Показать button to be removed from system events toolbar: %s", body)
+	}
+	for _, want := range []string{
+		`class="system-events-search-box"`,
+		`name="q" value="SMB"`,
+		`autocomplete="off"`,
+		`<span class="search-spinner" aria-hidden="true"></span>`,
+		`id="system-events-results"`,
+		`SMB timeout`,
+		`&amp;q=SMB`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected system events response to contain %q, got: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "DHCP-флуд") {
+		t.Fatalf("expected query filter q=SMB to exclude non-matching event, got: %s", body)
+	}
+
+	css := libraryGet(t, s, "/assets/style.css")
+	for _, want := range []string{
+		`.system-events-search-box`,
+		`.system-events-filter.is-loading .system-events-search-box .search-spinner`,
+		`#system-events-results.is-loading`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing %q", want)
+		}
+	}
+}

@@ -74,6 +74,90 @@
   }
 
   const flights = new Map();
+  let systemSearchTimer = null;
+  let systemSearchPending = null;
+  let systemSearchSeq = 0;
+
+  function setSystemSearchLoading(form, resultsArea, on) {
+    if (form) form.classList.toggle('is-loading', on);
+    if (resultsArea) resultsArea.classList.toggle('is-loading', on);
+    const input = form ? form.querySelector('input[name="q"]') : null;
+    if (input) input.setAttribute('aria-busy', on ? 'true' : 'false');
+  }
+
+  function runSystemEventsSearch(form, immediate) {
+    if (!form) return;
+    if (!window.fetch || !window.DOMParser || !window.AbortController) {
+      if (immediate) form.submit();
+      return;
+    }
+    const resultsArea = document.getElementById('system-events-results');
+    if (!resultsArea) {
+      if (immediate) form.submit();
+      return;
+    }
+    const current = ++systemSearchSeq;
+    clearTimeout(systemSearchTimer);
+    if (systemSearchPending) systemSearchPending.abort();
+
+    function exec() {
+      const params = new URLSearchParams(new FormData(form));
+      if (!params.get('q')) params.delete('q');
+      const pageUrl = new URL(form.getAttribute('action') || '/events', window.location.href);
+      pageUrl.search = params.toString();
+      const fetchUrl = new URL('/events/content', window.location.href);
+      fetchUrl.search = params.toString();
+
+      systemSearchPending = new AbortController();
+      setSystemSearchLoading(form, resultsArea, true);
+
+      fetch(fetchUrl.toString(), {
+        credentials: 'same-origin',
+        signal: systemSearchPending.signal,
+        headers: { Accept: 'text/html' }
+      }).then((res) => {
+        if (res.redirected) {
+          location.href = res.url;
+          return null;
+        }
+        if (!res.ok) throw new Error('search failed');
+        return res.text();
+      }).then((html) => {
+        if (html === null || current !== systemSearchSeq) return;
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const nextResults = doc.getElementById('system-events-results');
+        if (!nextResults) throw new Error('invalid search response');
+        const currentResults = document.getElementById('system-events-results');
+        if (currentResults) {
+          currentResults.replaceChildren(...Array.from(nextResults.childNodes));
+        }
+        const nextFilters = doc.querySelector('.system-events-toolbar nav.filters');
+        const filtersNav = document.querySelector('.system-events-toolbar nav.filters');
+        if (nextFilters && filtersNav) {
+          filtersNav.replaceChildren(...Array.from(nextFilters.childNodes));
+        }
+        const contentArea = document.getElementById('events-content');
+        if (contentArea && contentArea.hasAttribute('data-events-url')) {
+          contentArea.dataset.eventsUrl = fetchUrl.pathname + fetchUrl.search;
+        }
+        if (typeof window.initInfiniteScroll === 'function') window.initInfiniteScroll();
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', pageUrl.pathname + pageUrl.search);
+        }
+        setSystemSearchLoading(form, document.getElementById('system-events-results'), false);
+      }).catch(() => {
+        if (current === systemSearchSeq) {
+          setSystemSearchLoading(form, document.getElementById('system-events-results'), false);
+        }
+      });
+    }
+
+    if (immediate) {
+      exec();
+    } else {
+      systemSearchTimer = setTimeout(exec, 150);
+    }
+  }
 
   function loadBlock(area) {
     if (flights.has(area)) return;
@@ -151,11 +235,25 @@
       if (area) loadBlock(area);
       else location.reload();
     });
+    document.addEventListener('input', (event) => {
+      const input = event.target.closest('.system-events-filter input[name="q"]');
+      if (input && input.form) runSystemEventsSearch(input.form, false);
+    });
+    document.addEventListener('submit', (event) => {
+      const form = event.target.closest('.system-events-filter');
+      if (!form) return;
+      if (window.fetch && window.DOMParser && window.AbortController) {
+        event.preventDefault();
+        runSystemEventsSearch(form, true);
+      }
+    });
     document.addEventListener('change', (event) => {
       const sel = event.target.closest('.system-events-filter select');
-      if (sel && sel.form) sel.form.submit();
+      if (sel && sel.form) runSystemEventsSearch(sel.form, true);
     });
     window.addEventListener('pagehide', () => {
+      clearTimeout(systemSearchTimer);
+      if (systemSearchPending) systemSearchPending.abort();
       flights.forEach((controller) => controller.abort());
     });
   }

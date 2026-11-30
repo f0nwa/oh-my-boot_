@@ -764,3 +764,95 @@ func TestEnrichISOBootImageWIMInfoFallbackAndPreference(t *testing.T) {
 		t.Fatalf("expected boot.wim's own wim_info to win, got %q", wimVersionSummary(kept.WIMInfo))
 	}
 }
+
+func TestWIMDeleteDialogLayoutAndCheckInline(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	for _, want := range []string{
+		`.user-dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:16px}`,
+		`.user-dialog label.check-inline{display:flex;flex-direction:row;align-items:center;gap:8px;margin:4px 0 0;font-size:13px;font-weight:400;color:var(--text);cursor:pointer}`,
+		`.user-dialog label.check-inline input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--accent);cursor:pointer}`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing WIM delete dialog rule %q", want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		tab      string
+		dialogID string
+		action   string
+		data     pageData
+	}{
+		{
+			name:     "boot_managed",
+			tab:      "boot",
+			dialogID: `id="boot-delete-0"`,
+			action:   `action="/images/boot/delete"`,
+			data: pageData{
+				Info:     requestContext{User: User{Username: "admin", Role: "admin"}, CSRF: "tok"},
+				ImageTab: "boot",
+				BootWIMImages: []bootWIMRow{
+					{ID: 10, StorageID: 1, StorageName: "SMB", Path: "wim/boot.wim", Title: "boot.wim", Present: true, SourceKind: WIMSourceKindFile, State: "ready"},
+				},
+			},
+		},
+		{
+			name:     "install_managed",
+			tab:      "install",
+			dialogID: `id="inst-delete-0"`,
+			action:   `action="/images/install/delete"`,
+			data: pageData{
+				Info:     requestContext{User: User{Username: "admin", Role: "admin"}, CSRF: "tok"},
+				ImageTab: "install",
+				InstallWIMImages: []installWIMRow{
+					{ID: 20, StorageID: 1, StorageName: "SMB", Path: "BYCHKOV/Beshtau/fedteh_iso/install.wim", Title: "install.wim", Present: true, State: "ready"},
+				},
+			},
+		},
+		{
+			name:     "install_disk_only",
+			tab:      "install",
+			dialogID: `id="inst-delete-0"`,
+			action:   `action="/images/delete"`,
+			data: pageData{
+				Info:     requestContext{User: User{Username: "admin", Role: "admin"}, CSRF: "tok"},
+				ImageTab: "install",
+				InstallWIMImages: []installWIMRow{
+					{ID: 0, StorageID: 1, StorageName: "SMB", Path: "wim/install.wim", Title: "install.wim", Present: true, State: "uninspected"},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			render(rec, "images", tc.data)
+			body := rec.Body.String()
+			start := strings.Index(body, tc.dialogID)
+			if start < 0 {
+				t.Fatalf("missing dialog %s", tc.dialogID)
+			}
+			end := strings.Index(body[start:], "</dialog>")
+			if end < 0 {
+				t.Fatalf("unclosed dialog %s", tc.dialogID)
+			}
+			dlg := body[start : start+end]
+			formIdx := strings.Index(dlg, tc.action)
+			actionsIdx := strings.Index(dlg, `class="user-dialog-actions"`)
+			cancelIdx := strings.Index(dlg, `data-image-delete-close`)
+			if formIdx < 0 || actionsIdx < 0 || cancelIdx < 0 {
+				t.Fatalf("dialog missing expected elements: %s", dlg)
+			}
+			if formIdx > actionsIdx || actionsIdx > cancelIdx {
+				t.Fatalf("expected <form> to wrap .user-dialog-actions and cancel button, got: %s", dlg)
+			}
+			if !strings.Contains(dlg, `class="btn btn-danger"`) {
+				t.Fatalf("expected confirm button to have class=\"btn btn-danger\", got: %s", dlg)
+			}
+		})
+	}
+}

@@ -24,6 +24,11 @@ The **“Disk and setup”** section controls how the `windowsPE` pass behaves �
 - **“Wipe and partition the disk automatically”** — the editor strips the standard graphical installer components from `windowsPE` and runs a generated `X:\pe.cmd` script inside a `cmd.exe` console window: it picks the disk (by number, by size and type, or interactively), partitions it (`diskpart.exe`), applies the image (`dism.exe /Apply-Image`), makes the system partition bootable (`bcdboot.exe`), copies `unattend.xml` to `W:\Windows\Panther\unattend.xml`, and restarts (`wpeutil.exe reboot`). `pe.cmd` looks for the image as `<drive>:\sources\install.wim`, so for network installs the Windows image boot script (`omb-answer-setup.cmd`) maps the profile folder once more as `I:` and copies the selected script (`omb-answer.xml`) to `X:\autounattend.xml`. Windows profiles prepared previously can be updated by preparing the profile again.
 - **“Custom pe.cmd script”** — the same flow using your own `pe.cmd` script.
 
+### “Edition and key” section and the activation key
+
+- The four top options in **“Edition and key”** (“Ask in Windows Setup”, “Edition with generic setup key”, “Custom product key”, “Key from firmware”) apply **only** when **“Windows Setup”** is selected under “Disk and setup”. In `pe.cmd` modes, the edition or image index is chosen under “What to install from the image” (for `dism.exe`), while the top block of “Edition and key” is ignored and not persisted on save.
+- The **“Activation key (optional)”** field works **in all modes** (including `pe.cmd`): the key is written to the `specialize` pass (`Microsoft-Windows-Shell-Setup/ProductKey`) and applied after the WinPE reboot without showing a key prompt.
+
 ### Why progress appears in the console instead of the GUI (and why there is no XML partitioning)
 
 The editor (`internal/unattend`, a Go port of `cschneegans/unattend-generator`) intentionally avoids `<DiskConfiguration>` / `<ImageInstall>` XML blocks:

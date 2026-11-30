@@ -28,12 +28,22 @@
     var seconds = parseInt(live.getAttribute('data-refresh'), 10) || 15;
     function refresh() {
       if (document.hidden || hasOpenOverlay()) return;
+      var before = live.querySelector('#now-draft-region > .draft-card');
       fetch(location.href, { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
         .then(function (res) { return res.ok ? res.text() : null; })
         .then(function (html) {
           if (!html || hasOpenOverlay()) return;
           var next = new DOMParser().parseFromString(html, 'text/html').getElementById('live');
-          if (next) live.innerHTML = next.innerHTML;
+          if (next) {
+            var current = live.querySelector('#now-draft-region > .draft-card');
+            if (current && (current !== before || current.classList.contains('is-publishing'))) {
+              const draft = current.parentElement;
+              const nextDraft = next.querySelector('#now-draft-region');
+              if (draft && nextDraft) nextDraft.replaceWith(draft);
+            }
+            live.replaceChildren(...next.childNodes);
+            document.dispatchEvent(new CustomEvent('omb:menu-fragments'));
+          }
         })
         .catch(function () {});
     }

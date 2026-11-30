@@ -163,6 +163,11 @@
     });
   }
 
+  document.addEventListener('omb:menu-fragments', function () {
+    var dialog = document.getElementById('menu-versions-dialog');
+    if (dialog && dialog.open) onDialogOpen(dialog);
+  });
+
   // Делегированный обработчик клика на [data-async-retry]
   document.addEventListener('click', function (ev) {
     var retryBtn = ev.target.closest('[data-async-retry]');

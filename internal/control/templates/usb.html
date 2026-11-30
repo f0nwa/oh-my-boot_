@@ -27,4 +27,4 @@ recovery key ready: Windows will ask for it once after this change.
 {{if or (eq .State "queued") (eq .State "running")}}<noscript><a href="?profile_id={{$v.Selected.ID}}&amp;loader={{$v.Loader}}&amp;operation={{.ID}}">{{t "Обновить статус"}}</a></noscript>{{end}}
 </div>{{end}}</div>
 <div class="summary"><h2>{{t "Как записать"}}</h2><ol class="usb-howto"><li>{{t "Отформатировать флешку в FAT32 (MBR или GPT)."}}</li><li>{{t "Распаковать архив в корень, сохранив папки."}}</li><li>{{t "Загрузиться с флешки через меню F12 — Secure Boot не выключать."}}</li><li>{{t "Подтвердить Y, при пароле BIOS — ввести его."}}</li><li>{{t "После перезагрузки выбрать сеть в меню F12."}}</li></ol></div></aside>
-</form>{{template "operation_forms"}}<script defer src="/assets/usb.js"></script>{{end}}{{template "bottom" .}}{{end}}
+</form><script defer src="/assets/usb.js"></script>{{end}}{{template "bottom" .}}{{end}}

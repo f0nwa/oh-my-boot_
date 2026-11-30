@@ -176,14 +176,21 @@ const path = require('node:path');
       });
     });
     await page.route('**/api/operations', async (route) => {
-      polls++;
+      const watching = new URL(page.url()).searchParams.get('operation') === operation.id;
+      if (watching) polls++;
+      const running = watching && polls === 1;
       await route.fulfill({
-        json: { items: [{
-          ...operation,
-          state: polls === 1 ? 'running' : 'done',
-          stage_label: 'Mounting NFS',
-          detail: 'NFS connected',
-        }] },
+        json: {
+          signature: running ? 'nfs-running' : 'nfs-idle',
+          active_count: running ? 1 : 0,
+          queued_count: 0,
+          items: watching ? [{
+            ...operation,
+            state: running ? 'running' : 'done',
+            stage_label: 'Mounting NFS',
+            detail: 'NFS connected',
+          }] : [],
+        },
       });
     });
 

@@ -76,6 +76,15 @@ func writeAsyncAccepted(w http.ResponseWriter, r *http.Request, target, message,
 	}{Operation: operation, Snapshot: snapshot})
 }
 
+//go:embed operations.js
+var operationsJS []byte
+
+func operationsScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(operationsJS)
+}
+
 //go:embed operation_forms.js
 var operationFormsJS []byte
 

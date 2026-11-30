@@ -69,6 +69,14 @@ flowchart LR
 
 Secrets (integration credentials, OIDC secrets, TOTP keys) are stored encrypted in `omb_control` (AES-256-GCM) using `/etc/omb/secrets.key`.
 
+### Background Operations
+
+`omb-control` queues long-running operations such as menu publication, storage connections, and batch deletion by type of work. Once the server accepts a task, it can finish after the user leaves the page that started it.
+
+`GET /api/operations` gives signed-in users a shared snapshot of queues, image inspections, uploads, migrations, scans, indexing, and OMB updates. The Operations button in the header and the status indicators in tables use this snapshot. Cancellation checks the user's permissions and whether the task can be canceled in its current state.
+
+`omb-control` keeps operation history in memory. Most completed tasks are available for 30 minutes. Dismissing an entry applies to the current browser. Manual resolution in the Events log applies to entries in `system_events`.
+
 ---
 
 ## 2. Entity Layers and Relationships

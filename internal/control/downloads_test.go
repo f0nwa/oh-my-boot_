@@ -327,7 +327,7 @@ func TestDownloadComponentEditIsPendingAndPreservesPublishedSnapshot(t *testing.
 	}
 	// Deletion protection must use the published snapshot's answer, even when
 	// the editable entry has already stopped referring to it.
-	used, err := s.activeMenuContains(accountRequest(http.MethodGet, "/images", nil), installationComponent{answerID: 31})
+	used, err := s.activeMenuContains(t.Context(), installationComponent{answerID: 31})
 	if err != nil || !used {
 		t.Fatalf("published answer lost deletion protection: used=%v err=%v", used, err)
 	}

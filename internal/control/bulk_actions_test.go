@@ -66,12 +66,12 @@ var errNotFoundForTest = errInstallationPublished
 
 type bulkCleanupStub struct{}
 
-func (bulkCleanupStub) RemoveWindowsProfile(context.Context, int64) error          { return nil }
-func (bulkCleanupStub) RemoveWindowsAnswer(context.Context, int64) error           { return nil }
-func (bulkCleanupStub) RemoveDriverPackage(context.Context, string) error          { return nil }
+func (bulkCleanupStub) RemoveWindowsProfile(context.Context, int64) error             { return nil }
+func (bulkCleanupStub) RemoveWindowsAnswer(context.Context, int64) error              { return nil }
+func (bulkCleanupStub) RemoveDriverPackage(context.Context, string) error             { return nil }
 func (bulkCleanupStub) RemoveDriverConfig(context.Context, int64, string, bool) error { return nil }
-func (bulkCleanupStub) DriverConfigWIMKey(context.Context, int64) (string, error)  { return "", nil }
-func (bulkCleanupStub) RemoveUbuntuSource(context.Context, int64) error            { return nil }
+func (bulkCleanupStub) DriverConfigWIMKey(context.Context, int64) (string, error)     { return "", nil }
+func (bulkCleanupStub) RemoveUbuntuSource(context.Context, int64) error               { return nil }
 
 type bulkInitialMenuStub struct {
 	baseURL string
@@ -114,9 +114,11 @@ func TestUbuntuAutoinstallSingleAndBatchDelete(t *testing.T) {
 		"item":      {"windows:5", "ubuntu:22", "ubuntu:20"},
 		"return_to": {"/answers?sort=title"},
 	})
-	if resBatch.Code != http.StatusSeeOther || !strings.HasPrefix(resBatch.Header().Get("Location"), "/answers?sort=title") {
+	resBatchLocation, err := url.Parse(resBatch.Header().Get("Location"))
+	if resBatch.Code != http.StatusSeeOther || err != nil || resBatchLocation.Path != "/answers" || resBatchLocation.Query().Get("sort") != "title" {
 		t.Fatalf("batch delete = %d loc=%q body=%s", resBatch.Code, resBatch.Header().Get("Location"), resBatch.Body.String())
 	}
+	awaitBatchDelete(t, s, resBatch)
 	if len(store.deletedWindows) != 1 || store.deletedWindows[0] != 5 {
 		t.Fatalf("deletedWindows = %v", store.deletedWindows)
 	}
@@ -171,9 +173,11 @@ func TestBootAndInstallWIMDeleteBatch(t *testing.T) {
 		"item":      {"id:1", "id:2"},
 		"return_to": {"/images?tab=boot"},
 	})
-	if resBoot.Code != http.StatusSeeOther || !strings.HasPrefix(resBoot.Header().Get("Location"), "/images?tab=boot") {
+	resBootLocation, err := url.Parse(resBoot.Header().Get("Location"))
+	if resBoot.Code != http.StatusSeeOther || err != nil || resBootLocation.Path != "/images" || resBootLocation.Query().Get("tab") != "boot" {
 		t.Fatalf("boot delete-batch = %d loc=%q body=%s", resBoot.Code, resBoot.Header().Get("Location"), resBoot.Body.String())
 	}
+	awaitBatchDelete(t, s, resBoot)
 	if len(store.bootImages) != 1 || store.bootImages[0].ID != 1 {
 		t.Fatalf("expected only ISO boot 1 remaining, got %+v", store.bootImages)
 	}
@@ -182,9 +186,11 @@ func TestBootAndInstallWIMDeleteBatch(t *testing.T) {
 		"item":      {"id:3"},
 		"return_to": {"/images?tab=install"},
 	})
-	if resInst.Code != http.StatusSeeOther || !strings.HasPrefix(resInst.Header().Get("Location"), "/images?tab=install") {
+	resInstLocation, err := url.Parse(resInst.Header().Get("Location"))
+	if resInst.Code != http.StatusSeeOther || err != nil || resInstLocation.Path != "/images" || resInstLocation.Query().Get("tab") != "install" {
 		t.Fatalf("install delete-batch = %d loc=%q body=%s", resInst.Code, resInst.Header().Get("Location"), resInst.Body.String())
 	}
+	awaitBatchDelete(t, s, resInst)
 	if len(store.installImages) != 0 {
 		t.Fatalf("expected install 3 removed, got %+v", store.installImages)
 	}
@@ -252,6 +258,7 @@ func TestInstallationsDeleteBatchCancelsPrepareQueue(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected prepare job for installation 10 to be canceled by delete-batch")
 	}
+	awaitBatchDelete(t, s, rec)
 	if !s.installPrepareManager().WaitIdle(2 * time.Second) {
 		t.Fatal("prepare manager did not become idle")
 	}

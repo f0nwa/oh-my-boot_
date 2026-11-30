@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,7 +26,7 @@ func deletionID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-func (s *Server) activeMenuContains(r *http.Request, component installationComponent) (bool, error) {
+func (s *Server) activeMenuContains(ctx context.Context, component installationComponent) (bool, error) {
 	reader := s.DeletionMenu
 	if reader == nil {
 		reader = s.Boot
@@ -33,14 +34,14 @@ func (s *Server) activeMenuContains(r *http.Request, component installationCompo
 	if reader == nil {
 		return false, fmt.Errorf("boot menu unavailable")
 	}
-	live, err := reader.CurrentMenu(r.Context())
+	live, err := reader.CurrentMenu(ctx)
 	if err != nil {
 		return false, fmt.Errorf("boot menu unavailable: %w", err)
 	}
 	if len(live) == 0 || len(live) > 256<<10 {
 		return false, fmt.Errorf("boot menu is empty or too large")
 	}
-	versions, err := s.Store.MenuVersions(r.Context())
+	versions, err := s.Store.MenuVersions(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -59,7 +60,7 @@ func (s *Server) activeMenuContains(r *http.Request, component installationCompo
 			if hex.EncodeToString(sum[:]) != version.SHA256 || string(live) != version.Script {
 				return false, fmt.Errorf("boot menu differs from active database version")
 			}
-			source, err := s.installationMenuSources(r.Context())
+			source, err := s.installationMenuSources(ctx)
 			if err != nil {
 				return false, err
 			}
@@ -81,66 +82,71 @@ func (s *Server) driverConfigDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	title, status, message := s.removeDriverConfig(r.Context(), requestInfo(r).User.ID, id)
+	if status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+	msg := "Конфигурация удалена"
+	if title != "" {
+		msg = fmt.Sprintf("Конфигурация «%s» удалена", title)
+	}
+	http.Redirect(w, r, "/drivers?message="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) removeDriverConfig(ctx context.Context, actorID, id int64) (string, int, string) {
 	s.draftMu.Lock()
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
+	if ctx.Err() != nil {
+		return "", http.StatusServiceUnavailable, "Операция прервана"
+	}
 	if s.Cleanup == nil {
-		http.Error(w, "Очистка файлов недоступна", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Очистка файлов недоступна"
 	}
-	config, err := s.Store.DriverConfig(r.Context(), id)
+	config, err := s.Store.DriverConfig(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "Конфигурация не найдена", http.StatusNotFound)
-		return
+		return "", http.StatusNotFound, "Конфигурация не найдена"
 	}
 	if err != nil {
-		http.Error(w, "Не удалось прочитать конфигурацию", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось прочитать конфигурацию"
 	}
-	active, err := s.activeMenuContains(r, installationComponent{driverConfigID: id})
+	active, err := s.activeMenuContains(ctx, installationComponent{driverConfigID: id})
 	if err != nil {
-		http.Error(w, "Не удалось проверить меню", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить меню"
 	}
 	if active {
-		s.rejectDeletion(w, r, "driver-config.delete", id, "published", "Сначала снимите пункт с публикации меню")
-		return
+		return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "driver-config.delete", id, "published", "Сначала снимите пункт с публикации меню")
 	}
-	source, err := s.installationMenuSources(r.Context())
+	source, err := s.installationMenuSources(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось проверить загрузки", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить загрузки"
 	}
 	for _, item := range source.Installations {
 		if (installationComponent{driverConfigID: id}).matches(item, source.BootProfiles) {
-			s.rejectDeletion(w, r, "driver-config.delete", id, fmt.Sprintf("used by installation %d", item.ID), fmt.Sprintf("Объект используется загрузкой № %d", item.ID))
-			return
+			return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "driver-config.delete", id, fmt.Sprintf("used by installation %d", item.ID), fmt.Sprintf("Объект используется загрузкой № %d", item.ID))
 		}
 	}
 
-	usage := s.loadDriverUsage(r.Context(), nil, nil)
+	usage := s.loadDriverUsage(ctx, nil, nil)
 	if !usage.Available {
-		http.Error(w, usage.Error, http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, usage.Error
 	}
 	if len(usage.Configs[id]) > 0 {
-		s.rejectDeletion(w, r, "driver-config.delete", id, "used by draft or active menu", "Конфигурация используется в черновике или опубликованном меню")
-		return
+		return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "driver-config.delete", id, "used by draft or active menu", "Конфигурация используется в черновике или опубликованном меню")
 	}
-	configs, err := s.Store.DriverConfigs(r.Context())
+	configs, err := s.Store.DriverConfigs(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось проверить общие файлы", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить общие файлы"
 	}
 	wimKey := config.Build.WIMKey
 	if wimKey == "" {
-		wimKey, err = s.Cleanup.DriverConfigWIMKey(r.Context(), id)
+		wimKey, err = s.Cleanup.DriverConfigWIMKey(ctx, id)
 		if err != nil {
-			http.Error(w, "Не удалось проверить подготовленные файлы", http.StatusServiceUnavailable)
-			return
+			return "", http.StatusServiceUnavailable, "Не удалось проверить подготовленные файлы"
 		}
 	}
 	removeWIM := wimKey != ""
@@ -150,22 +156,16 @@ func (s *Server) driverConfigDelete(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if err := s.Cleanup.RemoveDriverConfig(r.Context(), id, wimKey, removeWIM); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-config.delete", "error", fmt.Sprintf("id=%d cleanup", id))
-		http.Error(w, "Не удалось удалить подготовленные файлы", http.StatusServiceUnavailable)
-		return
+	if err := s.Cleanup.RemoveDriverConfig(ctx, id, wimKey, removeWIM); err != nil {
+		_ = s.Store.Audit(ctx, actorID, "driver-config.delete", "error", fmt.Sprintf("id=%d cleanup", id))
+		return "", http.StatusServiceUnavailable, "Не удалось удалить подготовленные файлы"
 	}
-	if err := s.Store.DeleteDriverConfig(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-config.delete", "error", fmt.Sprintf("id=%d database", id))
-		http.Error(w, "Не удалось удалить запись", http.StatusServiceUnavailable)
-		return
+	if err := s.Store.DeleteDriverConfig(ctx, id); err != nil {
+		_ = s.Store.Audit(ctx, actorID, "driver-config.delete", "error", fmt.Sprintf("id=%d database", id))
+		return "", http.StatusServiceUnavailable, "Не удалось удалить запись"
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-config.delete", "ok", fmt.Sprintf("id=%d", id))
-	msg := "Конфигурация удалена"
-	if config.Title != "" {
-		msg = fmt.Sprintf("Конфигурация «%s» удалена", config.Title)
-	}
-	http.Redirect(w, r, "/drivers?message="+url.QueryEscape(msg), http.StatusSeeOther)
+	_ = s.Store.Audit(ctx, actorID, "driver-config.delete", "ok", fmt.Sprintf("id=%d", id))
+	return config.Title, 0, ""
 }
 
 func (s *Server) windowsAnswerDelete(w http.ResponseWriter, r *http.Request) {
@@ -173,70 +173,78 @@ func (s *Server) windowsAnswerDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	title, status, message := s.removeWindowsAnswer(r.Context(), requestInfo(r).User.ID, id)
+	if status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+	msg := "Скрипт удалён"
+	if title != "" {
+		msg = fmt.Sprintf("Скрипт «%s» удалён", title)
+	}
+	http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) removeWindowsAnswer(ctx context.Context, actorID, id int64) (string, int, string) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
+	if ctx.Err() != nil {
+		return "", http.StatusServiceUnavailable, "Операция прервана"
+	}
 	if s.Cleanup == nil {
-		http.Error(w, "Очистка файлов недоступна", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Очистка файлов недоступна"
 	}
-	answer, err := s.Store.WindowsAnswer(r.Context(), id)
+	answer, err := s.Store.WindowsAnswer(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "Скрипт не найден", http.StatusNotFound)
-		return
+		return "", http.StatusNotFound, "Скрипт не найден"
 	}
 	if err != nil {
-		http.Error(w, "Не удалось прочитать скрипт", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось прочитать скрипт"
 	}
-	active, err := s.activeMenuContains(r, installationComponent{answerID: id})
+	active, err := s.activeMenuContains(ctx, installationComponent{answerID: id})
 	if err != nil {
-		http.Error(w, "Не удалось проверить меню", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить меню"
 	}
 	if active {
-		s.rejectDeletion(w, r, "windows-answer.delete", id, "published", "Сначала снимите пункт с публикации меню")
-		return
+		return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "windows-answer.delete", id, "published", "Сначала снимите пункт с публикации меню")
 	}
-	source, err := s.installationMenuSources(r.Context())
+	source, err := s.installationMenuSources(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось проверить загрузки", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить загрузки"
 	}
 	for _, item := range source.Installations {
 		if (installationComponent{answerID: id}).matches(item, source.BootProfiles) {
-			s.rejectDeletion(w, r, "windows-answer.delete", id, fmt.Sprintf("used by installation %d", item.ID), fmt.Sprintf("Объект используется загрузкой № %d", item.ID))
-			return
+			return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "windows-answer.delete", id, fmt.Sprintf("used by installation %d", item.ID), fmt.Sprintf("Объект используется загрузкой № %d", item.ID))
 		}
 	}
-	configs, err := s.Store.DriverConfigs(r.Context())
+	if inDraft, err := s.draftContainsComponent(ctx, installationComponent{answerID: id}, source); err != nil {
+		return "", http.StatusServiceUnavailable, "Не удалось прочитать черновик меню"
+	} else if inDraft {
+		return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "windows-answer.delete", id, "used by menu draft", "Объект используется в черновике меню")
+	}
+	configs, err := s.Store.DriverConfigs(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось проверить зависимости", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, "Не удалось проверить зависимости"
 	}
 	for _, config := range configs {
 		if config.AnswerID == id {
-			s.rejectDeletion(w, r, "windows-answer.delete", id, fmt.Sprintf("used by driver config %d", config.ID), fmt.Sprintf("Сначала удалите конфигурацию драйверов № %d", config.ID))
-			return
+			return "", http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "windows-answer.delete", id, fmt.Sprintf("used by driver config %d", config.ID), fmt.Sprintf("Сначала удалите конфигурацию драйверов № %d", config.ID))
 		}
 	}
-	if err := s.Cleanup.RemoveWindowsAnswer(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.delete", "error", fmt.Sprintf("id=%d cleanup", id))
-		http.Error(w, "Не удалось удалить подготовленные файлы", http.StatusServiceUnavailable)
-		return
+	if err := s.Cleanup.RemoveWindowsAnswer(ctx, id); err != nil {
+		_ = s.Store.Audit(ctx, actorID, "windows-answer.delete", "error", fmt.Sprintf("id=%d cleanup", id))
+		return "", http.StatusServiceUnavailable, "Не удалось удалить подготовленные файлы"
 	}
-	if err := s.Store.DeleteWindowsAnswer(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.delete", "error", fmt.Sprintf("id=%d database", id))
-		http.Error(w, "Не удалось удалить запись", http.StatusServiceUnavailable)
-		return
+	if err := s.Store.DeleteWindowsAnswer(ctx, id); err != nil {
+		_ = s.Store.Audit(ctx, actorID, "windows-answer.delete", "error", fmt.Sprintf("id=%d database", id))
+		return "", http.StatusServiceUnavailable, "Не удалось удалить запись"
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.delete", "ok", fmt.Sprintf("id=%d", id))
-	msg := "Скрипт удалён"
-	if answer.Title != "" {
-		msg = fmt.Sprintf("Скрипт «%s» удалён", answer.Title)
-	}
-	http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg), http.StatusSeeOther)
+	_ = s.Store.Audit(ctx, actorID, "windows-answer.delete", "ok", fmt.Sprintf("id=%d", id))
+	return answer.Title, 0, ""
 }
 
 func (s *Server) windowsProfileDelete(w http.ResponseWriter, r *http.Request) {
@@ -261,7 +269,7 @@ func (s *Server) windowsProfileDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось прочитать профиль", http.StatusServiceUnavailable)
 		return
 	}
-	active, err := s.activeMenuContains(r, installationComponent{profileID: id})
+	active, err := s.activeMenuContains(r.Context(), installationComponent{profileID: id})
 	if err != nil {
 		http.Error(w, "Не удалось проверить меню", http.StatusServiceUnavailable)
 		return
@@ -317,9 +325,30 @@ func (s *Server) windowsProfileDelete(w http.ResponseWriter, r *http.Request) {
 
 // rejectDeletion records a refused deletion in the audit log and reports it.
 // Refused requests change nothing, but administrators can see the attempts.
+func (s *Server) draftContainsComponent(ctx context.Context, component installationComponent, source InstallationMenuSources) (bool, error) {
+	draft, exists, err := s.Store.MenuDraft(ctx)
+	if err != nil || !exists {
+		return false, err
+	}
+	installations := make(map[int64]Installation, len(source.Installations))
+	for _, item := range source.Installations {
+		installations[item.ID] = item
+	}
+	for _, placement := range draft.Items {
+		if component.matches(placement.Components.apply(installations[placement.InstallationID]), source.BootProfiles) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Server) rejectDeletion(w http.ResponseWriter, r *http.Request, action string, id int64, reason, message string) {
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, action, "rejected", fmt.Sprintf("id=%d %s", id, reason))
-	http.Error(w, message, http.StatusConflict)
+	http.Error(w, s.auditRejectedDeletion(r.Context(), requestInfo(r).User.ID, action, id, reason, message), http.StatusConflict)
+}
+
+func (s *Server) auditRejectedDeletion(ctx context.Context, actorID int64, action string, id int64, reason, message string) string {
+	_ = s.Store.Audit(ctx, actorID, action, "rejected", fmt.Sprintf("id=%d %s", id, reason))
+	return message
 }
 
 // Library components remain referenced even when their installations leave the menu.

@@ -199,6 +199,16 @@
     }
   });
 
+  document.addEventListener('omb:batch-accepted', (event) => {
+    if (event.target.id !== 'image-bulk-delete-form') return;
+    const submitted = new Set(event.detail.items);
+    for (const cb of rowCheckboxes()) {
+      if (submitted.has(`${cb.dataset.storageId}:${cb.dataset.path}`)) cb.checked = false;
+    }
+    lastClickedIdx = null;
+    syncBulkUI();
+  });
+
   document.addEventListener('omb:images-updated', () => {
     lastClickedIdx = null;
     syncBulkUI();

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -27,19 +28,22 @@ var taskLaneTimeouts = map[string]time.Duration{
 }
 
 type TaskRequest struct {
-	Lane       string
-	DedupKey   string
-	Kind       string
-	Category   string
-	Title      string
-	Object     string
-	Author     string
-	EventLink  string
-	EventKey   string
-	Permission string
-	Cancelable bool
-	Run        func(context.Context, *TaskProgress) (TaskResult, error)
-	Cleanup    func() // releases input owned by an accepted task
+	Lane            string
+	DedupKey        string
+	Kind            string
+	Category        string
+	Title           string
+	Object          string
+	Author          string
+	EventLink       string
+	EventKey        string
+	Permission      string
+	Cancelable      bool
+	ItemsTotal      int
+	RememberReceipt bool
+	Meta            map[string]string
+	Run             func(context.Context, *TaskProgress) (TaskResult, error)
+	Cleanup         func() // releases input owned by an accepted task
 }
 
 type TaskResult struct {
@@ -96,6 +100,16 @@ func (r *TaskRunner) Enqueue(req TaskRequest) (id string, duplicate bool, err er
 	if err := r.service.Err(); err != nil {
 		return "", false, err
 	}
+	receiptKey := ""
+	if req.RememberReceipt && req.DedupKey != "" {
+		receiptKey = req.DedupKey
+		r.recent = pruneOperationHistory(r.recent, r.now())
+		for _, op := range r.recent {
+			if op.receiptKey == receiptKey {
+				return op.ID, true, nil
+			}
+		}
+	}
 	lane := r.lanes[req.Lane]
 	if lane == nil {
 		lane = &taskLane{done: make(chan struct{})}
@@ -116,7 +130,7 @@ func (r *TaskRunner) Enqueue(req TaskRequest) (id string, duplicate bool, err er
 	lane.queue = append(lane.queue, &taskEntry{request: req, operation: Operation{
 		ID: id, Kind: req.Kind, Category: req.Category, Title: req.Title, Object: req.Object,
 		State: "queued", Author: req.Author, Percent: -1, QueuedAt: operationTime(r.now()),
-		Cancelable: req.Cancelable, cancelPermission: req.Permission,
+		Cancelable: req.Cancelable, cancelPermission: req.Permission, ItemsTotal: req.ItemsTotal, Meta: maps.Clone(req.Meta), receiptKey: receiptKey,
 	}})
 	if r.pending == 0 {
 		r.idle = make(chan struct{})
@@ -170,7 +184,11 @@ func (r *TaskRunner) work(name string, lane *taskLane) {
 			task.operation.Detail = result.Detail
 		}
 		task.operation.Actions = slices.Clone(result.Actions)
-		task.operation.Meta = result.Meta
+		if task.operation.Meta == nil {
+			task.operation.Meta = result.Meta
+		} else {
+			maps.Copy(task.operation.Meta, result.Meta)
+		}
 		if state == "error" {
 			task.operation.Error = err.Error()
 		}

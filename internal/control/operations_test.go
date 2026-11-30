@@ -405,3 +405,24 @@ func TestOperationCenterPollsWhileMigrationFinalizes(t *testing.T) {
 		t.Fatal("update polling blocked on migration")
 	}
 }
+
+func TestOperationsKeepMigrationStartedDuringCatalogPoll(t *testing.T) {
+	var cached operationExternalState
+	now := time.Now()
+	job := &images.MigrationJob{
+		ID: "new", State: "copying", StartedAt: now, UpdatedAt: now,
+	}
+	cached.recordMigrationStart(job, now)
+	cached.setMigrations(nil, now.Add(-time.Second))
+	if got := cached.operations(now); len(got) != 1 || got[0].ID != "mig:new" {
+		t.Fatalf("stale catalog dropped a newly started migration: %+v", got)
+	}
+	cached.setMigrations([]*images.MigrationJob{job}, now.Add(time.Second))
+	if got := cached.operations(now); len(got) != 1 || got[0].ID != "mig:new" {
+		t.Fatalf("catalog did not replace the seeded migration: %+v", got)
+	}
+	cached.setMigrations(nil, now.Add(time.Second))
+	if got := cached.operations(now); len(got) != 0 {
+		t.Fatalf("catalog no longer reports migration: %+v", got)
+	}
+}

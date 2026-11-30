@@ -195,6 +195,7 @@ var englishMessages = map[string]string{
 	"Публикуется меню…":                                                 "Publishing menu…",
 	"Меню обновилось. На этой странице есть несохранённые правки.": "The menu has changed. This page has unsaved edits.",
 	"Открыть актуальную версию": "Open the current version",
+	"подтверждён": "verified",
 	"Операция отменена": "Operation canceled",
 	"Не удалось подтвердить отправку операции. Проверьте её состояние перед повтором.": "Could not confirm the operation was submitted. Check its status before retrying.",
 

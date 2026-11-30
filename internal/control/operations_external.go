@@ -24,13 +24,15 @@ type operationExternalState struct {
 	rebindMu   sync.Mutex
 	retryAfter map[string]time.Time
 
-	mu         sync.Mutex
-	migrations []Operation
-	canceling  map[string]struct{}
-	scans      map[int64]Operation
-	hashIndex  Operation
-	update     Operation
-	recent     []Operation
+	mu              sync.Mutex
+	migrations      []Operation
+	migrationStarts map[string]time.Time
+	canceling       map[string]struct{}
+	scans           map[int64]Operation
+	hashIndex       Operation
+	hashStatus      *images.HashIndexStatus
+	update          Operation
+	recent          []Operation
 }
 
 func (c *OperationCenter) Start(ctx context.Context) {
@@ -94,8 +96,9 @@ func (c *OperationCenter) syncExternal(ctx context.Context, background bool) {
 		}
 		c.external.pollMu.Lock()
 		defer c.external.pollMu.Unlock()
+		started := time.Now()
 		if jobs, err := c.listMigrations(ctx); err == nil {
-			c.external.setMigrations(jobs, time.Now())
+			c.external.setMigrations(jobs, started)
 		}
 	}
 	if background {
@@ -129,11 +132,12 @@ func (c *OperationCenter) pollSources(ctx context.Context) []string {
 		}
 	}
 
+	started := time.Now()
 	jobs, err := c.listMigrations(ctx)
 	if err != nil {
 		return nil
 	}
-	c.external.setMigrations(jobs, time.Now())
+	c.external.setMigrations(jobs, started)
 	var ready []string
 	for _, job := range jobs {
 		if job != nil && job.State == "ready_to_rebind" {
@@ -294,7 +298,32 @@ func (e *operationExternalState) operations(now time.Time) []Operation {
 	return items
 }
 
-func (e *operationExternalState) setMigrations(jobs []*images.MigrationJob, now time.Time) {
+func (e *operationExternalState) recordMigrationStart(job *images.MigrationJob, now time.Time) {
+	if job == nil {
+		return
+	}
+	op, ok := migrationOperation(job, now)
+	if !ok || op.FinishedAt != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, list := range [][]Operation{e.migrations, e.recent} {
+		for _, current := range list {
+			if current.ID == op.ID {
+				return
+			}
+		}
+	}
+	if e.migrationStarts == nil {
+		e.migrationStarts = make(map[string]time.Time)
+	}
+	e.migrationStarts[op.ID] = now
+	e.migrations = append(e.migrations, op)
+}
+
+func (e *operationExternalState) setMigrations(jobs []*images.MigrationJob, pollStarted time.Time) {
+	now := time.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.recent = pruneOperationHistory(e.recent, now)
@@ -309,6 +338,7 @@ func (e *operationExternalState) setMigrations(jobs []*images.MigrationJob, now 
 			continue
 		}
 		if op, ok := migrationOperation(job, now); ok {
+			delete(e.migrationStarts, op.ID)
 			if op.Stage == "copying" {
 				copying[op.ID] = struct{}{}
 			}
@@ -325,6 +355,16 @@ func (e *operationExternalState) setMigrations(jobs []*images.MigrationJob, now 
 	for id := range e.canceling {
 		if _, ok := copying[id]; !ok {
 			delete(e.canceling, id)
+		}
+	}
+	// A list requested before registration cannot settle the new migration.
+	for _, op := range e.migrations {
+		if started, fresh := e.migrationStarts[op.ID]; fresh {
+			if pollStarted.Before(started) {
+				ops = append(ops, op)
+				continue
+			}
+			delete(e.migrationStarts, op.ID)
 		}
 	}
 	e.migrations = ops
@@ -397,9 +437,16 @@ func (e *operationExternalState) finishScan(op Operation, storage images.Storage
 	e.finish(op, now)
 }
 
+func (e *operationExternalState) hashIndexSnapshot() *images.HashIndexStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.hashStatus
+}
+
 func (e *operationExternalState) setHashIndex(status images.HashIndexStatus, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.hashStatus = &status
 	if status.State != "running" && status.State != "paused" {
 		if e.hashIndex.ID != "" {
 			e.hashIndex.State, e.hashIndex.Percent = "done", 100

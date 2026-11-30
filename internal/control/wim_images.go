@@ -254,31 +254,31 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 	store, ok := s.windowsWIMStore()
 	api := s.windowsWIMAPI()
 	if !ok || api == nil || s.Images == nil {
-		http.Error(w, "Проверка boot.wim недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Проверка boot.wim недоступна")
 		return
 	}
 	storageID, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("storage_id")), 10, 64)
 	relPath := strings.TrimSpace(r.FormValue("path"))
 	if err != nil || storageID <= 0 || relPath == "" {
-		http.Error(w, "Выберите исходный файл boot.wim", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Выберите исходный файл boot.wim")
 		return
 	}
 	if !strings.EqualFold(path.Ext(relPath), ".wim") {
-		http.Error(w, "Для boot.wim поддерживаются только файлы .wim", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Для boot.wim поддерживаются только файлы .wim")
 		return
 	}
 	if _, _, locked := s.loadMaintenanceLookup(r.Context()).ImageLock(storageID, relPath); locked {
-		http.Error(w, "Хранилище или образ в режиме обслуживания", http.StatusConflict)
+		writeFormOperationError(w, r, http.StatusConflict, "Хранилище или образ в режиме обслуживания")
 		return
 	}
 	catalog, err := s.Images.Catalog(r.Context())
 	if err != nil {
-		http.Error(w, "Каталог образов недоступен", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Каталог образов недоступен")
 		return
 	}
 	st, img, found := findCatalogImage(catalog, storageID, relPath)
 	if !found {
-		http.Error(w, "Файл boot.wim не найден в хранилище", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Файл boot.wim не найден в хранилище")
 		return
 	}
 	title := strings.TrimSpace(r.FormValue("title"))
@@ -294,7 +294,7 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 		Title:       title,
 	})
 	if err != nil {
-		http.Error(w, "Не удалось сохранить запись boot.wim", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось сохранить запись boot.wim")
 		return
 	}
 
@@ -361,32 +361,32 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 	store, ok := s.windowsWIMStore()
 	api := s.windowsWIMAPI()
 	if !ok || api == nil || s.Images == nil {
-		http.Error(w, "Проверка install.wim недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Проверка install.wim недоступна")
 		return
 	}
 	storageID, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("storage_id")), 10, 64)
 	relPath := strings.TrimSpace(r.FormValue("path"))
 	if err != nil || storageID <= 0 || relPath == "" {
-		http.Error(w, "Выберите исходный файл install.wim или install.esd", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Выберите исходный файл install.wim или install.esd")
 		return
 	}
 	ext := strings.ToLower(path.Ext(relPath))
 	if ext != ".wim" && ext != ".esd" {
-		http.Error(w, "Для install.wim поддерживаются только файлы .wim и .esd", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Для install.wim поддерживаются только файлы .wim и .esd")
 		return
 	}
 	if _, _, locked := s.loadMaintenanceLookup(r.Context()).ImageLock(storageID, relPath); locked {
-		http.Error(w, "Хранилище или образ в режиме обслуживания", http.StatusConflict)
+		writeFormOperationError(w, r, http.StatusConflict, "Хранилище или образ в режиме обслуживания")
 		return
 	}
 	catalog, err := s.Images.Catalog(r.Context())
 	if err != nil {
-		http.Error(w, "Каталог образов недоступен", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Каталог образов недоступен")
 		return
 	}
 	st, img, found := findCatalogImage(catalog, storageID, relPath)
 	if !found {
-		http.Error(w, "Файл install.wim не найден в хранилище", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Файл install.wim не найден в хранилище")
 		return
 	}
 	title := strings.TrimSpace(r.FormValue("title"))
@@ -402,7 +402,7 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 		Title:       title,
 	})
 	if err != nil {
-		http.Error(w, "Не удалось сохранить запись install.wim", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось сохранить запись install.wim")
 		return
 	}
 

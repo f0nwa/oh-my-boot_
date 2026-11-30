@@ -458,9 +458,9 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 			use = installationUsage(events, skip)
 		}
 	}
-	data.InstallPrepareStatus = s.installPrepareManager().Snapshot(requestLang(r))
-	queuedIDs := data.InstallPrepareStatus.QueuedInstallationIDs()
-	runningID := data.InstallPrepareStatus.RunningInstallationID()
+	prepareStatus := s.installPrepareManager().Snapshot(requestLang(r))
+	queuedIDs := prepareStatus.QueuedInstallationIDs()
+	runningID := prepareStatus.RunningInstallationID()
 	data.InstallCounts = map[string]int{}
 	for _, row := range s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources) {
 		if row.ID > 0 {

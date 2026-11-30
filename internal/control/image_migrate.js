@@ -33,8 +33,8 @@
     const pct = Number(percent) || 0;
     const pctEl = row.querySelector('.migrating-pct');
     if (pctEl) pctEl.textContent = `${pct}%`;
-    const bar = row.querySelector('.progress-bar-fill');
-    if (bar) bar.style.width = `${pct}%`;
+    const bar = row.querySelector('.progress-bar-micro');
+    if (bar) bar.value = pct;
     const menuBtn = row.querySelector('.row-menu-btn');
     if (menuBtn) {
       menuBtn.disabled = true;
@@ -144,97 +144,20 @@
       const row = findRow(sourceStorageID, path);
       setRowMigrating(row, initialJob?.percent || 0, initialJob?.state || 'copying', initialJob?.id);
 
-      startPolling();
+      window.OMB?.pollOperations?.({ afterMutation: true });
     } catch (err) {
       alert(tr('Ошибка сети при запуске перемещения'));
       if (submitBtn) updateMigrateSubmit(form);
     }
   });
 
-  let pollTimer = null;
-  let isPolling = false;
-  let reloading = false;
-
-  function stopPolling() {
-    if (pollTimer) {
-      clearTimeout(pollTimer);
-      pollTimer = null;
+  document.addEventListener('omb:operations', ({ detail }) => {
+    for (const op of detail.items) {
+      if (op.kind !== 'migration' || op.state !== 'running') continue;
+      const row = findRow(op.meta.storage_id, op.meta.path);
+      const id = op.id.slice('mig:'.length);
+      if (row?.dataset.migrationId && row.dataset.migrationId !== id) continue;
+      setRowMigrating(row, op.percent, op.stage, id);
     }
-  }
-
-  function scheduleNextPoll() {
-    if (reloading || pollTimer) return;
-    pollTimer = setTimeout(() => {
-      pollTimer = null;
-      poll();
-    }, 1500);
-  }
-
-  function startPolling() {
-    if (reloading) return;
-    stopPolling();
-    if (!isPolling) poll();
-  }
-
-  async function poll() {
-    if (reloading || isPolling) return;
-    isPolling = true;
-    let activeCount = 0;
-    try {
-      const resp = await fetch('/api/images/migrations', {
-        credentials: 'same-origin',
-        headers: { 'Accept': 'application/json' },
-      });
-      if (!resp.ok) return;
-      const jobs = await resp.json();
-      if (!Array.isArray(jobs)) return;
-
-      for (const job of jobs) {
-        const row = findRow(job.source_storage_id, job.path);
-        if (!row) continue;
-
-        if (job.state === 'copying' || job.state === 'ready_to_rebind' || job.state === 'rebinding') {
-          activeCount++;
-          setRowMigrating(row, job.percent, job.state, job.id);
-        } else if (row.dataset.migrationId && row.dataset.migrationId === String(job.id)) {
-          if (job.state === 'completed') {
-            reloading = true;
-            stopPolling();
-            if (typeof CustomEvent === 'function' && typeof document.dispatchEvent === 'function') {
-              document.dispatchEvent(new CustomEvent('omb:refresh'));
-            } else if (window.OMB && typeof window.OMB.refresh === 'function') {
-              window.OMB.refresh();
-            } else if (typeof window.location.reload === 'function') {
-              window.location.reload();
-            }
-            return;
-          }
-          if (job.state === 'failed' || job.state === 'canceled') {
-            reloading = true;
-            stopPolling();
-            if (job.error) alert(job.error);
-            if (typeof CustomEvent === 'function' && typeof document.dispatchEvent === 'function') {
-              document.dispatchEvent(new CustomEvent('omb:refresh'));
-            } else if (window.OMB && typeof window.OMB.refresh === 'function') {
-              window.OMB.refresh();
-            } else if (typeof window.location.reload === 'function') {
-              window.location.reload();
-            }
-            return;
-          }
-        }
-      }
-    } catch (e) {
-      // Ignore transient network errors during poll
-    } finally {
-      isPolling = false;
-      if (!reloading && (activeCount > 0 || document.querySelectorAll('.is-migrating').length > 0)) {
-        scheduleNextPoll();
-      }
-    }
-  }
-
-  if (document.querySelector('.is-migrating')) {
-    startPolling();
-  }
+  });
 })();

@@ -325,7 +325,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /installations/prepare/status", s.protect("view", s.installationsPrepareStatus))
 	mux.HandleFunc("POST /installations/prepare/{id}/cancel", s.protect("images", s.installationsPrepareCancel))
 	mux.HandleFunc("POST /installations/prepare/{id}/dismiss", s.protect("images", s.installationsPrepareDismiss))
-	mux.HandleFunc("GET /assets/install-prepare.js", s.installPrepareScript)
 	mux.HandleFunc("GET /assets/download-search.js", downloadSearchScript)
 	mux.HandleFunc("GET /assets/now.js", nowScript)
 	mux.HandleFunc("GET /assets/network.js", networkScript)

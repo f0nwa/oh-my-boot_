@@ -134,6 +134,7 @@ func (s *Server) storageRecoverySettings(w http.ResponseWriter, r *http.Request)
 			detail += fmt.Sprintf(" rescan_enabled=%t rescan_interval=%dm", rescanCfg.RescanEnabled, rescanCfg.RescanIntervalMinutes)
 		}
 		if hasHash {
+			s.ops().NotifyExternal()
 			detail += fmt.Sprintf(" hash_index_enabled=%t hash_index_rate=%dMBps", rescanCfg.HashIndexEnabled, rescanCfg.HashIndexRateMBps)
 		}
 	}

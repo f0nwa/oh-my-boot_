@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/images"
@@ -578,7 +579,9 @@ func (s *Server) imageMigrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.ops().NotifyExternal()
+	center := s.ops()
+	center.external.recordMigrationStart(job, time.Now())
+	center.NotifyExternal()
 
 	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("X-Requested-With") == "XMLHttpRequest" {
 		w.Header().Set("Content-Type", "application/json")

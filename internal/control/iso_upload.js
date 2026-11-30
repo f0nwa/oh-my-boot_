@@ -35,14 +35,7 @@
     "Неверный формат контрольной суммы (ожидается %s hex-символов)": "Invalid checksum format (%s hex characters expected)",
     "Не удалось проверить URL": "Could not query URL",
     "Не удалось запустить загрузку по URL": "Could not start URL download",
-    "Запускаю загрузку…": "Starting download…",
-    "Отменить": "Cancel",
-    "Скрыть": "Dismiss",
-    "Скачано на %s (%s)": "Downloaded to %s (%s)",
-    "подтверждён": "verified",
-    "Загрузка отменена": "Download cancelled",
-    "Ошибка загрузки": "Download error",
-    "/с": "/s"
+    "Запускаю загрузку…": "Starting download…"
   };
   const tr = (text, ...args) => {
     let result = document.documentElement.lang === 'en' ? (english[text] || text) : text;
@@ -55,177 +48,6 @@
     }
     return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   };
-
-  // --- Server-side URL downloads status panel (Progress A) ---
-  const urlPanel = document.getElementById('url-downloads-panel');
-  let pollTimer = null;
-  let knownStates = new Map();
-
-  const stopPolling = () => {
-    if (pollTimer) {
-      window.clearTimeout(pollTimer);
-      pollTimer = null;
-    }
-  };
-
-  const schedulePoll = () => {
-    stopPolling();
-    if (document.hidden) return;
-    pollTimer = window.setTimeout(fetchURLDownloads, 1500);
-  };
-
-  const postURLJobAction = async (id, action) => {
-    if (!urlPanel) return;
-    try {
-      await fetch(`/images/url/downloads/${encodeURIComponent(id)}/${action}`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Accept': 'application/json',
-          'X-CSRF-Token': urlPanel.dataset.csrf || ''
-        }
-      });
-    } catch (_) {
-      // ignore transient errors; next poll updates state
-    }
-    fetchURLDownloads();
-  };
-
-  const renderURLJobs = jobs => {
-    if (!urlPanel) return;
-    if (!Array.isArray(jobs) || !jobs.length) {
-      urlPanel.hidden = true;
-      urlPanel.replaceChildren();
-      stopPolling();
-      return;
-    }
-    const canManage = urlPanel.dataset.canManage === '1';
-    let hasRunning = false;
-    let newlyDone = false;
-    const nextStates = new Map();
-    const frag = document.createDocumentFragment();
-
-    jobs.forEach(job => {
-      nextStates.set(job.id, job.state);
-      if (job.state === 'done' && knownStates.get(job.id) && knownStates.get(job.id) !== 'done') {
-        newlyDone = true;
-      }
-      if (job.state === 'running') hasRunning = true;
-
-      const card = document.createElement('div');
-      card.className = 'url-job';
-      if (job.state === 'done') card.classList.add('is-done');
-      else if (job.state === 'error' || job.state === 'canceled') card.classList.add('is-error');
-
-      const top = document.createElement('div');
-      top.className = 'url-job-top';
-
-      const dot = document.createElement('span');
-      dot.className = job.state === 'running'
-        ? 'dot dot-accent dot-pulse'
-        : (job.state === 'done' ? 'dot dot-ok' : 'dot dot-error');
-
-      const name = document.createElement('span');
-      name.className = 'url-job-name mono';
-      name.textContent = job.filename || job.path;
-
-      const sub = document.createElement('span');
-      sub.className = 'url-job-sub';
-      const target = job.folder ? `${job.storage_name} / ${job.folder}` : job.storage_name;
-      if (job.state === 'running') {
-        sub.textContent = `→ ${target}${job.host ? ' · ' + job.host : ''}`;
-      } else if (job.state === 'done') {
-        let msg = tr('Скачано на %s (%s)', target, formatBytes(job.bytes_done || job.bytes_total || 0));
-        if (job.checksum_verified && job.checksum_algo) {
-          msg += ` · ${job.checksum_algo.toUpperCase()} ${tr('подтверждён')}`;
-        }
-        sub.textContent = msg;
-      } else {
-        sub.textContent = job.error || (job.state === 'canceled' ? tr('Загрузка отменена') : tr('Ошибка загрузки'));
-      }
-
-      const right = document.createElement('div');
-      right.className = 'url-job-right';
-
-      if (job.state === 'running') {
-        const meta = document.createElement('span');
-        meta.className = 'url-job-meta mono';
-        const parts = [];
-        if (job.bytes_total > 0) {
-          parts.push(`${formatBytes(job.bytes_done || 0)} / ${formatBytes(job.bytes_total)}`);
-        } else if (job.bytes_done > 0) {
-          parts.push(formatBytes(job.bytes_done));
-        }
-        if (job.speed_bps > 0) {
-          parts.push(`${formatBytes(job.speed_bps)}${tr('/с')}`);
-        }
-        if (job.percent >= 0) {
-          parts.push(`${job.percent}%`);
-        }
-        meta.textContent = parts.join(' · ');
-        right.append(meta);
-      }
-
-      if (canManage) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = job.state === 'running' ? 'btn btn-ghost url-job-btn url-job-cancel' : 'btn btn-ghost url-job-btn';
-        btn.textContent = job.state === 'running' ? tr('Отменить') : tr('Скрыть');
-        btn.addEventListener('click', () => {
-          btn.disabled = true;
-          postURLJobAction(job.id, job.state === 'running' ? 'cancel' : 'dismiss');
-        });
-        right.append(btn);
-      }
-
-      top.append(dot, name, sub, right);
-      card.append(top);
-
-      if (job.state === 'running') {
-        const track = document.createElement('div');
-        track.className = 'url-job-track';
-        const fill = document.createElement('div');
-        fill.className = job.percent >= 0 ? 'url-job-fill' : 'url-job-fill is-indeterminate';
-        if (job.percent >= 0) fill.style.width = `${Math.min(100, Math.max(0, job.percent))}%`;
-        track.append(fill);
-        card.append(track);
-      }
-
-      frag.append(card);
-    });
-
-    knownStates = nextStates;
-    urlPanel.replaceChildren(frag);
-    urlPanel.hidden = false;
-    if (newlyDone) {
-      document.dispatchEvent(new Event('omb:refresh'));
-    }
-    if (hasRunning) schedulePoll();
-    else stopPolling();
-  };
-
-  async function fetchURLDownloads() {
-    if (!urlPanel) return;
-    try {
-      const res = await fetch('/images/url/downloads', {
-        credentials: 'same-origin',
-        headers: {'Accept': 'application/json'}
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      renderURLJobs(data.jobs || []);
-    } catch (_) {
-      // ignore transient network errors
-    }
-  }
-
-  if (urlPanel) {
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !urlPanel.hidden) fetchURLDownloads();
-      else stopPolling();
-    });
-    fetchURLDownloads();
-  }
 
   // --- Upload dialog (file XHR + URL mode on ISO tab) ---
   const form = document.getElementById('iso-upload-form');
@@ -559,7 +381,7 @@
       status.textContent = '';
       resetURLForm();
       dialog.close();
-      fetchURLDownloads();
+      window.OMB?.pollOperations?.({ afterMutation: true });
     } catch (_) {
       status.textContent = tr('Не удалось запустить загрузку по URL');
     } finally {

@@ -397,8 +397,6 @@ type pageData struct {
 	RescanMinutes         int
 	HashIndexEnabled      bool
 	HashIndexRateMBps     int
-	HashIndexStatus       images.HashIndexStatus
-	InstallPrepareStatus  InstallPrepareSnapshot
 	ImageInspectStatus    ImageInspectSnapshot
 	Storages              []images.Storage
 	ISOImages             []imageRow
@@ -508,9 +506,7 @@ func parsePages(lang string) *template.Template {
 		"installImageFilterList": installImageFilters,
 		"indexCount":             func(n int) string { return indexCountLabel(lang, n) },
 		"size":            func(n int64) string { return humanSize(lang, n) },
-		"hashSpeed":       func(bps int64) string { return formatHashSpeed(lang, bps) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
-		"prepareDuration": func(sec int64) string { return formatPrepareDuration(sec, lang) },
 		"queuePos":        func(i int) int { return i + 1 },
 		"hasEnoughSpace":  func(free, size int64) bool { return free >= size+(512<<20) },
 		"arch":            isoArch,
@@ -755,22 +751,6 @@ func humanSize(lang string, n int64) string {
 	return text + " " + translate(lang, unit)
 }
 
-func formatHashSpeed(lang string, bps int64) string {
-	if bps <= 0 {
-		return ""
-	}
-	mb := float64(bps) / (1024 * 1024)
-	unit := "МБ/с"
-	if lang == langEN {
-		unit = "MB/s"
-	}
-	if mb >= 10 {
-		return strconv.FormatInt(int64(mb+0.5), 10) + " " + unit
-	}
-	return strconv.FormatFloat(mb, 'f', 1, 64) + " " + unit
-}
-
-// usedPercent is how full a file system is, 0–100.
 func usedPercent(total, free int64) int {
 	if total <= 0 {
 		return 0

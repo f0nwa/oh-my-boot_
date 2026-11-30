@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 )
@@ -123,18 +122,11 @@ func TestInstallPrepareManagerFIFODeduplicateCancelDismiss(t *testing.T) {
 	}
 }
 
-func TestInstallPrepareEndpointsAndSSRBar(t *testing.T) {
+func TestInstallPrepareEndpoints(t *testing.T) {
 	srv, _, _ := recoveryServer("admin")
 	h := srv.Handler()
 
-	// Script endpoint
-	scriptRec := httptest.NewRecorder()
-	h.ServeHTTP(scriptRec, httptest.NewRequest(http.MethodGet, "/assets/install-prepare.js", nil))
-	if scriptRec.Code != http.StatusOK || !strings.Contains(scriptRec.Body.String(), "/installations/prepare/status") {
-		t.Fatalf("expected install-prepare.js 200, got %d", scriptRec.Code)
-	}
-
-	// Put a blocking active job and a queued job into the queue to verify SSR bar and API.
+	// Keep one job running while exercising status and cancel operations.
 	started := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)
@@ -150,27 +142,6 @@ func TestInstallPrepareEndpointsAndSSRBar(t *testing.T) {
 	queuedJob, _ := mgr.Enqueue(Installation{ID: 102, Title: "Win10 Queued"}, "admin", func(ctx context.Context, setStage func(string)) error {
 		return nil
 	})
-
-	// SSR on /installations renders #install-prepare-bar visible with active and queued items.
-	pageRec := httptest.NewRecorder()
-	h.ServeHTTP(pageRec, accountRequest(http.MethodGet, "/installations", nil))
-	if pageRec.Code != http.StatusOK {
-		t.Fatalf("GET /installations = %d", pageRec.Code)
-	}
-	body := pageRec.Body.String()
-	if !strings.Contains(body, `id="install-prepare-bar"`) || strings.Contains(body, `data-initial-busy="1" hidden`) {
-		t.Fatalf("expected visible #install-prepare-bar in SSR HTML")
-	}
-	if !strings.Contains(body, "Win11 Active") || !strings.Contains(body, "Win10 Queued") || !strings.Contains(body, "Сборка WinPE с драйверами") {
-		t.Fatalf("expected active and queued jobs in SSR bar")
-	}
-	wantSig := `data-initial-sig="a:` + activeJob.ID + `:winpe|q:` + queuedJob.ID + `"`
-	if !strings.Contains(body, wantSig) {
-		t.Fatalf("expected %s in SSR #install-prepare-bar", wantSig)
-	}
-	if !strings.Contains(body, `data-prepare-timer data-elapsed-sec="`) {
-		t.Fatalf("expected SSR timer attributes in #install-prepare-main")
-	}
 
 	// Status JSON endpoint
 	stRec := httptest.NewRecorder()

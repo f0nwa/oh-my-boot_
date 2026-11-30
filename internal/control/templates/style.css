@@ -1126,6 +1126,17 @@ tr.is-migrating td{background:var(--draft-bg)}
 .system-events-search-box .search-spinner{right:10px;margin-top:-7px;width:14px;height:14px}
 .system-events-filter.is-loading .system-events-search-box .search-spinner{opacity:1;animation:search-spin .7s linear infinite}
 .system-events-filter button{height:34px;min-height:34px;margin:0;white-space:nowrap}
+.system-events-filter button:disabled{opacity:.45;cursor:not-allowed}
+.btn-ok-outline{background:var(--panel);border-color:rgba(76,195,138,.32);color:var(--ok)}
+.btn-ok-outline:hover:not(:disabled){background:rgba(76,195,138,.12);border-color:var(--ok);color:var(--ok)}
+:root:not([data-theme=dark]) .btn-ok-outline{border-color:rgba(26,127,75,.3);color:var(--ok)}
+:root:not([data-theme=dark]) .btn-ok-outline:hover:not(:disabled){background:rgba(26,127,75,.08);border-color:var(--ok);color:var(--ok)}
+.btn-ok{background:var(--ok);border-color:var(--ok);color:#09140E;font-weight:600}
+:root:not([data-theme=dark]) .btn-ok{color:#fff}
+.btn-ok:hover{filter:brightness(1.06)}
+.ev-actions{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
+.ev-actions .system-event-resolve-form{display:inline-flex;margin:0}
+.ev-actions .system-event-resolve-form button{min-height:26px;height:26px;padding:0 9px;font-size:12px;margin:0}
 #system-events-results{transition:opacity .15s ease}
 #system-events-results.is-loading{opacity:.55;pointer-events:none}
 .dot-off{background:var(--off)}

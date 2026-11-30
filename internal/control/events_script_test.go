@@ -254,3 +254,159 @@ setTimeout(async () => {
 		t.Fatalf("expected test success, got output: %s", string(out))
 	}
 }
+
+func TestEventsScriptSystemResolveBehavior(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	nodeScript := `
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const scriptCode = fs.readFileSync(0, 'utf8');
+
+const docListeners = {};
+const fetchCalls = [];
+let dialogClosed = false;
+let dialogOpened = false;
+let tabBadgeRemoved = false;
+let navDotRemoved = false;
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    toggle: (c, force) => { if (force) set.add(c); else set.delete(c); return !!force; },
+    contains: (c) => set.has(c)
+  };
+}
+
+const tabBadge = { textContent: '1', remove() { tabBadgeRemoved = true; } };
+const navDot = { remove() { navDotRemoved = true; } };
+const resultsArea = { id: 'system-events-results', classList: makeClassList(), replaceChildren() {} };
+const filtersNav = { replaceChildren() {} };
+const resolveAllBtn = { textContent: '✓ Разрешить все (1)', disabled: false, replaceWith() {} };
+const filterForm = {
+  classList: makeClassList(),
+  getAttribute(name) { return name === 'action' ? '/events' : null; },
+  querySelector() { return null; }
+};
+const resolveDialog = {
+  id: 'system-events-resolve-all-dialog',
+  showModal() { dialogOpened = true; },
+  close() { dialogClosed = true; }
+};
+const openBtn = {
+  closest(sel) { return sel === '[data-system-events-resolve-all-open]' ? this : null; }
+};
+const submitBtn = { disabled: false };
+const resolveForm = {
+  getAttribute(name) { return name === 'action' ? '/events/system/resolve' : null; },
+  querySelector(sel) { return sel === 'button[type="submit"], button:not([type])' ? submitBtn : null; },
+  closest(sel) {
+    if (sel === '[data-system-resolve-form]') return this;
+    if (sel === '#system-events-resolve-all-dialog') return resolveDialog;
+    return null;
+  }
+};
+
+const documentMock = {
+  readyState: 'complete',
+  addEventListener(ev, fn) { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+  querySelectorAll() { return []; },
+  getElementById(id) {
+    if (id === 'system-events-resolve-all-dialog') return resolveDialog;
+    if (id === 'system-events-results') return resultsArea;
+    return null;
+  },
+  querySelector(sel) {
+    if (sel === '.system-events-filter') return filterForm;
+    if (sel === '.system-events-toolbar nav.filters') return filtersNav;
+    if (sel === '.tabs a[href*="tab=system"] .tab-badge') return tabBadge;
+    if (sel === '#topnav a[href="/events"] .nav-dot') return navDot;
+    if (sel === '[data-system-events-resolve-all-open]') return resolveAllBtn;
+    return null;
+  }
+};
+
+class AbortControllerMock { constructor() { this.signal = { aborted: false }; } abort() {} }
+class FormDataMock {
+  constructor(form) { this.form = form; }
+  entries() {
+    if (this.form === resolveForm) return [['csrf', 'tok'], ['scope', 'all']];
+    return [['tab', 'system'], ['sev', 'all'], ['cat', 'all']];
+  }
+  [Symbol.iterator]() { return this.entries()[Symbol.iterator](); }
+}
+class DOMParserMock {
+  parseFromString() {
+    return {
+      getElementById(id) { return id === 'system-events-results' ? { childNodes: [] } : null; },
+      querySelector(sel) {
+        if (sel === '.system-events-toolbar nav.filters') return { childNodes: [] };
+        if (sel === '[data-system-events-resolve-all-open]') return { textContent: '✓ Разрешить все', disabled: true };
+        return null;
+      }
+    };
+  }
+}
+
+const windowMock = {
+  location: { href: 'https://127.0.0.1:8443/events?tab=system' },
+  addEventListener() {},
+  history: { replaceState() {} },
+  fetch(url, opts) {
+    fetchCalls.push({ url, opts });
+    if (String(url).includes('/events/system/resolve')) {
+      return Promise.resolve({
+        ok: true,
+        redirected: false,
+        json: () => Promise.resolve({ ok: true, resolved: 1, active_errors: 0, resolvable: 0 })
+      });
+    }
+    return Promise.resolve({ ok: true, redirected: false, text: () => Promise.resolve('<html></html>') });
+  },
+  DOMParser: DOMParserMock,
+  AbortController: AbortControllerMock,
+  FormData: FormDataMock,
+  initInfiniteScroll() {}
+};
+windowMock.window = windowMock;
+
+vm.runInContext(scriptCode, vm.createContext({
+  window: windowMock, document: documentMock, location: windowMock.location,
+  fetch: windowMock.fetch, DOMParser: DOMParserMock, AbortController: AbortControllerMock,
+  FormData: FormDataMock, URL, URLSearchParams, setTimeout, clearTimeout, console
+}));
+
+(async () => {
+  docListeners['click'].forEach((fn) => fn({ target: openBtn }));
+  assert.strictEqual(dialogOpened, true, 'resolve-all button must open dialog');
+
+  let prevented = false;
+  docListeners['submit'].forEach((fn) => fn({ target: resolveForm, preventDefault: () => { prevented = true; } }));
+  assert.strictEqual(prevented, true, 'resolve form submit must preventDefault');
+
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+  assert.strictEqual(fetchCalls[0].url, '/events/system/resolve');
+  assert.strictEqual(fetchCalls[0].opts.method, 'POST');
+  assert.strictEqual(dialogClosed, true, 'dialog must close after resolve');
+  assert.strictEqual(tabBadgeRemoved, true, 'tab-badge must be removed when active_errors=0');
+  assert.strictEqual(navDotRemoved, true, 'topnav dot must be removed when active_errors=0');
+  assert.ok(fetchCalls.some((c) => String(c.url).includes('/events/content')), 'must refresh system events list');
+  console.log('ALL RESOLVE JS TESTS PASSED');
+})();
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "-e", nodeScript)
+	cmd.Stdin = strings.NewReader(string(eventsJS))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node resolve test failed: %v\nOutput: %s", err, string(out))
+	}
+	if !strings.Contains(string(out), "ALL RESOLVE JS TESTS PASSED") {
+		t.Fatalf("expected resolve test success, got output: %s", string(out))
+	}
+}

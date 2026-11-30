@@ -301,6 +301,7 @@ type pageData struct {
 	MaintenanceStorages   map[int64]bool
 	SystemEvents          []SystemEvent
 	SystemErrorCount      int
+	SystemResolvableCount int
 	SystemSev             string
 	SystemCat             string
 	SystemEventError      string

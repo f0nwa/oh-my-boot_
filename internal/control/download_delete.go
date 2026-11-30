@@ -74,6 +74,7 @@ func (s *Server) deleteInstallation(w http.ResponseWriter, r *http.Request, remo
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.delete", "ok", fmt.Sprintf("id=%d", id))
 	s.installPrepareManager().CancelForInstallation(id)
+	s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("prepare:%d", id), fmt.Sprintf("prepare-menu:%d", id))
 	_ = s.SyncBootAfterInstall(r.Context())
 	msg := "Загрузка удалена"
 	if installTitle != "" {

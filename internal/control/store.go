@@ -947,6 +947,13 @@ func (s Store) CountActiveSystemErrors(ctx context.Context) (int, error) {
 	return count, err
 }
 
+// CountResolvableSystemEvents returns how many unresolved error or warning system events exist.
+func (s Store) CountResolvableSystemEvents(ctx context.Context) (int, error) {
+	var count int
+	err := s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM system_events WHERE resolved_at IS NULL AND severity IN ('error', 'warning')`).Scan(&count)
+	return count, err
+}
+
 // ResolveSystemEvents marks active error and warning events matching the source key as resolved.
 func (s Store) ResolveSystemEvents(ctx context.Context, sourceKey string, resolvedAt time.Time) error {
 	if strings.TrimSpace(sourceKey) == "" {
@@ -957,6 +964,33 @@ func (s Store) ResolveSystemEvents(ctx context.Context, sourceKey string, resolv
 	}
 	_, err := s.Pool.Exec(ctx, `UPDATE system_events SET resolved_at = $1 WHERE source_key = $2 AND resolved_at IS NULL AND severity IN ('error', 'warning')`, resolvedAt, sourceKey)
 	return err
+}
+
+// ResolveSystemEventByID marks a single unresolved error or warning event as resolved.
+func (s Store) ResolveSystemEventByID(ctx context.Context, id int64, resolvedAt time.Time) (int64, error) {
+	if id <= 0 {
+		return 0, nil
+	}
+	if resolvedAt.IsZero() {
+		resolvedAt = time.Now().UTC()
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE system_events SET resolved_at = $1 WHERE id = $2 AND resolved_at IS NULL AND severity IN ('error', 'warning')`, resolvedAt, id)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ResolveAllActiveSystemEvents marks all unresolved error and warning events as resolved.
+func (s Store) ResolveAllActiveSystemEvents(ctx context.Context, resolvedAt time.Time) (int64, error) {
+	if resolvedAt.IsZero() {
+		resolvedAt = time.Now().UTC()
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE system_events SET resolved_at = $1 WHERE resolved_at IS NULL AND severity IN ('error', 'warning')`, resolvedAt)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // ResolveOrphanStorageEvents marks active error and warning events for deleted

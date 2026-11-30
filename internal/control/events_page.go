@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -140,6 +141,7 @@ func (s *Server) eventsTableData(r *http.Request) pageData {
 	data.SystemErrorCount = s.recentSystemErrorCount(r.Context())
 
 	if data.Tab == "system" {
+		data.SystemResolvableCount = s.resolvableSystemEventCount(r.Context())
 		store, ok := s.Store.(SystemEventStore)
 		if !ok {
 			data.SystemEventError = "Журнал системных событий недоступен"
@@ -327,4 +329,76 @@ func (s *Server) systemEventsClear(w http.ResponseWriter, r *http.Request) {
 		msg = "Журнал системных событий очищен"
 	}
 	http.Redirect(w, r, "/events?tab=system&message="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func safeSystemEventsReturnURL(raw string) string {
+	target := safeSectionReturnURL(raw, "/events", "tab", "sev", "cat", "q")
+	if target == "/events" {
+		return "/events?tab=system"
+	}
+	if !strings.Contains(target, "tab=") {
+		return target + "&tab=system"
+	}
+	return target
+}
+
+// systemEventsResolve manually marks a single active error/warning or all active
+// errors/warnings in system_events as resolved.
+func (s *Server) systemEventsResolve(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	store, ok := s.Store.(SystemEventStore)
+	if !ok {
+		http.Error(w, translate(lang, "Хранилище системных событий недоступно"), http.StatusServiceUnavailable)
+		return
+	}
+
+	scope := strings.TrimSpace(r.FormValue("scope"))
+	now := time.Now().UTC()
+	var resolved int64
+	var err error
+	var auditDetail string
+	var msg string
+
+	if scope == "all" {
+		resolved, err = store.ResolveAllActiveSystemEvents(r.Context(), now)
+		auditDetail = fmt.Sprintf("scope=all resolved=%d", resolved)
+		msg = "Активные ошибки и предупреждения отмечены исправленными"
+		if resolved == 0 {
+			msg = "Активных ошибок и предупреждений нет"
+		}
+	} else {
+		id, parseErr := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
+		if parseErr != nil || id <= 0 {
+			http.Error(w, translate(lang, "Некорректный идентификатор события"), http.StatusBadRequest)
+			return
+		}
+		scope = "single"
+		resolved, err = store.ResolveSystemEventByID(r.Context(), id, now)
+		auditDetail = fmt.Sprintf("id=%d resolved=%d", id, resolved)
+		msg = "Событие отмечено исправленным"
+		if resolved == 0 {
+			msg = "Событие уже исправлено или не найдено"
+		}
+	}
+	if err != nil {
+		_ = s.Store.Audit(r.Context(), info.User.ID, "system_events.resolve", "error", scope)
+		http.Error(w, translate(lang, "Не удалось разрешить событие"), http.StatusServiceUnavailable)
+		return
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "system_events.resolve", "ok", auditDetail)
+	s.RefreshNavBadges(r.Context())
+
+	if acceptsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"resolved":      resolved,
+			"active_errors": s.activeSystemErrorCount(r.Context()),
+			"resolvable":    s.resolvableSystemEventCount(r.Context()),
+			"message":       translate(lang, msg),
+		})
+		return
+	}
+	redirectWithNotice(w, r, safeSystemEventsReturnURL(r.FormValue("return_to")), translate(lang, msg))
 }

@@ -326,6 +326,7 @@ func (s *Server) fileServerSettingsSave(w http.ResponseWriter, r *http.Request) 
 		if s.Store != nil {
 			_ = s.Store.Audit(r.Context(), info.User.ID, "storage.file_server", "ok", detail)
 		}
+		s.resolveSystemEventsByKey(r.Context(), "storage:file_server")
 		s.recordSystemEvent(r.Context(), SystemEvent{
 			Severity:  "info",
 			Category:  "task",

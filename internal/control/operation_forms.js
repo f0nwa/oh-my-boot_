@@ -3,37 +3,13 @@
 
   if (typeof window.fetch !== 'function') return;
 
-  window.OMB = window.OMB || {};
-  window.OMB.watchOperation = (id, update, fail) => {
-    const poll = async () => {
-      try {
-        const response = await fetch('/api/operations', { headers: { Accept: 'application/json' } });
-        if (!response.ok || response.redirected) {
-          fail();
-          return;
-        }
-        const { items } = await response.json();
-        const operation = items.find((item) => item.id === id);
-        if (!operation) {
-          fail();
-          return;
-        }
-        update(operation);
-        if (operation.state === 'running' || operation.state === 'queued') window.setTimeout(poll, 2000);
-      } catch {
-        fail();
-      }
-    };
-    poll();
-  };
-
   const pending = new WeakSet();
   const batchAttempts = new WeakMap();
   const { submitError, canceledMessage } = document.currentScript.dataset;
   const statusURL = new URL(window.location.href);
   const operationID = statusURL.searchParams.get('operation');
 
-  if (operationID && operationID.startsWith('task:') && !document.querySelector('[data-ops-local-status]')) {
+  if (window.OMB?.watchOperation && operationID && operationID.startsWith('task:') && !document.querySelector('[data-ops-local-status]')) {
     const status = document.createElement('p');
     status.className = 'notice';
     status.setAttribute('role', 'status');
@@ -69,10 +45,9 @@
   async function recoverBatchSubmission(submissionID) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const response = await fetch('/api/operations', { headers: { Accept: 'application/json' } });
-        if (response.redirected) return null;
-        if (response.ok) {
-          const { items } = await response.json();
+        const snapshot = await window.OMB.pollOperations();
+        if (snapshot) {
+          const { items } = snapshot;
           const match = items.find((item) => item.kind === 'batch_delete' && item.meta?.submission_id === submissionID);
           if (match) return match;
         }
@@ -97,7 +72,12 @@
       return;
     }
 
+    const menu = form.dataset.opsAsyncForm === 'menu';
     const batch = form.hasAttribute('data-ops-batch-delete');
+    if (!window.OMB?.pollOperations) return;
+    const menuStatus = (sending, result) => {
+      if (menu) document.dispatchEvent(new CustomEvent('omb:menu-submit', { detail: { sending, result } }));
+    };
     if (batch && typeof window.crypto?.randomUUID !== 'function') return;
     const submitter = event.submitter;
     const body = new URLSearchParams(new FormData(form, submitter));
@@ -111,6 +91,7 @@
     event.preventDefault();
     pending.add(form);
     if (submitter) submitter.disabled = true;
+    menuStatus(true);
 
     let error = form.querySelector('[data-ops-form-error]');
     if (!error) {
@@ -122,9 +103,7 @@
       form.prepend(error);
     }
     error.hidden = true;
-    const accept = (id, target) => {
-      const nextURL = new URL(target, window.location.href);
-      nextURL.searchParams.set('operation', id);
+    const accept = (id, target, result) => {
       if (batch) {
         batchAttempts.delete(form);
         form.dispatchEvent(new CustomEvent('omb:batch-accepted', {
@@ -133,6 +112,12 @@
       }
       const dialog = form.closest('dialog');
       if (dialog && dialog.open) dialog.close();
+      if (menu) {
+        menuStatus(false, result);
+        return;
+      }
+      const nextURL = new URL(target, window.location.href);
+      nextURL.searchParams.set('operation', id);
       window.location.assign(nextURL);
     };
     try {
@@ -150,8 +135,8 @@
       }
       const target = response.headers.get('Location');
       if (response.status === 202 && target) {
-        const { operation } = await response.json();
-        accept(operation.id, target);
+        const result = await response.json();
+        accept(result.operation.id, target, result);
         return;
       }
 
@@ -171,7 +156,8 @@
       error.textContent = submitError;
     } finally {
       pending.delete(form);
-      if (submitter) submitter.disabled = false;
+      if (submitter && !menu) submitter.disabled = false;
+      menuStatus(false);
     }
 
     error.hidden = false;

@@ -64,6 +64,17 @@ type OperationsHeaderSummary struct {
 	MenuPublishAuthor string `json:"menu_publish_author,omitempty"`
 }
 
+func (s OperationsHeaderSummary) BusyCount() int {
+	return s.ActiveCount + s.QueuedCount
+}
+
+func (s OperationsHeaderSummary) BadgeCount() int {
+	if busy := s.BusyCount(); busy > 0 {
+		return busy
+	}
+	return s.ErrorCount
+}
+
 type OperationsSnapshot struct {
 	OperationsHeaderSummary
 	Items []Operation `json:"items"`

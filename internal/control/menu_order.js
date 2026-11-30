@@ -1,7 +1,8 @@
 // Drag menu items and folders by their ⋮⋮ handle (or reorder with arrow keys
 // on the handle). Visual drop indicators mark exact insertion points without
 // mutating DOM during dragover; drop saves keys and folders atomically.
-(function () {
+(function initMenuOrder() {
+  document.addEventListener('omb:menu-editor-refresh', initMenuOrder);
   var list = document.getElementById("menu-items");
   if (!list) return;
   var csrf = list.dataset.csrf;
@@ -379,7 +380,8 @@
 })();
 
 // Live ASCII validation for menu inspector forms (item title/folder and Diagnostics).
-(function () {
+(function initMenuInspector() {
+  document.addEventListener('omb:menu-editor-refresh', initMenuInspector);
   var fields = document.querySelectorAll(".inspector [data-ascii-field]");
   if (!fields.length) return;
   var en = document.documentElement.lang === "en";

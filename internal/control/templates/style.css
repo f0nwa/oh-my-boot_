@@ -1625,3 +1625,65 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .local-boot-strip-actions form{margin:0}
 .local-boot-strip-actions .btn{margin:0}
 .pill .dot,.local-boot-strip .dot{margin-right:0}
+
+/* Operations center */
+.ops-wrap{display:flex;flex:none;align-items:center}
+.ops-trigger.btn{margin:0;min-height:32px;padding:0 9px;font-size:12px;white-space:nowrap}
+.ops-icon{display:none;width:16px;height:16px;flex:none}
+.ops-dot{width:7px;height:7px;border-radius:50%;background:var(--off);flex:none}
+.ops-trigger.is-running{border-color:var(--draft-line);background:var(--draft-bg)}
+.ops-trigger.is-running .ops-dot{background:var(--accent);animation:dot-fade .8s ease-in-out infinite alternate}
+.ops-trigger.is-error{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad-text)}
+.ops-trigger.is-error .ops-dot{background:var(--bad)}
+.ops-count{font-family:var(--mono);font-size:11px;font-weight:600}
+.ops-popover{display:none;position:fixed;inset:auto;z-index:21;margin:0;width:min(480px,calc(100vw - 32px));max-height:min(76vh,520px,var(--ops-space,520px));padding:0;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.16);overflow:auto}
+.ops-popover:is(:popover-open,.is-open){display:flex;flex-direction:column}
+.ops-head,.ops-filters,.ops-footer{display:flex;align-items:center;gap:8px;padding:10px 14px;flex:none}
+.ops-head{align-items:flex-start}
+.ops-head>div,.ops-footer>span{flex:1;min-width:0}
+.ops-head h2,.ops-head p,.ops-item p{margin:0}
+.ops-head h2{font-size:16px;line-height:1.4}
+.ops-head p,.ops-footer{font-size:12px}
+.ops-popover .btn{margin:0;min-height:28px;padding:0 8px;font-size:12px}
+.ops-popover .btn[aria-disabled=true]{opacity:.55;cursor:default}
+#ops-close{font-size:18px;line-height:1}
+.ops-filters{padding-top:0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ops-filters .btn{border-radius:999px}
+.ops-filters .btn[aria-pressed=true]{background:var(--chip);color:var(--text)}
+.ops-list{overflow:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;padding:0 14px}
+.ops-group{margin:0}
+.ops-group h3{margin:12px 0 4px;color:var(--muted);font-size:11px;font-weight:600}
+.ops-items{margin:0 0 8px;padding:0;list-style:none}
+.ops-item{display:grid;gap:5px;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.ops-item:last-child{border-bottom:0}
+.ops-item-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.ops-state{color:var(--muted);font-size:11px;flex:none}
+.ops-item[data-state=running] .ops-state,.ops-item[data-state=queued] .ops-state{color:var(--accent-ink)}
+.ops-item[data-state=done] .ops-state{color:var(--ok)}
+.ops-item[data-state=error] .ops-state,.ops-item-error{color:var(--bad-text)}
+.ops-progress{width:100%;height:6px;accent-color:var(--accent)}
+.ops-progress[value]{appearance:none;border:0;border-radius:4px;background:var(--chip);overflow:hidden}
+.ops-progress[value]::-webkit-progress-bar{background:var(--chip)}
+.ops-progress[value]::-webkit-progress-value{background:var(--accent)}
+.ops-progress[value]::-moz-progress-bar{background:var(--accent)}
+.ops-stats,.ops-actions{display:flex;flex-wrap:wrap;gap:4px 10px}
+.ops-actions .btn{border-color:var(--line)}
+.ops-stats{font-size:11px}
+.ops-elapsed{margin-left:auto}
+.ops-footer{border-top:1px solid var(--line)}
+.ops-empty{margin:14px 0}
+#ops-error{margin:8px 14px;flex:none}
+.ops-fragment{display:contents}
+[data-ops-menu-draft]:not(.is-publishing) [data-ops-publishing],.is-publishing [data-ops-draft-idle]{display:none}
+[data-ops-publishing]{font-weight:600;color:var(--accent-ink)}
+@media (max-width:760px){
+  .topbar{column-gap:8px}
+  .nav-check:not(:checked)~.topbar-end{display:flex;width:auto;padding-bottom:0}
+  .nav-check:not(:checked)~.topbar-end>:not(.ops-wrap){display:none}
+  .ops-popover .btn{min-height:36px}
+}
+@media (max-width:440px){
+  .ops-trigger-label{display:none}
+  .ops-icon{display:block}
+}
+@media (prefers-reduced-motion:reduce){.ops-trigger.is-running .ops-dot{animation:none}}

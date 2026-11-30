@@ -6,8 +6,9 @@
     "Загрузка отменена.": "Upload cancelled.",
     "Передаю пакет…": "Uploading package…",
     "Передано %s%. Сервер проверит состав пакета.": "Transferred %s%. The server will check the package contents.",
-    "Файл передан — сервер проверяет состав пакета…": "File transferred — the server is verifying the package contents…",
-    "Файл передан · сервер проверяет пакет…": "File transferred · server verifying package…",
+    "Файл передан. Ожидаем подтверждения…": "File uploaded. Waiting for confirmation…",
+    "Операция отменена": "Operation canceled",
+    "Не удалось обновить состояние операции": "Could not refresh the operation status",
     "%s из %s · передача": "%s of %s · uploading",
     "Пакет добавлен · список обновлён": "Package added · list updated",
     "Пакет драйвера": "Driver package"
@@ -99,17 +100,36 @@
     });
   };
 
+  let catalogRefreshTimer;
+  let catalogRefreshGeneration = 0;
+  const catalogHasInteraction = section => {
+    if (section.querySelector('dialog[open], [data-bulk-select-row]:checked')) return true;
+    const active = document.activeElement;
+    if (active && section.contains(active) && active.matches('input, textarea, select')) return true;
+    try { return Boolean(section.querySelector(':popover-open')); } catch { return false; }
+  };
   const refreshPackagesSection = () => {
     if (typeof window === 'undefined' || !window.fetch || !window.DOMParser) return;
     const current = document.getElementById('driver-packages-section');
     if (!current) return;
+    const generation = ++catalogRefreshGeneration;
+    window.clearTimeout(catalogRefreshTimer);
+    const deferRefresh = () => { catalogRefreshTimer = window.setTimeout(refreshPackagesSection, 1500); };
+    if (catalogHasInteraction(current)) {
+      deferRefresh();
+      return;
+    }
     window.fetch(window.location.href, {
       credentials: 'same-origin',
       headers: { Accept: 'text/html' }
     })
       .then(res => (res.ok && !res.redirected ? res.text() : null))
       .then(html => {
-        if (!html) return;
+        if (!html || generation !== catalogRefreshGeneration) return;
+        if (catalogHasInteraction(current)) {
+          deferRefresh();
+          return;
+        }
         const parsed = new window.DOMParser().parseFromString(html, 'text/html');
         const freshHead = parsed.getElementById('driver-page-actions');
         const currentHead = document.getElementById('driver-page-actions');
@@ -323,13 +343,15 @@
       request = xhr;
       activeRequest = xhr;
       xhr.open('POST', '/drivers/import');
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.setRequestHeader('X-CSRF-Token', form.dataset.csrf);
       xhr.upload.onprogress = ev => {
         if (ev.lengthComputable && ev.total > 0) {
           const pct = Math.min(100, Math.round(ev.loaded * 100 / ev.total));
           progress.value = pct;
           if (pct >= 100) {
-            status.textContent = tr('Файл передан — сервер проверяет состав пакета…');
-            if (dock) dock.progress(100, tr('Файл передан · сервер проверяет пакет…'));
+            status.textContent = tr('Файл передан. Ожидаем подтверждения…');
+            if (dock) dock.progress(100, tr('Файл передан. Ожидаем подтверждения…'));
           } else {
             status.textContent = tr('Передано %s%. Сервер проверит состав пакета.', pct);
             if (dock) dock.progress(pct, tr('%s из %s · передача', formatBytes(ev.loaded), formatBytes(ev.total)));
@@ -344,7 +366,40 @@
         request = null;
         if (activeRequest === xhr) activeRequest = null;
         busy(false);
-        if (ok) {
+        const isJSON = (xhr.getResponseHeader('Content-Type') || '').includes('application/json');
+        let response;
+        if (isJSON) {
+          try { response = JSON.parse(errText); } catch {}
+        }
+        if (xhr.status === 202 && response && response.operation && response.operation.id) {
+          if (uploadDialog && uploadDialog.open) uploadDialog.close();
+          if (dock) dock.dismiss();
+          resetUploadForms();
+          const target = xhr.getResponseHeader('Location');
+          const results = document.getElementById('driver-import-results');
+          if (!results || !window.OMB || typeof window.OMB.watchOperation !== 'function') {
+            if (target) window.location.assign(target);
+            return;
+          }
+          const notice = document.createElement('p');
+          notice.className = 'notice';
+          notice.setAttribute('role', 'status');
+          results.prepend(notice);
+          const show = (operation) => {
+            const failed = operation.state === 'error' || operation.state === 'canceled';
+            notice.classList.toggle('error', failed);
+            notice.textContent = operation.error || (operation.state === 'canceled' ? tr('Операция отменена') :
+              operation.detail || operation.stage_label || operation.title);
+          };
+          show(response.operation);
+          window.OMB.watchOperation(response.operation.id, (operation) => {
+            show(operation);
+            if (operation.state === 'done') refreshPackagesSection();
+          }, () => {
+            notice.classList.add('error');
+            notice.textContent = tr('Не удалось обновить состояние операции');
+          });
+        } else if (ok) {
           if (wasOpen) {
             if (dock) dock.dismiss();
             // Follow the server's result page: it says whether the package is new or already in the catalog.
@@ -357,7 +412,7 @@
             refreshPackagesSection();
           }
         } else {
-          const failMsg = errText || tr('Не удалось загрузить пакет.');
+          const failMsg = (response && response.error) || (!isJSON && errText) || tr('Не удалось загрузить пакет.');
           status.textContent = failMsg;
           if (dock) {
             if (wasOpen) dock.dismiss();

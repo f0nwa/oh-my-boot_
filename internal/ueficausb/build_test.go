@@ -254,6 +254,28 @@ func TestBuildUsesCache(t *testing.T) {
 	}
 }
 
+func TestCachedRejectsOldBootWIMWithoutRebuilding(t *testing.T) {
+	b, runner := newBuilder(t)
+	if _, err := b.Cached(t.Context(), 17, LoaderPCA2011); !errors.Is(err, ErrMissing) {
+		t.Fatalf("empty cache: %v", err)
+	}
+	first, err := b.Build(t.Context(), 17, LoaderPCA2011)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := b.Cached(t.Context(), 17, LoaderPCA2011); err != nil || cached != first {
+		t.Fatalf("current archive: %+v, %v", cached, err)
+	}
+	calls := len(runner.calls)
+	writeFile(t, filepath.Join(b.MediaRoot, "17", "sources", "boot.wim"), "different source")
+	if _, err := b.Cached(t.Context(), 17, LoaderPCA2011); !errors.Is(err, ErrMissing) || len(runner.calls) != calls {
+		t.Fatalf("stale cache: %v, runner calls %d -> %d", err, calls, len(runner.calls))
+	}
+	if _, err := os.Stat(filepath.Join(b.CacheRoot, first.Key+".zip")); err != nil {
+		t.Fatalf("lookup must leave the archive in place: %v", err)
+	}
+}
+
 func TestBuildRebuildsWhenBootWIMChanges(t *testing.T) {
 	b, _ := newBuilder(t)
 	first, err := b.Build(context.Background(), 17, LoaderPCA2011)

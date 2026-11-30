@@ -3,17 +3,21 @@ package control
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
+
+	"omb/internal/ueficausb"
 )
 
 // «Библиотека → USB-носители»: the WinPE USB stick that enables the
 // Microsoft UEFI CA key, built from a ready ISO profile with the chosen
-// boot loader. Works without JavaScript; usb.js only refreshes the summary.
+// boot loader. The browser streams a cached download directly.
 
 //go:embed usb.js
 var usbJS []byte
@@ -33,9 +37,10 @@ type usbProfile struct {
 }
 
 type usbView struct {
-	Profiles []usbProfile
-	Selected usbProfile
-	Loader   string
+	Profiles  []usbProfile
+	Selected  usbProfile
+	Loader    string
+	Operation *Operation
 }
 
 // Archive is the file name the download gets.
@@ -75,64 +80,145 @@ func (s *Server) usbPage(w http.ResponseWriter, r *http.Request) {
 			view.Selected = p
 		}
 	}
+	if id := form.Get("operation"); id != "" {
+		user := requestInfo(r).User
+		for _, operation := range s.ops().Snapshot(user.Role, normalizeLanguage(user.Language)).Items {
+			if operation.ID == id && operation.Kind == "usb_build" {
+				view.Operation = &operation
+				break
+			}
+		}
+	}
 	data.USB = view
 	render(w, "usb", data)
 }
 
-// ueficaUSBDownload streams the "enable the Microsoft UEFI CA key" USB stick
-// archive of a ready Windows ISO profile. Errors are shown on the USB page.
-func (s *Server) ueficaUSBDownload(w http.ResponseWriter, r *http.Request) {
+func (s *Server) ueficaUSBProfile(r *http.Request) (WindowsProfile, string, int, error) {
 	if s.UEFICAUSB == nil {
-		http.Error(w, "Сборка флешки недоступна", http.StatusServiceUnavailable)
-		return
+		return WindowsProfile{}, "", http.StatusServiceUnavailable, errors.New("Сборка флешки недоступна")
 	}
 	loader := r.FormValue("loader")
 	if loader != "2011" && loader != "2023" {
-		http.Error(w, "Неизвестный загрузчик", http.StatusBadRequest)
-		return
+		return WindowsProfile{}, "", http.StatusBadRequest, errors.New("Неизвестный загрузчик")
 	}
 	id, err := strconv.ParseInt(r.FormValue("profile_id"), 10, 64)
-	ready := false
-	if err == nil {
+	if err == nil && id > 0 {
 		profiles, err := s.Store.WindowsProfiles(r.Context())
 		if err != nil {
-			http.Error(w, "Не удалось прочитать профили Windows ISO", http.StatusInternalServerError)
-			return
+			return WindowsProfile{}, "", http.StatusInternalServerError, errors.New("Не удалось прочитать профили Windows ISO")
 		}
 		for _, p := range profiles {
-			ready = ready || (p.ID == id && p.State == "ready" && p.BootMode == "")
+			if p.ID == id && p.State == "ready" && p.BootMode == "" {
+				return p, loader, 0, nil
+			}
 		}
 	}
-	if !ready {
-		http.Error(w, "Профиль не подготовлен", http.StatusNotFound)
+	return WindowsProfile{}, "", http.StatusNotFound, errors.New("Профиль не подготовлен")
+}
+
+func (s *Server) ueficaUSBDownload(w http.ResponseWriter, r *http.Request) {
+	profile, loader, status, err := s.ueficaUSBProfile(r)
+	if err != nil {
+		writeFormOperationError(w, r, status, err.Error())
+		return
+	}
+	id := profile.ID
+	result, err := s.UEFICAUSB.CachedUEFICAUSB(r.Context(), id, loader)
+	if err == nil {
+		s.streamUEFICAUSB(w, r, id, loader, result)
+		return
+	}
+	if !errors.Is(err, ueficausb.ErrMissing) {
+		writeFormOperationError(w, r, http.StatusBadGateway, "Не удалось проверить архив USB")
+		return
+	}
+	query := url.Values{"profile_id": {strconv.FormatInt(id, 10)}, "loader": {loader}}
+	download := "/usb/uefica/download?" + query.Encode()
+	user := requestInfo(r).User
+	detail := fmt.Sprintf("%d-%s", id, loader)
+	center := s.ops()
+	taskID, _, err := center.runner.Enqueue(TaskRequest{
+		Lane: "usb", DedupKey: "usb:" + detail, Kind: "usb_build", Category: "usb",
+		Title: "Сборка USB UEFI CA", Object: profile.Title, Author: user.Username, EventLink: "/usb",
+		Permission: "view",
+		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+			progress.SetStage("build", "Сборка USB UEFI CA")
+			_, err := s.UEFICAUSB.BuildUEFICAUSB(ctx, id, loader)
+			auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if err != nil {
+				log.Printf("uefica-usb %s: %v", detail, err)
+				_ = s.Store.Audit(auditCtx, user.ID, "uefica-usb.build", "error", detail)
+				return TaskResult{}, errors.New("Не удалось собрать флешку")
+			}
+			_ = s.Store.Audit(auditCtx, user.ID, "uefica-usb.build", "ok", detail)
+			return TaskResult{
+				Detail:  "Архив USB готов",
+				Actions: []OperationAction{{Kind: "download", Label: "Скачать ZIP", Href: download}},
+			}, nil
+		},
+	})
+	if err != nil {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось поставить операцию в очередь")
+		return
+	}
+	query.Set("operation", taskID)
+	writeAsyncAccepted(w, r, "/usb?"+query.Encode(), "Сборка USB запущена в фоне", taskID, center)
+}
+
+func (s *Server) ueficaUSBCachedDownload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	profile, loader, status, err := s.ueficaUSBProfile(r)
+	if err != nil {
+		writeFormOperationError(w, r, status, err.Error())
+		return
+	}
+	result, err := s.UEFICAUSB.CachedUEFICAUSB(r.Context(), profile.ID, loader)
+	if errors.Is(err, ueficausb.ErrMissing) {
+		writeFormOperationError(w, r, http.StatusNotFound, "Соберите архив USB заново")
+		return
+	}
+	if err != nil {
+		writeFormOperationError(w, r, http.StatusBadGateway, "Не удалось проверить архив USB")
+		return
+	}
+	s.streamUEFICAUSB(w, r, profile.ID, loader, result)
+}
+
+func setUSBDownloadHeaders(w http.ResponseWriter, id int64, loader string, size int64) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="omb-uefica-%d-%s.zip"`, id, loader))
+}
+
+func (s *Server) streamUEFICAUSB(w http.ResponseWriter, r *http.Request, id int64, loader string, result ueficausb.Result) {
+	if r.Method == http.MethodHead {
+		setUSBDownloadHeaders(w, id, loader, result.Size)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	detail := fmt.Sprintf("%d-%s", id, loader)
 	user := requestInfo(r).User.ID
-	// The audit row must be written even when the browser cancels the
-	// download, which also cancels the request context.
-	auditCtx := context.WithoutCancel(r.Context())
-	result, err := s.UEFICAUSB.BuildUEFICAUSB(r.Context(), id, loader)
-	var body io.ReadCloser
-	var size int64
-	if err == nil {
-		body, size, err = s.UEFICAUSB.OpenUEFICAUSB(r.Context(), result.Key)
+	audit := func(outcome string) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+		defer cancel()
+		_ = s.Store.Audit(ctx, user, "uefica-usb.download", outcome, detail)
 	}
+	body, size, err := s.UEFICAUSB.OpenUEFICAUSB(r.Context(), result.Key)
 	if err != nil {
 		log.Printf("uefica-usb %s: %v", detail, err)
-		_ = s.Store.Audit(auditCtx, user, "uefica-usb.download", "error", detail)
-		http.Error(w, "Не удалось собрать флешку", http.StatusBadGateway)
+		audit("error")
+		writeFormOperationError(w, r, http.StatusBadGateway, "Не удалось скачать архив USB")
 		return
 	}
 	defer body.Close()
 	// The archive is several hundred megabytes: lift the server's write timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Hour))
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="omb-uefica-%d-%s.zip"`, id, loader))
+	setUSBDownloadHeaders(w, id, loader, size)
 	outcome := "ok"
 	if n, err := io.Copy(w, body); err != nil || n != size {
 		outcome = "error"
 	}
-	_ = s.Store.Audit(auditCtx, user, "uefica-usb.download", outcome, detail)
+	audit(outcome)
 }

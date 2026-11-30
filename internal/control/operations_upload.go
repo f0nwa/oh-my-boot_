@@ -46,6 +46,9 @@ func (t *ActiveUploadTracker) WrapReader(category, title, object, author string,
 		State: "running", Percent: percent, BytesTotal: max(total, 0), StartedAt: operationTime(now),
 		redactForNonAdmin: redact,
 	}}
+	if category == "system" {
+		t.active[id].op.Actions = []OperationAction{{Kind: "open", Label: "Перейти в раздел «Система»", Href: "/system"}}
+	}
 	t.mu.Unlock()
 	return &trackedUploadReader{ReadCloser: body, tracker: t, id: id}, func(err error) { t.finish(id, err) }
 }

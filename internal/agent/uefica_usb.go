@@ -20,7 +20,7 @@ type UEFICAUSBRequest struct {
 // FreeBytes reports the free space of the file system that holds root.
 func FreeBytes(root string) (uint64, error) { return driverFreeBytes(root) }
 
-// HandlerWithUEFICAUSB adds POST /uefica-usb/build, GET /uefica-usb/archives and GET /uefica-usb/file/{key}.
+// HandlerWithUEFICAUSB adds POST /uefica-usb/build, the cache queries, and the archive stream.
 func HandlerWithUEFICAUSB(inner http.Handler, b *ueficausb.Builder) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", inner)
@@ -35,6 +35,24 @@ func HandlerWithUEFICAUSB(inner http.Handler, b *ueficausb.Builder) http.Handler
 		}
 		result, err := b.Build(r.Context(), req.ProfileID, ueficausb.Loader(req.Loader))
 		if !writeUEFICAUSBError(w, err) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	})
+	mux.HandleFunc("GET /uefica-usb/cache", func(w http.ResponseWriter, r *http.Request) {
+		if b == nil {
+			http.Error(w, "USB stick builder unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		id, err := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+		if err != nil {
+			writeUEFICAUSBError(w, ueficausb.ErrInvalid)
+			return
+		}
+		result, err := b.Cached(r.Context(), id, ueficausb.Loader(r.URL.Query().Get("loader")))
+		if err != nil && !errors.Is(err, ueficausb.ErrMissing) {
+			writeUEFICAUSBError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

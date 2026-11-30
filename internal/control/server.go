@@ -162,6 +162,7 @@ type DriverConfigAPI interface {
 // UEFICAUSBAPI builds and streams the "enable the Microsoft UEFI CA key" USB stick archive.
 type UEFICAUSBAPI interface {
 	BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
+	CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
 	OpenUEFICAUSB(ctx context.Context, key string) (io.ReadCloser, int64, error)
 	UEFICAUSBArchives(ctx context.Context) ([]ueficausb.Archive, error)
 }
@@ -424,6 +425,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
 	mux.HandleFunc("POST /usb/uefica", s.protect("view", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
+	mux.HandleFunc("GET /usb/uefica/download", s.protect("view", s.ueficaUSBCachedDownload))
 	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
 	mux.HandleFunc("POST /ubuntu-autoinstall/upload", s.protect("images", withPageErrors(s.answersPage, s.ubuntuAutoinstallUpload)))
@@ -595,9 +597,23 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					return
 				}
 			} else if r.Pattern == "POST /drivers/import" {
+				if csrf := r.Header.Get("X-CSRF-Token"); csrf != "" {
+					headerCSRF = true
+					if !CheckCSRF(cookie.Value, csrf) {
+						s.rejectCSRF(w, r, user, action)
+						return
+					}
+				}
 				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
 				r.Body = http.MaxBytesReader(w, r.Body, drivers.MaxArchiveBytes+(1<<20))
+				var finish func(error)
+				r.Body, finish = s.ops().uploads.WrapReader("drivers", "Загрузка архива драйверов", "", user.Username, r.Body, r.ContentLength, false)
+				defer finish(errDriverUpload)
+				r = r.WithContext(context.WithValue(r.Context(), driverUploadFinishKey{}, finish))
 				err = r.ParseMultipartForm(8 << 20)
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
 			} else if r.Pattern == "POST /machines/import" {
 				if r.ContentLength > maxMachineCSVBytes+(64<<10) {
 					http.Error(w, translate(normalizeLanguage(user.Language), "Файл больше 1 МБ"), http.StatusRequestEntityTooLarge)
@@ -638,15 +654,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 				}
 			}
 			if err != nil || !CheckCSRF(cookie.Value, csrf) {
-				_ = s.Store.Audit(r.Context(), user.ID, "denied:"+action, "csrf", "")
-				msg := translate(normalizeLanguage(user.Language), "Недействительный токен формы")
-				if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("X-Requested-With") == "XMLHttpRequest" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusForbidden)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-					return
-				}
-				http.Error(w, msg, http.StatusForbidden)
+				s.rejectCSRF(w, r, user, action)
 				return
 			}
 		}
@@ -697,6 +705,16 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 		ctx := context.WithValue(r.Context(), ctxKey{}, info)
 		translateErrors(normalizeLanguage(user.Language), next)(w, r.WithContext(ctx))
 	}
+}
+
+func (s *Server) rejectCSRF(w http.ResponseWriter, r *http.Request, user User, action string) {
+	_ = s.Store.Audit(r.Context(), user.ID, "denied:"+action, "csrf", "")
+	message := translate(normalizeLanguage(user.Language), "Недействительный токен формы")
+	if requestWantsJSON(r) {
+		writeJSONError(w, http.StatusForbidden, message)
+		return
+	}
+	http.Error(w, message, http.StatusForbidden)
 }
 
 func isForcedPasswordAllowed(r *http.Request) bool {

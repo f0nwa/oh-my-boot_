@@ -2,7 +2,10 @@ package control
 
 import (
 	"archive/zip"
+	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -230,12 +233,15 @@ func (s *Server) driverPackageUpdateMetadata(w http.ResponseWriter, r *http.Requ
 	http.Redirect(w, r, "/drivers?message="+url.QueryEscape("Свойства пакета драйверов обновлены"), http.StatusSeeOther)
 }
 
+type driverUploadFinishKey struct{}
+
+var errDriverUpload = errors.New("Не удалось принять архив драйверов")
+
 func (s *Server) driversImport(w http.ResponseWriter, r *http.Request) {
 	if s.DriverPackages == nil || r.MultipartForm == nil {
-		http.Error(w, "Импорт драйверов недоступен", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Импорт драйверов недоступен")
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
 	var rawTitle, rawDesc string
 	if vals := r.MultipartForm.Value["title"]; len(vals) > 0 {
 		rawTitle = vals[0]
@@ -245,79 +251,113 @@ func (s *Server) driversImport(w http.ResponseWriter, r *http.Request) {
 	}
 	title, ok := normalizeDriverPackageTitle(rawTitle)
 	if !ok {
-		http.Error(w, "Название пакета: до 100 символов без управляющих знаков", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Название пакета: до 100 символов без управляющих знаков")
 		return
 	}
 	desc, ok := normalizeDriverPackageDescription(rawDesc)
 	if !ok {
-		http.Error(w, "Описание пакета: до 400 символов без управляющих знаков", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Описание пакета: до 400 символов без управляющих знаков")
 		return
 	}
-	archive, size, err := spoolDriverUpload(r)
+	archive, size, digest, err := spoolDriverUpload(r)
 	if err != nil {
-		http.Error(w, "Некорректный пакет: "+err.Error(), http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Некорректный пакет: "+err.Error())
 		return
 	}
-	defer os.Remove(archive.Name())
-	defer archive.Close()
-	if _, err := archive.Seek(0, io.SeekStart); err != nil {
-		http.Error(w, "Не удалось прочитать пакет", http.StatusInternalServerError)
+	name := archive.Name()
+	cleanup := func() { _ = os.Remove(name) }
+	if err := archive.Close(); err != nil {
+		cleanup()
+		writeFormOperationError(w, r, http.StatusInternalServerError, "Не удалось прочитать пакет")
 		return
 	}
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-	inventory, err := s.DriverPackages.ImportDriverPackage(r.Context(), archive, size)
-	if err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver.import", "error", "agent")
-		http.Error(w, "Не удалось проверить пакет драйвера: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	created, err := s.Store.CreateDriverPackage(r.Context(), inventory, title, desc)
-	if err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver.import", "error", "database")
-		http.Error(w, "Не удалось добавить пакет в каталог", http.StatusServiceUnavailable)
-		return
+	if finish, ok := r.Context().Value(driverUploadFinishKey{}).(func(error)); ok {
+		finish(nil)
 	}
 	pkgName := title
-	if pkgName == "" && len(r.MultipartForm.File["zip"]) > 0 && r.MultipartForm.File["zip"][0].Filename != "" {
-		pkgName = r.MultipartForm.File["zip"][0].Filename
+	if zipFiles := r.MultipartForm.File["zip"]; pkgName == "" && len(zipFiles) > 0 {
+		pkgName = zipFiles[0].Filename
+	}
+	actor := requestInfo(r).User
+	center := s.ops()
+	id, duplicate, err := center.runner.Enqueue(TaskRequest{
+		Lane: "drivers", DedupKey: "driver:import:" + digest, Kind: "driver_import", Category: "drivers",
+		Title: "Импорт пакета драйверов", Object: pkgName, Author: actor.Username, EventLink: "/drivers",
+		Cancelable: true, Permission: "images", Cleanup: cleanup,
+		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+			progress.SetStage("import", "Проверка пакета драйверов")
+			return s.importDriverArchive(ctx, actor.ID, name, size, title, desc, pkgName)
+		},
+	})
+	if err != nil || duplicate {
+		cleanup()
+	}
+	if err != nil {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось поставить операцию в очередь")
+		return
+	}
+	writeAsyncAccepted(w, r, "/drivers?operation="+url.QueryEscape(id), "Импорт драйверов запущен в фоне", id, center)
+}
+
+func (s *Server) importDriverArchive(ctx context.Context, actorID int64, name string, size int64, title, desc, pkgName string) (TaskResult, error) {
+	archive, err := os.Open(name)
+	if err != nil {
+		return TaskResult{}, errors.New("Не удалось прочитать пакет")
+	}
+	// The open descriptor owns the contents while importing. Shutdown need not
+	// wait for the Agent or the Windows lock to remove the staged pathname.
+	_ = os.Remove(name)
+	defer archive.Close()
+	s.windowsMu.Lock()
+	defer s.windowsMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return TaskResult{}, err
+	}
+	inventory, err := s.DriverPackages.ImportDriverPackage(ctx, archive, size)
+	if err != nil {
+		_ = s.Store.Audit(ctx, actorID, "driver.import", "error", "agent")
+		return TaskResult{}, fmt.Errorf("Не удалось проверить пакет драйвера: %w", err)
+	}
+	created, err := s.Store.CreateDriverPackage(ctx, inventory, title, desc)
+	if err != nil {
+		_ = s.Store.Audit(ctx, actorID, "driver.import", "error", "database")
+		return TaskResult{}, errors.New("Не удалось добавить пакет в каталог")
 	}
 	if pkgName == "" && len(inventory.SHA256) >= 8 {
 		pkgName = inventory.SHA256[:8]
 	}
 	if !created {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver.import", "ok", inventory.SHA256+" existing")
-		msg := "Пакет уже есть в каталоге"
+		_ = s.Store.Audit(ctx, actorID, "driver.import", "ok", inventory.SHA256+" existing")
 		if pkgName != "" {
-			msg = fmt.Sprintf("Пакет «%s» уже есть в каталоге", pkgName)
+			return TaskResult{Detail: fmt.Sprintf("Пакет «%s» уже есть в каталоге", pkgName)}, nil
 		}
-		http.Redirect(w, r, "/drivers?message="+url.QueryEscape(msg), http.StatusSeeOther)
-		return
+		return TaskResult{Detail: "Пакет уже есть в каталоге"}, nil
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver.import", "ok", inventory.SHA256)
+	_ = s.Store.Audit(ctx, actorID, "driver.import", "ok", inventory.SHA256)
 	s.InvalidateResourceAuthorsCache()
-	msg := "Пакет драйвера добавлен"
 	if pkgName != "" {
-		msg = fmt.Sprintf("Пакет драйверов «%s» добавлен", pkgName)
+		return TaskResult{Detail: fmt.Sprintf("Пакет драйверов «%s» добавлен", pkgName)}, nil
 	}
-	http.Redirect(w, r, "/drivers?message="+url.QueryEscape(msg), http.StatusSeeOther)
+	return TaskResult{Detail: "Пакет драйвера добавлен"}, nil
 }
 
-func spoolDriverUpload(r *http.Request) (*os.File, int64, error) {
+func spoolDriverUpload(r *http.Request) (*os.File, int64, string, error) {
 	archive, err := os.CreateTemp("", "omb-driver-upload-*.zip")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	if err := archive.Chmod(0600); err != nil {
 		archive.Close()
 		os.Remove(archive.Name())
-		return nil, 0, err
+		return nil, 0, "", err
 	}
-	clean := func(err error) (*os.File, int64, error) {
+	clean := func(err error) (*os.File, int64, string, error) {
 		archive.Close()
 		os.Remove(archive.Name())
-		return nil, 0, err
+		return nil, 0, "", err
 	}
+	digest := sha256.New()
+	out := io.MultiWriter(archive, digest)
 	zips := r.MultipartForm.File["zip"]
 	folders := r.MultipartForm.File["files[]"]
 	if len(zips) == 1 && len(folders) == 0 {
@@ -328,7 +368,7 @@ func spoolDriverUpload(r *http.Request) (*os.File, int64, error) {
 		if err != nil {
 			return clean(err)
 		}
-		written, copyErr := io.Copy(archive, io.LimitReader(input, drivers.MaxArchiveBytes+1))
+		written, copyErr := io.Copy(out, io.LimitReader(input, drivers.MaxArchiveBytes+1))
 		closeErr := input.Close()
 		if copyErr != nil || closeErr != nil {
 			return clean(fmt.Errorf("не удалось прочитать ZIP"))
@@ -336,13 +376,13 @@ func spoolDriverUpload(r *http.Request) (*os.File, int64, error) {
 		if written <= 0 || written > drivers.MaxArchiveBytes {
 			return clean(fmt.Errorf("ZIP превышает 256 МиБ"))
 		}
-		return archive, written, nil
+		return archive, written, hex.EncodeToString(digest.Sum(nil)), nil
 	}
 	paths := r.MultipartForm.Value["paths[]"]
 	if len(zips) != 0 || len(folders) == 0 || len(folders) != len(paths) || len(folders) > drivers.MaxFiles {
 		return clean(fmt.Errorf("выберите одну папку или один ZIP"))
 	}
-	zw := zip.NewWriter(archive)
+	zw := zip.NewWriter(out)
 	var total int64
 	seen := map[string]bool{}
 	for i, header := range folders {
@@ -389,5 +429,5 @@ func spoolDriverUpload(r *http.Request) (*os.File, int64, error) {
 	if size > drivers.MaxArchiveBytes {
 		return clean(fmt.Errorf("пакет превышает 256 МиБ"))
 	}
-	return archive, size, nil
+	return archive, size, hex.EncodeToString(digest.Sum(nil)), nil
 }

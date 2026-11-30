@@ -189,6 +189,14 @@ func (s *Server) StartOperations(ctx context.Context) {
 	s.ops().Start(ctx)
 }
 
+// ShutdownOperations releases queued inputs and waits for active tasks after
+// the service context passed to StartOperations has been canceled.
+func (s *Server) ShutdownOperations(timeout time.Duration) bool {
+	runner := s.ops().runner
+	runner.discardQueued()
+	return runner.WaitIdle(timeout)
+}
+
 func (s *Server) WaitOperationsIdle(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	return s.ops().runner.WaitIdle(time.Until(deadline)) &&

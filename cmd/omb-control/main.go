@@ -164,11 +164,18 @@ func main() {
 			log.Printf("ISO boot.wim metadata sync: %v", err)
 		}
 	}()
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-shutdownCtx.Done()
 		timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = httpServer.Shutdown(timeout)
+		if err := httpServer.Shutdown(timeout); err != nil {
+			_ = httpServer.Close()
+		}
+		if !server.ShutdownOperations(5 * time.Second) {
+			log.Print("background operations did not stop before the shutdown deadline")
+		}
 		if sftpServer != nil {
 			_ = sftpServer.Close()
 		}
@@ -177,4 +184,5 @@ func main() {
 	if err := httpServer.ListenAndServeTLS(*cert, *key); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-shutdownDone
 }

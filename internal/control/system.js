@@ -336,6 +336,11 @@
       options.body = body;
       options.headers["Content-Type"] = contentType;
       options.headers["X-CSRF-Token"] = csrf;
+      if (path === "/system/update/upload" && body.name) {
+        const encodedName = encodeURIComponent(body.name).replace(/['()*]/g,
+          (character) => "%" + character.charCodeAt(0).toString(16));
+        options.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + encodedName;
+      }
     }
     const res = await fetch(path, options);
     const data = await res.json();

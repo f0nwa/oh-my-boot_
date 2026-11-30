@@ -138,6 +138,10 @@ func TestResourceAuthorsCacheInvalidation(t *testing.T) {
 		t.Fatalf("import failed: %d %s", res.Code, res.Body.String())
 	}
 
+	if !s.WaitOperationsIdle(5 * time.Second) {
+		t.Fatal("driver import did not finish")
+	}
+
 	// resourceAuthors should now re-fetch because driver.import invalidated cache
 	_ = s.resourceAuthors(ctx)
 	if calls := store.calls.Load(); calls <= callsBeforeImport {

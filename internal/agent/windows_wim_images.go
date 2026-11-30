@@ -386,15 +386,21 @@ func (m *WindowsISOManager) PrepareInstallImage(ctx context.Context, req Windows
 	if err != nil {
 		return WindowsInstallImageResult{}, err
 	}
-	if bootIndex := parseBootIndex(infoOut); bootIndex > 0 {
-		return WindowsInstallImageResult{}, fmt.Errorf("%w: file is a bootable WinPE image (Boot Index: %d), not an installation image", ErrInvalidWIMType, bootIndex)
-	}
 	wimInfo, err := ParseWIMInfo(infoOut)
 	if err != nil {
 		return WindowsInstallImageResult{}, err
 	}
 	if isPureWinPE(infoOut, wimInfo) {
 		return WindowsInstallImageResult{}, fmt.Errorf("%w: file contains only WinPE images", ErrInvalidWIMType)
+	}
+	if bootIndex := parseBootIndex(infoOut); bootIndex > 0 && !hasOSMetadata(wimInfo) {
+		dirOut, dirErr := runner.Run(ctx, "", "wimlib-imagex", "dir", source, strconv.Itoa(bootIndex), "--path=/Windows/System32/winpeshl.exe")
+		if dirErr == nil && hasDirEntry(dirOut, "/windows/system32/winpeshl.exe", "winpeshl.exe") {
+			expOut, expErr := runner.Run(ctx, "", "wimlib-imagex", "dir", source, strconv.Itoa(bootIndex), "--path=/Windows/explorer.exe")
+			if expErr != nil || !hasDirEntry(expOut, "/windows/explorer.exe", "explorer.exe") {
+				return WindowsInstallImageResult{}, fmt.Errorf("%w: file is a bootable WinPE image (Boot Index: %d), not an installation image", ErrInvalidWIMType, bootIndex)
+			}
+		}
 	}
 
 	mountRoot, err := m.installMountRoot()
@@ -736,10 +742,27 @@ func parseBootIndex(raw []byte) int {
 }
 
 func hasSetupExeInDir(raw []byte) bool {
+	return hasDirEntry(raw, "/sources/setup.exe", "setup.exe")
+}
+
+func hasDirEntry(raw []byte, fullPath, baseName string) bool {
+	relPath := strings.TrimPrefix(fullPath, "/")
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	for _, line := range strings.Split(text, "\n") {
 		norm := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(line, `\`, "/")))
-		if norm == "/sources/setup.exe" || norm == "sources/setup.exe" || norm == "setup.exe" {
+		if norm == fullPath || norm == relPath || norm == baseName {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOSMetadata(info WindowsWIMInfo) bool {
+	for _, img := range info.Images {
+		ed := strings.TrimSpace(img.EditionID)
+		instType := strings.TrimSpace(img.InstallationType)
+		if (ed != "" && !strings.EqualFold(ed, "WindowsPE")) ||
+			(instType != "" && !strings.EqualFold(instType, "WindowsPE")) {
 			return true
 		}
 	}
@@ -747,7 +770,7 @@ func hasSetupExeInDir(raw []byte) bool {
 }
 
 // isPureWinPE returns true if all images in the WIM are WinPE/Setup images
-// (checked via Flags and image names when Edition ID is absent).
+// (checked via Edition ID, Installation Type, Flags, and image names).
 func isPureWinPE(raw []byte, info WindowsWIMInfo) bool {
 	if len(info.Images) == 0 {
 		return false
@@ -776,7 +799,12 @@ func isPureWinPE(raw []byte, info WindowsWIMInfo) bool {
 		}
 	}
 	for _, img := range info.Images {
-		if img.EditionID != "" {
+		ed := strings.TrimSpace(img.EditionID)
+		instType := strings.TrimSpace(img.InstallationType)
+		if strings.EqualFold(ed, "WindowsPE") || strings.EqualFold(instType, "WindowsPE") {
+			continue
+		}
+		if ed != "" || instType != "" {
 			return false
 		}
 		flagLower := strings.ToLower(flagsByIndex[img.Index])

@@ -453,13 +453,21 @@ func EvaluateWindowsAnswerCompatibility(target WindowsAnswerTarget, wim agent.Wi
 			if label == "" {
 				label = target.EditionID
 			}
-			res.Status = "incompatible"
-			res.Errors = append(res.Errors, fmt.Sprintf(
-				"В образе нет редакции %s (доступно: %s)",
-				label,
-				joinUniqueEditionIDs(candidates),
-			))
-			return res
+			if !hasEditionMetadata(candidates) {
+				matched = candidates
+				res.Warnings = append(res.Warnings, fmt.Sprintf(
+					"В метаданных образа не указана редакция (Edition ID); выбор «%s» может не сработать — для золотых образов рекомендуется выбор по индексу 1 или без привязки к редакции",
+					label,
+				))
+			} else {
+				res.Status = "incompatible"
+				res.Errors = append(res.Errors, fmt.Sprintf(
+					"В образе нет редакции %s (доступно: %s)",
+					label,
+					joinUniqueEditionIDs(candidates),
+				))
+				return res
+			}
 		}
 	default:
 		matched = candidates
@@ -676,6 +684,15 @@ func joinUniqueImageArchs(images []agent.WindowsWIMImage) string {
 		return "неизвестная архитектура"
 	}
 	return strings.Join(seen, ", ")
+}
+
+func hasEditionMetadata(images []agent.WindowsWIMImage) bool {
+	for _, img := range images {
+		if strings.TrimSpace(img.EditionID) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func joinUniqueEditionIDs(images []agent.WindowsWIMImage) string {

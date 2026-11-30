@@ -375,4 +375,25 @@ func TestEvaluateWindowsAnswerCompatibility(t *testing.T) {
 			t.Fatalf("Status = %q, want compatible when WIM unknown", res.Status)
 		}
 	})
+
+	t.Run("missing EditionID on golden image yields warning instead of incompatible", func(t *testing.T) {
+		goldenWIM := agent.WindowsWIMInfo{
+			Known: true,
+			Images: []agent.WindowsWIMImage{
+				{Index: 1, Name: "Beshtau Golden", Architecture: "amd64", Build: 26100},
+			},
+		}
+		res := EvaluateWindowsAnswerCompatibility(WindowsAnswerTarget{
+			Architectures: []string{"amd64"},
+			ImageMode:     "edition",
+			EditionID:     "pro",
+			EditionLabel:  "Pro",
+		}, goldenWIM)
+		if res.Status != "warning" || len(res.Errors) != 0 || len(res.Warnings) == 0 {
+			t.Fatalf("got %+v, want warning with no errors for golden image without EditionID", res)
+		}
+		if !strings.Contains(string(installationFormJS), "hasEditionMeta") {
+			t.Fatalf("expected installation_form.js to handle missing edition_id metadata")
+		}
+	})
 }

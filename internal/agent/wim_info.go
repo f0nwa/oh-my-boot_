@@ -16,14 +16,15 @@ type WindowsWIMInfo struct {
 
 // WindowsWIMImage describes a single Windows image index inside install.wim/esd.
 type WindowsWIMImage struct {
-	Index           int      `json:"index"`
-	Name            string   `json:"name"`
-	DisplayName     string   `json:"display_name,omitempty"`
-	Architecture    string   `json:"architecture"`
-	EditionID       string   `json:"edition_id,omitempty"`
-	Languages       []string `json:"languages,omitempty"`
-	DefaultLanguage string   `json:"default_language,omitempty"`
-	Build           int      `json:"build,omitempty"`
+	Index            int      `json:"index"`
+	Name             string   `json:"name"`
+	DisplayName      string   `json:"display_name,omitempty"`
+	Architecture     string   `json:"architecture"`
+	EditionID        string   `json:"edition_id,omitempty"`
+	InstallationType string   `json:"installation_type,omitempty"`
+	Languages        []string `json:"languages,omitempty"`
+	DefaultLanguage  string   `json:"default_language,omitempty"`
+	Build            int      `json:"build,omitempty"`
 }
 
 // ParseWIMInfo parses the text output of `wimlib-imagex info`.
@@ -71,6 +72,8 @@ func ParseWIMInfo(raw []byte) (WindowsWIMInfo, error) {
 			current.Architecture = normalizeWIMArchitecture(val)
 		case "Edition ID":
 			current.EditionID = val
+		case "Installation Type":
+			current.InstallationType = val
 		case "Languages":
 			if fields := strings.Fields(val); len(fields) > 0 {
 				current.Languages = fields

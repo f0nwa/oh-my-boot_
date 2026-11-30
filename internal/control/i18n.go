@@ -122,6 +122,26 @@ func translateEN(text string, depth int) string {
 }
 
 var englishMessages = map[string]string{
+	"Настройки PXE-сети уже применяются": "PXE network settings are already being applied",
+	"Применение настроек PXE-сети": "Apply PXE network settings",
+	"Применение настроек PXE-сети запущено в фоне": "PXE network settings are being applied in the background",
+	"Не удалось поставить операцию в очередь": "Could not queue the operation",
+	"Синхронизация настроек загрузки": "Synchronizing boot settings",
+	"Синхронизация скриптов WinPE": "Synchronizing WinPE scripts",
+	"Обновлено скриптов WinPE: %d": "WinPE scripts updated: %d",
+	"Проверка подключений хранилищ": "Check storage connections",
+	"Проверка подключений запущена в фоне": "Storage connection check started in the background",
+	"Подключение SMB-хранилища": "Connect SMB storage",
+	"Подключение NFS-хранилища": "Connect NFS storage",
+	"Подключение SMB запущено в фоне": "SMB connection started in the background",
+	"Подключение NFS запущено в фоне": "NFS connection started in the background",
+	"Хранилище уже подключается": "The storage connection is already in progress",
+	"Проверка прав записи": "Checking write access",
+	"Запуск сканирования образов": "Starting an image scan",
+	"Не удалось сохранить права записи NFS": "Could not save NFS write access",
+	"Операция отменена": "Operation canceled",
+	"Не удалось подтвердить отправку операции. Проверьте её состояние перед повтором.": "Could not confirm the operation was submitted. Check its status before retrying.",
+
 	"Не удалось подтвердить сохранение версии меню": "Could not confirm that the menu version was saved",
 	"Меню не собрано: %s": "Could not build the menu: %s",
 	"Дождитесь завершения публикации меню": "Wait for the menu publication to finish",

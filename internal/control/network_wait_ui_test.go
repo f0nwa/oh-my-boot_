@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/network"
@@ -266,7 +267,7 @@ func TestNetworkWaitApplyBlocksWhenPreparingAndUpdatesDriverHashes(t *testing.T)
 	// 2. Succeeds when ready and updates both driver config and menu_versions.
 	store.configs[0].State = "ready"
 	res = menuPost(t, controlServer, "/network/apply", form)
-	if res.Code != http.StatusOK {
+	if res.Code != http.StatusSeeOther || !controlServer.WaitOperationsIdle(5*time.Second) {
 		t.Fatalf("apply status = %d: %s", res.Code, res.Body.String())
 	}
 	newSHA := store.configs[0].Build.ScriptSHA256
@@ -496,4 +497,3 @@ func TestSyncWinPEShare(t *testing.T) {
 		}
 	})
 }
-

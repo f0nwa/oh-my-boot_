@@ -1,6 +1,7 @@
 package control
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -67,9 +68,19 @@ func writeAsyncAccepted(w http.ResponseWriter, r *http.Request, target, message,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", noticeLocation(target, translate(lang, message)))
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(struct {
 		Operation Operation          `json:"operation"`
 		Snapshot  OperationsSnapshot `json:"snapshot"`
 	}{Operation: operation, Snapshot: snapshot})
+}
+
+//go:embed operation_forms.js
+var operationFormsJS []byte
+
+func operationFormsScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(operationFormsJS)
 }

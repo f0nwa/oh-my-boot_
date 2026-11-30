@@ -115,6 +115,10 @@ func submitSMB(t *testing.T, s *Server, path string, form url.Values) *httptest.
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
+	if res.Code == http.StatusSeeOther && (path == "/images/smb" || strings.HasSuffix(path, "/retry")) &&
+		!s.WaitOperationsIdle(5*time.Second) {
+		t.Fatal("storage operation did not finish")
+	}
 	return res
 }
 
@@ -153,9 +157,10 @@ func TestSMBMountFailureRecordsErrorAndRemovalWaitsForCleanup(t *testing.T) {
 	mount := &fakeSMBMountAPI{events: &events, mountErr: errors.New("mount failed")}
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}}, Images: api, SMB: mount}
 	res := submitSMB(t, s, "/images/smb", smbForm())
-	if res.Code != http.StatusServiceUnavailable || strings.Join(events, ",") != "reserve,mount,mark-error" || strings.Contains(res.Body.String(), "secret") {
+	if res.Code != http.StatusSeeOther || strings.Join(events, ",") != "reserve,mount,mark-error" || strings.Contains(res.Body.String(), "secret") {
 		t.Fatalf("mount status=%d events=%v body=%s", res.Code, events, res.Body.String())
 	}
+	requireStorageOperationError(t, s, "Хранилище сохранено для повторной попытки")
 	events = []string{}
 	mount.removeErr = errors.New("cleanup failed")
 	res = submitSMB(t, s, "/images/smb/7/remove", smbForm())
@@ -236,9 +241,10 @@ func TestSMBCreateReportsScanStartFailure(t *testing.T) {
 	api := &fakeManagedImages{events: &events, fakeImagesAPI: fakeImagesAPI{scanErr: errors.New("offline")}}
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}}, Images: api, SMB: &fakeSMBMountAPI{events: &events}}
 	res := submitSMB(t, s, "/images/smb", smbForm())
-	if res.Code != http.StatusServiceUnavailable || strings.Contains(res.Body.String(), "secret") || strings.Join(events, ",") != "reserve,mount,enable-upload,mark-scan-error" {
+	if res.Code != http.StatusSeeOther || strings.Contains(res.Body.String(), "secret") || strings.Join(events, ",") != "reserve,mount,enable-upload,mark-scan-error" {
 		t.Fatalf("scan failure status=%d events=%v body=%s", res.Code, events, res.Body.String())
 	}
+	requireStorageOperationError(t, s, "поиск ISO не запущен")
 }
 
 func TestSMBConnectionReportsWriteProbeFailure(t *testing.T) {
@@ -256,9 +262,10 @@ func TestSMBConnectionReportsWriteProbeFailure(t *testing.T) {
 			mount := &fakeSMBMountAPI{events: &events, uploadErr: os.ErrPermission}
 			s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}}, Images: api, SMB: mount}
 			res := submitSMB(t, s, path, smbForm())
-			if res.Code != http.StatusServiceUnavailable || strings.Join(events, ",") != wantEvents || !strings.Contains(res.Body.String(), "чтения и записи") || strings.Contains(res.Body.String(), "secret") {
+			if res.Code != http.StatusSeeOther || strings.Join(events, ",") != wantEvents || strings.Contains(res.Body.String(), "secret") {
 				t.Fatalf("status=%d events=%v body=%s", res.Code, events, res.Body.String())
 			}
+			requireStorageOperationError(t, s, "чтения и записи")
 		})
 	}
 }

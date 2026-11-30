@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"omb/internal/images"
 )
@@ -209,6 +210,10 @@ func submitNFS(t *testing.T, s *Server, path string, form url.Values) *httptest.
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
+	if res.Code == http.StatusSeeOther && (path == "/images/nfs" || strings.HasSuffix(path, "/retry")) &&
+		!s.WaitOperationsIdle(5*time.Second) {
+		t.Fatal("storage operation did not finish")
+	}
 	return res
 }
 
@@ -369,9 +374,10 @@ func TestNFSCreateMountErrorRollback(t *testing.T) {
 	s := &Server{Store: store, Images: api, NFS: mount}
 
 	res := submitNFS(t, s, "/images/nfs", nfsForm())
-	if res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("mount error status=%d want 503", res.Code)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("mount error redirect status=%d want 303", res.Code)
 	}
+	requireStorageOperationError(t, s, "Не удалось подключить NFS")
 	if strings.Join(events, ",") != "reserve,mount,mark-error" {
 		t.Fatalf("events=%v", events)
 	}
@@ -395,9 +401,10 @@ func TestNFSCreateScanError(t *testing.T) {
 	s := &Server{Store: store, Images: api, NFS: mount}
 
 	res := submitNFS(t, s, "/images/nfs", nfsForm())
-	if res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("scan error status=%d want 503", res.Code)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("scan error redirect status=%d want 303", res.Code)
 	}
+	requireStorageOperationError(t, s, "поиск ISO не запущен")
 	if strings.Join(events, ",") != "reserve,mount,set-uploads:true,scan,mark-scan-error" {
 		t.Fatalf("events=%v", events)
 	}
@@ -512,9 +519,10 @@ func TestNFSRetry(t *testing.T) {
 		s := &Server{Store: store, Images: api, NFS: mount}
 
 		res := submitNFS(t, s, "/images/nfs/7/retry", nfsForm())
-		if res.Code != http.StatusServiceUnavailable {
-			t.Fatalf("retry mount error status=%d want 503", res.Code)
+		if res.Code != http.StatusSeeOther {
+			t.Fatalf("retry mount error redirect status=%d want 303", res.Code)
 		}
+		requireStorageOperationError(t, s, "Не удалось подключить NFS")
 		if strings.Join(events, ",") != "mount,mark-error" {
 			t.Fatalf("events=%v", events)
 		}

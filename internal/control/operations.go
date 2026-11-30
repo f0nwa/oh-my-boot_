@@ -171,8 +171,12 @@ func (s *Server) ops() *OperationCenter {
 		s.opsCenter = &OperationCenter{
 			server: s, uploads: newActiveUploadTracker(time.Now), notify: make(chan struct{}, 1),
 			runner: newTaskRunner(time.Now, func(ctx context.Context, op Operation, req TaskRequest, err error) {
+				sourceKey := req.EventKey
+				if sourceKey == "" {
+					sourceKey = op.ID
+				}
 				s.recordSystemEvent(ctx, SystemEvent{
-					Severity: "error", Category: "task", SourceKey: op.ID,
+					Severity: "error", Category: "task", SourceKey: sourceKey,
 					Title: op.Title, Detail: err.Error(), Link: req.EventLink,
 				})
 			}),

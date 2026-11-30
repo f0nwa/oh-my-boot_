@@ -107,7 +107,7 @@ func TestStorageRecoverySettings(t *testing.T) {
 	}
 	res = httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, accountRequest(http.MethodPost, "/images/storage-recovery/run", url.Values{}))
-	if res.Code != http.StatusSeeOther || api.runs != 1 {
+	if res.Code != http.StatusSeeOther || !s.WaitOperationsIdle(5*time.Second) || api.runs != 1 {
 		t.Fatalf("run: %d runs=%d", res.Code, api.runs)
 	}
 	want := "storage-recovery.update|ok|enabled=true interval=300s,storage-recovery.update|ok|enabled=false interval=600s,storage-recovery.run|error|actions=1"

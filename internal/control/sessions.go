@@ -237,11 +237,15 @@ func safeSessionReturnPath(raw, fallback string) string {
 }
 
 func redirectWithNotice(w http.ResponseWriter, r *http.Request, target, message string) {
+	http.Redirect(w, r, noticeLocation(target, message), http.StatusSeeOther)
+}
+
+func noticeLocation(target, message string) string {
 	sep := "?"
 	if strings.Contains(target, "?") {
 		sep = "&"
 	}
-	http.Redirect(w, r, target+sep+"message="+url.QueryEscape(message), http.StatusSeeOther)
+	return target + sep + "message=" + url.QueryEscape(message)
 }
 
 func (s *Server) disconnectSMBSession(w http.ResponseWriter, r *http.Request) {

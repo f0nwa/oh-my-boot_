@@ -35,6 +35,7 @@ type TaskRequest struct {
 	Object     string
 	Author     string
 	EventLink  string
+	EventKey   string
 	Permission string
 	Cancelable bool
 	Run        func(context.Context, *TaskProgress) (TaskResult, error)

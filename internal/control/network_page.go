@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -261,57 +262,96 @@ func (s *Server) networkPreview(w http.ResponseWriter, r *http.Request) {
 	render(w, "network_preview", data)
 }
 
+const networkApplyEventKey = "task:network:apply"
+
 func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
-	c := networkForm(r)
-	expected := networkConfirmation(info.Token, c)
-	if len(r.FormValue("confirmation")) != len(expected) || subtle.ConstantTimeCompare([]byte(expected), []byte(r.FormValue("confirmation"))) != 1 {
-		http.Error(w, "Нужно подтвердить изменения", 403)
+	actor := info.User
+	cfg := networkForm(r)
+	ctx := r.Context()
+	expected := networkConfirmation(info.Token, cfg)
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(r.FormValue("confirmation"))) != 1 {
+		writeFormOperationError(w, r, http.StatusForbidden, "Нужно подтвердить изменения")
 		return
 	}
-	if err := s.checkedNetwork(c); err != nil {
-		_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", "denied", c.Interface)
-		http.Error(w, "Недопустимая конфигурация: "+err.Error(), 400)
+	if err := s.checkedNetwork(cfg); err != nil {
+		_ = s.Store.Audit(ctx, actor.ID, "network.apply", "denied", cfg.Interface)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Недопустимая конфигурация: "+err.Error())
 		return
 	}
 	if s.Agent == nil {
-		http.Error(w, "Network Agent недоступен", 503)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Network Agent недоступен")
 		return
 	}
-	if busy, err := s.hasPreparingWinPEAssets(r.Context()); err != nil {
-		http.Error(w, "Не удалось проверить активные сборки WinPE", 503)
+	runner := s.ops().runner
+	if runner.LaneBusy("network") {
+		writeFormOperationError(w, r, http.StatusConflict, "Настройки PXE-сети уже применяются")
 		return
+	}
+	if status, err := s.checkNetworkApplyReadiness(ctx, actor.ID); err != nil {
+		writeFormOperationError(w, r, status, err.Error())
+		return
+	}
+	id, duplicate, err := runner.Enqueue(TaskRequest{
+		Lane: "network", DedupKey: "network:apply", Kind: "network_apply", Category: "network",
+		Title: "Применение настроек PXE-сети", Author: actor.Username, Permission: "network",
+		EventKey: networkApplyEventKey, EventLink: "/network",
+		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+			return s.applyNetworkOperation(ctx, cfg, actor.ID, progress)
+		},
+	})
+	if err != nil {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось поставить операцию в очередь")
+		return
+	}
+	if duplicate {
+		writeFormOperationError(w, r, http.StatusConflict, "Настройки PXE-сети уже применяются")
+		return
+	}
+	writeAsyncAccepted(w, r, "/network", "Применение настроек PXE-сети запущено в фоне", id, s.ops())
+}
+
+func (s *Server) checkNetworkApplyReadiness(ctx context.Context, actorID int64) (int, error) {
+	if busy, err := s.hasPreparingWinPEAssets(ctx); err != nil {
+		return http.StatusServiceUnavailable, errors.New("Не удалось проверить активные сборки WinPE")
 	} else if busy {
-		_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", "conflict", "winpe preparing")
-		http.Error(w, "Нельзя изменять параметры WinPE во время подготовки образов или драйверов", http.StatusConflict)
-		return
+		_ = s.Store.Audit(ctx, actorID, "network.apply", "conflict", "winpe preparing")
+		return http.StatusConflict, errors.New("Нельзя изменять параметры WinPE во время подготовки образов или драйверов")
 	}
-	updates, err := s.Agent.ApplyWithWinPE(r.Context(), c)
+	return 0, nil
+}
+
+func (s *Server) applyNetworkOperation(ctx context.Context, c network.Config, actorID int64, progress *TaskProgress) (TaskResult, error) {
+	if err := s.checkedNetwork(c); err != nil {
+		_ = s.Store.Audit(ctx, actorID, "network.apply", "denied", c.Interface)
+		return TaskResult{}, fmt.Errorf("Недопустимая конфигурация: %w", err)
+	}
+	if _, err := s.checkNetworkApplyReadiness(ctx, actorID); err != nil {
+		return TaskResult{}, err
+	}
+	progress.SetStage("apply", "Применение настроек PXE-сети")
+	updates, err := s.Agent.ApplyWithWinPE(ctx, c)
 	if err == nil && s.Boot != nil {
-		err = s.Boot.SetAccess(r.Context(), bootAccessPolicyFromNetwork(c))
+		progress.SetStage("boot_sync", "Синхронизация настроек загрузки")
+		err = s.Boot.SetAccess(ctx, bootAccessPolicyFromNetwork(c))
 	}
 	if err == nil && s.Boot != nil {
-		err = s.SyncBootAfterInstall(r.Context())
+		err = s.SyncBootAfterInstall(ctx)
 	}
 	if err == nil {
-		err = s.syncWinPEDriverScripts(r.Context(), updates)
+		progress.SetStage("winpe", "Синхронизация скриптов WinPE")
+		err = s.syncWinPEDriverScripts(ctx, updates)
 	}
 	result := "ok"
 	if err != nil {
 		result = "error"
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_client=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.AfterInstallClientUEFIFirst))
-	active, readErr := s.Agent.Config(r.Context())
-	data := pageData{Info: info, Network: active, HasNetwork: readErr == nil}
-	if readErr == nil {
-		data.UplinkInterfaces = HostUplinkInterfaces(active.Interface, active.NATInterface)
-	}
+	_ = s.Store.Audit(ctx, actorID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_client=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.AfterInstallClientUEFIFirst))
 	if err != nil {
-		data.Message = "Ошибка применения: " + err.Error() + ". Показана активная конфигурация."
-	} else {
-		data.Message = "Настройки применены. Показана активная конфигурация."
+		return TaskResult{}, err
 	}
-	render(w, "network", data)
+	s.resolveSystemEventsByKey(ctx, networkApplyEventKey)
+	return TaskResult{Detail: fmt.Sprintf("Обновлено скриптов WinPE: %d", len(updates))}, nil
 }
 
 // Network comparison helpers for preview diff highlighting

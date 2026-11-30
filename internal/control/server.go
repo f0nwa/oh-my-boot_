@@ -331,6 +331,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/users.js", usersScript)
 	mux.HandleFunc("GET /assets/integrations.js", integrationsScript)
 	mux.HandleFunc("GET /assets/storages.js", storagesScript)
+	mux.HandleFunc("GET /assets/operation-forms.js", operationFormsScript)
 	mux.HandleFunc("GET /assets/answers.js", answersScript)
 	mux.HandleFunc("GET /assets/events.js", eventsScript)
 	mux.HandleFunc("GET /assets/row-menu.js", rowMenuScript)

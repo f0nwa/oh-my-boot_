@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -41,125 +42,105 @@ func newSMBKey() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+func smbConnectionSource(server, share, subpath string) string {
+	source := "//" + server + "/" + share
+	if subpath != "" {
+		source += "/" + subpath
+	}
+	return source
+}
+
 func (s *Server) imagesSMBCreate(w http.ResponseWriter, r *http.Request) {
-	s.smbMu.Lock()
-	defer s.smbMu.Unlock()
 	if s.Images == nil || s.SMB == nil {
-		http.Error(w, "Служба хранилищ недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Служба хранилищ недоступна")
 		return
 	}
 	key, err := newSMBKey()
 	if err != nil {
-		http.Error(w, "Ошибка", http.StatusInternalServerError)
+		writeFormOperationError(w, r, http.StatusInternalServerError, "Ошибка")
 		return
 	}
 	server, share, subpath, err := smbstorage.ParsePath(r.FormValue("path"))
 	if err != nil {
-		http.Error(w, "Неверный путь SMB", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Неверный путь SMB")
 		return
 	}
+	source := smbConnectionSource(server, share, subpath)
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
-		name = "//" + server + "/" + share
-		if subpath != "" {
-			name += "/" + subpath
-		}
+		name = source
 	}
 	input := images.ManagedStorageInput{Name: name, Key: key, Server: server, Share: share, Subpath: subpath}
 	username, password, domain := r.FormValue("username"), r.FormValue("password"), r.FormValue("domain")
-	if input.Name == "" || len(input.Name) > 120 || smbstorage.Validate(key, input.Server, input.Share, input.Subpath) != nil || !validSMBFormCredential(username, false) || !validSMBFormCredential(password, false) || !validSMBFormCredential(domain, true) {
-		http.Error(w, "Неверные параметры SMB", http.StatusBadRequest)
+	if len(name) > 120 || smbstorage.Validate(key, server, share, subpath) != nil || !validSMBFormCredential(username, false) || !validSMBFormCredential(password, false) || !validSMBFormCredential(domain, true) {
+		writeFormOperationError(w, r, http.StatusBadRequest, "Неверные параметры SMB")
 		return
 	}
-	storage, err := s.Images.CreateSMB(r.Context(), input)
-	if err != nil {
-		http.Error(w, "Не удалось добавить хранилище", http.StatusServiceUnavailable)
-		return
-	}
-	if err := s.SMB.Mount(r.Context(), storage.Key, storage.Server, storage.Share, storage.Subpath, username, password, domain); err != nil {
-		_ = s.Images.MarkSMBError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.create", "error", storage.ID)
-		http.Error(w, "Не удалось подключить SMB. Хранилище сохранено для повторной попытки.", http.StatusServiceUnavailable)
-		return
-	}
-	if err := s.SMB.EnableUpload(r.Context(), storage.Key, storage.Server, storage.Share, storage.Subpath); err != nil {
-		_ = s.Images.MarkSMBError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.create", "error", storage.ID)
-		http.Error(w, "SMB подключено для чтения, но проверка записи не пройдена. Учётной записи нужны права чтения и записи.", http.StatusServiceUnavailable)
-		return
-	}
-	if err := s.Images.Scan(r.Context(), storage.ID); err != nil {
-		_ = s.Images.MarkSMBScanError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.create", "scan-error", storage.ID)
-		http.Error(w, "SMB подключено, но поиск ISO не запущен. Повторите обновление на странице образов.", http.StatusServiceUnavailable)
-		return
-	}
-	s.auditSMB(r, "smb.create", "ok", storage.ID)
-	http.Redirect(w, r, "/storages?message="+url.QueryEscape(fmt.Sprintf("Хранилище «%s» добавлено. Сканирование запущено.", storage.Name)), http.StatusSeeOther)
-}
-
-func (s *Server) smbStorage(ctx context.Context, idText string) (images.Storage, bool) {
-	id, err := strconv.ParseInt(idText, 10, 64)
-	if err != nil || id <= 0 || s.Images == nil {
-		return images.Storage{}, false
-	}
-	catalog, err := s.Images.Catalog(ctx)
-	if err != nil {
-		return images.Storage{}, false
-	}
-	for _, storage := range catalog.Storages {
-		if storage.ID == id && storage.Kind == "smb" && smbstorage.Validate(storage.Key, storage.Server, storage.Share, storage.Subpath) == nil {
-			return storage, true
+	actorID := requestInfo(r).User.ID
+	s.enqueueStorageConnection(w, r, "smb", name, "storage:create:"+name, func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+		s.smbMu.Lock()
+		defer s.smbMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return TaskResult{}, err
 		}
-	}
-	return images.Storage{}, false
+		st, err := s.Images.CreateSMB(ctx, input)
+		if err != nil {
+			return TaskResult{}, errors.New("Не удалось добавить хранилище")
+		}
+		return s.connectSMB(ctx, progress, actorID, st, username, password, domain, true)
+	})
 }
 
 func (s *Server) imagesSMBRetry(w http.ResponseWriter, r *http.Request) {
-	s.smbMu.Lock()
-	defer s.smbMu.Unlock()
 	if s.SMB == nil {
-		http.Error(w, "Служба хранилищ недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Служба хранилищ недоступна")
 		return
 	}
-	storage, ok := s.smbStorage(r.Context(), r.PathValue("id"))
-	if !ok {
-		http.Error(w, "Хранилище не найдено", http.StatusNotFound)
-		return
-	}
-	if storage.State == "scanning" {
-		http.Error(w, "Дождитесь завершения сканирования", http.StatusConflict)
-		return
-	}
-	if counts := s.countActiveDrainClients(r.Context()); counts.byStorage[storage.ID] > 0 {
-		http.Error(w, "Нельзя переподключить хранилище: сейчас идёт установка на клиентах. Дождитесь завершения или включите режим обслуживания.", http.StatusConflict)
+	id := r.PathValue("id")
+	st, status, err := s.storageForRetry(r.Context(), id, "smb")
+	if err != nil {
+		writeFormOperationError(w, r, status, err.Error())
 		return
 	}
 	username, password, domain := r.FormValue("username"), r.FormValue("password"), r.FormValue("domain")
 	if !validSMBFormCredential(username, false) || !validSMBFormCredential(password, false) || !validSMBFormCredential(domain, true) {
-		http.Error(w, "Неверные учётные данные", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Неверные учётные данные")
 		return
 	}
-	if err := s.SMB.Mount(r.Context(), storage.Key, storage.Server, storage.Share, storage.Subpath, username, password, domain); err != nil {
-		_ = s.Images.MarkSMBError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.retry", "error", storage.ID)
-		http.Error(w, "Не удалось подключить SMB. Проверьте адрес и учётные данные.", http.StatusServiceUnavailable)
-		return
+	actorID := requestInfo(r).User.ID
+	s.enqueueStorageConnection(w, r, "smb", st.Name, "storage:connect:"+strconv.FormatInt(st.ID, 10), func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+		s.smbMu.Lock()
+		defer s.smbMu.Unlock()
+		current, status, err := s.storageForRetry(ctx, id, "smb")
+		if err != nil {
+			if status == http.StatusNotFound {
+				progress.MarkEventLogged()
+			}
+			return TaskResult{}, err
+		}
+		if current.Key != st.Key {
+			progress.MarkEventLogged()
+			return TaskResult{}, errors.New("Хранилище не найдено")
+		}
+		return s.connectSMB(ctx, progress, actorID, current, username, password, domain, false)
+	})
+}
+
+func (s *Server) connectSMB(ctx context.Context, progress *TaskProgress, actorID int64, st images.Storage, username, password, domain string, create bool) (TaskResult, error) {
+	action := "smb.retry"
+	mountError := "Не удалось подключить SMB. Проверьте адрес и учётные данные."
+	if create {
+		action, mountError = "smb.create", "Не удалось подключить SMB. Хранилище сохранено для повторной попытки."
 	}
-	if err := s.SMB.EnableUpload(r.Context(), storage.Key, storage.Server, storage.Share, storage.Subpath); err != nil {
-		_ = s.Images.MarkSMBError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.retry", "error", storage.ID)
-		http.Error(w, "SMB подключено для чтения, но проверка записи не пройдена. Учётной записи нужны права чтения и записи.", http.StatusServiceUnavailable)
-		return
+	progress.SetStage("connect", "Подключение SMB-хранилища")
+	if err := s.SMB.Mount(ctx, st.Key, st.Server, st.Share, st.Subpath, username, password, domain); err != nil {
+		return s.storageConnectionFailure(ctx, progress, actorID, st, action, "error", mountError, s.Images.MarkSMBError)
 	}
-	if err := s.Images.Scan(r.Context(), storage.ID); err != nil {
-		_ = s.Images.MarkSMBScanError(r.Context(), storage.ID)
-		s.auditSMB(r, "smb.retry", "scan-error", storage.ID)
-		http.Error(w, "SMB подключено, но поиск ISO не запущен. Повторите обновление на странице образов.", http.StatusServiceUnavailable)
-		return
+	progress.SetStage("write_access", "Проверка прав записи")
+	if err := s.SMB.EnableUpload(ctx, st.Key, st.Server, st.Share, st.Subpath); err != nil {
+		return s.storageConnectionFailure(ctx, progress, actorID, st, action, "error", "SMB подключено для чтения, но проверка записи не пройдена. Учётной записи нужны права чтения и записи.", s.Images.MarkSMBError)
 	}
-	s.auditSMB(r, "smb.retry", "ok", storage.ID)
-	http.Redirect(w, r, "/storages?message="+url.QueryEscape(fmt.Sprintf("Хранилище «%s» подключено. Сканирование запущено.", storage.Name)), http.StatusSeeOther)
+	return s.scanConnectedStorage(ctx, progress, actorID, action, st)
 }
 
 func (s *Server) imagesSMBRemove(w http.ResponseWriter, r *http.Request) {
@@ -169,8 +150,8 @@ func (s *Server) imagesSMBRemove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Служба хранилищ недоступна", http.StatusServiceUnavailable)
 		return
 	}
-	storage, ok := s.smbStorage(r.Context(), r.PathValue("id"))
-	if !ok {
+	storage, _, storageErr := s.managedStorage(r.Context(), r.PathValue("id"), "smb")
+	if storageErr != nil {
 		http.Error(w, "Хранилище не найдено", http.StatusNotFound)
 		return
 	}
@@ -190,22 +171,18 @@ func (s *Server) imagesSMBRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.SMB.Remove(r.Context(), storage.Key); err != nil {
-		s.auditSMB(r, "smb.remove", "error", storage.ID)
+		s.auditManagedStorage(r.Context(), requestInfo(r).User.ID, "smb.remove", "error", storage.ID)
 		http.Error(w, "Не удалось отключить SMB. Запись сохранена для повторной попытки.", http.StatusServiceUnavailable)
 		return
 	}
 	if err := s.Images.DeleteSMB(r.Context(), storage.ID); err != nil {
-		s.auditSMB(r, "smb.remove", "error", storage.ID)
+		s.auditManagedStorage(r.Context(), requestInfo(r).User.ID, "smb.remove", "error", storage.ID)
 		http.Error(w, "Подключение снято, но запись не удалена. Повторите удаление.", http.StatusServiceUnavailable)
 		return
 	}
 	s.resolveStorageSystemEvents(r.Context(), storage.ID)
-	s.auditSMB(r, "smb.remove", "ok", storage.ID)
+	s.auditManagedStorage(r.Context(), requestInfo(r).User.ID, "smb.remove", "ok", storage.ID)
 	http.Redirect(w, r, "/storages?message="+url.QueryEscape(fmt.Sprintf("Хранилище «%s» удалено", storage.Name)), http.StatusSeeOther)
-}
-
-func (s *Server) auditSMB(r *http.Request, action, result string, id int64) {
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, action, result, strconv.FormatInt(id, 10))
 }
 
 func validSMBFormCredential(value string, optional bool) bool {

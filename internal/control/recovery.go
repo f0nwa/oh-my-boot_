@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -142,21 +143,49 @@ func (s *Server) storageRecoverySettings(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) storageRecoveryRun(w http.ResponseWriter, r *http.Request) {
-	if s.StorageRecovery == nil {
-		http.Error(w, "Восстановление подключений недоступно", http.StatusServiceUnavailable)
+	if s.StorageRecovery == nil || s.Images == nil {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Восстановление подключений недоступно")
 		return
 	}
-	info := requestInfo(r)
-	status, err := s.StorageRecovery.RunStorageRecovery(r.Context())
+	const eventKey = "task:storage:recovery"
+	actor := requestInfo(r).User
+	center := s.ops()
+	id, _, err := center.runner.Enqueue(TaskRequest{
+		Lane: "storage_recovery", DedupKey: "storage:recovery", Kind: "storage_recovery", Category: "storages",
+		Title: "Проверка подключений хранилищ", Author: actor.Username, Permission: "smb",
+		EventKey: eventKey, EventLink: "/storages",
+		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+			progress.SetStage("recovery", "Проверка подключений хранилищ")
+			status, err := s.recoverStorageConnections(ctx)
+			center.NotifyExternal()
+			if err != nil {
+				_ = s.Store.Audit(ctx, actor.ID, "storage-recovery.run", "error", "")
+				return TaskResult{}, errors.New("Не удалось выполнить проверку подключений")
+			}
+			detail := fmt.Sprintf("actions=%d", len(status.Actions))
+			if status.LastError != "" {
+				_ = s.Store.Audit(ctx, actor.ID, "storage-recovery.run", "error", detail)
+				return TaskResult{}, errors.New(status.LastError)
+			}
+			_ = s.Store.Audit(ctx, actor.ID, "storage-recovery.run", "ok", detail)
+			s.resolveSystemEventsByKey(ctx, eventKey)
+			return TaskResult{Detail: "Проверка подключений выполнена"}, nil
+		},
+	})
 	if err != nil {
-		_ = s.Store.Audit(r.Context(), info.User.ID, "storage-recovery.run", "error", "")
-		http.Error(w, "Не удалось выполнить проверку подключений", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось поставить операцию в очередь")
 		return
 	}
-	result := "ok"
-	if status.LastError != "" {
-		result = "error"
+	writeAsyncAccepted(w, r, "/storages", "Проверка подключений запущена в фоне", id, center)
+}
+
+func (s *Server) recoverStorageConnections(ctx context.Context) (agent.RecoveryStatus, error) {
+	s.smbMu.Lock()
+	defer s.smbMu.Unlock()
+	s.nfsMu.Lock()
+	defer s.nfsMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return agent.RecoveryStatus{}, err
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "storage-recovery.run", result, fmt.Sprintf("actions=%d", len(status.Actions)))
-	http.Redirect(w, r, "/storages?message=Проверка+подключений+выполнена", http.StatusSeeOther)
+	return s.StorageRecovery.RunStorageRecovery(ctx)
 }

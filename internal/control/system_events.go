@@ -77,7 +77,7 @@ func (s *Server) resolveSystemEventsByKey(ctx context.Context, sourceKeys ...str
 }
 
 func (s *Server) resolveStorageSystemEvents(ctx context.Context, storageID int64) {
-	s.resolveSystemEventsByKey(ctx, fmt.Sprintf("storage:%d", storageID))
+	s.resolveSystemEventsByKey(ctx, fmt.Sprintf("storage:%d", storageID), storageConnectionEventKey(storageID))
 }
 
 func (s *Server) activeSystemErrorCount(ctx context.Context) int {
@@ -370,8 +370,11 @@ func (m *SystemEventMonitor) checkImagesAndStorages(ctx context.Context, store S
 				Detail:     detail,
 				Link:       "/storages",
 			})
-		} else if prev == "unavailable" && st.State == "ready" {
+		}
+		if prev != "ready" && st.State == "ready" {
 			_ = store.ResolveSystemEvents(ctx, fmt.Sprintf("storage:%d", st.ID), now.UTC())
+		}
+		if prev == "unavailable" && st.State == "ready" {
 			_ = store.RecordSystemEvent(ctx, SystemEvent{
 				OccurredAt: now.UTC(),
 				Severity:   "info",

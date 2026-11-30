@@ -468,6 +468,27 @@ func TestSystemEventMonitorResolvesOrphanStorageEvents(t *testing.T) {
 	}
 }
 
+func TestSystemEventMonitorResolvesStorageErrorAfterScan(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now()
+	store := &sysEventTestStore{}
+	api := &switchableImagesAPI{catalog: images.Catalog{Storages: []images.Storage{
+		{ID: 2, Name: "shared ISO", Kind: "smb", State: "unavailable"},
+	}}}
+	monitor := NewSystemEventMonitor(&Server{Store: store, Images: api})
+	monitor.CheckOnce(ctx, now)
+	api.catalog.Storages[0].State = "scanning"
+	monitor.CheckOnce(ctx, now.Add(30*time.Second))
+	if len(store.events) != 1 || store.events[0].ResolvedAt != nil {
+		t.Fatalf("scanning was reported as recovery: %+v", store.events)
+	}
+	api.catalog.Storages[0].State = "ready"
+	monitor.CheckOnce(ctx, now.Add(time.Minute))
+	if len(store.events) != 1 || store.events[0].ResolvedAt == nil {
+		t.Fatalf("scan completion did not resolve the outage: %+v", store.events)
+	}
+}
+
 func TestRemoveSMBAndNFSResolvesStorageSystemEvents(t *testing.T) {
 	now := time.Now().UTC()
 	store := &sysEventTestStore{

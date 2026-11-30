@@ -156,6 +156,61 @@ const path = require('node:path');
       }
     }
 
+    const operation = { id: 'task:nfs-test', title: 'Connect NFS storage' };
+    let submissions = 0;
+    let polls = 0;
+    await page.route('**/images/nfs', async (route) => {
+      const req = route.request();
+      assert.equal(req.method(), 'POST');
+      assert.equal(req.headers().accept, 'application/json');
+      assert.equal(new URLSearchParams(req.postData()).get('export_path'), '/volume1/iso');
+      submissions++;
+      if (submissions === 1) {
+        await route.fulfill({ status: 409, json: { error: 'Storage is already connecting' } });
+        return;
+      }
+      await route.fulfill({
+        status: 202,
+        headers: { Location: '/admin-en.html?message=Accepted' },
+        json: { operation },
+      });
+    });
+    await page.route('**/api/operations', async (route) => {
+      polls++;
+      await route.fulfill({
+        json: { items: [{
+          ...operation,
+          state: polls === 1 ? 'running' : 'done',
+          stage_label: 'Mounting NFS',
+          detail: 'NFS connected',
+        }] },
+      });
+    });
+
+    await page.goto(base + '/admin-en.html');
+    const dialog = page.locator('#nfs-create-dialog');
+    const submit = dialog.locator('[data-nfs-submit]');
+    const openNFS = async () => {
+      await page.locator('.storage-connect-wrap > .btn').click();
+      await page.locator('[data-nfs-add]').click();
+      await dialog.locator('[name="server"]').fill('nas.example.com');
+      await dialog.locator('[name="export_path"]').fill('/volume1/iso');
+    };
+    await openNFS();
+    await submit.click();
+    const error = dialog.locator('[role="alert"]');
+    await error.waitFor({ state: 'visible' });
+    assert.equal(await error.textContent(), 'Storage is already connecting');
+    await dialog.locator('[data-close-dialog]').click();
+    await openNFS();
+    assert.equal(await error.isVisible(), false);
+    await submit.click();
+    await page.getByText('Mounting NFS', { exact: true }).waitFor({ state: 'visible' });
+    await page.waitForURL((url) => url.searchParams.get('message') === 'NFS connected');
+    assert.equal(submissions, 2);
+    assert.equal(polls, 2);
+    assert.equal(new URL(page.url()).searchParams.has('operation'), false);
+
     assert.equal(errors.length, 0, 'No console errors: ' + errors.join('; '));
     console.log('NFS_UI_BROWSER_TESTS_PASS');
   } finally {

@@ -46,6 +46,15 @@ func TestInstallProgressFollowsTheShareSession(t *testing.T) {
 		{"copied", func(s *agent.SMBSession) {
 			s.WIMOpened, s.Copying, s.Copied, s.Ended, s.CopyRead = tp(t0.Add(3*time.Minute)), tp(t0.Add(30*time.Minute)), tp(t0.Add(38*time.Minute)), tp(t0.Add(40*time.Minute)), 5<<30
 		}, "copied", "done,done,done,done,done,done,done"},
+		// When Setup/DISM (e.g. pe.cmd with autounattend.xml) finishes copying
+		// and reboots before the next watcher poll sees the WIM closed, a
+		// near-complete CopyRead against WIMSize counts as copied, not broken.
+		{"near-full copy ended", func(s *agent.SMBSession) {
+			s.Copying, s.Ended, s.WIMSize, s.CopyRead = tp(t0.Add(30*time.Minute)), tp(t0.Add(37*time.Minute)), 7<<30, 6800<<20
+		}, "copied", "done,done,done,done,done,done,done"},
+		{"partial copy ended", func(s *agent.SMBSession) {
+			s.Copying, s.Ended, s.WIMSize, s.CopyRead = tp(t0.Add(30*time.Minute)), tp(t0.Add(35*time.Minute)), 7<<30, 3<<30
+		}, "copy_broken", "done,done,done,done,done,done,failed"},
 		{"cut short", func(s *agent.SMBSession) {
 			s.Copying, s.Ended, s.CopyRead = tp(t0.Add(30*time.Minute)), tp(t0.Add(35*time.Minute)), 2<<30
 		}, "copy_broken", "done,done,done,done,done,done,failed"},

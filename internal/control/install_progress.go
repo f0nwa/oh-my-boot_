@@ -49,12 +49,23 @@ type installLog struct {
 	Events []installEvent
 }
 
+// copyLooksComplete reports whether an ended copying session already read
+// nearly all of the install image. Automated installs (e.g. pe.cmd / Unattend)
+// often reboot faster than the SMB watcher's polling interval after closing
+// install.wim, leaving Copied unset even though the transfer succeeded.
+func copyLooksComplete(s agent.SMBSession) bool {
+	return s.WIMSize > 0 && s.CopyRead >= (s.WIMSize/10)*9
+}
+
 // sessionState is how far a share session got.
 func sessionState(s agent.SMBSession) int {
 	switch {
 	case s.Copied != nil:
 		return installCopied
 	case s.Copying != nil && s.Ended != nil:
+		if copyLooksComplete(s) {
+			return installCopied
+		}
 		return installBroken
 	case s.Copying != nil:
 		return installCopy

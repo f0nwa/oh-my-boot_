@@ -191,12 +191,13 @@ func isInstallImage(name string) bool {
 
 // SMBWatcher polls Samba and keeps a week of install-share sessions.
 type SMBWatcher struct {
-	Status   func(context.Context) ([]byte, error)
-	Path     string // where history survives an Agent restart; empty keeps it in memory
-	Share    string
-	Interval time.Duration
-	Keep     time.Duration
-	Now      func() time.Time
+	Status       func(context.Context) ([]byte, error)
+	Path         string // where history survives an Agent restart; empty keeps it in memory
+	Share        string
+	Interval     time.Duration
+	FastInterval time.Duration
+	Keep         time.Duration
+	Now          func() time.Time
 	// ReadBytes is how much a Samba process has read so far; SizeOf is the
 	// size of a file. Nil uses /proc and stat.
 	ReadBytes    func(pid string) (int64, bool)
@@ -223,6 +224,7 @@ func NewSMBWatcher(path string) *SMBWatcher {
 		Path:         path,
 		Share:        InstallShare,
 		Interval:     10 * time.Second,
+		FastInterval: 2 * time.Second,
 		Keep:         7 * 24 * time.Hour,
 		DisconnectFn: disconnectSMBClient,
 	}
@@ -565,13 +567,31 @@ func (w *SMBWatcher) ClearEnded() (int, error) {
 	return n, w.save()
 }
 
-// Run polls until ctx ends, logging only when polling starts or stops
-// failing.
-func (w *SMBWatcher) Run(ctx context.Context) {
+func (w *SMBWatcher) pollInterval() time.Duration {
 	interval := w.Interval
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
+	fast := w.FastInterval
+	if fast <= 0 {
+		fast = 2 * time.Second
+	}
+	if fast > interval {
+		fast = interval
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, s := range w.sessions {
+		if s.Ended == nil && s.WIMOpen {
+			return fast
+		}
+	}
+	return interval
+}
+
+// Run polls until ctx ends, logging only when polling starts or stops
+// failing.
+func (w *SMBWatcher) Run(ctx context.Context) {
 	failing := false
 	for {
 		err := w.Poll(ctx)
@@ -583,10 +603,12 @@ func (w *SMBWatcher) Run(ctx context.Context) {
 			log.Printf("SMB session watcher: smbstatus answers again")
 			failing = false
 		}
+		timer := time.NewTimer(w.pollInterval())
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(interval):
+		case <-timer.C:
 		}
 	}
 }

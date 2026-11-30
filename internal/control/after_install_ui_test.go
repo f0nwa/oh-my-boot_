@@ -154,3 +154,58 @@ func TestAfterInstallUIInstallationFormLabelsAndStates(t *testing.T) {
 		t.Fatalf("installation_form.js must hide after-install-step only for winpe_iso")
 	}
 }
+
+func TestAfterInstallStepClearsFloatedLegendAndKeepsSegmentedLayout(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	for _, want := range []string{
+		`.step>:not(legend):not(.step-link){clear:both}`,
+		`.new-install .step legend{padding-right:136px}`,
+		`.ai-rows{clear:both;display:flex;flex-direction:column}`,
+		`.ai-row-meta{display:flex;flex-direction:column;gap:2px;flex:1 1 220px;min-width:0}`,
+		`.ai-row-ctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 1 auto}`,
+		`#after-install-step .seg-control{flex-wrap:nowrap;flex:none}`,
+		`.ai-hints{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}`,
+		`@media(max-width:520px){`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing after-install layout fix rule %q", want)
+		}
+	}
+
+	data := pageData{
+		Info:             requestContext{User: User{Username: "admin", Role: "admin"}, CSRF: "tok"},
+		SelectedBootKind: BootProfileWindowsISO,
+		Network: network.Config{
+			AfterInstallServerMode:   network.AfterInstallServerMenu,
+			AfterInstallPauseSeconds: 3,
+		},
+		Form: url.Values{
+			"boot_profile_id":      {"1"},
+			"answer_id":            {"0"},
+			"after_install_server": {"inherit"},
+			"after_install_client": {"inherit"},
+		},
+	}
+	rec := httptest.NewRecorder()
+	render(rec, "installation_new", data)
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="after-install-step"`,
+		`class="ai-rows"`,
+		`class="ai-hints"`,
+		`id="after-install-win-no-answer-hint"`,
+		`data-ai-override-badge="server"`,
+		`data-ai-override-badge="client"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("installation_new missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<details") || strings.Contains(body, "<summary") {
+		t.Fatalf("installation_new must not contain <details> or <summary>")
+	}
+}

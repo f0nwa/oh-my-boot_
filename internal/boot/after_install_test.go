@@ -12,6 +12,7 @@ import (
 
 func TestAfterInstallManagerResolveGatePriority(t *testing.T) {
 	m := NewAfterInstallManager("")
+	now := time.Now()
 	if err := m.Update(AfterInstallPolicy{
 		ServerMode:   AfterInstallServerMenu,
 		PauseSeconds: 5,
@@ -25,25 +26,25 @@ func TestAfterInstallManagerResolveGatePriority(t *testing.T) {
 	}
 
 	// No mark -> menu.
-	g := m.ResolveGate(LocalBootMark{}, false)
+	g := m.ResolveGate(LocalBootMark{}, false, now)
 	if g.Mode != AfterInstallServerMenu || g.Active || g.Suspended {
 		t.Fatalf("no mark: got %+v", g)
 	}
 
 	// Manual mark beats global menu -> pause with global pause seconds.
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:01", Source: LocalBootSourceManual, SetBy: "admin"}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:01", Source: LocalBootSourceManual, SetBy: "admin"}, true, now)
 	if g.Mode != AfterInstallServerPause || g.PauseSeconds != 5 || !g.Active || g.Suspended {
 		t.Fatalf("manual under global menu: got %+v", g)
 	}
 
 	// Choice mark with inherit under global menu -> suspended, shows menu.
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:02", InstallationID: 10, Source: LocalBootSourceChoice}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:02", InstallationID: 10, Source: LocalBootSourceChoice, SetAt: now}, true, now)
 	if g.Mode != AfterInstallServerMenu || g.Active || !g.Suspended || g.InstallationTitle != "Windows 11" {
 		t.Fatalf("inherit under global menu: got %+v", g)
 	}
 
 	// Choice mark with explicit on beats global menu -> pause with global pause seconds.
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:03", InstallationID: 11, Source: LocalBootSourceChoice}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:03", InstallationID: 11, Source: LocalBootSourceChoice, SetAt: now}, true, now)
 	if g.Mode != AfterInstallServerPause || g.PauseSeconds != 5 || !g.Active || g.Suspended || g.InstallationTitle != "Ubuntu 24.04" {
 		t.Fatalf("explicit on under global menu: got %+v", g)
 	}
@@ -61,23 +62,89 @@ func TestAfterInstallManagerResolveGatePriority(t *testing.T) {
 		t.Fatalf("Update disk failed: %v", err)
 	}
 
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:01", Source: LocalBootSourceManual}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:01", Source: LocalBootSourceManual}, true, now)
 	if g.Mode != AfterInstallServerDisk || !g.Active {
 		t.Fatalf("manual under global disk: got %+v", g)
 	}
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:03", InstallationID: 11, Source: LocalBootSourceChoice}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:03", InstallationID: 11, Source: LocalBootSourceChoice, SetAt: now}, true, now)
 	if g.Mode != AfterInstallServerDisk || !g.Active {
 		t.Fatalf("explicit on under global disk: got %+v", g)
 	}
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:04", InstallationID: 12, Source: LocalBootSourceChoice}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:04", InstallationID: 12, Source: LocalBootSourceChoice, SetAt: now}, true, now)
 	if g.Mode != AfterInstallServerMenu || g.Active || !g.Suspended {
 		t.Fatalf("explicit off under global disk: got %+v", g)
 	}
 
 	// Deleted installation (ID 999 absent from map) falls back to inherit (global disk), empty title.
-	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:05", InstallationID: 999, Source: LocalBootSourceChoice}, true)
+	g = m.ResolveGate(LocalBootMark{MAC: "52:54:00:aa:bb:05", InstallationID: 999, Source: LocalBootSourceChoice, SetAt: now}, true, now)
 	if g.Mode != AfterInstallServerDisk || !g.Active || g.InstallationTitle != "" {
 		t.Fatalf("deleted installation under global disk: got %+v", g)
+	}
+}
+
+func TestAfterInstallWindowPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		input int
+		want  int
+		valid bool
+	}{
+		{0, 60, true}, {5, 5, true}, {1440, 1440, true},
+		{4, 0, false}, {1441, 0, false}, {-1, 0, false},
+	} {
+		got, err := validateAfterInstallPolicy(AfterInstallPolicy{LocalBootWindowMinutes: tt.input})
+		if (err == nil) != tt.valid || got.LocalBootWindowMinutes != tt.want {
+			t.Errorf("window for %d = %d, err=%v, want %d (valid=%t)", tt.input, got.LocalBootWindowMinutes, err, tt.want, tt.valid)
+		}
+	}
+}
+
+func TestResolveGateExpiresChoiceAtWindowBoundary(t *testing.T) {
+	setAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	expiresAt := setAt.Add(30 * time.Minute)
+	policy := AfterInstallPolicy{
+		ServerMode:             AfterInstallServerDisk,
+		LocalBootWindowMinutes: 30,
+		Installations: map[int64]AfterInstallInstallationPolicy{
+			1: {Server: AfterInstallOff},
+		},
+	}
+	mark := LocalBootMark{Source: LocalBootSourceChoice, SetAt: setAt}
+	if got := policy.ResolveGate(mark, true, expiresAt.Add(-time.Nanosecond)); !got.Active || got.Expired || !got.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("gate before expiry: %+v", got)
+	}
+	for _, id := range []int64{0, 1} {
+		mark.InstallationID = id
+		if got := policy.ResolveGate(mark, true, expiresAt); got.Mode != AfterInstallServerMenu || !got.Expired || got.Active || got.Suspended || got.Reason != "expired" {
+			t.Fatalf("gate for installation %d at expiry: %+v", id, got)
+		}
+	}
+	mark.Source = LocalBootSourceManual
+	if got := policy.ResolveGate(mark, true, expiresAt); got.Mode != AfterInstallServerDisk || !got.Active || got.Expired || !got.ExpiresAt.IsZero() {
+		t.Fatalf("manual gate: %+v", got)
+	}
+}
+
+func TestDeleteLocalBootChoicePreservesReplacement(t *testing.T) {
+	store := NewMemoryLocalBootStore()
+	const mac = "52:54:00:11:22:33"
+	expired := LocalBootMark{MAC: mac, Source: LocalBootSourceChoice, InstallationID: 1, SetAt: time.Now().Add(-time.Hour)}
+	fresh := expired
+	fresh.SetAt = fresh.SetAt.Add(time.Hour)
+	manual := expired
+	manual.Source = LocalBootSourceManual
+	for _, replacement := range []LocalBootMark{fresh, manual} {
+		if err := store.SetLocalBootMark(t.Context(), expired); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetLocalBootMark(t.Context(), replacement); err != nil {
+			t.Fatal(err)
+		}
+		if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(t.Context(), expired); err != nil || deleted {
+			t.Fatalf("delete expired snapshot: deleted=%v err=%v", deleted, err)
+		}
+		if got, found, err := store.GetLocalBootMark(t.Context(), mac); err != nil || !found || got != replacement {
+			t.Fatalf("replacement lost: got %+v found=%v err=%v", got, found, err)
+		}
 	}
 }
 
@@ -142,9 +209,10 @@ func TestAfterInstallPolicyPersistenceAndControlAPI(t *testing.T) {
 
 	// PUT /after-install/policy
 	payload := AfterInstallPolicy{
-		ServerMode:      AfterInstallServerDisk,
-		PauseSeconds:    6,
-		ClientUEFIFirst: true,
+		ServerMode:             AfterInstallServerDisk,
+		PauseSeconds:           6,
+		LocalBootWindowMinutes: 120,
+		ClientUEFIFirst:        true,
 		Installations: map[int64]AfterInstallInstallationPolicy{
 			7: {ID: 7, Title: "Ubuntu 24.04", Server: AfterInstallOn, Client: AfterInstallOff},
 		},
@@ -159,7 +227,7 @@ func TestAfterInstallPolicyPersistenceAndControlAPI(t *testing.T) {
 	// Reload from disk to verify atomic persistence.
 	reloaded := NewAfterInstallManager(policyPath)
 	got := reloaded.Current()
-	if got.ServerMode != AfterInstallServerDisk || got.PauseSeconds != 6 || !got.ClientUEFIFirst {
+	if got.ServerMode != AfterInstallServerDisk || got.PauseSeconds != 6 || got.LocalBootWindowMinutes != 120 || !got.ClientUEFIFirst {
 		t.Fatalf("reloaded policy mismatch: %+v", got)
 	}
 	if got.ClientUEFIFirstFor(7) {

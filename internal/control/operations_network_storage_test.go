@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"omb/internal/agent"
+	"omb/internal/boot"
 	"omb/internal/images"
 )
 
@@ -56,7 +57,7 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 	values := url.Values{
 		"mode": {"proxy"}, "interface": {"enp2s0"}, "server_ip": {"192.0.2.10"}, "subnet": {"192.0.2.0/24"},
 		"boot_url": {"http://192.0.2.10:8080/boot/menu.ipxe"}, "tftp_root": {"/srv/omb/tftp"},
-		"after_install_pause": {"30"},
+		"after_install_pause": {"30"}, "after_install_local_boot_window": {"120"},
 	}
 	cfg := networkForm(accountRequest(http.MethodPost, "/network/apply", values))
 	values.Set("confirmation", networkConfirmation("test-token", cfg))
@@ -64,6 +65,7 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	bootPaths := make(chan string, 4)
+	var bootPolicy boot.AfterInstallPolicy
 	store := networkStorageOperationTestStore()
 	s := &Server{
 		Store: store,
@@ -71,6 +73,12 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 			rec := httptest.NewRecorder()
 			switch r.URL.Path {
 			case "/apply":
+				var applied struct {
+					LocalBootWindowMinutes int `json:"after_install_local_boot_window_minutes"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&applied); err != nil || applied.LocalBootWindowMinutes != 120 {
+					return nil, fmt.Errorf("Agent applied unexpected local boot window: %+v, %v", applied, err)
+				}
 				close(started)
 				select {
 				case <-release:
@@ -79,7 +87,7 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 				}
 				_, _ = rec.WriteString(`{"driver_updates":[]}`)
 			case "/config":
-				_, _ = rec.WriteString(`{"mode":"proxy","after_install_pause_seconds":30}`)
+				_, _ = rec.WriteString(`{"mode":"proxy","after_install_pause_seconds":30,"after_install_local_boot_window_minutes":120}`)
 			default:
 				rec.WriteHeader(http.StatusNotFound)
 			}
@@ -87,6 +95,11 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 		})}},
 		Boot: &BootClient{http: &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 			bootPaths <- r.URL.Path
+			if r.URL.Path == "/after-install/policy" {
+				if err := json.NewDecoder(r.Body).Decode(&bootPolicy); err != nil {
+					return nil, err
+				}
+			}
 			rec := httptest.NewRecorder()
 			rec.WriteHeader(http.StatusNoContent)
 			return rec.Result(), nil
@@ -125,7 +138,10 @@ func TestNetworkApplyRunsInBackground(t *testing.T) {
 	if len(bootPaths) != 2 || <-bootPaths != "/access" || <-bootPaths != "/after-install/policy" {
 		t.Fatal("network task did not synchronize both Boot policies")
 	}
-	if !strings.Contains(strings.Join(store.audits, "\n"), "network.apply|ok|") {
+	if bootPolicy.LocalBootWindowMinutes != 120 {
+		t.Fatalf("synced boot policy = %+v", bootPolicy)
+	}
+	if !strings.Contains(strings.Join(store.audits, "\n"), "after_install_window=120") {
 		t.Fatalf("missing network audit: %v", store.audits)
 	}
 }

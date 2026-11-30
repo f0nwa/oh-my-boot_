@@ -37,6 +37,8 @@
   var dynAIClient = document.getElementById('dyn-ai-client');
   var aiPauseRow = form.querySelector('[data-after-install-pause-row]');
   var inpAIPause = form.querySelector('input[name="after_install_pause"]');
+  var aiWindowRow = form.querySelector('[data-after-install-window-row]');
+  var inpAIWindow = form.querySelector('input[name="after_install_local_boot_window"]');
   var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
   var condMode = document.getElementById('dyn-cond-mode');
   var condDriver = document.getElementById('dyn-cond-driver');
@@ -292,15 +294,31 @@
     if (aiPauseRow) {
       aiPauseRow.classList.toggle('net-pool-disabled', aiMode !== 'pause');
     }
+    if (aiWindowRow) {
+      var menuOnly = aiMode === 'menu';
+      aiWindowRow.classList.toggle('net-pool-disabled', menuOnly);
+      if (inpAIWindow) {
+        if (menuOnly && !inpAIWindow.validity.valid) {
+          inpAIWindow.value = inpAIWindow.defaultValue;
+        }
+        inpAIWindow.readOnly = menuOnly;
+      }
+    }
     if (dynAIServer) {
+      var serverLabel;
       if (aiMode === 'menu') {
-        dynAIServer.textContent = card.dataset.txtAiMenu || 'menu';
+        serverLabel = card.dataset.txtAiMenu;
       } else if (aiMode === 'disk') {
-        dynAIServer.textContent = card.dataset.txtAiDisk || 'disk';
+        serverLabel = card.dataset.txtAiDisk;
       } else {
         var sec = inpAIPause ? inpAIPause.value.trim() : '3';
-        dynAIServer.textContent = (card.dataset.txtAiPause || 'pause') + ' (' + (sec || '3') + ' ' + (card.dataset.txtSec || 's') + ')';
+        serverLabel = card.dataset.txtAiPause + ' (' + (sec || '3') + ' ' + card.dataset.txtSec + ')';
       }
+      if (inpAIWindow) {
+        var windowMinutes = inpAIWindow.value || inpAIWindow.defaultValue;
+        serverLabel += ', ' + card.dataset.txtAiWindow + ' ' + windowMinutes + ' ' + card.dataset.txtMin;
+      }
+      dynAIServer.textContent = serverLabel;
     }
     if (dynAIClient && chkAIClient) {
       dynAIClient.textContent = chkAIClient.checked ? (card.dataset.txtOn || 'On') : (card.dataset.txtOff || 'Off');

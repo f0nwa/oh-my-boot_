@@ -2866,6 +2866,14 @@ var englishMessages = map[string]string{
 	"Пауза, затем диск":                                                                                      "Pause, then disk",
 	"Сразу диск":                                                                                             "Disk immediately",
 	"Пометка ставится, когда машина выбирает установку ОС, и снимается в карточке машины.":                   "The mark is set when a machine selects an OS installation and can be cleared on the machine page.",
+
+	"Окно загрузки с диска, мин": "Local disk boot window, min",
+	"Отсчёт от выбора установки в меню. По истечении машина снова получает меню, пометка снимается. Ручные пометки из карточки машины действуют бессрочно.": "The window starts when an installation is selected in the menu. Once the window expires, the machine returns to the menu and the mark is cleared. Manual marks set on the machine page do not expire.",
+	"окно": "window",
+	"До %s (осталось %d мин), затем меню.":          "Until %s (%d min left), then the menu.",
+	"Бессрочно, пока не снята.":                     "Until cleared.",
+	"Окно загрузки с диска истекло — показано меню": "Local disk boot window expired — showing the menu",
+
 	"Пауза, с":                                                                                               "Pause, s",
 	"Клавиша M открывает меню.":                                                                              "Press M to open the menu.",
 	"Клиент: ставить диск первым в порядке загрузки UEFI":                                                    "Client: place disk first in UEFI boot order",

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHandlerServesMenuAndAssetRange(t *testing.T) {
@@ -711,6 +712,59 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	}
 	if recorded[len(recorded)-1].Kind != "local_boot" || !strings.Contains(recorded[len(recorded)-1].Path, "mode=disk") {
 		t.Fatalf("unexpected disk event: %+v", recorded[len(recorded)-1])
+	}
+}
+
+func TestBootGateExpiresChoiceOnlyOnGet(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewMemoryLocalBootStore()
+	pub.SetLocalBootStore(store)
+	var events []Event
+	h, err := NewDynamicHandler(dir, pub, func(e Event) { events = append(events, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const mac = "52:54:00:11:22:33"
+	request := func(method string) *http.Request {
+		r := httptest.NewRequest(method, "/boot/gate?mac="+mac, nil)
+		r.RemoteAddr = "10.30.0.19:1234"
+		return r
+	}
+	old := LocalBootMark{MAC: mac, Source: LocalBootSourceChoice, SetAt: time.Now().Add(-2 * time.Hour)}
+	if err := store.SetLocalBootMark(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{http.MethodHead, http.MethodGet, http.MethodGet} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, request(method))
+		if rec.Code != http.StatusOK || rec.Body.String() != "#!ipxe\nset omb_gate menu\n" {
+			t.Fatalf("%s gate status=%d body=%q", method, rec.Code, rec.Body.String())
+		}
+		_, found, err := store.GetLocalBootMark(t.Context(), mac)
+		if err != nil || found != (method == http.MethodHead) {
+			t.Fatalf("%s mark found=%t err=%v", method, found, err)
+		}
+		if method == http.MethodHead && len(events) != 0 {
+			t.Fatalf("HEAD recorded events: %+v", events)
+		}
+	}
+	if len(events) != 1 || events[0].Kind != "local_boot" || events[0].Path != "/boot/gate?mode=expired&mac="+mac {
+		t.Fatalf("unexpected expiry events: %+v", events)
+	}
+
+	old.Source = LocalBootSourceManual
+	if err := store.SetLocalBootMark(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, request(http.MethodGet))
+	if !strings.Contains(rec.Body.String(), "set omb_gate local") {
+		t.Fatalf("manual mark must continue to boot from disk: %q", rec.Body.String())
 	}
 }
 

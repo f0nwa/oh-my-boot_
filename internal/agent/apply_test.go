@@ -351,4 +351,14 @@ func TestApplyAfterInstallChangeSkipsDnsmasqRestart(t *testing.T) {
 	if !applied || cur.AfterInstallServerMode != network.AfterInstallServerDisk || cur.AfterInstallPauseSeconds != 7 || !cur.AfterInstallClientUEFIFirst {
 		t.Fatalf("unexpected saved config: applied=%v cur=%+v", applied, cur)
 	}
+
+	runner.restarts = 0
+	second.AfterInstallLocalBootWindowMinutes = 120
+	if err := applier.Apply(t.Context(), second); err != nil {
+		t.Fatalf("apply window: %v", err)
+	}
+	cur, applied = applier.CurrentConfig()
+	if runner.restarts != 0 || !applied || cur.EffectiveAfterInstallLocalBootWindow() != 120 {
+		t.Fatalf("changing only the window: restarts=%d applied=%t window=%d", runner.restarts, applied, cur.EffectiveAfterInstallLocalBootWindow())
+	}
 }

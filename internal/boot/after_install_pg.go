@@ -87,3 +87,12 @@ func (s PostgresStore) DeleteLocalBootMark(ctx context.Context, mac string) erro
 	_, err := s.Pool.Exec(ctx, `DELETE FROM machine_local_boot WHERE mac = $1`, norm)
 	return err
 }
+
+func (s PostgresStore) DeleteLocalBootChoiceIfUnchanged(ctx context.Context, mark LocalBootMark) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	result, err := s.Pool.Exec(ctx, `DELETE FROM machine_local_boot
+		WHERE mac = $1 AND source = $2 AND installation_id = $3 AND set_at = $4`,
+		mark.MAC, LocalBootSourceChoice, mark.InstallationID, mark.SetAt)
+	return result.RowsAffected() == 1, err
+}

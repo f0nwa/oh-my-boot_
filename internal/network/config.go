@@ -44,9 +44,10 @@ type Config struct {
 	WinPERetrySeconds   int    `json:"winpe_retry_seconds,omitempty"`
 	WinPEExitAction     string `json:"winpe_exit_action,omitempty"`
 	// After-install behavior for marked machines and UEFI boot order.
-	AfterInstallServerMode      string `json:"after_install_server_mode,omitempty"`
-	AfterInstallPauseSeconds    int    `json:"after_install_pause_seconds,omitempty"`
-	AfterInstallClientUEFIFirst bool   `json:"after_install_client_uefi_first,omitempty"`
+	AfterInstallServerMode             string `json:"after_install_server_mode,omitempty"`
+	AfterInstallPauseSeconds           int    `json:"after_install_pause_seconds,omitempty"`
+	AfterInstallLocalBootWindowMinutes int    `json:"after_install_local_boot_window_minutes,omitempty"`
+	AfterInstallClientUEFIFirst        bool   `json:"after_install_client_uefi_first,omitempty"`
 }
 
 // EffectiveDHCPGateway returns the router IPv4 address advertised via DHCP

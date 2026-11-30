@@ -255,7 +255,7 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 		}
 		if e.Kind == "local_boot" {
 			stage := "local_boot"
-			if parseLocalBootEventMode(e) == "menu_key" {
+			if localBootShowsMenu(parseLocalBootEventMode(e)) {
 				stage = "local_boot_menu"
 			}
 			byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: stage})

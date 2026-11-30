@@ -174,9 +174,29 @@ func TestMachineLocalBootPostRolesAndAudit(t *testing.T) {
 	}
 }
 
+func TestBuildMachineLocalBootStateWindow(t *testing.T) {
+	mac := "52:54:00:aa:bb:cc"
+	setAt := time.Date(2026, 11, 30, 17, 42, 0, 0, time.UTC)
+	policy := boot.AfterInstallPolicy{LocalBootWindowMinutes: 60}
+	marks := map[string]boot.LocalBootMark{mac: {Source: boot.LocalBootSourceChoice, SetAt: setAt}}
+	state := buildMachineLocalBootState(mac, marks, policy, setAt.Add(13*time.Minute+time.Second))
+	if state.State != "active" || !state.HasMark || !state.ExpiresAt.Equal(setAt.Add(time.Hour)) || state.MinutesLeft != 47 {
+		t.Fatalf("state before expiry = %+v", state)
+	}
+	state = buildMachineLocalBootState(mac, marks, policy, setAt.Add(time.Hour))
+	if state.State != "menu" || state.HasMark || !state.ExpiresAt.IsZero() {
+		t.Fatalf("state at expiry = %+v", state)
+	}
+	marks[mac] = boot.LocalBootMark{Source: boot.LocalBootSourceManual, SetAt: setAt}
+	state = buildMachineLocalBootState(mac, marks, policy, setAt.Add(24*time.Hour))
+	if state.State != "active" || !state.HasMark || !state.ExpiresAt.IsZero() {
+		t.Fatalf("state of old manual mark = %+v", state)
+	}
+}
+
 func TestMachineLocalBootCardStates(t *testing.T) {
 	mac := "52:54:00:aa:bb:cc"
-	t0 := time.Date(2026, 11, 28, 2, 10, 0, 0, time.UTC)
+	t0 := time.Now().Add(-13*time.Minute - time.Second)
 	bs := &bookStore{
 		authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Language: langRU, Enabled: true}},
 		machines:      map[string]MachineInfo{mac: {MAC: mac, Name: "lab-01", FirstSeen: t0, LastSeen: t0}},
@@ -217,6 +237,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		"Загружается с диска",
 		"после выбора «Windows 11 Pro»",
 		"На сетевой загрузке: пауза 5 с",
+		"(осталось 47 мин), затем меню.",
 		"Диск первым в UEFI: включено (для этой установки)",
 		"Вернуть меню",
 	} {
@@ -242,10 +263,10 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		MAC:    mac,
 		Source: boot.LocalBootSourceManual,
 		SetBy:  "op1",
-		SetAt:  t0,
+		SetAt:  t0.Add(-24 * time.Hour),
 	})
 	body = libraryGet(t, s, "/events/machines/"+mac)
-	if !strings.Contains(body, "задано вручную: op1") || !strings.Contains(body, "Диск первым в UEFI: выключено (общая настройка)") {
+	if !strings.Contains(body, "Бессрочно, пока не снята.") || !strings.Contains(body, "задано вручную: op1") || !strings.Contains(body, "Диск первым в UEFI: выключено (общая настройка)") {
 		t.Fatalf("manual mark banner unexpected:\n%s", body)
 	}
 
@@ -282,6 +303,17 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		t.Fatalf("suspended(global_menu) banner unexpected:\n%s", body)
 	}
 
+	// An expired mark is treated as absent before the next request to Boot.
+	if err := markStore2.SetLocalBootMark(t.Context(), boot.LocalBootMark{
+		MAC: mac, InstallationID: 10, Source: boot.LocalBootSourceChoice, SetAt: t0.Add(-2 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expiredBody := libraryGet(t, s2, "/events/machines/"+mac)
+	if !strings.Contains(expiredBody, "Пометки после установки нет") || strings.Contains(expiredBody, "Снять пометку") {
+		t.Fatal("the machine card must treat an expired mark as absent")
+	}
+
 	// 6. Observer sees banner without action buttons.
 	bs.user.Role = "observer"
 	obsBody := libraryGet(t, s, "/events/machines/"+mac)
@@ -291,7 +323,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 }
 
 func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
-	t0 := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
+	t0 := time.Now().Add(-10 * time.Minute)
 	macActive := "52:54:00:aa:00:01"
 	macSuspended := "52:54:00:aa:00:02"
 	macMenu := "52:54:00:aa:00:03"
@@ -319,9 +351,10 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 		t.Fatalf("zero marks: column missing or disk chip unexpectedly shown:\n%s", body)
 	}
 
-	// 2. Add one active choice mark and one suspended mark (installation_off).
+	// 2. Add an active mark, a suspended mark and an expired mark.
 	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{MAC: macActive, InstallationID: 10, Source: boot.LocalBootSourceChoice, SetAt: t0})
 	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{MAC: macSuspended, InstallationID: 11, Source: boot.LocalBootSourceChoice, SetAt: t0})
+	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{MAC: macMenu, InstallationID: 10, Source: boot.LocalBootSourceChoice, SetAt: t0.Add(-2 * time.Hour)})
 
 	body = libraryGet(t, s, "/machines")
 	if !strings.Contains(body, `boot=disk`) || !strings.Contains(body, `С диска <span class="mono">1</span>`) {
@@ -360,6 +393,13 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	noBootBody := libraryGet(t, sNoBoot, "/machines")
 	if strings.Contains(noBootBody, "с диска") || strings.Contains(noBootBody, ">меню<") || strings.Contains(noBootBody, "boot=disk") {
 		t.Fatalf("when Boot is nil, column must show — without disk chip")
+	}
+
+	// A failed policy read cannot classify an automatic mark against a fallback window.
+	sNoPolicy := &Server{Store: store, Boot: s.Boot, Agent: inMemoryAgentClient(http.NotFoundHandler())}
+	noPolicyBody := libraryGet(t, sNoPolicy, "/machines")
+	if strings.Contains(noPolicyBody, "с диска") || strings.Contains(noPolicyBody, ">меню<") || strings.Contains(noPolicyBody, "boot=disk") {
+		t.Fatal("when the policy is unavailable, the disk state must be unknown")
 	}
 }
 
@@ -409,6 +449,16 @@ func TestLocalBootEventsInSessionsAndNow(t *testing.T) {
 	mkRows := machineRowsWith(menuKeyEvents, nil, installLog{}, nil, t0.Add(time.Minute))
 	if len(mkRows) != 1 || mkRows[0].Stage != "menu" {
 		t.Fatalf("pause+menu_key row=%+v", mkRows)
+	}
+
+	expiredEvents := []boot.Event{{At: t0, Kind: "local_boot", Path: "/boot/gate?mode=expired&mac=" + mac, RemoteAddr: "10.30.0.50:1234", MAC: mac}}
+	expiredSessions := machineSessionsWith(mac, expiredEvents, nil, installLog{}, nil, t0.Add(time.Minute))
+	if len(expiredSessions) != 1 || expiredSessions[0].Outcome != "menu" || expiredSessions[0].Steps[0].Stage != "Меню" || expiredSessions[0].Steps[0].Text != "Окно загрузки с диска истекло — показано меню" {
+		t.Fatalf("expired local boot sessions=%+v", expiredSessions)
+	}
+	expiredRows := machineRowsWith(expiredEvents, nil, installLog{}, nil, t0.Add(time.Minute))
+	if len(expiredRows) != 1 || expiredRows[0].Stage != "menu" {
+		t.Fatalf("expired local boot rows=%+v", expiredRows)
 	}
 
 	// 4. Pause + menu_key + choice + asset -> files.

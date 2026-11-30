@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -24,6 +25,7 @@ func TestAfterInstallUINetworkPagePreviewAndForm(t *testing.T) {
 	newCfg := oldCfg
 	newCfg.AfterInstallServerMode = network.AfterInstallServerDisk
 	newCfg.AfterInstallPauseSeconds = 7
+	newCfg.AfterInstallLocalBootWindowMinutes = 120
 	newCfg.AfterInstallClientUEFIFirst = true
 
 	// Admin network page renders section G2 with all three server modes, pause, and client toggle.
@@ -58,12 +60,12 @@ func TestAfterInstallUINetworkPagePreviewAndForm(t *testing.T) {
 	obsData.Info.User.Role = "observer"
 	recObs := httptest.NewRecorder()
 	render(recObs, "network", obsData)
-	if !strings.Contains(recObs.Body.String(), "Сразу диск") || !strings.Contains(recObs.Body.String(), "Клиент: ставить диск первым в порядке загрузки UEFI") {
+	if !strings.Contains(recObs.Body.String(), "Сразу диск, окно 120 мин") || !strings.Contains(recObs.Body.String(), "Клиент: ставить диск первым в порядке загрузки UEFI") {
 		t.Fatalf("observer network page missing after-install read-only rows")
 	}
 
 	// Preview diff helpers & hidden form fields.
-	if !adminData.NetworkChangedAfterInstallServer() || !adminData.NetworkChangedAfterInstallPause() || !adminData.NetworkChangedAfterInstallClient() {
+	if !adminData.NetworkChangedAfterInstallServer() || !adminData.NetworkChangedAfterInstallPause() || !adminData.NetworkChangedAfterInstallWindow() || !adminData.NetworkChangedAfterInstallClient() {
 		t.Fatalf("expected after-install diff helpers to report changes")
 	}
 	recPrev := httptest.NewRecorder()
@@ -72,6 +74,9 @@ func TestAfterInstallUINetworkPagePreviewAndForm(t *testing.T) {
 	for _, want := range []string{
 		`name="after_install_server_mode" value="disk"`,
 		`name="after_install_pause" value="7"`,
+		`name="after_install_local_boot_window" value="120"`,
+		`Пауза, затем диск (3 с), окно 60 мин`,
+		`Сразу диск, окно 120 мин`,
 		`name="after_install_client_uefi_first" value="true"`,
 	} {
 		if !strings.Contains(pBody, want) {
@@ -91,13 +96,86 @@ func TestAfterInstallUINetworkPagePreviewAndForm(t *testing.T) {
 		"tftp_root":                       {"/srv/omb/tftp"},
 		"after_install_server_mode":       {"disk"},
 		"after_install_pause":             {"7"},
+		"after_install_local_boot_window": {"120"},
 		"after_install_client_uefi_first": {"true"},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/network/preview", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	parsed := networkForm(req)
-	if parsed.AfterInstallServerMode != network.AfterInstallServerDisk || parsed.AfterInstallPauseSeconds != 7 || !parsed.AfterInstallClientUEFIFirst {
+	if parsed.AfterInstallServerMode != network.AfterInstallServerDisk || parsed.AfterInstallPauseSeconds != 7 || parsed.AfterInstallLocalBootWindowMinutes != 120 || !parsed.AfterInstallClientUEFIFirst {
 		t.Fatalf("networkForm parsed unexpected after-install fields: %+v", parsed)
+	}
+	for _, invalid := range []string{"3", "1441", "12.5", "bad"} {
+		form.Set("after_install_local_boot_window", invalid)
+		req := httptest.NewRequest(http.MethodPost, "/network/preview", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if err := network.Validate(networkForm(req)); err == nil {
+			t.Errorf("invalid local boot window %q accepted", invalid)
+		}
+	}
+
+	windowOnly := adminData
+	windowOnly.Network = oldCfg
+	windowOnly.Network.AfterInstallLocalBootWindowMinutes = 120
+	if got := windowOnly.NetworkChangesCount(); got != 1 {
+		t.Fatalf("changing only the local boot window counts as %d changes, want 1", got)
+	}
+	if !strings.Contains(renderPage("network_preview", windowOnly), `class="row-changed"><td>После установки (сервер) <span class="row-change-badge">изменено</span>`) {
+		t.Fatal("changing just the local boot window did not highlight the server policy")
+	}
+}
+
+func TestAfterInstallUIWindowSurvivesConfirmation(t *testing.T) {
+	const token = "test-token"
+	const field = "after_install_local_boot_window"
+	hidden := regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	for _, tc := range []struct {
+		input string
+		want  int
+	}{
+		{input: "", want: 60},
+		{input: "0", want: 60},
+		{input: "120", want: 120},
+	} {
+		values := url.Values{
+			"after_install_server_mode": {network.AfterInstallServerPause},
+			"after_install_pause":       {"3"},
+			"winpe_exit_action":         {network.WinPEExitActionCMD},
+			field:                       {tc.input},
+		}
+		preview := networkForm(accountRequest(http.MethodPost, "/network/preview", values))
+		if got := preview.EffectiveAfterInstallLocalBootWindow(); got != tc.want {
+			t.Errorf("window %q previewed as %d, want %d", tc.input, got, tc.want)
+			continue
+		}
+		body := renderPage("network_preview", pageData{Network: preview, Confirmation: networkConfirmation(token, preview)})
+		confirmed := url.Values{}
+		for _, input := range hidden.FindAllStringSubmatch(body, -1) {
+			confirmed.Set(input[1], input[2])
+		}
+		apply := networkForm(accountRequest(http.MethodPost, "/network/apply", confirmed))
+		if got := networkConfirmation(token, apply); got != confirmed.Get("confirmation") {
+			t.Errorf("preview confirmation for window %q rejected by apply", tc.input)
+		}
+	}
+}
+
+func TestAfterInstallUIWindowDefaultAndMenuMode(t *testing.T) {
+	data := pageData{
+		Info:       requestContext{User: User{Username: "admin", Role: "admin"}},
+		HasNetwork: true,
+		Network:    network.Config{AfterInstallServerMode: network.AfterInstallServerMenu},
+	}
+	body := renderPage("network", data)
+	for _, want := range []string{
+		`class="net-field net-pause-field net-pool-disabled" data-after-install-window-row`,
+		`name="after_install_local_boot_window" min="5" max="1440" value="60"`,
+		`aria-describedby="after-install-window-hint"`,
+		`Отсчёт от выбора установки в меню. По истечении машина снова получает меню, пометка снимается. Ручные пометки из карточки машины действуют бессрочно.`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("network page missing %q", want)
+		}
 	}
 }
 

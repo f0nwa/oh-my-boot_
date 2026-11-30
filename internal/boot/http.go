@@ -220,7 +220,13 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
 			return
 		}
-		gate := publisher.AfterInstall().ResolveGate(mark, true)
+		now := time.Now().UTC()
+		gate := publisher.AfterInstall().ResolveGate(mark, true, now)
+		if gate.Expired && r.Method == http.MethodGet {
+			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted && record != nil {
+				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=expired&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: now})
+			}
+		}
 		if !gate.Active || gate.Mode == AfterInstallServerMenu {
 			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
 			return

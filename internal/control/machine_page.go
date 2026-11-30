@@ -179,6 +179,10 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				step.Stage = "Меню"
 				step.Text = "Меню по клавише M"
 				step.localBootMode = "menu_key"
+			case "expired":
+				step.Stage = "Меню"
+				step.Text = "Окно загрузки с диска истекло — показано меню"
+				step.localBootMode = "expired"
 			}
 			steps = append(steps, step)
 			continue
@@ -293,7 +297,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				// iPXE asks for an address itself after the loader.
 				step.Stage, step.Text = "iPXE", "iPXE запросил адрес"
 				progress.add("pxe")
-			case step.localBootMode == "menu_key":
+			case localBootShowsMenu(step.localBootMode):
 				progress.add("local_boot_menu")
 			case step.localBootMode != "":
 				progress.add("local_boot")
@@ -355,7 +359,7 @@ func stepStage(step machineStep) string {
 		return "loader_failed"
 	case step.Stage == "TFTP":
 		return loaderStage(step.Raw)
-	case step.localBootMode == "menu_key":
+	case localBootShowsMenu(step.localBootMode):
 		return "local_boot_menu"
 	case step.localBootMode != "":
 		return "local_boot"
@@ -394,7 +398,7 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Info: requestInfo(r), MACFilter: mac, Message: r.URL.Query().Get("message"), Error: pageError(r), Form: pageForm(r)}
 	marks, aiPolicy, localBootOK := s.loadLocalBootContext(r.Context())
 	if localBootOK {
-		st := buildMachineLocalBootState(mac, marks, aiPolicy)
+		st := buildMachineLocalBootState(mac, marks, aiPolicy, time.Now())
 		data.MachineLocalBoot = &st
 	}
 	var httpEvents []boot.Event

@@ -147,6 +147,12 @@ Administrators can delete entries that are absent from both the published menu a
 
 Under **Library → ISO images**, the table can be searched by title, file, type, storage or author and filtered (**All**, **In boot entries**, **Unused**, **Need attention**). The **Size** column shows the prepared files size on the server below the ISO size, and **Boot entries & status** links to dependent entries. **Delete ISO** in the `☰` row menu removes both the catalog record and the source file from local, mounted, SMB, or NFS storage. Delete dependent boot entries, XML files and driver configurations first; an image in use or in the published menu cannot be deleted. **Delete prepared files** in the `☰` row menu (available to administrators for unused Windows profiles) still preserves the source ISO. When adding or reconnecting SMB or NFS storage, OMB checks directory reading and performs a temporary file write probe: the account or directory needs read and write permissions to enable write mode.
 
+### After installation
+
+Under **PXE network → After installation**, an administrator can set the **local boot window** to 5–1440 minutes. The default is 60 minutes. The window starts when an installation is selected in the PXE menu. Selecting the installation again restarts the window.
+
+After the window expires, the next network boot shows the PXE menu. OMB clears the automatic mark and records a `local_boot` event with mode `expired` in the machine log. A mark set manually on the machine page has no time limit. Select **Restore menu** to clear it.
+
 ### Updating an existing server
 
 Moving to multiple Ubuntu ISOs requires a coordinated Control, Agent and Boot update. Back up the database, binaries, configuration, draft and active script first. Verify that the configured ISO matches the previous boot files with `scripts/preflight-legacy-ubuntu.sh` and `omb-ubuntu-source-check`; do not migrate without a verified match. With Control stopped, apply `2026-11-04-multi-ubuntu.sql` (folded into `deploy/sql/control.sql`) using the verified storage ID, relative path and SHA-256 in the session settings `omb.ubuntu_storage_id`, `omb.ubuntu_path`, and `omb.ubuntu_sha256`. Prepare that source with the new Agent and pin the legacy URLs to it before starting the new Boot. Verify the old and new URLs, active menu checksum and network settings, then start Control. If a step fails, keep Control stopped and restore the previous schema and files from backup.

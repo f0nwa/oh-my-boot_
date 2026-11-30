@@ -33,3 +33,22 @@ func TestConfigAfterInstallDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 }
+
+func TestLocalBootWindowDefaultsAndValidation(t *testing.T) {
+	for _, tt := range []struct {
+		input int
+		want  int
+		valid bool
+	}{
+		{0, 60, true}, {5, 5, true}, {1440, 1440, true},
+		{4, 0, false}, {1441, 0, false}, {-1, 0, false},
+	} {
+		c := Config{AfterInstallLocalBootWindowMinutes: tt.input}
+		if err := validateAfterInstall(c); (err == nil) != tt.valid {
+			t.Errorf("validate window %d: %v, want valid=%v", tt.input, err, tt.valid)
+		}
+		if tt.valid && c.EffectiveAfterInstallLocalBootWindow() != tt.want {
+			t.Errorf("effective window for %d = %d, want %d", tt.input, c.EffectiveAfterInstallLocalBootWindow(), tt.want)
+		}
+	}
+}

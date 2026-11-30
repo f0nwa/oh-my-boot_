@@ -22,6 +22,10 @@ const (
 	minAfterInstallPauseSeconds     = 1
 	maxAfterInstallPauseSeconds     = 30
 
+	defaultLocalBootWindowMinutes = 60
+	minLocalBootWindowMinutes     = 5
+	maxLocalBootWindowMinutes     = 1440
+
 	AfterInstallInherit = "inherit"
 	AfterInstallOn      = "on"
 	AfterInstallOff     = "off"
@@ -41,10 +45,11 @@ type AfterInstallInstallationPolicy struct {
 
 // AfterInstallPolicy is the full global + per-installation policy synced from Control.
 type AfterInstallPolicy struct {
-	ServerMode      string                                   `json:"server_mode"`
-	PauseSeconds    int                                      `json:"pause_seconds"`
-	ClientUEFIFirst bool                                     `json:"client_uefi_first"`
-	Installations   map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
+	ServerMode             string                                   `json:"server_mode"`
+	PauseSeconds           int                                      `json:"pause_seconds"`
+	LocalBootWindowMinutes int                                      `json:"local_boot_window_minutes"`
+	ClientUEFIFirst        bool                                     `json:"client_uefi_first"`
+	Installations          map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
 }
 
 // LocalBootMark records that a machine MAC should boot from local disk on PXE.
@@ -58,12 +63,14 @@ type LocalBootMark struct {
 
 // EffectiveGate is the resolved gate behavior for one machine at boot time.
 type EffectiveGate struct {
-	Mode              string `json:"mode"`
-	PauseSeconds      int    `json:"pause_seconds"`
-	InstallationTitle string `json:"installation_title,omitempty"`
-	Active            bool   `json:"active"`
-	Suspended         bool   `json:"suspended"`
-	Reason            string `json:"reason,omitempty"`
+	Mode              string    `json:"mode"`
+	PauseSeconds      int       `json:"pause_seconds"`
+	InstallationTitle string    `json:"installation_title,omitempty"`
+	Active            bool      `json:"active"`
+	Suspended         bool      `json:"suspended"`
+	Expired           bool      `json:"expired"`
+	ExpiresAt         time.Time `json:"expires_at,omitzero"`
+	Reason            string    `json:"reason,omitempty"`
 }
 
 // LocalBootStore persists per-MAC local-boot marks owned by omb-boot.
@@ -72,6 +79,7 @@ type LocalBootStore interface {
 	ListLocalBootMarks(ctx context.Context) ([]LocalBootMark, error)
 	SetLocalBootMark(ctx context.Context, mark LocalBootMark) error
 	DeleteLocalBootMark(ctx context.Context, mac string) error
+	DeleteLocalBootChoiceIfUnchanged(ctx context.Context, mark LocalBootMark) (bool, error)
 }
 
 // NormalizeMAC parses any standard 6-byte Ethernet MAC into lowercase colon form.
@@ -114,8 +122,9 @@ func sanitizeIPXEText(raw string, maxLen int) string {
 
 func defaultAfterInstallPolicy() AfterInstallPolicy {
 	return AfterInstallPolicy{
-		ServerMode:   AfterInstallServerPause,
-		PauseSeconds: DefaultAfterInstallPauseSeconds,
+		ServerMode:             AfterInstallServerPause,
+		PauseSeconds:           DefaultAfterInstallPauseSeconds,
+		LocalBootWindowMinutes: defaultLocalBootWindowMinutes,
 	}
 }
 
@@ -134,9 +143,10 @@ func normalizeAfterInstallOverride(v string) (string, error) {
 
 func validateAfterInstallPolicy(p AfterInstallPolicy) (AfterInstallPolicy, error) {
 	out := AfterInstallPolicy{
-		ServerMode:      strings.TrimSpace(p.ServerMode),
-		PauseSeconds:    p.PauseSeconds,
-		ClientUEFIFirst: p.ClientUEFIFirst,
+		ServerMode:             strings.TrimSpace(p.ServerMode),
+		PauseSeconds:           p.PauseSeconds,
+		LocalBootWindowMinutes: p.LocalBootWindowMinutes,
+		ClientUEFIFirst:        p.ClientUEFIFirst,
 	}
 	switch out.ServerMode {
 	case "":
@@ -150,6 +160,12 @@ func validateAfterInstallPolicy(p AfterInstallPolicy) (AfterInstallPolicy, error
 	}
 	if out.PauseSeconds < minAfterInstallPauseSeconds || out.PauseSeconds > maxAfterInstallPauseSeconds {
 		return AfterInstallPolicy{}, fmt.Errorf("after-install pause must be between %d and %d seconds", minAfterInstallPauseSeconds, maxAfterInstallPauseSeconds)
+	}
+	if out.LocalBootWindowMinutes == 0 {
+		out.LocalBootWindowMinutes = defaultLocalBootWindowMinutes
+	}
+	if out.LocalBootWindowMinutes < minLocalBootWindowMinutes || out.LocalBootWindowMinutes > maxLocalBootWindowMinutes {
+		return AfterInstallPolicy{}, fmt.Errorf("local boot window must be between %d and %d minutes", minLocalBootWindowMinutes, maxLocalBootWindowMinutes)
 	}
 	if len(p.Installations) > 0 {
 		out.Installations = make(map[int64]AfterInstallInstallationPolicy, len(p.Installations))
@@ -185,9 +201,9 @@ func cloneAfterInstallPolicy(p AfterInstallPolicy) AfterInstallPolicy {
 	return cp
 }
 
-// ResolveGate computes the active boot-gate behavior for one machine according
-// to priority: manual mark > explicit installation override > global setting.
-func (p AfterInstallPolicy) ResolveGate(mark LocalBootMark, hasMark bool) EffectiveGate {
+// ResolveGate applies the manual mark or a current automatic mark, then
+// resolves the per-installation override and global mode.
+func (p AfterInstallPolicy) ResolveGate(mark LocalBootMark, hasMark bool, now time.Time) EffectiveGate {
 	pause := p.PauseSeconds
 	if pause < minAfterInstallPauseSeconds || pause > maxAfterInstallPauseSeconds {
 		pause = DefaultAfterInstallPauseSeconds
@@ -196,67 +212,52 @@ func (p AfterInstallPolicy) ResolveGate(mark LocalBootMark, hasMark bool) Effect
 	if globalMode == "" {
 		globalMode = AfterInstallServerPause
 	}
+	gate := EffectiveGate{Mode: AfterInstallServerMenu, PauseSeconds: pause}
 	if !hasMark {
-		return EffectiveGate{Mode: AfterInstallServerMenu, PauseSeconds: pause}
+		return gate
 	}
-	activeMode := func() string {
-		if globalMode == AfterInstallServerDisk {
-			return AfterInstallServerDisk
-		}
-		return AfterInstallServerPause
+	activeMode := AfterInstallServerPause
+	if globalMode == AfterInstallServerDisk {
+		activeMode = AfterInstallServerDisk
 	}
 	if mark.Source == LocalBootSourceManual {
-		return EffectiveGate{
-			Mode:         activeMode(),
-			PauseSeconds: pause,
-			Active:       true,
-			Reason:       "manual",
+		gate.Mode = activeMode
+		gate.Active = true
+		gate.Reason = "manual"
+		return gate
+	}
+	if mark.Source == LocalBootSourceChoice {
+		window := p.LocalBootWindowMinutes
+		if window < minLocalBootWindowMinutes || window > maxLocalBootWindowMinutes {
+			window = defaultLocalBootWindowMinutes
+		}
+		gate.ExpiresAt = mark.SetAt.Add(time.Duration(window) * time.Minute)
+		if !now.Before(gate.ExpiresAt) {
+			gate.Expired = true
+			gate.Reason = "expired"
+			return gate
 		}
 	}
-	inst, hasInst := p.Installations[mark.InstallationID]
-	title := ""
-	override := AfterInstallInherit
-	if hasInst {
-		title = inst.Title
-		if inst.Server != "" {
-			override = inst.Server
-		}
-	}
-	switch override {
-	case AfterInstallOff:
-		return EffectiveGate{
-			Mode:              AfterInstallServerMenu,
-			PauseSeconds:      pause,
-			InstallationTitle: title,
-			Suspended:         true,
-			Reason:            "installation_off",
-		}
-	case AfterInstallOn:
-		return EffectiveGate{
-			Mode:              activeMode(),
-			PauseSeconds:      pause,
-			InstallationTitle: title,
-			Active:            true,
-			Reason:            "installation_on",
-		}
+
+	inst := p.Installations[mark.InstallationID]
+	gate.InstallationTitle = inst.Title
+	switch {
+	case inst.Server == AfterInstallOff:
+		gate.Suspended = true
+		gate.Reason = "installation_off"
+	case inst.Server == AfterInstallOn:
+		gate.Mode = activeMode
+		gate.Active = true
+		gate.Reason = "installation_on"
+	case globalMode == AfterInstallServerMenu:
+		gate.Suspended = true
+		gate.Reason = "global_menu"
 	default:
-		if globalMode == AfterInstallServerMenu {
-			return EffectiveGate{
-				Mode:              AfterInstallServerMenu,
-				PauseSeconds:      pause,
-				InstallationTitle: title,
-				Suspended:         true,
-				Reason:            "global_menu",
-			}
-		}
-		return EffectiveGate{
-			Mode:              globalMode,
-			PauseSeconds:      pause,
-			InstallationTitle: title,
-			Active:            true,
-			Reason:            "global",
-		}
+		gate.Mode = globalMode
+		gate.Active = true
+		gate.Reason = "global"
 	}
+	return gate
 }
 
 // ClientUEFIFirstFor reports whether UEFI boot-order injection is enabled for
@@ -391,8 +392,8 @@ func (m *AfterInstallManager) Update(p AfterInstallPolicy) error {
 	return nil
 }
 
-func (m *AfterInstallManager) ResolveGate(mark LocalBootMark, hasMark bool) EffectiveGate {
-	return m.Current().ResolveGate(mark, hasMark)
+func (m *AfterInstallManager) ResolveGate(mark LocalBootMark, hasMark bool, now time.Time) EffectiveGate {
+	return m.Current().ResolveGate(mark, hasMark, now)
 }
 
 func (m *AfterInstallManager) ServerMarksOnChoice(installationID int64) (string, bool) {
@@ -463,4 +464,16 @@ func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string
 	defer s.mu.Unlock()
 	delete(s.marks, norm)
 	return nil
+}
+
+// DeleteLocalBootChoiceIfUnchanged leaves a concurrently replaced mark intact.
+func (s *MemoryLocalBootStore) DeleteLocalBootChoiceIfUnchanged(_ context.Context, mark LocalBootMark) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, found := s.marks[mark.MAC]
+	if !found || current.Source != LocalBootSourceChoice || current.InstallationID != mark.InstallationID || !current.SetAt.Equal(mark.SetAt) {
+		return false, nil
+	}
+	delete(s.marks, mark.MAC)
+	return true, nil
 }

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,6 +19,8 @@ type machineLocalBootState struct {
 	Source            string // "choice", "manual"
 	SetBy             string
 	SetAt             time.Time
+	ExpiresAt         time.Time
+	MinutesLeft       int
 	InstallationID    int64
 	InstallationTitle string
 	GateMode          string // "pause", "disk", "menu"
@@ -42,20 +45,24 @@ func parseLocalBootEventMode(e boot.Event) string {
 	return strings.TrimSpace(q.Get("mode"))
 }
 
-func buildMachineLocalBootState(mac string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy) machineLocalBootState {
+func localBootShowsMenu(mode string) bool {
+	return mode == "menu_key" || mode == "expired"
+}
+
+func buildMachineLocalBootState(mac string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, now time.Time) machineLocalBootState {
 	norm := strings.ToLower(strings.TrimSpace(mac))
 	mark, hasMark := marks[norm]
-	gate := policy.ResolveGate(mark, hasMark)
+	gate := policy.ResolveGate(mark, hasMark, now)
 	st := machineLocalBootState{
 		Available:       true,
 		State:           "menu",
-		HasMark:         hasMark,
+		HasMark:         hasMark && !gate.Expired,
 		GateMode:        gate.Mode,
 		PauseSeconds:    gate.PauseSeconds,
 		ClientUEFIFirst: policy.ClientUEFIFirst,
 		ClientSource:    "global",
 	}
-	if !hasMark {
+	if !st.HasMark {
 		return st
 	}
 	st.Source = mark.Source
@@ -66,6 +73,10 @@ func buildMachineLocalBootState(mac string, marks map[string]boot.LocalBootMark,
 	switch {
 	case gate.Active:
 		st.State = "active"
+		st.ExpiresAt = gate.ExpiresAt
+		if !st.ExpiresAt.IsZero() {
+			st.MinutesLeft = int(math.Ceil(st.ExpiresAt.Sub(now).Minutes()))
+		}
 	case gate.Suspended:
 		st.State = "suspended"
 		st.SuspendReason = gate.Reason
@@ -87,7 +98,10 @@ func (s *Server) loadLocalBootContext(ctx context.Context) (map[string]boot.Loca
 	if err != nil {
 		return nil, boot.AfterInstallPolicy{}, false
 	}
-	pol, _, _ := s.currentAfterInstallPolicy(ctx)
+	pol, _, err := s.currentAfterInstallPolicy(ctx)
+	if err != nil {
+		return nil, boot.AfterInstallPolicy{}, false
+	}
 	marks := make(map[string]boot.LocalBootMark, len(list))
 	for _, m := range list {
 		marks[strings.ToLower(strings.TrimSpace(m.MAC))] = m

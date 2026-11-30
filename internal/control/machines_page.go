@@ -205,11 +205,12 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 	if prefix, ok := parseMACPrefix(ruleFilter); ok {
 		list.RuleFilter = macRules(list.Rules).find(prefix)
 	}
+	now := time.Now()
 	for _, info := range book {
 		diskBoot := false
 		if list.LocalBootKnown {
 			mark, hasMark := marks[strings.ToLower(info.MAC)]
-			diskBoot = policy.ResolveGate(mark, hasMark).Active
+			diskBoot = policy.ResolveGate(mark, hasMark, now).Active
 			if diskBoot {
 				list.DiskBootCount++
 			}

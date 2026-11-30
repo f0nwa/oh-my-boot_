@@ -68,8 +68,12 @@ func TestAfterInstallSyncNormalizeAndPolicyBuild(t *testing.T) {
 		{ID: 12, BootProfileID: 3, Title: "Ubuntu", AfterInstallServer: AfterInstallOff, AfterInstallClient: AfterInstallOn},
 	}
 	pol := buildAfterInstallPolicy(cfg, installs, profiles)
-	if pol.ServerMode != boot.AfterInstallServerDisk || pol.PauseSeconds != 7 || !pol.ClientUEFIFirst {
+	if pol.ServerMode != boot.AfterInstallServerDisk || pol.PauseSeconds != 7 || pol.LocalBootWindowMinutes != 60 || !pol.ClientUEFIFirst {
 		t.Fatalf("global policy mismatch: %+v", pol)
+	}
+	cfg.AfterInstallLocalBootWindowMinutes = 120
+	if got := buildAfterInstallPolicy(cfg, installs, profiles).LocalBootWindowMinutes; got != 120 {
+		t.Fatalf("configured boot window = %d, want 120", got)
 	}
 	if !pol.Installations[11].IsService || pol.Installations[10].IsService {
 		t.Fatalf("IsService mismatch: %+v", pol.Installations)

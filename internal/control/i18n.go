@@ -1932,6 +1932,7 @@ var englishMessages = map[string]string{
 	"В образе нет индекса %d (всего редакций: %d)": "The image has no index %d (total editions: %d)",
 	"В образе нет редакции «%s»":                   "The image does not contain edition “%s”",
 	"В образе нет редакции %s (доступно: %s)":      "The image does not contain edition %s (available: %s)",
+	"В метаданных образа не указана редакция (Edition ID); выбор «%s» может не сработать — для золотых образов рекомендуется выбор по индексу 1 или без привязки к редакции": "The image metadata does not specify an Edition ID; selecting “%s” may not match — index 1 or no edition filter is recommended for golden images",
 	"Скрипт содержит обход требований Windows 11 (TPM/Secure Boot/RAM), а выбранный образ имеет build %d (Windows 10)": "The script includes Windows 11 bypasses (TPM/Secure Boot/RAM), while the selected image is build %d (Windows 10)",
 	"Язык скрипта %s не найден в образе (доступны: %s)":                                                                "Script language %s was not found in the image (available: %s)",
 	"Индекс %d · %s · %s":                                        "Index %d · %s · %s",

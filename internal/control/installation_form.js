@@ -188,12 +188,20 @@
       matched = candidates.filter(function (img) { return editionMatches(target.edition_id, img.edition_id); });
       if (!matched.length) {
         var edLabel = target.edition_label || target.edition_id;
-        var avail = uniqueNonEmpty(candidates.map(function (img) { return img.edition_id; })).join(", ");
-        res.status = "incompatible";
-        res.errors.push(en
-          ? "Edition " + edLabel + " not found in image (available: " + avail + ")"
-          : "В образе нет редакции " + edLabel + " (доступно: " + avail + ")");
-        return res;
+        var hasEditionMeta = candidates.some(function (img) { return !!(img.edition_id || "").trim(); });
+        if (!hasEditionMeta) {
+          matched = candidates;
+          res.warnings.push(en
+            ? "The image metadata does not specify an Edition ID; selecting “" + edLabel + "” may not match — index 1 or no edition filter is recommended for golden images"
+            : "В метаданных образа не указана редакция (Edition ID); выбор «" + edLabel + "» может не сработать — для золотых образов рекомендуется выбор по индексу 1 или без привязки к редакции");
+        } else {
+          var avail = uniqueNonEmpty(candidates.map(function (img) { return img.edition_id; })).join(", ");
+          res.status = "incompatible";
+          res.errors.push(en
+            ? "Edition " + edLabel + " not found in image (available: " + avail + ")"
+            : "В образе нет редакции " + edLabel + " (доступно: " + avail + ")");
+          return res;
+        }
       }
     }
 

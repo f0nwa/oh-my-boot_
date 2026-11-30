@@ -378,6 +378,152 @@ func TestPrepareInstallImageMountsReadOnlyAndRejectsPureWinPE(t *testing.T) {
 	}
 }
 
+func TestPrepareInstallImageSysprepBootIndexAndRealWinPE(t *testing.T) {
+	base := canonicalTestDir(t)
+	smbRoot := filepath.Join(base, "smb")
+	storage := filepath.Join(smbRoot, "nas1")
+	mountRoot := filepath.Join(base, "mnt", "profiles")
+	configRoot := filepath.Join(base, "etc", "winiso")
+
+	sysprepWithEdition, sysprepWithEditionInfo := writeSourceWIM(t, storage, "golden/with-edition.wim", []byte("sysprep1"))
+	sysprepNoEdition, sysprepNoEditionInfo := writeSourceWIM(t, storage, "golden/no-edition.wim", []byte("sysprep2"))
+	realBootWIM, realBootWIMInfo := writeSourceWIM(t, storage, "golden/real-boot.wim", []byte("bootwim"))
+	customWinPE, customWinPEInfo := writeSourceWIM(t, storage, "golden/custom-pe.wim", []byte("custompe"))
+
+	const sysprepWithEditionOut = `WIM Information:
+----------------
+Image Count:    1
+Boot Index:     1
+
+Available Images:
+-----------------
+Index:                  1
+Name:                   Beshtau Golden
+Architecture:           x86_64
+Edition ID:             Professional
+Installation Type:      Client
+Build:                  26100
+`
+	const sysprepNoEditionOut = `WIM Information:
+----------------
+Image Count:    1
+Boot Index:     1
+
+Available Images:
+-----------------
+Index:                  1
+Name:                   Golden Sysprep
+Architecture:           x86_64
+Build:                  26100
+`
+	const realBootWIMOut = `WIM Information:
+----------------
+Image Count:    2
+Boot Index:     2
+
+Available Images:
+-----------------
+Index:                  1
+Name:                   Microsoft Windows PE (x64)
+Architecture:           x86_64
+Edition ID:             WindowsPE
+Installation Type:      WindowsPE
+Flags:                  9
+Build:                  26100
+
+Index:                  2
+Name:                   Microsoft Windows Setup (x64)
+Architecture:           x86_64
+Edition ID:             WindowsPE
+Installation Type:      WindowsPE
+Flags:                  2
+Build:                  26100
+`
+	const customWinPEOut = `WIM Information:
+----------------
+Image Count:    1
+Boot Index:     1
+
+Available Images:
+-----------------
+Index:                  1
+Name:                   Custom Rescue
+Architecture:           x86_64
+Build:                  26100
+`
+
+	mounter := newFakeInstallMounter()
+	m := &WindowsISOManager{
+		SourceRoots:    []string{smbRoot},
+		MountRoot:      mountRoot,
+		ConfigRoot:     configRoot,
+		InstallMounter: mounter,
+		WIMCommands: &fakeWIMImageRunner{
+			infoOut: map[string]string{
+				sysprepWithEdition: sysprepWithEditionOut,
+				sysprepNoEdition:   sysprepNoEditionOut,
+				realBootWIM:        realBootWIMOut,
+				customWinPE:        customWinPEOut,
+			},
+			dirOut: map[string]string{
+				customWinPE: "/Windows/System32/winpeshl.exe\n",
+			},
+		},
+	}
+
+	// 1. Sysprep golden image with Boot Index: 1 and OS Edition ID -> accepted.
+	res1, err := m.PrepareInstallImage(context.Background(), WindowsInstallImageRequest{
+		ID:           10,
+		StorageRoot:  storage,
+		RelativePath: "golden/with-edition.wim",
+		Size:         sysprepWithEditionInfo.Size(),
+		Modified:     sysprepWithEditionInfo.ModTime(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareInstallImage (sysprep with edition + Boot Index 1) failed: %v", err)
+	}
+	if !res1.WIMInfo.Known || len(res1.WIMInfo.Images) != 1 || res1.WIMInfo.Images[0].InstallationType != "Client" {
+		t.Fatalf("unexpected WIMInfo for sysprep with edition: %+v", res1.WIMInfo)
+	}
+
+	// 2. Sysprep golden image with Boot Index: 1, no Edition ID, no winpeshl.exe -> accepted.
+	res2, err := m.PrepareInstallImage(context.Background(), WindowsInstallImageRequest{
+		ID:           11,
+		StorageRoot:  storage,
+		RelativePath: "golden/no-edition.wim",
+		Size:         sysprepNoEditionInfo.Size(),
+		Modified:     sysprepNoEditionInfo.ModTime(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareInstallImage (sysprep without edition + Boot Index 1) failed: %v", err)
+	}
+	if !res2.WIMInfo.Known || len(res2.WIMInfo.Images) != 1 || res2.WIMInfo.Images[0].Index != 1 {
+		t.Fatalf("unexpected WIMInfo for sysprep without edition: %+v", res2.WIMInfo)
+	}
+
+	// 3. Real Windows 11 boot.wim (Edition ID: WindowsPE, Installation Type: WindowsPE) -> rejected.
+	if _, err := m.PrepareInstallImage(context.Background(), WindowsInstallImageRequest{
+		ID:           12,
+		StorageRoot:  storage,
+		RelativePath: "golden/real-boot.wim",
+		Size:         realBootWIMInfo.Size(),
+		Modified:     realBootWIMInfo.ModTime(),
+	}); err == nil || !errors.Is(err, ErrInvalidWIMType) {
+		t.Fatalf("expected ErrInvalidWIMType for real WindowsPE boot.wim, got %v", err)
+	}
+
+	// 4. Custom WinPE without metadata flags, detected by winpeshl.exe -> rejected.
+	if _, err := m.PrepareInstallImage(context.Background(), WindowsInstallImageRequest{
+		ID:           13,
+		StorageRoot:  storage,
+		RelativePath: "golden/custom-pe.wim",
+		Size:         customWinPEInfo.Size(),
+		Modified:     customWinPEInfo.ModTime(),
+	}); err == nil || !errors.Is(err, ErrInvalidWIMType) {
+		t.Fatalf("expected ErrInvalidWIMType for custom WinPE with winpeshl.exe, got %v", err)
+	}
+}
+
 func TestPrepareInstallImageReprepareUnmountsStaleSourceAndSwitchExt(t *testing.T) {
 	base := canonicalTestDir(t)
 	smbRoot := filepath.Join(base, "smb")

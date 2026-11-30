@@ -28,7 +28,10 @@ func (s *Server) deleteInstallation(w http.ResponseWriter, r *http.Request, remo
 	}
 	// Match publication's lock order. Draft changes must not resurrect a
 	// placement after the deletion; the live Boot check runs under menuMu.
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+		return
+	}
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
@@ -111,5 +114,13 @@ func (s *Server) publishInstallationRemoval(w http.ResponseWriter, r *http.Reque
 	for position, item := range active.Items {
 		version.Items = append(version.Items, MenuVersionItem{InstallationID: item.InstallationID, Position: position, Title: item.Title, Folder: item.Folder, Components: item.Components})
 	}
-	return s.publishMenuLocked(w, r, version, "installation.remove-delete.publish")
+	if err := s.verifyMenuVersion(r.Context(), version); err != nil {
+		http.Error(w, "Загрузка недоступна: "+err.Error(), http.StatusConflict)
+		return false
+	}
+	if status, err := s.publishMenuSnapshot(r.Context(), requestInfo(r).User.ID, version, nil, "installation.remove-delete.publish", nil); err != nil {
+		http.Error(w, err.Error(), status)
+		return false
+	}
+	return true
 }

@@ -50,6 +50,7 @@ type Storage interface {
 	MenuVersions(context.Context) ([]MenuVersion, error)
 	MenuByID(context.Context, int64) (MenuVersion, error)
 	SaveActiveMenu(context.Context, int64, MenuVersion) error
+	SaveMenuPublication(context.Context, int64, MenuVersion, MenuDraft) error
 	MenuDraft(context.Context) (MenuDraft, bool, error)
 	SaveMenuDraft(context.Context, MenuDraft) error
 	BootProfiles(context.Context) ([]BootProfile, error)

@@ -10,7 +10,10 @@ import (
 // editDraft applies change to the current draft under the draft lock, saves it
 // and returns to the menu page.
 func (s *Server) editDraft(w http.ResponseWriter, r *http.Request, action, message string, change func(*MenuDraft) error) {
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+		return
+	}
 	defer s.draftMu.Unlock()
 	draft, _, err := s.currentDraft(r.Context())
 	if err != nil {

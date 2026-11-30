@@ -520,6 +520,19 @@ func (s Store) NextMenuVersionID(ctx context.Context) (int64, error) {
 
 // SaveActiveMenu commits the new version, its settings and all placements together.
 func (s Store) SaveActiveMenu(ctx context.Context, authorID int64, m MenuVersion) error {
+	return s.saveActiveMenu(ctx, authorID, m, nil)
+}
+
+// SaveMenuPublication commits the active version and its replacement draft together.
+func (s Store) SaveMenuPublication(ctx context.Context, authorID int64, m MenuVersion, draft MenuDraft) error {
+	return s.saveActiveMenu(ctx, authorID, m, &draft)
+}
+
+type menuCommitUncertain struct{ error }
+
+func (e *menuCommitUncertain) Unwrap() error { return e.error }
+
+func (s Store) saveActiveMenu(ctx context.Context, authorID int64, m MenuVersion, draft *MenuDraft) error {
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -555,7 +568,16 @@ func (s Store) SaveActiveMenu(ctx context.Context, authorID int64, m MenuVersion
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if draft != nil {
+		if err := saveMenuDraft(ctx, tx, *draft); err != nil {
+			return err
+		}
+	}
+	err = tx.Commit(ctx)
+	if err != nil && !errors.Is(err, pgx.ErrTxCommitRollback) {
+		return &menuCommitUncertain{err}
+	}
+	return err
 }
 
 // SetUserLanguage stores the interface language chosen by a user.

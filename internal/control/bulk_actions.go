@@ -551,7 +551,10 @@ func (s *Server) installationsMenuBatch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+		return
+	}
 	defer s.draftMu.Unlock()
 
 	sources, err := s.installationMenuSources(r.Context())
@@ -660,7 +663,10 @@ func (s *Server) installationsDeleteBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+		return
+	}
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()

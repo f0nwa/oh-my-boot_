@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 func writeOperationsSnapshot(w http.ResponseWriter, snapshot OperationsSnapshot) {
@@ -34,4 +35,41 @@ func (s *Server) apiOperationCancel(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, http.StatusServiceUnavailable, translate(lang, "Сервис операции недоступен"))
 	}
+}
+
+func requestWantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json") ||
+		r.Header.Get("X-Requested-With") == "XMLHttpRequest"
+}
+
+func writeFormOperationError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if requestWantsJSON(r) {
+		writeJSONError(w, status, translate(normalizeLanguage(requestInfo(r).User.Language), message))
+		return
+	}
+	http.Error(w, message, status)
+}
+
+func writeAsyncAccepted(w http.ResponseWriter, r *http.Request, target, message, id string, center *OperationCenter) {
+	actor := requestInfo(r).User
+	lang := normalizeLanguage(actor.Language)
+	if !requestWantsJSON(r) {
+		redirectWithNotice(w, r, target, translate(lang, message))
+		return
+	}
+	snapshot := center.Snapshot(actor.Role, lang)
+	operation := Operation{ID: id}
+	for _, item := range snapshot.Items {
+		if item.ID == id {
+			operation = item
+			break
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(struct {
+		Operation Operation          `json:"operation"`
+		Snapshot  OperationsSnapshot `json:"snapshot"`
+	}{Operation: operation, Snapshot: snapshot})
 }

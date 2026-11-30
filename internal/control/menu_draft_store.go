@@ -38,6 +38,13 @@ func (s Store) SaveMenuDraft(ctx context.Context, d MenuDraft) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := saveMenuDraft(ctx, tx, d); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func saveMenuDraft(ctx context.Context, tx pgx.Tx, d MenuDraft) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO menu_draft (id,title,label,message,local_timeout,local_timer,diagnostics_on,default_installation_id,updated_at) VALUES (1,$1,$2,$3,$4,$5,$6,$7,now())
 		ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,label=EXCLUDED.label,message=EXCLUDED.message,local_timeout=EXCLUDED.local_timeout,local_timer=EXCLUDED.local_timer,diagnostics_on=EXCLUDED.diagnostics_on,default_installation_id=EXCLUDED.default_installation_id,updated_at=now()`,
 		d.Title, d.Label, d.Message, d.LocalTimeoutSeconds(), d.LocalTimerOn(), d.DiagnosticsOn(), d.DefaultInstallationID); err != nil {
@@ -55,5 +62,5 @@ func (s Store) SaveMenuDraft(ctx context.Context, d MenuDraft) error {
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }

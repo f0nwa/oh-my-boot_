@@ -52,6 +52,13 @@ func (s *autoinstallMenuStore) SaveActiveMenu(ctx context.Context, user int64, m
 	return s.draftStore.SaveActiveMenu(ctx, user, m)
 }
 
+func (s *autoinstallMenuStore) SaveMenuPublication(ctx context.Context, user int64, m MenuVersion, draft MenuDraft) error {
+	if s.failSave {
+		return errors.New("database unavailable")
+	}
+	return s.draftStore.SaveMenuPublication(ctx, user, m, draft)
+}
+
 type autoinstallMenuBoot struct {
 	root      string
 	publisher *boot.Publisher
@@ -164,7 +171,7 @@ func TestUbuntuAutoinstallMixedMenuStagesSelectedFilesBeforePublish(t *testing.T
 	if !reflect.DeepEqual(store.fetched, []int64{11, 12}) {
 		t.Errorf("fetched unselected files: %v", store.fetched)
 	}
-	wantCalls := []string{"PUT /autoinstall/71/" + store.files[0].SHA256, "GET /autoinstall/71/" + store.files[0].SHA256, "PUT /autoinstall/73/" + store.files[1].SHA256, "GET /autoinstall/73/" + store.files[1].SHA256, "GET /menu", "POST /publish"}
+	wantCalls := []string{"GET /menu", "PUT /autoinstall/71/" + store.files[0].SHA256, "GET /autoinstall/71/" + store.files[0].SHA256, "PUT /autoinstall/73/" + store.files[1].SHA256, "GET /autoinstall/73/" + store.files[1].SHA256, "GET /menu", "POST /publish"}
 	if !reflect.DeepEqual(h.calls, wantCalls) {
 		t.Errorf("preflight ordering=%v want=%v", h.calls, wantCalls)
 	}
@@ -213,6 +220,13 @@ func TestUbuntuAutoinstallPreflightFailuresPreserveMenuVersionAndDraft(t *testin
 					t.Fatal(err)
 				}
 				store.versions = []MenuVersion{{ID: 9, Active: true, Title: productMenuTitle, Label: store.draft.Label, Message: store.draft.Message, Script: string(script), Items: versionItems(*store.draft)}}
+				if action == "rollback" {
+					store.bootProfiles[0].UbuntuSourceID = 17
+					store.bootProfiles[0].UbuntuSHA256 = strings.Repeat("a", 64)
+					store.bootProfiles[0].UbuntuState = "ready"
+					store.versions[0].LegacyUbuntuSourceID = 17
+					s.UbuntuSource = multiUbuntuSourceStub{}
+				}
 				beforeVersions := append([]MenuVersion(nil), store.versions...)
 				beforeDraft := *store.draft
 				beforeScript, _ := h.publisher.Current()
@@ -238,7 +252,16 @@ func TestUbuntuAutoinstallPreflightFailuresPreserveMenuVersionAndDraft(t *testin
 				}
 				res := menuPost(t, s, "/menu/"+action, url.Values{"id": {"9"}})
 				current, _ := h.publisher.Current()
-				if res.Code < 400 || string(current) != string(beforeScript) || !reflect.DeepEqual(store.versions, beforeVersions) || !reflect.DeepEqual(*store.draft, beforeDraft) {
+				if failure == "database" {
+					status := currentMenuOperations(t, s)
+					if res.Code != http.StatusSeeOther || len(status.Items) != 1 || status.Items[0].State != "error" ||
+						!strings.Contains(status.Items[0].Error, "старое меню восстановлено") {
+						t.Fatalf("database failure did not reach the background result: HTTP %d, status %+v", res.Code, status)
+					}
+				} else if res.Code < 400 {
+					t.Fatalf("preflight failure %s returned %d", failure, res.Code)
+				}
+				if string(current) != string(beforeScript) || !reflect.DeepEqual(store.versions, beforeVersions) || !reflect.DeepEqual(*store.draft, beforeDraft) {
 					t.Fatalf("failure=%s status=%d calls=%v changed menu/version/draft", failure, res.Code, h.calls)
 				}
 				if failure != "database" && strings.Contains(strings.Join(h.calls, "\n"), "POST /publish") {

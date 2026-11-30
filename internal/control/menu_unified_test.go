@@ -429,9 +429,18 @@ func TestUnifiedMenuISOBootSwapWithDriversAndSwappedInstallAnswerCompat(t *testi
 	if !strings.Contains(script, "/assets/windows-install-images/20/omb-answer-setup-iso-17.cmd") {
 		t.Fatalf("expected ISO-swapped answer startup script URL, got:\n%s", script)
 	}
-	if len(checkedReqs) != 1 || checkedReqs[0].BootImageID != 0 || checkedReqs[0].BootProfileID != 18 || checkedReqs[0].ProfileID != 17 {
-		t.Fatalf("expected CheckDriverConfig with BootImageID=0 BootProfileID=18 ProfileID=17, got %+v", checkedReqs)
+	assertDriverChecks := func() {
+		t.Helper()
+		if len(checkedReqs) != 2 {
+			t.Fatalf("expected preflight and worker checks, got %+v", checkedReqs)
+		}
+		for _, check := range checkedReqs {
+			if check.BootImageID != 0 || check.BootProfileID != 18 || check.ProfileID != 17 {
+				t.Fatalf("expected CheckDriverConfig with BootImageID=0 BootProfileID=18 ProfileID=17, got %+v", check)
+			}
+		}
 	}
+	assertDriverChecks()
 
 	// Rollback must also pass CheckDriverConfig with BootProfileID=18.
 	v1ID := store.versions[0].ID
@@ -440,9 +449,7 @@ func TestUnifiedMenuISOBootSwapWithDriversAndSwappedInstallAnswerCompat(t *testi
 	if res.Code != http.StatusSeeOther || len(*published) != 2 {
 		t.Fatalf("rollback=%d body=%s", res.Code, res.Body.String())
 	}
-	if len(checkedReqs) != 1 || checkedReqs[0].BootImageID != 0 || checkedReqs[0].BootProfileID != 18 {
-		t.Fatalf("rollback CheckDriverConfig mismatch: %+v", checkedReqs)
-	}
+	assertDriverChecks()
 }
 
 type capturingDriverCheck struct {

@@ -592,7 +592,17 @@ func normalizeDriverForm(form url.Values, choices []packageChoice) {
 
 // installationCreate saves an independent installation; adding it to a menu is separate.
 func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
-	s.draftMu.Lock()
+	editing := r.PathValue("id") != ""
+	addToMenu := !editing && r.FormValue("add_to_menu") == "1"
+	writesDraft := editing || addToMenu
+	if writesDraft {
+		if !s.lockIdleMenuDraft() {
+			writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+			return
+		}
+	} else {
+		s.draftMu.Lock()
+	}
 	locked := true
 	defer func() {
 		if locked {
@@ -769,7 +779,14 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			checkCtx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 			validationErr := s.validateUbuntuDownloadFile(checkCtx, shared, file.Values)
 			cancel()
-			s.draftMu.Lock()
+			if writesDraft {
+				if !s.lockIdleMenuDraft() {
+					writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+					return
+				}
+			} else {
+				s.draftMu.Lock()
+			}
 			locked = true
 			if validationErr != nil {
 				http.Error(w, "Файл Autoinstall несовместим с выбранным ISO или метаданные образа недоступны", http.StatusBadRequest)
@@ -978,17 +995,27 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
 	s.InvalidateResourceAuthorsCache()
+	var addErr error
+	var needsPreparation bool
+	if addToMenu {
+		needsPreparation = s.needsDownloadPreparation(r.Context(), item)
+		if !needsPreparation {
+			_, _, addErr = s.addInstallationToMenuDraftLocked(r.Context(), item.ID, requestInfo(r).User.ID)
+		}
+	}
 	// The menu lock is released before queueing slow systemd/WIM work; preparation
 	// runs in a background queue so the user can close the tab immediately.
 	s.draftMu.Unlock()
 	locked = false
 	_ = s.SyncBootAfterInstall(r.Context())
-	addToMenu := editID == 0 && r.FormValue("add_to_menu") == "1"
+	if !addToMenu {
+		needsPreparation = s.needsDownloadPreparation(r.Context(), item)
+	}
 	message := "Загрузка создана"
 	if editID > 0 {
 		message = "Загрузка сохранена"
 	}
-	if s.needsDownloadPreparation(r.Context(), item) {
+	if needsPreparation {
 		s.enqueueDownloadPreparationWithMenu(item, requestInfo(r).User, addToMenu)
 		if editID > 0 {
 			message = "Загрузка сохранена. Подготовка поставлена в очередь — окно можно закрыть."
@@ -998,7 +1025,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			message = "Загрузка создана. Подготовка поставлена в очередь — окно можно закрыть."
 		}
 	} else if addToMenu {
-		if _, _, addErr := s.addInstallationToMenuDraft(r.Context(), item.ID, requestInfo(r).User.ID); addErr != nil {
+		if addErr != nil {
 			message = fmt.Sprintf("Загрузка создана, но не добавлена в черновик меню: %s", addErr.Error())
 		} else {
 			message = "Загрузка создана и добавлена в черновик меню"

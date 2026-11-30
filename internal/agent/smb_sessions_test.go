@@ -350,3 +350,27 @@ func TestDisconnectSMBClientRejectsNonPositivePID(t *testing.T) {
 		}
 	}
 }
+
+func TestSMBWatcherPollsFasterWhileWIMIsOpen(t *testing.T) {
+	r := newSetupRun(t, "")
+	if got := r.w.pollInterval(); got != 10*time.Second {
+		t.Fatalf("idle pollInterval = %s, want 10s", got)
+	}
+	r.step(20*mb, true, setupFiles...)
+	if got := r.w.pollInterval(); got != 10*time.Second {
+		t.Fatalf("before WIM open pollInterval = %s, want 10s", got)
+	}
+	r.step(30*mb, true, withWIM()...)
+	if got := r.w.pollInterval(); got != 2*time.Second {
+		t.Fatalf("while WIM open pollInterval = %s, want 2s", got)
+	}
+	r.step(4<<30, true, setupFiles...)
+	if got := r.w.pollInterval(); got != 10*time.Second {
+		t.Fatalf("after WIM closed pollInterval = %s, want 10s", got)
+	}
+	r.step(4<<30, true, withWIM()...)
+	r.step(4<<30, false)
+	if got := r.w.pollInterval(); got != 10*time.Second {
+		t.Fatalf("after session ended pollInterval = %s, want 10s", got)
+	}
+}

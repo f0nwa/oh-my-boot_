@@ -467,3 +467,27 @@ func TestInstallationEditAllowsSwappingBootAndInstallWIM(t *testing.T) {
 		t.Fatalf("expected 400 for incompatible autounattend.xml after install.wim swap, got %d: %s", res.Code, res.Body.String())
 	}
 }
+
+func TestWIMPickerDialogKeepsHorizontalChoiceAndRadioSize(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	for _, want := range []string{
+		`.user-dialog input:not([type=checkbox]):not([type=radio]),.user-dialog select,.user-dialog textarea{width:100%;max-width:none;box-sizing:border-box}`,
+		`.wim-picker-dialog[open]{display:flex;flex-direction:column}`,
+		`.wim-picker-body{flex:1;min-height:0;padding:14px 16px;overflow-y:auto}`,
+		`.user-dialog label.choice,.wim-picker-list .choice{flex-direction:row;align-items:flex-start;gap:12px;font-weight:400}`,
+		`.wim-picker-list .choice input[type=radio]{width:16px;height:16px;flex:none;margin:3px 0 0}`,
+		`.wim-picker-list .choice-body{gap:3px}`,
+		`.wim-picker-list .choice-body small{color:var(--muted);overflow-wrap:anywhere}`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing WIM picker layout rule %q", want)
+		}
+	}
+	if strings.Contains(css, `.user-dialog input,.user-dialog select,.user-dialog textarea{width:100%`) {
+		t.Fatalf("style.css must not stretch checkbox/radio inputs inside .user-dialog to 100%% width")
+	}
+}

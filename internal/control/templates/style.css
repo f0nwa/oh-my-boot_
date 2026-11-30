@@ -728,7 +728,7 @@ td .mono.muted{color:var(--muted)}
 .user-dialog h2{margin:0 0 16px;font-size:18px}
 .user-dialog form{margin:0;display:flex;flex-direction:column;gap:12px}
 .user-dialog label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500}
-.user-dialog input,.user-dialog select,.user-dialog textarea{width:100%;max-width:none;box-sizing:border-box}
+.user-dialog input:not([type=checkbox]):not([type=radio]),.user-dialog select,.user-dialog textarea{width:100%;max-width:none;box-sizing:border-box}
 .user-dialog p.hint{margin:4px 0 0;font-size:12px;color:var(--muted)}
 .user-dialog label p{font-size:12px;font-weight:normal;margin:4px 0 0}
 .user-dialog label p button{min-height:26px;padding:0 8px;font-size:12px;margin:0 4px 0 0;border:1px solid var(--line-strong)}
@@ -1434,8 +1434,9 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .chip-ok{background:var(--panel);border:1px solid var(--ok);color:var(--ok)}
 .chip-mono{font-family:var(--mono);font-weight:400}
 .wim-picker-dialog{width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:0;overflow:hidden}
-.wim-picker-dialog .user-dialog-head{padding:14px 16px;margin:0;border-bottom:1px solid var(--line)}
-.wim-picker-body{padding:14px 16px;overflow-y:auto;max-height:calc(100vh - 190px)}
+.wim-picker-dialog[open]{display:flex;flex-direction:column}
+.wim-picker-dialog .user-dialog-head{padding:14px 16px;margin:0;border-bottom:1px solid var(--line);flex:none}
+.wim-picker-body{flex:1;min-height:0;padding:14px 16px;overflow-y:auto}
 .wim-picker-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
 .wim-picker-tools .step-search{flex:1;min-width:180px;margin:0}
 .wim-picker-filters{display:flex;flex-wrap:wrap;gap:4px}
@@ -1443,9 +1444,13 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .wim-filter-chip:hover{color:var(--text)}
 .wim-filter-chip.is-active{background:var(--chip);color:var(--text);border-color:var(--muted)}
 .wim-picker-list{gap:8px}
+.user-dialog label.choice,.wim-picker-list .choice{flex-direction:row;align-items:flex-start;gap:12px;font-weight:400}
+.wim-picker-list .choice input[type=radio]{width:16px;height:16px;flex:none;margin:3px 0 0}
+.wim-picker-list .choice-body{gap:3px}
+.wim-picker-list .choice-body small{color:var(--muted);overflow-wrap:anywhere}
 .wim-picker-list .choice.is-selected{border-color:var(--muted);background:var(--chip)}
 .wim-picker-row-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.wim-picker-foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.wim-picker-foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none}
 .wim-picker-foot .form-actions{margin:0}
 .compat-strip{margin-top:12px;padding:9px 11px;border-radius:6px;font-size:12px;display:flex;align-items:flex-start;gap:8px}
 .compat-ok{background:var(--panel);border:1px solid var(--ok);color:var(--ok)}

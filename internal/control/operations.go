@@ -50,6 +50,7 @@ type Operation struct {
 	Meta       map[string]string `json:"meta,omitempty"`
 
 	cancelPermission  string
+	receiptKey        string
 	redactForNonAdmin bool
 }
 

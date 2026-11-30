@@ -28,6 +28,7 @@
   };
 
   const pending = new WeakSet();
+  const batchAttempts = new WeakMap();
   const { submitError, canceledMessage } = document.currentScript.dataset;
   const statusURL = new URL(window.location.href);
   const operationID = statusURL.searchParams.get('operation');
@@ -54,12 +55,33 @@
         return;
       }
       if (operation.state === 'error' || operation.state === 'canceled') {
-        fail(operation.error || canceledMessage);
+        const message = operation.error || canceledMessage;
+        fail(operation.kind === 'batch_delete' && operation.detail && operation.detail !== message
+          ? operation.detail + '. ' + message : message);
         return;
       }
-      status.textContent = operation.stage_label || operation.title;
+      const count = operation.items_total ? ' · ' + (operation.items_done || 0) + '/' + operation.items_total : '';
+      status.textContent = (operation.stage_label || operation.title) + count;
       status.hidden = false;
     }, () => fail(submitError));
+  }
+
+  async function recoverBatchSubmission(submissionID) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch('/api/operations', { headers: { Accept: 'application/json' } });
+        if (response.redirected) return null;
+        if (response.ok) {
+          const { items } = await response.json();
+          const match = items.find((item) => item.kind === 'batch_delete' && item.meta?.submission_id === submissionID);
+          if (match) return match;
+        }
+      } catch {
+        // The original POST may still be reaching the queue.
+      }
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 400));
+    }
+    return null;
   }
 
   document.addEventListener('close', (event) => {
@@ -75,8 +97,17 @@
       return;
     }
 
+    const batch = form.hasAttribute('data-ops-batch-delete');
+    if (batch && typeof window.crypto?.randomUUID !== 'function') return;
     const submitter = event.submitter;
     const body = new URLSearchParams(new FormData(form, submitter));
+    let submissionID = '';
+    if (batch) {
+      const payload = body.toString();
+      const previous = batchAttempts.get(form);
+      submissionID = previous?.payload === payload ? previous.id : window.crypto.randomUUID().replaceAll('-', '');
+      batchAttempts.set(form, { payload, id: submissionID });
+    }
     event.preventDefault();
     pending.add(form);
     if (submitter) submitter.disabled = true;
@@ -91,10 +122,25 @@
       form.prepend(error);
     }
     error.hidden = true;
+    const accept = (id, target) => {
+      const nextURL = new URL(target, window.location.href);
+      nextURL.searchParams.set('operation', id);
+      if (batch) {
+        batchAttempts.delete(form);
+        form.dispatchEvent(new CustomEvent('omb:batch-accepted', {
+          bubbles: true, detail: { items: body.getAll('item') },
+        }));
+      }
+      const dialog = form.closest('dialog');
+      if (dialog && dialog.open) dialog.close();
+      window.location.assign(nextURL);
+    };
     try {
+      const headers = { Accept: 'application/json' };
+      if (submissionID) headers['X-OMB-Submission-ID'] = submissionID;
       const response = await fetch(form.action, {
         method: 'POST',
-        headers: { Accept: 'application/json' },
+        headers,
         mode: 'same-origin',
         body,
       });
@@ -105,17 +151,23 @@
       const target = response.headers.get('Location');
       if (response.status === 202 && target) {
         const { operation } = await response.json();
-        const nextURL = new URL(target, window.location.href);
-        nextURL.searchParams.set('operation', operation.id);
-        const dialog = form.closest('dialog');
-        if (dialog && dialog.open) dialog.close();
-        window.location.assign(nextURL);
+        accept(operation.id, target);
         return;
       }
 
       const failure = await response.json();
+      if (batch && response.status >= 400 && response.status < 500) batchAttempts.delete(form);
       error.textContent = failure.detail || failure.error || submitError;
     } catch {
+      if (submissionID) {
+        const existing = await recoverBatchSubmission(submissionID);
+        if (existing) {
+          const current = new URL(window.location.href);
+          current.searchParams.delete('message');
+          accept(existing.id, current);
+          return;
+        }
+      }
       error.textContent = submitError;
     } finally {
       pending.delete(form);

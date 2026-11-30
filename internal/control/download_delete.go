@@ -35,7 +35,7 @@ func (s *Server) deleteInstallation(w http.ResponseWriter, r *http.Request, remo
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
-	active, err := s.activeMenuContains(r, installationComponent{installationID: id})
+	active, err := s.activeMenuContains(r.Context(), installationComponent{installationID: id})
 	if err != nil {
 		http.Error(w, "Не удалось проверить меню", http.StatusServiceUnavailable)
 		return

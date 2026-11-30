@@ -380,6 +380,7 @@ func TestImageDeleteBatchAbsentAndMixed(t *testing.T) {
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 		}
+		op := awaitBatchDelete(t, server, res)
 		if len(api.deleted) != 2 {
 			t.Fatalf("deleted=%+v, want 2", api.deleted)
 		}
@@ -390,10 +391,10 @@ func TestImageDeleteBatchAbsentAndMixed(t *testing.T) {
 		if loc.Path != "/images" || loc.Query().Get("show") != "attention" {
 			t.Fatalf("redirect=%q", res.Header().Get("Location"))
 		}
-		if got, want := loc.Query().Get("message"), "Удалено записей из библиотеки: 2"; got != want {
-			t.Fatalf("message=%q, want %q", got, want)
+		if op.State != "done" || op.Detail != "Удалено объектов: 2" || op.Meta["deleted"] != "2" {
+			t.Fatalf("result: %+v", op)
 		}
-		if got := translate(langEN, loc.Query().Get("message")); got != "Removed library records: 2" {
+		if got := translate(langEN, op.Detail); got != "Deleted items: 2" {
 			t.Fatalf("en message=%q", got)
 		}
 	})
@@ -430,6 +431,7 @@ func TestImageDeleteBatchAbsentAndMixed(t *testing.T) {
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 		}
+		op := awaitBatchDelete(t, server, res)
 		if len(api.deleted) != 2 {
 			t.Fatalf("deleted=%+v, want 2", api.deleted)
 		}
@@ -440,8 +442,8 @@ func TestImageDeleteBatchAbsentAndMixed(t *testing.T) {
 		if loc.Query().Get("show") != "free" || loc.Query().Get("q") != "iso" {
 			t.Fatalf("redirect=%q", res.Header().Get("Location"))
 		}
-		if !strings.Contains(loc.Query().Get("message"), "Удалено образов: 2; не удалось удалить: 1") {
-			t.Fatalf("message=%q", loc.Query().Get("message"))
+		if op.State != "done" || !strings.Contains(op.Detail, "Удалено объектов: 2 (пропущено: 1") {
+			t.Fatalf("result: %+v", op)
 		}
 	})
 

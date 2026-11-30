@@ -88,7 +88,7 @@ func TestStrelecCanBePublishedAndRestoredWithSourceProtection(t *testing.T) {
 	if err := s.verifyMenuVersion(context.Background(), version); err != nil {
 		t.Fatalf("cannot restore service source: %v", err)
 	}
-	used, err := s.activeMenuContains(accountRequest(http.MethodGet, "/images", nil), installationComponent{profileID: 80})
+	used, err := s.activeMenuContains(t.Context(), installationComponent{profileID: 80})
 	if err != nil || !used {
 		t.Fatalf("active service source lost protection: %v %v", used, err)
 	}

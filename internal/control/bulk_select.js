@@ -80,6 +80,7 @@
     const inputsEl = dialog.querySelector('[data-bulk-dlg-inputs]');
     const confirmBtn = dialog.querySelector('[data-bulk-dlg-confirm]');
     const form = dialog.querySelector('form');
+    if (form && form.hasAttribute('data-ops-batch-delete')) form.dataset.bulkGroup = group;
     const inputName = dialog.dataset.inputName || 'item';
     const skipPublished = dialog.dataset.skipPublished === '1';
 
@@ -269,6 +270,17 @@
     if (rowCb) {
       syncGroup(rowCb.dataset.bulkGroup);
     }
+  });
+
+  document.addEventListener('omb:batch-accepted', (event) => {
+    const group = event.target.dataset.bulkGroup;
+    if (!group) return;
+    const submitted = new Set(event.detail.items);
+    for (const row of groupRows(group)) {
+      if (submitted.has(row.dataset.bulkValue)) row.checked = false;
+    }
+    lastClickedByGroup[group] = null;
+    syncGroup(group);
   });
 
   document.addEventListener('omb:bulk-sync', syncAllGroups);

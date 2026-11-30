@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"omb/internal/images"
 )
 
 type ubuntuAutoinstallDeleter interface {
@@ -49,34 +49,39 @@ func safeSectionReturnURL(raw, basePath string, allowedParams ...string) string 
 	return basePath
 }
 
-func (s *Server) deleteSingleUbuntuAutoinstall(r *http.Request, id int64, source InstallationMenuSources) (int, string) {
+func (s *Server) deleteSingleUbuntuAutoinstall(ctx context.Context, actorID, id int64, source InstallationMenuSources) (int, string) {
 	deleter, ok := s.Store.(ubuntuAutoinstallDeleter)
 	if !ok {
 		return http.StatusServiceUnavailable, "Удаление скриптов Ubuntu недоступно"
 	}
-	active, err := s.activeMenuContains(r, installationComponent{autoinstallID: id})
+	active, err := s.activeMenuContains(ctx, installationComponent{autoinstallID: id})
 	if err != nil {
 		return http.StatusServiceUnavailable, "Не удалось проверить меню"
 	}
 	if active {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.delete", "rejected", fmt.Sprintf("id=%d published", id))
+		_ = s.Store.Audit(ctx, actorID, "ubuntu-autoinstall.delete", "rejected", fmt.Sprintf("id=%d published", id))
 		return http.StatusConflict, "Сначала снимите пункт с публикации меню"
 	}
 	for _, item := range source.Installations {
 		if (installationComponent{autoinstallID: id}).matches(item, source.BootProfiles) {
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.delete", "rejected", fmt.Sprintf("id=%d used by installation %d", id, item.ID))
+			_ = s.Store.Audit(ctx, actorID, "ubuntu-autoinstall.delete", "rejected", fmt.Sprintf("id=%d used by installation %d", id, item.ID))
 			return http.StatusConflict, fmt.Sprintf("Объект используется загрузкой № %d", item.ID)
 		}
 	}
-	err = deleter.DeleteUbuntuAutoinstall(r.Context(), id)
+	if inDraft, err := s.draftContainsComponent(ctx, installationComponent{autoinstallID: id}, source); err != nil {
+		return http.StatusServiceUnavailable, "Не удалось прочитать черновик меню"
+	} else if inDraft {
+		return http.StatusConflict, s.auditRejectedDeletion(ctx, actorID, "ubuntu-autoinstall.delete", id, "used by menu draft", "Объект используется в черновике меню")
+	}
+	err = deleter.DeleteUbuntuAutoinstall(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return http.StatusNotFound, "Скрипт не найден"
 	}
 	if err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.delete", "error", fmt.Sprintf("id=%d database", id))
+		_ = s.Store.Audit(ctx, actorID, "ubuntu-autoinstall.delete", "error", fmt.Sprintf("id=%d database", id))
 		return http.StatusConflict, "Скрипт используется"
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.delete", "ok", fmt.Sprintf("id=%d", id))
+	_ = s.Store.Audit(ctx, actorID, "ubuntu-autoinstall.delete", "ok", fmt.Sprintf("id=%d", id))
 	return 0, ""
 }
 
@@ -85,6 +90,8 @@ func (s *Server) ubuntuAutoinstallDelete(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	source, err := s.installationMenuSources(r.Context())
@@ -92,7 +99,7 @@ func (s *Server) ubuntuAutoinstallDelete(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Не удалось проверить загрузки", http.StatusServiceUnavailable)
 		return
 	}
-	if status, msg := s.deleteSingleUbuntuAutoinstall(r, id, source); status != 0 {
+	if status, msg := s.deleteSingleUbuntuAutoinstall(r.Context(), requestInfo(r).User.ID, id, source); status != 0 {
 		http.Error(w, msg, status)
 		return
 	}
@@ -101,135 +108,64 @@ func (s *Server) ubuntuAutoinstallDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) answersDeleteBatch(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
 	rawItems := r.PostForm["item"]
 	if len(rawItems) == 0 {
-		http.Error(w, "Не выбрано ни одного скрипта", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Не выбрано ни одного скрипта")
 		return
 	}
 	type answerItem struct {
 		kind string
 		id   int64
 	}
-	seen := make(map[string]bool, len(rawItems))
+	seen := make(map[answerItem]bool, len(rawItems))
 	items := make([]answerItem, 0, len(rawItems))
+	available := false
+	_, ubuntuAvailable := s.Store.(ubuntuAutoinstallDeleter)
 	for _, raw := range rawItems {
 		kind, idStr, ok := strings.Cut(strings.TrimSpace(raw), ":")
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if !ok || (kind != "windows" && kind != "ubuntu") || err != nil || id <= 0 {
-			http.Error(w, "Некорректный идентификатор скрипта", http.StatusBadRequest)
+			writeFormOperationError(w, r, http.StatusBadRequest, "Некорректный идентификатор скрипта")
 			return
 		}
-		key := kind + ":" + strconv.FormatInt(id, 10)
-		if seen[key] {
+		item := answerItem{kind: kind, id: id}
+		if seen[item] {
 			continue
 		}
-		seen[key] = true
-		items = append(items, answerItem{kind: kind, id: id})
+		seen[item] = true
+		items = append(items, item)
+		available = available || (kind == "windows" && s.Cleanup != nil) || (kind == "ubuntu" && ubuntuAvailable)
 	}
-
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-
-	source, err := s.installationMenuSources(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось проверить загрузки", http.StatusServiceUnavailable)
+	if !available {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Удаление скриптов недоступно")
 		return
 	}
-	configs, err := s.Store.DriverConfigs(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось проверить зависимости", http.StatusServiceUnavailable)
-		return
-	}
-
-	var deleted, failed int
-	var firstErr string
-	for _, item := range items {
-		if item.kind == "ubuntu" {
-			status, msg := s.deleteSingleUbuntuAutoinstall(r, item.id, source)
-			if status != 0 {
-				failed++
-				if firstErr == "" {
-					firstErr = msg
-				}
-			} else {
-				deleted++
+	actorID := requestInfo(r).User.ID
+	s.enqueueBatchDeleteTask(w, r, batchDeleteRequest{
+		title: "Пакетное удаление скриптов", category: "answers", total: len(items),
+		target:   safeSectionReturnURL(r.PostFormValue("return_to"), "/answers", "q", "sort", "dir"),
+		describe: func(i int) string { return fmt.Sprintf("%s:%d", items[i].kind, items[i].id) },
+		remove: func(ctx context.Context, i int) error {
+			item := items[i]
+			if item.kind == "windows" {
+				_, status, message := s.removeWindowsAnswer(ctx, actorID, item.id)
+				return batchDeleteError(status, message)
 			}
-			continue
-		}
-		// Windows XML answer deletion
-		if s.Cleanup == nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Очистка файлов недоступна"
+			s.draftMu.Lock()
+			defer s.draftMu.Unlock()
+			s.menuMu.Lock()
+			defer s.menuMu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			continue
-		}
-		answer, err := s.Store.WindowsAnswer(r.Context(), item.id)
-		if err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Скрипт не найден"
+			source, err := s.installationMenuSources(ctx)
+			if err != nil {
+				return errors.New("Не удалось проверить загрузки")
 			}
-			continue
-		}
-		active, err := s.activeMenuContains(r, installationComponent{answerID: item.id})
-		if err != nil || active {
-			failed++
-			if firstErr == "" {
-				firstErr = "Сначала снимите пункт с публикации меню"
-			}
-			continue
-		}
-		inUse := false
-		for _, inst := range source.Installations {
-			if (installationComponent{answerID: item.id}).matches(inst, source.BootProfiles) {
-				inUse = true
-				break
-			}
-		}
-		if !inUse {
-			for _, cfg := range configs {
-				if cfg.AnswerID == item.id {
-					inUse = true
-					break
-				}
-			}
-		}
-		if inUse {
-			failed++
-			if firstErr == "" {
-				firstErr = "Скрипт используется загрузками"
-			}
-			continue
-		}
-		if err := s.Store.DeleteWindowsAnswer(r.Context(), item.id); err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось удалить скрипт"
-			}
-			continue
-		}
-		_ = s.Cleanup.RemoveWindowsAnswer(r.Context(), item.id)
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.delete", "ok", fmt.Sprintf("id=%d title=%s", item.id, answer.Title))
-		deleted++
-	}
-
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/answers", "q", "sort", "dir")
-	if deleted == 0 && failed > 0 {
-		http.Error(w, firstErr, http.StatusConflict)
-		return
-	}
-	msg := fmt.Sprintf("Удалено скриптов: %d", deleted)
-	if failed > 0 {
-		msg = fmt.Sprintf("Удалено скриптов: %d (пропущено: %d — %s)", deleted, failed, firstErr)
-	}
-	redirectWithNotice(w, r, target, msg)
+			status, message := s.deleteSingleUbuntuAutoinstall(ctx, actorID, item.id, source)
+			return batchDeleteError(status, message)
+		},
+	})
 }
 
 func (s *Server) deleteBootWIMBatch(w http.ResponseWriter, r *http.Request) {
@@ -241,287 +177,120 @@ func (s *Server) deleteInstallWIMBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteWIMBatch(w http.ResponseWriter, r *http.Request, isBoot bool) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
 	rawItems := r.PostForm["item"]
 	if len(rawItems) == 0 {
-		http.Error(w, "Не выбрано ни одного образа", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Не выбрано ни одного образа")
 		return
 	}
-
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-	s.smbMu.Lock()
-	defer s.smbMu.Unlock()
-	s.nfsMu.Lock()
-	defer s.nfsMu.Unlock()
-
-	store, ok := s.windowsWIMStore()
-	api := s.windowsWIMAPI()
-	if !ok || api == nil {
-		http.Error(w, "Удаление WIM-образов недоступно", http.StatusServiceUnavailable)
-		return
+	type wimItem struct {
+		id   int64
+		file imageBatchItem
 	}
-	deleteFile := r.PostFormValue("delete_file") == "1"
-	maint := s.loadMaintenanceLookup(r.Context())
-	var imgDelCtx *imageDeleteContext
-	var deleted, failed int
-	var firstErr string
-	seen := make(map[string]bool, len(rawItems))
-
+	seen := make(map[wimItem]bool, len(rawItems))
+	items := make([]wimItem, 0, len(rawItems))
+	hasFile, hasRecord := false, false
 	for _, raw := range rawItems {
 		raw = strings.TrimSpace(raw)
-		if raw == "" || seen[raw] {
-			continue
-		}
-		seen[raw] = true
-
-		if strings.HasPrefix(raw, "file:") {
-			rest := strings.TrimPrefix(raw, "file:")
-			sidStr, imgPath, ok := strings.Cut(rest, ":")
-			sid, err := strconv.ParseInt(sidStr, 10, 64)
-			if !ok || err != nil || sid <= 0 || imgPath == "" {
-				failed++
-				if firstErr == "" {
-					firstErr = "Некорректный путь образа"
-				}
-				continue
-			}
-			if imgDelCtx == nil {
-				var status int
-				var msg string
-				imgDelCtx, status, msg = s.prepareImageDeleteContext(r)
-				if status != 0 {
-					http.Error(w, msg, status)
-					return
-				}
-			}
-			_, _, status, msg := s.deleteSingleImageItem(r, imgDelCtx, sid, imgPath)
-			if status != 0 {
-				failed++
-				if firstErr == "" {
-					firstErr = msg
-				}
-			} else {
-				deleted++
-			}
-			continue
-		}
-
-		if !strings.HasPrefix(raw, "id:") {
-			failed++
-			if firstErr == "" {
-				firstErr = "Некорректный идентификатор образа"
-			}
-			continue
-		}
-		id, err := strconv.ParseInt(strings.TrimPrefix(raw, "id:"), 10, 64)
-		if err != nil || id <= 0 {
-			failed++
-			if firstErr == "" {
-				firstErr = "Некорректный идентификатор образа"
-			}
-			continue
-		}
-
-		if isBoot {
-			rec, err := store.GetWindowsBootImage(r.Context(), id)
+		var item wimItem
+		if value, ok := strings.CutPrefix(raw, "file:"); ok {
+			file, err := parseImageBatchItem(value)
 			if err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ boot.wim не найден"
-				}
-				continue
+				writeFormOperationError(w, r, http.StatusBadRequest, "Некорректный путь образа")
+				return
 			}
-			if rec.SourceKind == WIMSourceKindISO {
-				failed++
-				if firstErr == "" {
-					firstErr = "Этот boot.wim принадлежит образу ISO; удалите исходный ISO"
-				}
-				continue
-			}
-			if rec.StorageID > 0 && rec.Path != "" {
-				if _, _, locked := maint.ImageLock(rec.StorageID, rec.Path); locked {
-					failed++
-					if firstErr == "" {
-						firstErr = "Хранилище или образ в режиме обслуживания"
-					}
-					continue
-				}
-			}
-			active, err := s.activeMenuContains(r, installationComponent{bootImageID: id})
-			if err != nil || active {
-				failed++
-				if firstErr == "" {
-					firstErr = "Сначала снимите пункт с публикации меню"
-				}
-				continue
-			}
-			src, err := s.installationMenuSources(r.Context())
-			if err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Не удалось проверить загрузки"
-				}
-				continue
-			}
-			used := false
-			for _, inst := range src.Installations {
-				if inst.BootImageID == id {
-					used = true
-					break
-				}
-			}
-			if used {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ используется загрузками"
-				}
-				continue
-			}
-			doDelFile := deleteFile && rec.StorageID > 0 && rec.Path != ""
-			if doDelFile {
-				if status, msg := s.prepareWIMSourceFileDelete(r, "boot-wim.delete", id, rec.StorageID, rec.Path); status != 0 {
-					failed++
-					if firstErr == "" {
-						firstErr = msg
-					}
-					continue
-				}
-			}
-			if err := api.RemoveBootImage(r.Context(), id); err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Не удалось удалить подготовленные файлы boot.wim"
-				}
-				continue
-			}
-			if doDelFile {
-				if err := s.Images.DeleteImage(r.Context(), rec.StorageID, rec.Path); err != nil {
-					failed++
-					if firstErr == "" {
-						firstErr = "Не удалось удалить файл образа"
-					}
-					continue
-				}
-			}
-			if err := store.DeleteWindowsBootImage(r.Context(), id); err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ используется загрузками"
-				}
-				continue
-			}
-			if rec.StorageID > 0 && rec.Path != "" {
-				s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:boot_wim:%d:%s", rec.StorageID, rec.Path))
-			}
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "ok", fmt.Sprintf("id=%d delete_file=%t", id, doDelFile))
-			deleted++
+			item.file, hasFile = file, true
 		} else {
-			rec, err := store.GetWindowsInstallImage(r.Context(), id)
-			if err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ install.wim не найден"
-				}
-				continue
+			value, ok := strings.CutPrefix(raw, "id:")
+			id, err := strconv.ParseInt(value, 10, 64)
+			if !ok || err != nil || id <= 0 {
+				writeFormOperationError(w, r, http.StatusBadRequest, "Некорректный идентификатор образа")
+				return
 			}
-			if rec.StorageID > 0 && rec.Path != "" {
-				if _, _, locked := maint.ImageLock(rec.StorageID, rec.Path); locked {
-					failed++
-					if firstErr == "" {
-						firstErr = "Хранилище или образ в режиме обслуживания"
-					}
-					continue
-				}
-			}
-			active, err := s.activeMenuContains(r, installationComponent{installImageID: id})
-			if err != nil || active {
-				failed++
-				if firstErr == "" {
-					firstErr = "Сначала снимите пункт с публикации меню"
-				}
-				continue
-			}
-			src, err := s.installationMenuSources(r.Context())
-			if err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Не удалось проверить загрузки"
-				}
-				continue
-			}
-			used := false
-			for _, inst := range src.Installations {
-				if inst.InstallImageID == id {
-					used = true
-					break
-				}
-			}
-			if used {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ используется загрузками"
-				}
-				continue
-			}
-			doDelFile := deleteFile && rec.StorageID > 0 && rec.Path != ""
-			if doDelFile {
-				if status, msg := s.prepareWIMSourceFileDelete(r, "install-wim.delete", id, rec.StorageID, rec.Path); status != 0 {
-					failed++
-					if firstErr == "" {
-						firstErr = msg
-					}
-					continue
-				}
-			}
-			if err := api.RemoveInstallImage(r.Context(), id); err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Не удалось удалить подготовленные файлы install.wim"
-				}
-				continue
-			}
-			if doDelFile {
-				if err := s.Images.DeleteImage(r.Context(), rec.StorageID, rec.Path); err != nil {
-					failed++
-					if firstErr == "" {
-						firstErr = "Не удалось удалить файл образа"
-					}
-					continue
-				}
-			}
-			if err := store.DeleteWindowsInstallImage(r.Context(), id); err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Образ используется загрузками"
-				}
-				continue
-			}
-			if rec.StorageID > 0 && rec.Path != "" {
-				s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:install_wim:%d:%s", rec.StorageID, rec.Path))
-			}
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "ok", fmt.Sprintf("id=%d delete_file=%t", id, doDelFile))
-			deleted++
+			item.id, hasRecord = id, true
+		}
+		if !seen[item] {
+			seen[item] = true
+			items = append(items, item)
 		}
 	}
-
-	target := safeImagesReturnURL(r.PostFormValue("return_to"))
-	if deleted == 0 && failed > 0 {
-		http.Error(w, firstErr, http.StatusConflict)
+	deleteFile := r.PostFormValue("delete_file")
+	if deleteFile != "" && deleteFile != "1" {
+		writeFormOperationError(w, r, http.StatusBadRequest, "Некорректный запрос")
 		return
 	}
-	msg := fmt.Sprintf("Удалено образов: %d", deleted)
-	if failed > 0 {
-		msg = fmt.Sprintf("Удалено образов: %d (пропущено: %d — %s)", deleted, failed, firstErr)
+	store, ok := s.windowsWIMStore()
+	api := s.windowsWIMAPI()
+	if hasRecord && (!ok || api == nil) {
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Удаление WIM-образов недоступно")
+		return
 	}
-	redirectWithNotice(w, r, target, msg)
+	var files map[string]*images.Image
+	if hasFile || deleteFile == "1" {
+		var err error
+		files, err = s.batchImageSelections(r.Context())
+		if err != nil {
+			writeFormOperationError(w, r, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+	}
+	var records map[int64]wimDeleteVersion
+	if hasRecord {
+		var err error
+		records, err = batchWIMVersions(r.Context(), store, isBoot)
+		if err != nil {
+			writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось прочитать список WIM-образов")
+			return
+		}
+	}
+	title, tab := "Пакетное удаление install.wim", "install"
+	if isBoot {
+		title, tab = "Пакетное удаление boot.wim", "boot"
+	}
+	actorID := requestInfo(r).User.ID
+	s.enqueueBatchDeleteTask(w, r, batchDeleteRequest{
+		title: title, category: "images", total: len(items), target: safeWIMReturnURL(r.PostFormValue("return_to"), tab),
+		describe: func(i int) string {
+			if item := items[i]; item.id == 0 {
+				return "file:" + item.file.key()
+			}
+			return fmt.Sprintf("id:%d", items[i].id)
+		},
+		remove: func(ctx context.Context, i int) error {
+			item := items[i]
+			if item.id == 0 {
+				item.file.expected = files[item.file.key()]
+				return s.removeBatchImage(ctx, actorID, item.file)
+			}
+			version, exists := records[item.id]
+			selection := wimDeleteSelection{
+				version: version, exists: exists, file: files[imageAuthorKey(version.storageID, version.path)],
+			}
+			_, status, message := s.removeWIMRecord(ctx, actorID, store, api, item.id, isBoot, deleteFile == "1", &selection)
+			return batchDeleteError(status, message)
+		},
+	})
+}
+
+func batchWIMVersions(ctx context.Context, store windowsWIMStore, isBoot bool) (map[int64]wimDeleteVersion, error) {
+	versions := make(map[int64]wimDeleteVersion)
+	if isBoot {
+		records, err := store.ListWindowsBootImages(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range records {
+			versions[rec.ID] = bootWIMDeleteVersion(rec)
+		}
+	} else {
+		records, err := store.ListWindowsInstallImages(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range records {
+			versions[rec.ID] = installWIMDeleteVersion(rec)
+		}
+	}
+	return versions, nil
 }
 
 func parsePositiveIDList(rawItems []string) ([]int64, error) {
@@ -659,307 +428,134 @@ func (s *Server) installationsMenuBatch(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) installationsDeleteBatch(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
 	ids, err := parsePositiveIDList(r.PostForm["item"])
 	if err != nil || len(ids) == 0 {
-		http.Error(w, "Не выбрано ни одной загрузки", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Не выбрано ни одной загрузки")
 		return
 	}
-
-	if !s.lockIdleMenuDraft() {
+	if s.ops().runner.LaneBusy("menu") {
 		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
 		return
+	}
+	actorID := requestInfo(r).User.ID
+	s.enqueueBatchDeleteTask(w, r, batchDeleteRequest{
+		title: "Пакетное удаление загрузок", category: "installations", total: len(ids),
+		target:   safeSectionReturnURL(r.PostFormValue("return_to"), "/installations", "show", "q", "sort", "dir"),
+		describe: func(i int) string { return strconv.FormatInt(ids[i], 10) },
+		remove: func(ctx context.Context, i int) error {
+			return s.removeBatchInstallation(ctx, actorID, ids[i])
+		},
+		finalize: func(ctx context.Context) error {
+			s.draftMu.Lock()
+			defer s.draftMu.Unlock()
+			s.menuMu.Lock()
+			defer s.menuMu.Unlock()
+			if err := s.SyncBootAfterInstall(ctx); err != nil {
+				return errors.New("Не удалось обновить настройки загрузки после удаления")
+			}
+			return nil
+		},
+	})
+}
+
+func (s *Server) removeBatchInstallation(ctx context.Context, actorID, id int64) error {
+	for !s.lockIdleMenuDraft() {
+		if err := s.ops().runner.waitLaneIdle(ctx, "menu"); err != nil {
+			return err
+		}
 	}
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
-
-	var deleted, skipped int
-	var firstSkip string
-	for _, id := range ids {
-		active, err := s.activeMenuContains(r, installationComponent{installationID: id})
-		if err != nil {
-			http.Error(w, "Не удалось проверить меню", http.StatusServiceUnavailable)
-			return
-		}
-		if active {
-			skipped++
-			if firstSkip == "" {
-				firstSkip = "Сначала уберите загрузку из меню и опубликуйте изменения"
-			}
-			continue
-		}
-		err = s.Store.DeleteInstallation(r.Context(), id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			skipped++
-			if firstSkip == "" {
-				firstSkip = "Загрузка не найдена"
-			}
-			continue
-		}
-		if errors.Is(err, errInstallationPublished) {
-			skipped++
-			if firstSkip == "" {
-				firstSkip = "Сначала уберите загрузку из меню и опубликуйте изменения"
-			}
-			continue
-		}
-		if err != nil {
-			skipped++
-			if firstSkip == "" {
-				firstSkip = "Не удалось удалить загрузку"
-			}
-			continue
-		}
-		s.installPrepareManager().CancelForInstallation(id)
-		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("prepare:%d", id), fmt.Sprintf("prepare-menu:%d", id))
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.delete", "ok", fmt.Sprintf("id=%d", id))
-		deleted++
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
-	if deleted > 0 {
-		_ = s.SyncBootAfterInstall(r.Context())
+	active, err := s.activeMenuContains(ctx, installationComponent{installationID: id})
+	if err != nil {
+		return errors.New("Не удалось проверить меню")
 	}
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/installations", "show", "q", "sort", "dir")
-	if deleted == 0 && skipped > 0 {
-		http.Error(w, firstSkip, http.StatusConflict)
-		return
+	if !active {
+		err = s.Store.DeleteInstallation(ctx, id)
 	}
-	msg := fmt.Sprintf("Удалено загрузок: %d", deleted)
-	if skipped > 0 {
-		msg = fmt.Sprintf("Удалено загрузок: %d (пропущено: %d — %s)", deleted, skipped, firstSkip)
+	switch {
+	case active, errors.Is(err, errInstallationPublished):
+		return errors.New(s.auditRejectedDeletion(ctx, actorID, "installation.delete", id, "published", "Сначала уберите загрузку из меню и опубликуйте изменения"))
+	case errors.Is(err, pgx.ErrNoRows):
+		return errors.New("Загрузка не найдена")
+	case err != nil:
+		_ = s.Store.Audit(ctx, actorID, "installation.delete", "error", fmt.Sprintf("id=%d database", id))
+		return errors.New("Не удалось удалить загрузку")
 	}
-	redirectWithNotice(w, r, target, msg)
+	s.installPrepareManager().CancelForInstallation(id)
+	s.resolveSystemEventsByKey(ctx, fmt.Sprintf("prepare:%d", id), fmt.Sprintf("prepare-menu:%d", id))
+	_ = s.Store.Audit(ctx, actorID, "installation.delete", "ok", fmt.Sprintf("id=%d", id))
+	return nil
 }
 
 func (s *Server) driverPackagesDeleteBatch(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
 	rawItems := r.PostForm["item"]
 	if len(rawItems) == 0 {
-		http.Error(w, "Не выбрано ни одного пакета", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Не выбрано ни одного пакета")
 		return
 	}
 	seen := make(map[string]bool, len(rawItems))
 	hashes := make([]string, 0, len(rawItems))
 	for _, raw := range rawItems {
-		h := strings.TrimSpace(raw)
-		if !validAnswerHash(h) {
-			http.Error(w, "Неверный пакет драйверов", http.StatusBadRequest)
+		hash := strings.TrimSpace(raw)
+		if !validAnswerHash(hash) {
+			writeFormOperationError(w, r, http.StatusBadRequest, "Неверный пакет драйверов")
 			return
 		}
-		if seen[h] {
-			continue
+		if !seen[hash] {
+			seen[hash] = true
+			hashes = append(hashes, hash)
 		}
-		seen[h] = true
-		hashes = append(hashes, h)
 	}
-
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-
 	if s.Cleanup == nil {
-		http.Error(w, "Очистка файлов недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Очистка файлов недоступна")
 		return
 	}
-	packages, err := s.Store.DriverPackages(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось прочитать каталог драйверов", http.StatusServiceUnavailable)
-		return
-	}
-	pkgExists := make(map[string]bool, len(packages))
-	for _, pkg := range packages {
-		pkgExists[pkg.SHA256] = true
-	}
-	configs, err := s.Store.DriverConfigs(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось проверить использование", http.StatusServiceUnavailable)
-		return
-	}
-	usedPkg := map[string]bool{}
-	for _, cfg := range configs {
-		for _, inf := range cfg.PackageINFs {
-			usedPkg[inf.PackageSHA256] = true
-		}
-	}
-
-	var deleted, failed int
-	var firstErr string
-	for _, hash := range hashes {
-		if !pkgExists[hash] {
-			failed++
-			if firstErr == "" {
-				firstErr = "Пакет драйверов не найден"
-			}
-			continue
-		}
-		if usedPkg[hash] {
-			failed++
-			if firstErr == "" {
-				firstErr = "Пакет используется конфигурацией драйверов"
-			}
-			continue
-		}
-		if err := s.Cleanup.RemoveDriverPackage(r.Context(), hash); err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось удалить файлы пакета драйверов"
-			}
-			continue
-		}
-		if err := s.Store.DeleteDriverPackage(r.Context(), hash); err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось удалить запись пакета"
-			}
-			continue
-		}
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-package.delete", "ok", "sha256="+hash)
-		deleted++
-	}
-	if deleted > 0 {
-		s.InvalidateResourceAuthorsCache()
-	}
-
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/drivers", "q", "sort", "dir")
-	if deleted == 0 && failed > 0 {
-		http.Error(w, firstErr, http.StatusConflict)
-		return
-	}
-	msg := fmt.Sprintf("Удалено пакетов драйверов: %d", deleted)
-	if failed > 0 {
-		msg = fmt.Sprintf("Удалено пакетов драйверов: %d (пропущено: %d — %s)", deleted, failed, firstErr)
-	}
-	redirectWithNotice(w, r, target, msg)
+	actorID := requestInfo(r).User.ID
+	s.enqueueBatchDeleteTask(w, r, batchDeleteRequest{
+		title: "Пакетное удаление пакетов драйверов", category: "drivers", total: len(hashes),
+		target:   safeSectionReturnURL(r.PostFormValue("return_to"), "/drivers", "q", "sort", "dir"),
+		describe: func(i int) string { return hashes[i] },
+		remove: func(ctx context.Context, i int) error {
+			status, message := s.removeDriverPackage(ctx, actorID, hashes[i])
+			return batchDeleteError(status, message)
+		},
+		finalize: func(context.Context) error {
+			s.InvalidateResourceAuthorsCache()
+			return nil
+		},
+	})
 }
 
 func (s *Server) driverConfigsDeleteBatch(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
 	ids, err := parsePositiveIDList(r.PostForm["item"])
 	if err != nil || len(ids) == 0 {
-		http.Error(w, "Не выбрано ни одной конфигурации", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Не выбрано ни одной конфигурации")
 		return
 	}
-
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-
 	if s.Cleanup == nil {
-		http.Error(w, "Очистка файлов недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Очистка файлов недоступна")
 		return
 	}
-	usage := s.loadDriverUsage(r.Context(), nil, nil)
-	if !usage.Available {
-		http.Error(w, usage.Error, http.StatusServiceUnavailable)
-		return
-	}
-	source, err := s.installationMenuSources(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось проверить загрузки", http.StatusServiceUnavailable)
-		return
-	}
-
-	var deleted, failed int
-	var firstErr string
-	for _, id := range ids {
-		config, err := s.Store.DriverConfig(r.Context(), id)
-		if err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Конфигурация не найдена"
-			}
-			continue
-		}
-		active, err := s.activeMenuContains(r, installationComponent{driverConfigID: id})
-		if err != nil || active {
-			failed++
-			if firstErr == "" {
-				firstErr = "Сначала снимите пункт с публикации меню"
-			}
-			continue
-		}
-		usedByInst := false
-		for _, item := range source.Installations {
-			if (installationComponent{driverConfigID: id}).matches(item, source.BootProfiles) {
-				usedByInst = true
-				break
-			}
-		}
-		if usedByInst || len(usage.Configs[id]) > 0 {
-			failed++
-			if firstErr == "" {
-				firstErr = "Конфигурация используется в черновике или опубликованном меню"
-			}
-			continue
-		}
-		configs, err := s.Store.DriverConfigs(r.Context())
-		if err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось проверить общие файлы"
-			}
-			continue
-		}
-		wimKey := config.Build.WIMKey
-		if wimKey == "" {
-			wimKey, err = s.Cleanup.DriverConfigWIMKey(r.Context(), id)
-			if err != nil {
-				failed++
-				if firstErr == "" {
-					firstErr = "Не удалось проверить подготовленные файлы"
-				}
-				continue
-			}
-		}
-		removeWIM := wimKey != ""
-		for _, other := range configs {
-			if other.ID != id && wimKey != "" && (other.Build.WIMKey == wimKey || (other.Build.WIMKey == "" && reflect.DeepEqual(other.PackageINFs, config.PackageINFs))) {
-				removeWIM = false
-				break
-			}
-		}
-		if err := s.Cleanup.RemoveDriverConfig(r.Context(), id, wimKey, removeWIM); err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось удалить подготовленные файлы"
-			}
-			continue
-		}
-		if err := s.Store.DeleteDriverConfig(r.Context(), id); err != nil {
-			failed++
-			if firstErr == "" {
-				firstErr = "Не удалось удалить запись"
-			}
-			continue
-		}
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-config.delete", "ok", fmt.Sprintf("id=%d", id))
-		deleted++
-	}
-
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/drivers", "q", "sort", "dir")
-	if deleted == 0 && failed > 0 {
-		http.Error(w, firstErr, http.StatusConflict)
-		return
-	}
-	msg := fmt.Sprintf("Удалено конфигураций WinPE: %d", deleted)
-	if failed > 0 {
-		msg = fmt.Sprintf("Удалено конфигураций WinPE: %d (пропущено: %d — %s)", deleted, failed, firstErr)
-	}
-	redirectWithNotice(w, r, target, msg)
+	actorID := requestInfo(r).User.ID
+	s.enqueueBatchDeleteTask(w, r, batchDeleteRequest{
+		title: "Пакетное удаление конфигураций WinPE", category: "drivers", total: len(ids),
+		target:   safeSectionReturnURL(r.PostFormValue("return_to"), "/drivers", "q", "sort", "dir"),
+		describe: func(i int) string { return strconv.FormatInt(ids[i], 10) },
+		remove: func(ctx context.Context, i int) error {
+			_, status, message := s.removeDriverConfig(ctx, actorID, ids[i])
+			return batchDeleteError(status, message)
+		},
+		finalize: func(context.Context) error {
+			s.InvalidateResourceAuthorsCache()
+			return nil
+		},
+	})
 }
 
 func (s *Server) machinesDriverBatch(w http.ResponseWriter, r *http.Request) {

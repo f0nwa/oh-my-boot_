@@ -541,14 +541,7 @@ func (s *Server) renameInstallWIM(w http.ResponseWriter, r *http.Request) {
 	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "install"), "Название install.wim обновлено")
 }
 
-func (s *Server) prepareWIMSourceFileDelete(r *http.Request, action string, id, storageID int64, imagePath string) (int, string) {
-	if s.Images == nil {
-		return http.StatusServiceUnavailable, "Сервис образов недоступен"
-	}
-	catalog, err := s.Images.Catalog(r.Context())
-	if err != nil {
-		return http.StatusServiceUnavailable, "Сервис образов недоступен"
-	}
+func (s *Server) prepareWIMSourceFileDelete(ctx context.Context, actorID int64, action string, id, storageID int64, imagePath string, catalog images.Catalog) (int, string) {
 	var storage images.Storage
 	storageFound := false
 	for _, st := range catalog.Storages {
@@ -581,8 +574,8 @@ func (s *Server) prepareWIMSourceFileDelete(r *http.Request, action string, id, 
 			if s.SMB == nil {
 				return http.StatusServiceUnavailable, "Служба хранилищ недоступна"
 			}
-			if err := s.SMB.EnableUpload(r.Context(), storage.Key, storage.Server, storage.Share, storage.Subpath); err != nil {
-				_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, action, "error", fmt.Sprintf("id=%d %d %s mount", id, storageID, imagePath))
+			if err := s.SMB.EnableUpload(ctx, storage.Key, storage.Server, storage.Share, storage.Subpath); err != nil {
+				_ = s.Store.Audit(ctx, actorID, action, "error", fmt.Sprintf("id=%d %d %s mount", id, storageID, imagePath))
 				return http.StatusServiceUnavailable, "Не удалось подключить хранилище для записи. Проверьте права SMB."
 			}
 		}
@@ -590,8 +583,8 @@ func (s *Server) prepareWIMSourceFileDelete(r *http.Request, action string, id, 
 			if s.NFS == nil {
 				return http.StatusServiceUnavailable, "Служба хранилищ недоступна"
 			}
-			if err := s.NFS.EnableNFSUpload(r.Context(), storage.Key, storage.Server, storage.ExportPath, storage.NFSVersion); err != nil {
-				_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, action, "error", fmt.Sprintf("id=%d %d %s mount", id, storageID, imagePath))
+			if err := s.NFS.EnableNFSUpload(ctx, storage.Key, storage.Server, storage.ExportPath, storage.NFSVersion); err != nil {
+				_ = s.Store.Audit(ctx, actorID, action, "error", fmt.Sprintf("id=%d %d %s mount", id, storageID, imagePath))
 				return http.StatusServiceUnavailable, "Не удалось подключить хранилище для записи. Проверьте права NFS."
 			}
 		}
@@ -600,163 +593,188 @@ func (s *Server) prepareWIMSourceFileDelete(r *http.Request, action string, id, 
 }
 
 func (s *Server) deleteBootWIM(w http.ResponseWriter, r *http.Request) {
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
-	s.windowsMu.Lock()
-	defer s.windowsMu.Unlock()
-	s.smbMu.Lock()
-	defer s.smbMu.Unlock()
-	s.nfsMu.Lock()
-	defer s.nfsMu.Unlock()
-
-	store, ok := s.windowsWIMStore()
-	api := s.windowsWIMAPI()
-	if !ok || api == nil {
-		http.Error(w, "Удаление boot.wim недоступно", http.StatusServiceUnavailable)
-		return
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		http.Error(w, "Неверный номер boot.wim", http.StatusBadRequest)
-		return
-	}
-	rec, err := store.GetWindowsBootImage(r.Context(), id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "Образ boot.wim не найден", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, "Не удалось прочитать образ boot.wim", http.StatusServiceUnavailable)
-		return
-	}
-	if rec.SourceKind == WIMSourceKindISO {
-		s.rejectDeletion(w, r, "boot-wim.delete", id, "iso-backed", "Этот boot.wim принадлежит образу ISO; удалите исходный ISO")
-		return
-	}
-	if rec.StorageID > 0 && rec.Path != "" {
-		if _, _, locked := s.loadMaintenanceLookup(r.Context()).ImageLock(rec.StorageID, rec.Path); locked {
-			s.rejectDeletion(w, r, "boot-wim.delete", id, "maintenance", "Хранилище или образ в режиме обслуживания")
-			return
-		}
-	}
-	reason, message, err := s.checkWIMImageReferences(r.Context(), id, 0)
-	if err != nil {
-		http.Error(w, "Не удалось проверить использование boot.wim", http.StatusServiceUnavailable)
-		return
-	}
-	if reason != "" {
-		s.rejectDeletion(w, r, "boot-wim.delete", id, reason, message)
-		return
-	}
-	deleteFile := r.FormValue("delete_file") == "1" && rec.StorageID > 0 && rec.Path != ""
-	if deleteFile {
-		if status, errMsg := s.prepareWIMSourceFileDelete(r, "boot-wim.delete", id, rec.StorageID, rec.Path); status != 0 {
-			http.Error(w, errMsg, status)
-			return
-		}
-	}
-	if err := api.RemoveBootImage(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "error", fmt.Sprintf("id=%d cleanup", id))
-		http.Error(w, "Не удалось удалить подготовленные файлы boot.wim", http.StatusServiceUnavailable)
-		return
-	}
-	if deleteFile {
-		if err := s.Images.DeleteImage(r.Context(), rec.StorageID, rec.Path); err != nil {
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "error", fmt.Sprintf("id=%d %d %s storage", id, rec.StorageID, rec.Path))
-			http.Error(w, "Не удалось удалить файл образа. Проверьте доступность хранилища и права на запись.", http.StatusServiceUnavailable)
-			return
-		}
-	}
-	if err := store.DeleteWindowsBootImage(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "error", fmt.Sprintf("id=%d database", id))
-		http.Error(w, "Не удалось удалить запись boot.wim", http.StatusServiceUnavailable)
-		return
-	}
-	if rec.StorageID > 0 && rec.Path != "" {
-		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:boot_wim:%d:%s", rec.StorageID, rec.Path))
-	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "boot-wim.delete", "ok", fmt.Sprintf("id=%d", id))
-	msg := fmt.Sprintf("Образ boot.wim «%s» удалён", rec.Title)
-	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "boot"), msg)
+	s.deleteWIM(w, r, true)
 }
 
 func (s *Server) deleteInstallWIM(w http.ResponseWriter, r *http.Request) {
+	s.deleteWIM(w, r, false)
+}
+
+func (s *Server) deleteWIM(w http.ResponseWriter, r *http.Request, isBoot bool) {
+	kind := "install"
+	if isBoot {
+		kind = "boot"
+	}
+	store, ok := s.windowsWIMStore()
+	api := s.windowsWIMAPI()
+	if !ok || api == nil {
+		http.Error(w, fmt.Sprintf("Удаление %s.wim недоступно", kind), http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, fmt.Sprintf("Неверный номер %s.wim", kind), http.StatusBadRequest)
+		return
+	}
+	title, status, message := s.removeWIMRecord(r.Context(), requestInfo(r).User.ID, store, api, id, isBoot, r.FormValue("delete_file") == "1", nil)
+	if status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), kind), fmt.Sprintf("Образ %s.wim «%s» удалён", kind, title))
+}
+
+type wimDeleteVersion struct {
+	storageID, profileID, size    int64
+	path, source, prepared, state string
+	modified, created             time.Time
+}
+
+func bootWIMDeleteVersion(rec WindowsBootImage) wimDeleteVersion {
+	var modified time.Time
+	if rec.Modified != nil {
+		modified = *rec.Modified
+	}
+	return wimDeleteVersion{
+		storageID: rec.StorageID, profileID: rec.WindowsProfileID, size: rec.Size,
+		path: rec.Path, source: rec.SourceKind, prepared: rec.SHA256, state: rec.State,
+		modified: modified, created: rec.CreatedAt,
+	}
+}
+
+func installWIMDeleteVersion(rec WindowsInstallImage) wimDeleteVersion {
+	return wimDeleteVersion{
+		storageID: rec.StorageID, size: rec.Size, path: rec.Path, prepared: rec.InstallFile,
+		state: rec.State, modified: rec.Modified, created: rec.CreatedAt,
+	}
+}
+
+func (v wimDeleteVersion) matches(other wimDeleteVersion) bool {
+	return v.storageID == other.storageID && v.profileID == other.profileID && v.size == other.size &&
+		v.path == other.path && v.source == other.source && v.prepared == other.prepared && v.state == other.state &&
+		v.modified.Equal(other.modified) && v.created.Equal(other.created)
+}
+
+type wimDeleteSelection struct {
+	version wimDeleteVersion
+	exists  bool
+	file    *images.Image
+}
+
+func (s *Server) removeWIMRecord(ctx context.Context, actorID int64, store windowsWIMStore, api WindowsWIMAPI, id int64, isBoot, deleteFile bool, selected *wimDeleteSelection) (string, int, string) {
 	s.draftMu.Lock()
 	defer s.draftMu.Unlock()
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
-	s.smbMu.Lock()
-	defer s.smbMu.Unlock()
-	s.nfsMu.Lock()
-	defer s.nfsMu.Unlock()
+	if ctx.Err() != nil {
+		return "", http.StatusServiceUnavailable, "Операция прервана"
+	}
 
-	store, ok := s.windowsWIMStore()
-	api := s.windowsWIMAPI()
-	if !ok || api == nil {
-		http.Error(w, "Удаление install.wim недоступно", http.StatusServiceUnavailable)
-		return
+	var title, imagePath string
+	var storageID int64
+	kind, eventKind := "install", "install_wim"
+	component := installationComponent{installImageID: id}
+	removePrepared, deleteEntry := api.RemoveInstallImage, store.DeleteWindowsInstallImage
+	action := "install-wim.delete"
+	reject := func(reason, message string) (string, int, string) {
+		_ = s.Store.Audit(ctx, actorID, action, "rejected", fmt.Sprintf("id=%d %s", id, reason))
+		return "", http.StatusConflict, message
 	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		http.Error(w, "Неверный номер install.wim", http.StatusBadRequest)
-		return
+	var readErr error
+	var version wimDeleteVersion
+	if isBoot {
+		kind, eventKind, action = "boot", "boot_wim", "boot-wim.delete"
+		component = installationComponent{bootImageID: id}
+		removePrepared, deleteEntry = api.RemoveBootImage, store.DeleteWindowsBootImage
+		rec, err := store.GetWindowsBootImage(ctx, id)
+		if err == nil && rec.SourceKind == WIMSourceKindISO {
+			return reject("iso-backed", "Этот boot.wim принадлежит образу ISO; удалите исходный ISO")
+		}
+		title, imagePath, storageID, readErr = rec.Title, rec.Path, rec.StorageID, err
+		version = bootWIMDeleteVersion(rec)
+	} else {
+		rec, err := store.GetWindowsInstallImage(ctx, id)
+		title, imagePath, storageID, readErr = rec.Title, rec.Path, rec.StorageID, err
+		version = installWIMDeleteVersion(rec)
 	}
-	rec, err := store.GetWindowsInstallImage(r.Context(), id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "Образ install.wim не найден", http.StatusNotFound)
-		return
+	if errors.Is(readErr, pgx.ErrNoRows) {
+		return "", http.StatusNotFound, fmt.Sprintf("Образ %s.wim не найден", kind)
 	}
-	if err != nil {
-		http.Error(w, "Не удалось прочитать образ install.wim", http.StatusServiceUnavailable)
-		return
+	if readErr != nil {
+		return "", http.StatusServiceUnavailable, fmt.Sprintf("Не удалось прочитать образ %s.wim", kind)
 	}
-	if rec.StorageID > 0 && rec.Path != "" {
-		if _, _, locked := s.loadMaintenanceLookup(r.Context()).ImageLock(rec.StorageID, rec.Path); locked {
-			s.rejectDeletion(w, r, "install-wim.delete", id, "maintenance", "Хранилище или образ в режиме обслуживания")
-			return
+	if selected != nil && (!selected.exists || !version.matches(selected.version)) {
+		return reject("changed", "Образ изменился после постановки задачи")
+	}
+	if storageID > 0 && imagePath != "" {
+		if _, _, locked := s.loadMaintenanceLookup(ctx).ImageLock(storageID, imagePath); locked {
+			return reject("maintenance", "Хранилище или образ в режиме обслуживания")
 		}
 	}
-	reason, message, err := s.checkWIMImageReferences(r.Context(), 0, id)
+	if selected != nil {
+		active, err := s.activeMenuContains(ctx, component)
+		if err != nil {
+			return "", http.StatusServiceUnavailable, "Не удалось проверить меню"
+		}
+		if active {
+			return reject("published", "Сначала снимите пункт с публикации меню")
+		}
+	}
+	reason, message, err := s.checkWIMImageReferences(ctx, component.bootImageID, component.installImageID)
 	if err != nil {
-		http.Error(w, "Не удалось проверить использование install.wim", http.StatusServiceUnavailable)
-		return
+		return "", http.StatusServiceUnavailable, fmt.Sprintf("Не удалось проверить использование %s.wim", kind)
 	}
 	if reason != "" {
-		s.rejectDeletion(w, r, "install-wim.delete", id, reason, message)
-		return
+		return reject(reason, message)
 	}
-	deleteFile := r.FormValue("delete_file") == "1" && rec.StorageID > 0 && rec.Path != ""
+	deleteFile = deleteFile && storageID > 0 && imagePath != ""
 	if deleteFile {
-		if status, errMsg := s.prepareWIMSourceFileDelete(r, "install-wim.delete", id, rec.StorageID, rec.Path); status != 0 {
-			http.Error(w, errMsg, status)
-			return
+		if s.Images == nil {
+			return "", http.StatusServiceUnavailable, "Сервис образов недоступен"
+		}
+		catalog, unlock, err := s.lockImageStorage(ctx, storageID)
+		if err != nil {
+			return "", http.StatusServiceUnavailable, err.Error()
+		}
+		defer unlock()
+		if selected != nil {
+			current := images.Image{}
+			for _, image := range catalog.Images {
+				if image.StorageID == storageID && image.Path == imagePath {
+					current = image
+					break
+				}
+			}
+			if !matchesImageSelection(current, selected.file) {
+				return reject("source changed", "Исходный файл образа изменился после постановки задачи")
+			}
+		}
+		if status, message := s.prepareWIMSourceFileDelete(ctx, actorID, action, id, storageID, imagePath, catalog); status != 0 {
+			return "", status, message
 		}
 	}
-	if err := api.RemoveInstallImage(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "error", fmt.Sprintf("id=%d cleanup", id))
-		http.Error(w, "Не удалось удалить подготовленные файлы install.wim", http.StatusServiceUnavailable)
-		return
+	if err := removePrepared(ctx, id); err != nil {
+		_ = s.Store.Audit(ctx, actorID, action, "error", fmt.Sprintf("id=%d cleanup", id))
+		return "", http.StatusServiceUnavailable, fmt.Sprintf("Не удалось удалить подготовленные файлы %s.wim", kind)
 	}
 	if deleteFile {
-		if err := s.Images.DeleteImage(r.Context(), rec.StorageID, rec.Path); err != nil {
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "error", fmt.Sprintf("id=%d %d %s storage", id, rec.StorageID, rec.Path))
-			http.Error(w, "Не удалось удалить файл образа. Проверьте доступность хранилища и права на запись.", http.StatusServiceUnavailable)
-			return
+		if err := s.Images.DeleteImage(ctx, storageID, imagePath); err != nil {
+			_ = s.Store.Audit(ctx, actorID, action, "error", fmt.Sprintf("id=%d %d %s storage", id, storageID, imagePath))
+			return "", http.StatusServiceUnavailable, "Не удалось удалить файл образа. Проверьте доступность хранилища и права на запись."
 		}
 	}
-	if err := store.DeleteWindowsInstallImage(r.Context(), id); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "error", fmt.Sprintf("id=%d database", id))
-		http.Error(w, "Не удалось удалить запись install.wim", http.StatusServiceUnavailable)
-		return
+	if err := deleteEntry(ctx, id); err != nil {
+		_ = s.Store.Audit(ctx, actorID, action, "error", fmt.Sprintf("id=%d database", id))
+		if deleteFile {
+			return "", http.StatusServiceUnavailable, "Файл образа удалён. Повторите удаление записи без удаления файла."
+		}
+		return "", http.StatusServiceUnavailable, fmt.Sprintf("Не удалось удалить запись %s.wim", kind)
 	}
-	if rec.StorageID > 0 && rec.Path != "" {
-		s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("inspect:install_wim:%d:%s", rec.StorageID, rec.Path))
+	if storageID > 0 && imagePath != "" {
+		s.resolveSystemEventsByKey(ctx, fmt.Sprintf("inspect:%s:%d:%s", eventKind, storageID, imagePath))
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "install-wim.delete", "ok", fmt.Sprintf("id=%d", id))
-	msg := fmt.Sprintf("Образ install.wim «%s» удалён", rec.Title)
-	redirectWithNotice(w, r, safeWIMReturnURL(r.FormValue("return_to"), "install"), msg)
+	_ = s.Store.Audit(ctx, actorID, action, "ok", fmt.Sprintf("id=%d delete_file=%t", id, deleteFile))
+	return title, 0, ""
 }

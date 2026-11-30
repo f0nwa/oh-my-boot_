@@ -1440,7 +1440,7 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .wim-picker-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
 .wim-picker-tools .step-search{flex:1;min-width:180px;margin:0}
 .wim-picker-filters{display:flex;flex-wrap:wrap;gap:4px}
-.wim-filter-chip{height:28px;padding:0 9px;border-radius:5px;border:1px solid var(--line-strong);background:transparent;color:var(--text-2);font:500 12px/1 var(--sans);cursor:pointer}
+.wim-filter-chip{height:36px;min-height:0;margin:0;padding:0 11px;border-radius:6px;border:1px solid var(--line-strong);background:transparent;color:var(--text-2);font:500 12px/1 var(--sans);cursor:pointer}
 .wim-filter-chip:hover{color:var(--text)}
 .wim-filter-chip.is-active{background:var(--chip);color:var(--text);border-color:var(--muted)}
 .wim-picker-list{gap:8px}

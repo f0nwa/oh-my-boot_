@@ -18,9 +18,20 @@ All roles can open and download scripts. Administrators and operators can save t
 
 ## Partitioning in network installs
 
-- **“Windows Setup”** — the disk is chosen on the Setup screen; the answer file does not touch it. Works for every install.
-- **“Wipe and partition the disk automatically”** — a generated `pe.cmd` replaces Setup in the windowsPE pass: it picks the disk (by number, by size and type, or asks), partitions it (GPT/MBR by firmware, with or without a recovery partition), applies the image with `dism`, makes the system partition bootable and restarts. `pe.cmd` looks for the image as `<drive>:\sources\install.wim`, so for network installs the Windows image boot script (`omb-answer-setup.cmd`) maps the profile folder once more as `I:` and copies the selected script (`omb-answer.xml`) to `X:\autounattend.xml`. Windows profiles prepared previously can be updated by preparing the profile again.
-- **“Custom pe.cmd script”** — the same with your own script.
+The **“Disk and setup”** section controls how the `windowsPE` pass behaves — whether partitioning is manual or automatic, and where installation progress is displayed:
+
+- **“Windows Setup”** — the editor adds neither `pe.cmd` nor an XML `<DiskConfiguration>` block. The operator selects or partitions the disk manually on the `setup.exe` screen, while all other steps (language, edition and product key, Windows 11 bypasses, user accounts, OOBE, and scripts) remain automated according to the remaining sections; image copy progress is shown in the **standard Windows Setup GUI**.
+- **“Wipe and partition the disk automatically”** — the editor strips the standard graphical installer components from `windowsPE` and runs a generated `X:\pe.cmd` script inside a `cmd.exe` console window: it picks the disk (by number, by size and type, or interactively), partitions it (`diskpart.exe`), applies the image (`dism.exe /Apply-Image`), makes the system partition bootable (`bcdboot.exe`), copies `unattend.xml` to `W:\Windows\Panther\unattend.xml`, and restarts (`wpeutil.exe reboot`). `pe.cmd` looks for the image as `<drive>:\sources\install.wim`, so for network installs the Windows image boot script (`omb-answer-setup.cmd`) maps the profile folder once more as `I:` and copies the selected script (`omb-answer.xml`) to `X:\autounattend.xml`. Windows profiles prepared previously can be updated by preparing the profile again.
+- **“Custom pe.cmd script”** — the same flow using your own `pe.cmd` script.
+
+### Why progress appears in the console instead of the GUI (and why there is no XML partitioning)
+
+The editor (`internal/unattend`, a Go port of `cschneegans/unattend-generator`) intentionally avoids `<DiskConfiguration>` / `<ImageInstall>` XML blocks:
+- a single XML cannot switch between GPT and MBR — `pe.cmd` detects the firmware mode (`PEFirmwareType`) at runtime and picks the layout automatically;
+- `<DiskConfiguration>` only accepts a fixed `DiskID`, whereas `pe.cmd` uses a VBScript (`target.vbs`) to safely filter disks by size, interface (excluding USB drives), and empty state;
+- `pe.cmd` supports features unavailable in `setup.exe` XML: **Compact OS** compression, skipping integrity checks, removing `winre.wim` to omit the recovery partition, custom `diskpart` scripts, and pauses before partitioning/reboot.
+
+Because `pe.cmd` runs via `<RunSynchronous>`, the `setup.exe` GUI wizard is bypassed and all partitioning (`DiskPart`) and image application (`DISM`) progress is shown in the `cmd.exe` console until the first reboot; subsequent passes (`specialize`, OOBE) run in the standard Windows GUI. If you specifically need unattended partitioning with the `setup.exe` GUI progress screen, add `<DiskConfiguration>` and `<ImageInstall>` manually to the XML and upload it as an external file.
 
 ## How files open
 

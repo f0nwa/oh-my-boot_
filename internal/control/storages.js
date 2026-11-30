@@ -301,7 +301,7 @@
         updateRecoverySave();
       }
       recoveryDialog.showModal();
-      startHashIndexDialogPoll();
+      window.OMB?.pollOperations?.();
       return;
     }
 
@@ -492,7 +492,6 @@
   });
 
   var hashLiveEl = document.getElementById('storage-hash-index-live');
-  var hashPollTimer = null;
 
   function formatHashSpeed(bps) {
     if (!bps || bps <= 0) return '';
@@ -553,37 +552,7 @@
     }
   }
 
-  function pollHashIndexDialog() {
-    if (!recoveryDialog || !recoveryDialog.open || !hashLiveEl) {
-      clearTimeout(hashPollTimer);
-      return;
-    }
-    fetch('/images/hash-index/status', { credentials: 'same-origin' })
-      .then(function (r) {
-        if (!r.ok) throw new Error('status');
-        return r.json();
-      })
-      .then(function (st) {
-        renderHashLive(st);
-        if (recoveryDialog && recoveryDialog.open) {
-          hashPollTimer = setTimeout(pollHashIndexDialog, st && st.state === 'running' ? 2000 : 5000);
-        }
-      })
-      .catch(function () {
-        if (recoveryDialog && recoveryDialog.open) {
-          hashPollTimer = setTimeout(pollHashIndexDialog, 5000);
-        }
-      });
-  }
-
-  function startHashIndexDialogPoll() {
-    clearTimeout(hashPollTimer);
-    pollHashIndexDialog();
-  }
-
-  if (recoveryDialog) {
-    recoveryDialog.addEventListener('close', function () {
-      clearTimeout(hashPollTimer);
-    });
-  }
+  document.addEventListener('omb:operations', function (event) {
+    if (recoveryDialog && recoveryDialog.open) renderHashLive(event.detail.hash_index);
+  });
 })();

@@ -26,26 +26,26 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 		InspectISO(context.Context, agent.WindowsISORequest) (agent.ISOInspection, error)
 	})
 	if !ok || !canInspect || s.Images == nil {
-		http.Error(w, "Проверка ISO недоступна", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Проверка ISO недоступна")
 		return
 	}
 	storageID, err := strconv.ParseInt(r.FormValue("storage_id"), 10, 64)
 	if err != nil || storageID <= 0 {
-		http.Error(w, "Выберите исходный ISO", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Выберите исходный ISO")
 		return
 	}
 	if _, _, locked := s.loadMaintenanceLookup(r.Context()).ImageLock(storageID, strings.TrimSpace(r.FormValue("path"))); locked {
-		http.Error(w, "Хранилище или образ в режиме обслуживания", http.StatusConflict)
+		writeFormOperationError(w, r, http.StatusConflict, "Хранилище или образ в режиме обслуживания")
 		return
 	}
 	catalog, err := s.Images.Catalog(r.Context())
 	if err != nil {
-		http.Error(w, "Каталог ISO недоступен", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Каталог ISO недоступен")
 		return
 	}
 	selected, err := SelectWindowsISO(catalog, storageID, r.FormValue("path"), "ISO", "")
 	if err != nil {
-		http.Error(w, "Исходный ISO недоступен", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Исходный ISO недоступен")
 		return
 	}
 	storageName := ""

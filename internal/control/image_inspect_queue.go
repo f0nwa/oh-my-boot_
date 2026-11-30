@@ -49,10 +49,6 @@ type ImageInspectSnapshot struct {
 	QueuedCount int               `json:"queued_count"`
 }
 
-func (s ImageInspectSnapshot) HasItems() bool {
-	return s.Active != nil || len(s.Queue) > 0 || len(s.Recent) > 0
-}
-
 func (s ImageInspectSnapshot) ISOState(storageID int64, relPath string) string {
 	if s.Active != nil && s.Active.Kind == "iso" && s.Active.StorageID == storageID && s.Active.Path == relPath {
 		return "running"

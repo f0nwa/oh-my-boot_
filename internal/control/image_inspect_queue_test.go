@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 )
@@ -85,7 +84,7 @@ func TestImageInspectManagerFIFODeduplicateCancelDismiss(t *testing.T) {
 	}
 }
 
-func TestImageInspectEndpointsAndSSROnImagesAndNewInstallation(t *testing.T) {
+func TestImageInspectEndpoints(t *testing.T) {
 	srv, _, _ := recoveryServer("admin")
 	h := srv.Handler()
 
@@ -103,16 +102,6 @@ func TestImageInspectEndpointsAndSSROnImagesAndNewInstallation(t *testing.T) {
 	queuedJob, _ := mgr.Enqueue(ImageInspectJob{Kind: "boot_wim", StorageID: 2, Path: "boot.wim", Title: "boot.wim"}, func(ctx context.Context) (ImageInspectResult, error) {
 		return ImageInspectResult{ResultKind: "ready", Summary: "Готово"}, nil
 	})
-
-	// SSR on /installations/new renders #image-inspect-bar visible
-	newRec := httptest.NewRecorder()
-	h.ServeHTTP(newRec, accountRequest(http.MethodGet, "/installations/new", nil))
-	if newRec.Code != http.StatusOK {
-		t.Fatalf("GET /installations/new = %d", newRec.Code)
-	}
-	if !strings.Contains(newRec.Body.String(), `id="image-inspect-bar"`) || !strings.Contains(newRec.Body.String(), "ubuntu.iso") {
-		t.Fatalf("expected active inspect bar on /installations/new")
-	}
 
 	// Status JSON endpoint
 	stRec := httptest.NewRecorder()

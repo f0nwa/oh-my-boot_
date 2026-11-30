@@ -2,25 +2,14 @@ package control
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
-
-//go:embed install_prepare.js
-var installPrepareJS []byte
-
-func (s *Server) installPrepareScript(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(installPrepareJS)
-}
 
 const (
 	installPrepareJobTTL    = 30 * time.Minute
@@ -51,10 +40,6 @@ type InstallPrepareSnapshot struct {
 	QueuedCount int                 `json:"queued_count"`
 }
 
-func (s InstallPrepareSnapshot) HasItems() bool {
-	return s.Active != nil || len(s.Queue) > 0 || len(s.Recent) > 0
-}
-
 func (s InstallPrepareSnapshot) QueuedInstallationIDs() map[int64]bool {
 	if len(s.Queue) == 0 {
 		return nil
@@ -71,20 +56,6 @@ func (s InstallPrepareSnapshot) RunningInstallationID() int64 {
 		return 0
 	}
 	return s.Active.InstallationID
-}
-
-func (s InstallPrepareSnapshot) Signature() string {
-	parts := make([]string, 0, 1+len(s.Queue)+len(s.Recent))
-	if s.Active != nil {
-		parts = append(parts, "a:"+s.Active.ID+":"+s.Active.Stage)
-	}
-	for _, j := range s.Queue {
-		parts = append(parts, "q:"+j.ID)
-	}
-	for _, j := range s.Recent {
-		parts = append(parts, "r:"+j.ID+":"+j.State)
-	}
-	return strings.Join(parts, "|")
 }
 
 type installPrepareEntry struct {
@@ -462,22 +433,4 @@ func requestLang(r *http.Request) string {
 
 func acceptsJSON(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "application/json")
-}
-
-func formatPrepareDuration(sec int64, lang string) string {
-	if sec < 0 {
-		sec = 0
-	}
-	if sec < 60 {
-		if lang == "en" {
-			return strconv.FormatInt(sec, 10) + "s"
-		}
-		return strconv.FormatInt(sec, 10) + " с"
-	}
-	m := sec / 60
-	s := sec % 60
-	if lang == "en" {
-		return fmt.Sprintf("%dm %ds", m, s)
-	}
-	return fmt.Sprintf("%d мин %d с", m, s)
 }

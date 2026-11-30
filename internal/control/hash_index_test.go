@@ -51,7 +51,7 @@ func TestHashIndexStatusAndScriptEndpoints(t *testing.T) {
 	// Script endpoint
 	scriptRes := httptest.NewRecorder()
 	s.Handler().ServeHTTP(scriptRes, httptest.NewRequest(http.MethodGet, "/assets/hash-index.js", nil))
-	if scriptRes.Code != http.StatusOK || !strings.Contains(scriptRes.Body.String(), "/images/hash-index/status") {
+	if scriptRes.Code != http.StatusOK || !strings.Contains(scriptRes.Body.String(), "[data-sha-copy-btn]") || strings.Contains(scriptRes.Body.String(), "/images/hash-index/status") {
 		t.Fatalf("GET /assets/hash-index.js = %d", scriptRes.Code)
 	}
 
@@ -106,7 +106,7 @@ func TestStorageRecoverySavesHashIndexSettings(t *testing.T) {
 	}
 }
 
-func TestImagesPageRendersHashBarAboveTitleAndSHAInProperties(t *testing.T) {
+func TestImagesPageRendersSHAInProperties(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	now := time.Now()
 	imgClient := &fakeImagesAPI{
@@ -133,11 +133,6 @@ func TestImagesPageRendersHashBarAboveTitleAndSHAInProperties(t *testing.T) {
 		t.Fatalf("GET /images = %d", res.Code)
 	}
 	body := res.Body.String()
-	barIdx := strings.Index(body, `id="hash-index-bar"`)
-	headIdx := strings.Index(body, `<div class="page-head">`)
-	if barIdx < 0 || headIdx < 0 || barIdx > headIdx {
-		t.Fatalf("expected #hash-index-bar before .page-head (bar=%d head=%d)", barIdx, headIdx)
-	}
 	if !strings.Contains(body, `data-sha-copy-btn="`+sha+`"`) {
 		t.Fatalf("expected SHA-256 copy button for indexed ISO")
 	}
@@ -169,7 +164,7 @@ func TestStoragesPageRendersHashIndexTaskRow(t *testing.T) {
 	}
 }
 
-func TestImagesPagePreRendersActiveHashIndexBarOnReload(t *testing.T) {
+func TestHashIndexStatusInOperationsAndHeader(t *testing.T) {
 	now := time.Now()
 	imgClient := &hashIndexTestImages{
 		fakeImagesAPI: &fakeImagesAPI{
@@ -202,28 +197,19 @@ func TestImagesPagePreRendersActiveHashIndexBarOnReload(t *testing.T) {
 	s, _, _ := recoveryServer("admin")
 	s.Images = imgClient
 
+	s.ops().external.setHashIndex(imgClient.status, now)
+	body := libraryGet(t, s, "/images")
+	if !strings.Contains(body, `class="btn ops-trigger is-running"`) {
+		t.Fatal("SSR header must indicate ongoing SHA-256 indexing")
+	}
 	res := httptest.NewRecorder()
-	s.Handler().ServeHTTP(res, accountRequest(http.MethodGet, "/images", nil))
-	if res.Code != http.StatusOK {
-		t.Fatalf("GET /images = %d", res.Code)
+	s.Handler().ServeHTTP(res, accountRequest(http.MethodGet, "/api/operations", nil))
+	var snapshot OperationsSnapshot
+	if err := json.Unmarshal(res.Body.Bytes(), &snapshot); err != nil {
+		t.Fatalf("decode operations: %v", err)
 	}
-	body := res.Body.String()
-
-	barStart := strings.Index(body, `id="hash-index-bar"`)
-	if barStart < 0 {
-		t.Fatalf("missing #hash-index-bar")
-	}
-	barTagEnd := strings.Index(body[barStart:], ">")
-	if barTagEnd < 0 {
-		t.Fatalf("malformed #hash-index-bar tag")
-	}
-	barOpenTag := body[barStart : barStart+barTagEnd]
-	if strings.Contains(barOpenTag, "hidden") {
-		t.Fatalf("expected #hash-index-bar to be visible in SSR when indexing is active, got tag: %s", barOpenTag)
-	}
-	for _, want := range []string{"7 / 10", "Win11_24H2.iso", "48%", `style="width:48%"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected SSR /images to contain %q so page reload does not reset progress bar", want)
-		}
+	st := snapshot.HashIndex
+	if st == nil || st.State != "running" || st.IndexedCount != 7 || st.TotalCount != 10 || st.Current == nil || st.Current.Percent != 48 {
+		t.Fatalf("operations hash index status = %+v", st)
 	}
 }

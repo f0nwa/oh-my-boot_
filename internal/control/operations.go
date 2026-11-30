@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"omb/internal/images"
 )
 
 type OperationAction struct {
@@ -77,7 +79,8 @@ func (s OperationsHeaderSummary) BadgeCount() int {
 
 type OperationsSnapshot struct {
 	OperationsHeaderSummary
-	Items []Operation `json:"items"`
+	Items     []Operation             `json:"items"`
+	HashIndex *images.HashIndexStatus `json:"hash_index,omitempty"`
 }
 
 var (
@@ -123,6 +126,9 @@ func (op Operation) forViewer(role, lang string, now time.Time) Operation {
 	if op.Cancelable {
 		op.CancelURL = "/api/operations/" + url.PathEscape(op.ID) + "/cancel"
 		op.Actions = append(op.Actions, OperationAction{Kind: "cancel", Label: "Отменить", Method: "POST", Href: op.CancelURL})
+	}
+	if (op.Kind == "image_inspect" || op.Kind == "install_prepare") && !Allowed(role, "images") {
+		op.Actions = nil
 	}
 	if op.redactForNonAdmin && role != "admin" {
 		op.Object, op.Author, op.Stage, op.StageLabel, op.Error, op.Detail = "", "", "", "", "", ""
@@ -239,7 +245,7 @@ func (c *OperationCenter) Snapshot(role, lang string) OperationsSnapshot {
 	for i, item := range items {
 		items[i] = item.forViewer(role, lang, now)
 	}
-	return OperationsSnapshot{OperationsHeaderSummary: summary, Items: items}
+	return OperationsSnapshot{OperationsHeaderSummary: summary, Items: items, HashIndex: c.external.hashIndexSnapshot()}
 }
 
 func (c *OperationCenter) HeaderSummary(role string) OperationsHeaderSummary {
@@ -281,6 +287,9 @@ func summarizeOperations(items []Operation, role string) OperationsHeaderSummary
 		}
 		itemHash.Reset()
 		fmt.Fprintf(itemHash, "%q/%q/%q/%t", op.ID, op.State, stage, op.checkCancel(role) == nil)
+		if op.Kind == "hash_index" {
+			fmt.Fprintf(itemHash, "/%d", op.ItemsDone)
+		}
 		signature ^= itemHash.Sum64()
 	}
 	summary.MenuPublishing = menuOperation.ID != ""
@@ -292,13 +301,20 @@ func summarizeOperations(items []Operation, role string) OperationsHeaderSummary
 func (c *OperationCenter) appendExisting(items []Operation, lang string) []Operation {
 	prepare := c.server.installPrepareManager().Snapshot(lang)
 	appendPrepare := func(job InstallPrepareJob) {
-		items = append(items, Operation{
+		op := Operation{
 			ID: "prep:" + job.ID, Kind: "install_prepare", Category: "installations", Title: job.Title,
 			State: job.State, Stage: job.Stage, StageLabel: job.StageLabel, Error: job.Error, Author: job.Author,
 			QueuedAt: operationTime(job.QueuedAt), StartedAt: job.StartedAt, FinishedAt: job.FinishedAt, Percent: -1,
 			Cancelable: job.State == "queued", cancelPermission: "images",
 			Meta: map[string]string{"installation_id": strconv.FormatInt(job.InstallationID, 10)},
-		})
+		}
+		if job.State == "error" {
+			op.Actions = []OperationAction{{
+				Kind: "retry", Label: "Повторить подготовку", Method: "POST",
+				Href: "/installations/" + strconv.FormatInt(job.InstallationID, 10) + "/prepare",
+			}}
+		}
+		items = append(items, op)
 	}
 	if prepare.Active != nil {
 		appendPrepare(*prepare.Active)
@@ -311,13 +327,17 @@ func (c *OperationCenter) appendExisting(items []Operation, lang string) []Opera
 
 	inspect := c.server.imageInspectManager().Snapshot(lang)
 	appendInspect := func(job ImageInspectJob) {
-		items = append(items, Operation{
+		op := Operation{
 			ID: "inspect:" + job.ID, Kind: "image_inspect", Category: "images", Title: job.Title, Object: job.Path,
 			State: job.State, Stage: job.Kind, StageLabel: job.KindLabel, Detail: job.Summary, Error: job.Error, Author: job.Author,
 			QueuedAt: operationTime(job.QueuedAt), StartedAt: job.StartedAt, FinishedAt: job.FinishedAt, Percent: -1,
 			Cancelable: job.State == "queued", cancelPermission: "images",
 			Meta: map[string]string{"storage_id": strconv.FormatInt(job.StorageID, 10), "path": job.Path, "result_url": job.ResultURL},
-		})
+		}
+		if job.Kind == "iso" && job.State == "done" && job.ResultURL != "" {
+			op.Actions = []OperationAction{{Kind: "link", Label: "Создать загрузку", Href: job.ResultURL}}
+		}
+		items = append(items, op)
 	}
 	if inspect.Active != nil {
 		appendInspect(*inspect.Active)
@@ -329,9 +349,16 @@ func (c *OperationCenter) appendExisting(items []Operation, lang string) []Opera
 	}
 
 	for _, job := range c.server.urlDownloadsManager().List() {
+		detail := job.StorageName
+		if job.ChecksumVerified {
+			if detail != "" {
+				detail += " · "
+			}
+			detail += strings.ToUpper(job.ChecksumAlgo) + " " + translate(lang, "подтверждён")
+		}
 		items = append(items, Operation{
 			ID: "url:" + job.ID, Kind: "url_download", Category: "images", Title: "Загрузка по URL", Object: job.Filename,
-			State: job.State, Detail: job.StorageName, Error: job.Error, Author: job.Author,
+			State: job.State, Detail: detail, Error: job.Error, Author: job.Author,
 			StartedAt: operationTime(job.StartedAt), FinishedAt: job.FinishedAt, Percent: job.Percent,
 			BytesDone: job.BytesDone, BytesTotal: job.BytesTotal, SpeedBPS: job.SpeedBPS,
 			Cancelable: job.State == "running" && !job.cancelRequested, cancelPermission: "images",

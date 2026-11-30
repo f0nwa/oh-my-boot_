@@ -272,13 +272,13 @@ func TestImagesPageURLTabRenderedOnlyOnISOTab(t *testing.T) {
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true}}, Images: api}
 	h := s.Handler()
 
-	// ISO tab: must have dialog-tabs, url mode pane, probe button, url-downloads-panel, no <details>
+	// ISO tab: must have dialog-tabs, url mode pane, probe and checksum controls
 	reqISO := httptest.NewRequest(http.MethodGet, "/images", nil)
 	reqISO.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	recISO := httptest.NewRecorder()
 	h.ServeHTTP(recISO, reqISO)
 	htmlISO := recISO.Body.String()
-	for _, want := range []string{`data-upload-mode="url"`, `id="iso-url-probe"`, `id="url-downloads-panel"`, `id="iso-url-algo"`} {
+	for _, want := range []string{`data-upload-mode="url"`, `id="iso-url-probe"`, `id="iso-url-algo"`} {
 		if !strings.Contains(htmlISO, want) {
 			t.Errorf("ISO tab missing %q", want)
 		}
@@ -373,4 +373,3 @@ func TestURLDownloadsManagerConcurrentInit(t *testing.T) {
 		}
 	}
 }
-

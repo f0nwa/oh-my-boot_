@@ -73,6 +73,7 @@
     }
 
     const menu = form.dataset.opsAsyncForm === 'menu';
+    const prepare = form.dataset.opsAsyncForm === 'prepare';
     const batch = form.hasAttribute('data-ops-batch-delete');
     if (!window.OMB?.pollOperations) return;
     const menuStatus = (sending, result) => {
@@ -133,6 +134,13 @@
         window.location.assign(response.url);
         return;
       }
+      if (prepare && response.status === 202) {
+        const dialog = form.closest('dialog');
+        if (dialog?.open) dialog.close();
+        if (typeof form.closest('[popover]')?.hidePopover === 'function') form.closest('[popover]').hidePopover();
+        await window.OMB.pollOperations({ afterMutation: true });
+        return;
+      }
       const target = response.headers.get('Location');
       if (response.status === 202 && target) {
         const result = await response.json();
@@ -140,7 +148,8 @@
         return;
       }
 
-      const failure = await response.json();
+      const failure = response.headers.get('Content-Type')?.includes('application/json')
+        ? await response.json() : {};
       if (batch && response.status >= 400 && response.status < 500) batchAttempts.delete(form);
       error.textContent = failure.detail || failure.error || submitError;
     } catch {

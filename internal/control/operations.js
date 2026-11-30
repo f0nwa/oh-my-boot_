@@ -25,6 +25,7 @@
     "Ошибки: %n": "Errors: %n",
     "Не удалось обновить операции.": "Could not refresh operations.",
     "Не удалось отменить операцию.": "Could not cancel the operation.",
+    "Не удалось повторить подготовку.": "Could not retry preparation.",
   };
   const tr = (value) => document.documentElement.lang === 'en' ? english[value] || value : value;
   const storageKey = 'omb_ops_dismissed_v1';
@@ -61,7 +62,7 @@
   let menuNeedsRefresh = false;
   let menuRefresh;
   let menuEditorDirty = false;
-  const canceling = new Set();
+  const pendingActions = new Set();
   const dismissed = readDismissed();
 
   function readDismissed() {
@@ -117,7 +118,16 @@
   }
 
   function actionLinks(op, actions) {
+    const role = trigger.dataset.opsRole;
     for (const action of op.actions || []) {
+      if (action.kind === 'retry' && action.method === 'POST' && (role === 'admin' || role === 'operator') &&
+          op.kind === 'install_prepare' && action.href === '/installations/' + op.meta.installation_id + '/prepare') {
+        const retry = button(action.label, 'retry');
+        retry.setAttribute('aria-disabled', String(pendingActions.has(op.id)));
+        retry.addEventListener('click', () => mutateOperation(op.id, action.href, tr('Не удалось повторить подготовку.')));
+        actions.append(retry);
+        continue;
+      }
       if (!['download', 'open', 'link'].includes(action.kind)) continue;
       const url = localURL(action.href);
       if (!url || (trigger.dataset.opsRole !== 'admin' && /^\/system(?:\/|$)/.test(url.pathname))) continue;
@@ -127,13 +137,12 @@
       link.dataset.opsAction = action.kind + ':' + url.href;
       actions.append(link);
     }
-    const role = trigger.dataset.opsRole;
     const cancelURL = localURL(op.cancel_url);
     if (op.cancelable && (role === 'admin' || (role === 'operator' && op.kind !== 'batch_delete')) &&
         cancelURL?.pathname.replace(/%3a/gi, ':') === '/api/operations/' + encodeURIComponent(op.id).replace(/%3A/g, ':') + '/cancel') {
       const cancel = button(tr('Отменить'), 'cancel');
-      cancel.setAttribute('aria-disabled', String(canceling.has(op.id)));
-      cancel.addEventListener('click', () => cancelOperation(op.id, cancelURL.href));
+      cancel.setAttribute('aria-disabled', String(pendingActions.has(op.id)));
+      cancel.addEventListener('click', () => mutateOperation(op.id, cancelURL.href, tr('Не удалось отменить операцию.')));
       actions.append(cancel);
     }
     if (terminal(op)) {
@@ -197,6 +206,7 @@
     if (op.state === 'running' && op.percent >= 0) stats.append(element('span', '', Math.min(100, op.percent) + '%'));
     if (op.items_total > 0) stats.append(element('span', '', (op.items_done || 0) + '/' + op.items_total));
     if (op.bytes_total > 0) stats.append(element('span', '', formatBytes(op.bytes_done || 0) + ' / ' + formatBytes(op.bytes_total)));
+    else if (op.bytes_done > 0) stats.append(element('span', '', formatBytes(op.bytes_done)));
     if (op.speed_bps > 0) stats.append(element('span', '', formatBytes(op.speed_bps) + '/s'));
     if (op.started_at) {
       const elapsed = Math.max(0, Number(op.elapsed_sec) || 0);
@@ -359,7 +369,8 @@
     if (!document.hidden) timer = window.setTimeout(pollOperations, snapshot && queueCount(snapshot) ? 2000 : 15000);
   }
 
-  function pollOperations() {
+  function pollOperations(options) {
+    if (options?.afterMutation) return pollAfterMutation();
     if (request) return request;
     window.clearTimeout(timer);
     const currentRevision = revision;
@@ -390,9 +401,9 @@
     return pollOperations();
   }
 
-  async function cancelOperation(id, url) {
-    if (canceling.has(id)) return;
-    canceling.add(id);
+  async function mutateOperation(id, url, errorMessage) {
+    if (pendingActions.has(id)) return;
+    pendingActions.add(id);
     error.hidden = true;
     render();
     try {
@@ -401,14 +412,16 @@
         headers: { Accept: 'application/json', 'X-CSRF-Token': trigger.dataset.opsCsrf },
       });
       if (response.redirected) throw new Error();
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error);
+      }
       await pollAfterMutation();
     } catch (failure) {
-      error.textContent = failure.message || tr('Не удалось отменить операцию.');
+      error.textContent = failure.message || errorMessage;
       error.hidden = false;
     } finally {
-      canceling.delete(id);
+      pendingActions.delete(id);
       render();
       if (!error.hidden) pollOperations();
     }
@@ -425,6 +438,7 @@
     function consume({ detail }) {
       const op = detail.items.find((item) => item.id === id);
       if (!op && waitingForFresh) return;
+      waitingForFresh = false;
       if (!op || terminal(op)) stop();
       if (op) update(op);
       else fail();
@@ -438,7 +452,7 @@
       }
     }
     document.addEventListener('omb:operations', consume);
-    if (previous) previous.then(check);
+    if (previous) previous.then(() => { if (waitingForFresh) check(); });
     else check();
   }
 

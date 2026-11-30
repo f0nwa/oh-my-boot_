@@ -404,12 +404,12 @@ func (s *Server) needsDownloadPreparation(ctx context.Context, item Installation
 func (s *Server) installationPrepare(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		http.Error(w, "Неверная загрузка", http.StatusBadRequest)
+		writeFormOperationError(w, r, http.StatusBadRequest, "Неверная загрузка")
 		return
 	}
 	items, err := s.Store.Installations(r.Context())
 	if err != nil {
-		http.Error(w, "Не удалось прочитать загрузки", http.StatusServiceUnavailable)
+		writeFormOperationError(w, r, http.StatusServiceUnavailable, "Не удалось прочитать загрузки")
 		return
 	}
 	for _, item := range items {
@@ -417,7 +417,7 @@ func (s *Server) installationPrepare(w http.ResponseWriter, r *http.Request) {
 			if sources, err := s.installationMenuSources(r.Context()); err == nil {
 				if profiles, err := s.Store.WindowsProfiles(r.Context()); err == nil {
 					if s.installationMaintenanceLocked(r.Context(), item, sources, profiles) {
-						http.Error(w, "Хранилище или образ в режиме обслуживания", http.StatusConflict)
+						writeFormOperationError(w, r, http.StatusConflict, "Хранилище или образ в режиме обслуживания")
 						return
 					}
 				}
@@ -437,5 +437,5 @@ func (s *Server) installationPrepare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.NotFound(w, r)
+	writeFormOperationError(w, r, http.StatusNotFound, "Загрузка не найдена")
 }

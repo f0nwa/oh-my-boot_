@@ -101,3 +101,36 @@ func TestOperationsHeaderRenderedOnlyAfterSignIn(t *testing.T) {
 		t.Fatalf("operations asset: %d %s", res.Code, res.Header().Get("Content-Type"))
 	}
 }
+
+func TestDuplicateTopBarsRemovedAndInlineStatusesPreserved(t *testing.T) {
+	srv, _, _ := recoveryServer("admin")
+	for path, removed := range map[string][]string{
+		"/installations":     {`id="install-prepare-bar"`, "/assets/install-prepare.js"},
+		"/images":            {`id="hash-index-bar"`, `id="image-inspect-bar"`, `id="url-downloads-panel"`},
+		"/installations/new": {`id="image-inspect-bar"`},
+	} {
+		body := libraryGet(t, srv, path)
+		for _, marker := range removed {
+			if strings.Contains(body, marker) {
+				t.Errorf("%s still contains %s", path, marker)
+			}
+		}
+	}
+	res := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/assets/install-prepare.js", nil))
+	if res.Code != http.StatusNotFound {
+		t.Errorf("GET /assets/install-prepare.js = %d, want 404", res.Code)
+	}
+
+	data := samplePageData(langEN)
+	data.Info.Path = "/installations"
+	data.Installations[0].Status = "queued"
+	data.Installations[1].Status = "preparing"
+	res = httptest.NewRecorder()
+	render(res, "installations", data)
+	for _, status := range []string{"Queued", "Preparing"} {
+		if !strings.Contains(res.Body.String(), `</span>`+status+`</span>`) {
+			t.Errorf("missing preparation state %q in row", status)
+		}
+	}
+}

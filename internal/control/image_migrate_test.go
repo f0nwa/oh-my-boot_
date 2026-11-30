@@ -499,41 +499,58 @@ func TestImageMigrationCoordinatorSerializesConcurrentRebindAndRetriesCommit(t *
 	}
 	job.State = "ready_to_rebind"
 
-	// Fire two concurrent GET /api/images/migrations polls while RebindWindowsISO blocks.
-	var wg sync.WaitGroup
-	wg.Add(2)
+	// The status route stays readable while a concurrent background refresh is in progress.
+	center := s.ops()
+	firstPollDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		req := httptest.NewRequest(http.MethodGet, "/api/images/migrations", nil)
-		req.AddCookie(&http.Cookie{Name: "omb_session", Value: adminToken})
-		s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+		defer close(firstPollDone)
+		center.SyncExternalNow(ctx)
 	}()
-	<-blockingAgent.startedCh
-	go func() {
-		defer wg.Done()
-		req := httptest.NewRequest(http.MethodGet, "/api/images/migrations", nil)
-		req.AddCookie(&http.Cookie{Name: "omb_session", Value: adminToken})
-		s.Handler().ServeHTTP(httptest.NewRecorder(), req)
-	}()
-	time.Sleep(50 * time.Millisecond)
-	close(blockingAgent.releaseCh)
-	wg.Wait()
-
-	blockingAgent.mu.Lock()
-	rebindCalls := blockingAgent.calls
-	blockingAgent.mu.Unlock()
-	if rebindCalls != 1 {
-		t.Fatalf("expected RebindWindowsISO to run once across concurrent polls, got %d", rebindCalls)
+	select {
+	case <-blockingAgent.startedCh:
+	case <-time.After(3 * time.Second):
+		close(blockingAgent.releaseCh)
+		<-firstPollDone
+		t.Fatal("background refresh did not begin rebinding")
 	}
 
-	// CommitDeleteSource failed on the first poll, so job is still ready_to_rebind; clear error and poll again.
+	secondPollDone := make(chan struct{})
+	go func() {
+		defer close(secondPollDone)
+		center.SyncExternalNow(ctx)
+	}()
+	statusDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		statusDone <- operationsRequest(s, http.MethodGet, "/api/images/migrations", adminToken, false)
+	}()
+	select {
+	case rec := <-statusDone:
+		if rec.Code != http.StatusOK {
+			t.Errorf("status during rebinding: %d %s", rec.Code, rec.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("status request blocked on migration rebind")
+	}
+	close(blockingAgent.releaseCh)
+	<-firstPollDone
+	<-secondPollDone
+
+	if blockingAgent.calls != 1 {
+		t.Fatalf("rebind calls = %d, want 1", blockingAgent.calls)
+	}
+	if len(mockImg.committed) != 0 || center.external.retryAfter[job.ID].IsZero() {
+		t.Fatal("failed source deletion did not schedule a retry")
+	}
+
 	mockImg.commitErr = nil
-	reqRetry := httptest.NewRequest(http.MethodGet, "/api/images/migrations", nil)
-	reqRetry.AddCookie(&http.Cookie{Name: "omb_session", Value: adminToken})
-	recRetry := httptest.NewRecorder()
-	s.Handler().ServeHTTP(recRetry, reqRetry)
-	if recRetry.Code != http.StatusOK {
-		t.Fatalf("retry poll status=%d", recRetry.Code)
+	center.SyncExternalNow(ctx)
+	if len(mockImg.committed) != 0 {
+		t.Fatal("retry ignored the backoff")
+	}
+	delete(center.external.retryAfter, job.ID)
+	center.SyncExternalNow(ctx)
+	if blockingAgent.calls != 1 {
+		t.Fatalf("rebind repeated after DB commit: %d calls", blockingAgent.calls)
 	}
 	if len(mockImg.committed) != 1 || mockImg.committed[0] != job.ID {
 		t.Fatalf("expected CommitDeleteSource retry to succeed after partial commit, got %+v", mockImg.committed)
@@ -670,6 +687,8 @@ func TestImageMigrationSyncsFailedStateWhenCommitDeleteSourceFailsPermanently(t 
 		t.Fatal(err)
 	}
 	job.State = "ready_to_rebind"
+
+	s.ops().SyncExternalNow(ctx)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/images/migrations", nil)
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: adminToken})

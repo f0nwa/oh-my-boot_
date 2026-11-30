@@ -156,6 +156,7 @@ func main() {
 		server.SysMon.Start(shutdownCtx)
 	}
 	control.NewSystemEventMonitor(server).Start(shutdownCtx)
+	server.StartOperations(shutdownCtx)
 	go func() {
 		syncCtx, cancel := context.WithTimeout(shutdownCtx, 30*time.Second)
 		defer cancel()

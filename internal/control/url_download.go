@@ -49,6 +49,8 @@ type URLDownloadJob struct {
 	StartedAt        time.Time  `json:"started_at"`
 	FinishedAt       *time.Time `json:"finished_at,omitempty"`
 	Author           string     `json:"author,omitempty"`
+
+	cancelRequested bool
 }
 
 type urlDownloadEntry struct {
@@ -178,6 +180,7 @@ func (m *URLDownloadManager) Cancel(id string) bool {
 		m.mu.Unlock()
 		return false
 	}
+	e.job.cancelRequested = true
 	cancel := e.cancel
 	m.mu.Unlock()
 	cancel()

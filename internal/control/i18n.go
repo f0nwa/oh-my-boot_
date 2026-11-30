@@ -122,6 +122,19 @@ func translateEN(text string, depth int) string {
 }
 
 var englishMessages = map[string]string{
+	"Сбой фоновой операции":      "Background operation failed",
+	"Копирование образа":         "Copying image",
+	"Перепривязка образа":        "Rebinding image",
+	"Сканирование хранилища":     "Scanning storage",
+	"Обновление сервера OMB":     "OMB server update",
+	"Обновляется сервер OMB":     "The OMB server is updating",
+	"Загрузка по URL":            "Download by URL",
+	"Передача прервана клиентом": "The client interrupted the transfer",
+	"Операция не найдена":        "Operation not found",
+	"Операцию нельзя отменить":   "Operation cannot be canceled",
+	"Сервис операции недоступен": "Operation service unavailable",
+	"Отмена перемещения":         "Canceling the move",
+
 	"Из подписанного архива.":                                  "From a signed archive.",
 	"Загружаем и проверяем архив…":                             "Uploading and verifying the archive…",
 	"Архив проверен. Можно начать установку.":                  "Archive verified. Ready to install.",

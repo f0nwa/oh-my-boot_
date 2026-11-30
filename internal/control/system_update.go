@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"omb/internal/update"
@@ -91,11 +94,24 @@ func (s *Server) systemUpdateUpload(w http.ResponseWriter, r *http.Request) {
 	if length < 0 {
 		length = 0
 	}
-	s.ops().NotifyExternal()
-	defer s.ops().NotifyExternal()
-	status, code := s.callUpdate(ctx, http.MethodPost, "/upload", "application/gzip", r.Body, length)
+	actor := requestInfo(r).User
+	_, params, _ := mime.ParseMediaType(r.Header.Get("Content-Disposition"))
+	filename := path.Base(strings.ReplaceAll(params["filename"], "\\", "/"))
+	if filename == "." || filename == "/" || len(filename) > 255 || strings.ContainsAny(filename, "\r\n\x00") {
+		filename = ""
+	}
+	center := s.ops()
+	body, finish := center.uploads.WrapReader("system", "Загрузка пакета обновления", filename, actor.Username, r.Body, length, true)
+	center.NotifyExternal()
+	defer center.NotifyExternal()
+	status, code := s.callUpdate(ctx, http.MethodPost, "/upload", "application/gzip", body, length)
 	if code == http.StatusOK {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "update:verify", "ok", updateAuditDetail(status))
+		finish(nil)
+		_ = s.Store.Audit(r.Context(), actor.ID, "update:verify", "ok", updateAuditDetail(status))
+	} else if ctx.Err() != nil {
+		finish(ctx.Err())
+	} else {
+		finish(errors.New("Не удалось загрузить пакет обновления"))
 	}
 	writeUpdateResponse(w, status, code)
 }

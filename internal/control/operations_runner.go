@@ -39,6 +39,7 @@ type TaskRequest struct {
 	Permission string
 	Cancelable bool
 	Run        func(context.Context, *TaskProgress) (TaskResult, error)
+	Cleanup    func() // releases input owned by an accepted task
 }
 
 type TaskResult struct {
@@ -144,6 +145,9 @@ func (r *TaskRunner) work(name string, lane *taskLane) {
 		r.mu.Unlock()
 
 		result, err := runOperationTask(service, taskLaneTimeouts[name], task.request.Run, &TaskProgress{runner: r, task: task})
+		if task.request.Cleanup != nil {
+			task.request.Cleanup()
+		}
 		state := "done"
 		if err != nil {
 			state = "error"
@@ -252,7 +256,13 @@ func (r *TaskRunner) Cancel(id string) (found bool, canceled bool) {
 
 func (r *TaskRunner) cancel(id, role string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var cleanup func()
+	defer func() {
+		r.mu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
 	for _, lane := range r.lanes {
 		if lane.active != nil && lane.active.operation.ID == id {
 			return lane.active.operation.checkCancel(role)
@@ -265,6 +275,7 @@ func (r *TaskRunner) cancel(id, role string) error {
 				return err
 			}
 			lane.queue = slices.Delete(lane.queue, index, index+1)
+			cleanup = task.request.Cleanup
 			task.operation.State = "canceled"
 			task.operation.Cancelable = false
 			r.finishLocked(task.operation)
@@ -278,6 +289,26 @@ func (r *TaskRunner) cancel(id, role string) error {
 		}
 	}
 	return errOperationNotFound
+}
+
+func (r *TaskRunner) discardQueued() {
+	var queued []*taskEntry
+	r.mu.Lock()
+	for _, lane := range r.lanes {
+		queued = append(queued, lane.queue...)
+		lane.queue = nil
+	}
+	r.mu.Unlock()
+	for _, task := range queued {
+		if task.request.Cleanup != nil {
+			task.request.Cleanup()
+		}
+		task.operation.State = "canceled"
+		task.operation.Cancelable = false
+		r.mu.Lock()
+		r.finishLocked(task.operation)
+		r.mu.Unlock()
+	}
 }
 
 func (r *TaskRunner) operations() []Operation {

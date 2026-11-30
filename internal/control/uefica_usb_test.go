@@ -37,6 +37,7 @@ func (s *ueficaStore) Audit(ctx context.Context, _ int64, action, result, detail
 type fakeUEFICAUSB struct {
 	cancel   context.CancelFunc // set: the download is cancelled on the first read
 	archives []ueficausb.Archive
+	cached   string
 	builds   []string
 	buildErr error
 	data     string
@@ -70,6 +71,13 @@ func (s *slowReader) Read(p []byte) (int, error) {
 		s.parts = s.parts[1:]
 	}
 	return n, nil
+}
+
+func (f *fakeUEFICAUSB) CachedUEFICAUSB(_ context.Context, _ int64, _ string) (ueficausb.Result, error) {
+	if f.cached == "" {
+		return ueficausb.Result{}, ueficausb.ErrMissing
+	}
+	return ueficausb.Result{Key: f.cached, Size: int64(len(f.data))}, nil
 }
 
 func (f *fakeUEFICAUSB) UEFICAUSBArchives(context.Context) ([]ueficausb.Archive, error) {
@@ -152,6 +160,7 @@ func TestImagesPageOmitsUSBLink(t *testing.T) {
 
 func TestUEFICAUSBDownload(t *testing.T) {
 	s, store, usb := ueficaServer("observer")
+	usb.cached = "17-2023-0123456789abcdef"
 	res := ueficaPost(s, "17", "2023", true)
 	if res.Code != http.StatusOK || res.Body.String() != usb.data {
 		t.Fatalf("status %d body %q", res.Code, res.Body)
@@ -162,7 +171,7 @@ func TestUEFICAUSBDownload(t *testing.T) {
 	if res.Header().Get("Content-Type") != "application/zip" || res.Header().Get("Content-Length") != "20" {
 		t.Fatalf("headers %v", res.Header())
 	}
-	if strings.Join(usb.builds, ",") != "2023" || strings.Join(store.audits, ",") != "uefica-usb.download|ok|17-2023" {
+	if len(usb.builds) != 0 || strings.Join(store.audits, ",") != "uefica-usb.download|ok|17-2023" {
 		t.Fatalf("builds %v audits %v", usb.builds, store.audits)
 	}
 }
@@ -191,16 +200,21 @@ func TestUEFICAUSBBuildErrorAudited(t *testing.T) {
 	s, store, usb := ueficaServer("operator")
 	usb.buildErr = errors.New("local API /uefica-usb/build: 500 USB stick build failed")
 	res := ueficaPost(s, "17", "2011", true)
-	if res.Code != http.StatusBadGateway || !strings.Contains(res.Body.String(), "Не удалось собрать флешку") || !strings.Contains(res.Body.String(), "<html") {
+	if res.Code != http.StatusSeeOther || !s.WaitOperationsIdle(5*time.Second) {
 		t.Fatalf("status %d body %.300s", res.Code, res.Body)
 	}
-	if strings.Join(store.audits, ",") != "uefica-usb.download|error|17-2011" {
+	items := currentMenuOperations(t, s).Items
+	if len(items) != 1 || items[0].State != "error" || items[0].Error != "Не удалось собрать флешку" {
+		t.Fatalf("build failure: %+v", items)
+	}
+	if strings.Join(store.audits, ",") != "uefica-usb.build|error|17-2011" {
 		t.Fatalf("audits %v", store.audits)
 	}
 }
 
 func TestUEFICAUSBDownloadExtendsWriteDeadline(t *testing.T) {
 	s, _, usb := ueficaServer("admin")
+	usb.cached = "17-2011-0123456789abcdef"
 	usb.data = strings.Repeat("z", 4<<20)
 	usb.pause = 300 * time.Millisecond
 	srv := httptest.NewUnstartedServer(s.Handler())
@@ -235,6 +249,7 @@ func TestUEFICAUSBCancelledDownloadIsAudited(t *testing.T) {
 	s, store, usb := ueficaServer("operator")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	usb.cached = "17-2011-0123456789abcdef"
 	usb.cancel = cancel
 	form := url.Values{"profile_id": {"17"}, "loader": {"2011"}, "csrf": {CSRFToken("test-token")}}
 	req := httptest.NewRequest(http.MethodPost, "/usb/uefica", strings.NewReader(form.Encode())).WithContext(ctx)
@@ -243,5 +258,18 @@ func TestUEFICAUSBCancelledDownloadIsAudited(t *testing.T) {
 	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
 	if strings.Join(store.audits, ",") != "uefica-usb.download|error|17-2011" {
 		t.Fatalf("audits %v", store.audits)
+	}
+}
+
+func TestUEFICAUSBCachedHEADReturnsMetadataWithoutDownload(t *testing.T) {
+	s, store, usb := ueficaServer("observer")
+	usb.cached = "17-2011-0123456789abcdef"
+	req := httptest.NewRequest(http.MethodHead, "/usb/uefica/download?profile_id=17&loader=2011", nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || res.Body.Len() != 0 || len(store.audits) != 0 ||
+		res.Header().Get("Content-Length") != "20" || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("HEAD read ZIP data: %d, headers %v, body %q, audits %v", res.Code, res.Header(), res.Body, store.audits)
 	}
 }

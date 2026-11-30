@@ -131,6 +131,9 @@ func TestDriverImportFolderMatchesZIP(t *testing.T) {
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("%s: %d %s", input.kind, res.Code, res.Body.String())
 		}
+		if !s.WaitOperationsIdle(5 * time.Second) {
+			t.Fatal("driver operation did not finish")
+		}
 	}
 	if len(api.imports) != 2 || api.imports[0].SHA256 != api.imports[1].SHA256 {
 		t.Fatalf("folder and ZIP differ: %+v", api.imports)
@@ -190,6 +193,9 @@ func TestDriversPageOperatorShowsBothImportMethods(t *testing.T) {
 			t.Fatalf("missing %q in page: %d", required, res.Code)
 		}
 	}
+	if strings.Count(res.Body.String(), `id="driver-upload-title"`) != 1 {
+		t.Fatal("the title field must not share its DOM ID with the dialog heading")
+	}
 }
 
 func TestDriverImportReportsExistingPackage(t *testing.T) {
@@ -199,13 +205,20 @@ func TestDriverImportReportsExistingPackage(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		res := httptest.NewRecorder()
 		s.Handler().ServeHTTP(res, testDriverUpload(t, "zip", CSRFToken("test-token"), "driver.zip", oneDriverZIP(t)))
-		location, _ := url.QueryUnescape(res.Header().Get("Location"))
+		location, _ := url.Parse(res.Header().Get("Location"))
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("import %d: %d %s", i, res.Code, res.Body.String())
 		}
-		messages = append(messages, location)
+		if !s.WaitOperationsIdle(5 * time.Second) {
+			t.Fatal("driver operation did not finish")
+		}
+		for _, op := range currentMenuOperations(t, s).Items {
+			if op.ID == location.Query().Get("operation") && op.State == "done" {
+				messages = append(messages, op.Detail)
+			}
+		}
 	}
-	if messages[0] != "/drivers?message=Пакет драйверов «driver.zip» добавлен" || messages[1] != "/drivers?message=Пакет «driver.zip» уже есть в каталоге" || len(store.packages) != 1 {
+	if len(messages) != 2 || messages[0] != "Пакет драйверов «driver.zip» добавлен" || messages[1] != "Пакет «driver.zip» уже есть в каталоге" || len(store.packages) != 1 {
 		t.Fatalf("messages=%q packages=%d", messages, len(store.packages))
 	}
 }
@@ -456,6 +469,9 @@ func TestDriverPackageMetadataUploadAndEdit(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("import with metadata status = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
+	if !server.WaitOperationsIdle(5 * time.Second) {
+		t.Fatal("driver operation did not finish")
+	}
 	if len(store.packages) != 1 {
 		t.Fatalf("stored packages = %d, want 1", len(store.packages))
 	}
@@ -469,6 +485,9 @@ func TestDriverPackageMetadataUploadAndEdit(t *testing.T) {
 	handler.ServeHTTP(rec, testDriverUploadWithMeta(t, csrf, "other.zip", "Другое имя", "Другое описание", zipBytes))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("duplicate import status = %d, want 303", rec.Code)
+	}
+	if !server.WaitOperationsIdle(5 * time.Second) {
+		t.Fatal("duplicate import did not finish")
 	}
 	if store.packages[0].Title != "Dell Latitude 5440" || store.packages[0].Description != "Сетевая карта Intel I219-LM\nWinPE x64" {
 		t.Fatalf("duplicate import overwrote metadata: (%q, %q)", store.packages[0].Title, store.packages[0].Description)

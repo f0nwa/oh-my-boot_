@@ -893,7 +893,20 @@ func (c *AgentClient) BuildUEFICAUSB(ctx context.Context, profileID int64, loade
 		return ueficausb.Result{}, err
 	}
 	var result ueficausb.Result
-	err = localCall(ctx, c.http, http.MethodPost, "/uefica-usb/build", body, &result)
+	client := *c.http
+	client.Timeout = 0
+	err = localCall(ctx, &client, http.MethodPost, "/uefica-usb/build", body, &result)
+	return result, err
+}
+
+// CachedUEFICAUSB looks up the current source without starting a build.
+func (c *AgentClient) CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {
+	query := url.Values{"profile_id": {strconv.FormatInt(profileID, 10)}, "loader": {loader}}
+	var result ueficausb.Result
+	err := localCall(ctx, c.http, http.MethodGet, "/uefica-usb/cache?"+query.Encode(), nil, &result)
+	if err == nil && result.Key == "" {
+		err = ueficausb.ErrMissing
+	}
 	return result, err
 }
 

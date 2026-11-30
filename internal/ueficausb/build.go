@@ -74,28 +74,16 @@ type mediaFile struct {
 // Build returns the archive of the stick for a profile, building it when the
 // cache has none for the current boot.wim, scripts and loader.
 func (b *Builder) Build(ctx context.Context, profileID int64, loader Loader) (Result, error) {
-	if profileID <= 0 || (loader != LoaderPCA2011 && loader != LoaderUEFICA2023) {
-		return Result{}, ErrInvalid
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	root := filepath.Join(b.MediaRoot, strconv.FormatInt(profileID, 10))
-	files, bootWIM, err := scanMedia(root)
+	files, bootWIM, key, sourceSize, err := b.source(ctx, profileID, loader)
 	if err != nil {
 		return Result{}, err
 	}
-	sourceHash, sourceSize, err := hashFile(bootWIM)
-	if err != nil {
-		return Result{}, ErrMissing
+	if result, ok := b.cachedResult(key); ok {
+		return result, nil
 	}
-	sum := sha256.Sum256([]byte(sourceHash + "\x00" + ScriptsVersion() + "\x00" + string(loader)))
-	key := fmt.Sprintf("%d-%s-%s", profileID, loader, hex.EncodeToString(sum[:])[:16])
 	final := filepath.Join(b.CacheRoot, key+".zip")
-	if info, err := os.Stat(final); err == nil && info.Mode().IsRegular() {
-		if digest, err := os.ReadFile(final + ".sha256"); err == nil && len(digest) == 64 {
-			return Result{Key: key, Size: info.Size(), SHA256: string(digest)}, nil
-		}
-	}
 	if err := os.MkdirAll(b.CacheRoot, 0750); err != nil {
 		return Result{}, err
 	}
@@ -128,7 +116,7 @@ func (b *Builder) Build(ctx context.Context, profileID int64, loader Loader) (Re
 		}
 	}
 	out := filepath.Join(tmp, "out.zip")
-	size, digest, err := writeZip(out, files)
+	size, digest, err := writeZip(ctx, out, files)
 	if err != nil {
 		return Result{}, err
 	}
@@ -144,6 +132,68 @@ func (b *Builder) Build(ctx context.Context, profileID int64, loader Loader) (Re
 	}
 	b.removeOld(fmt.Sprintf("%d-%s-", profileID, loader), key)
 	return Result{Key: key, Size: size, SHA256: digest}, nil
+}
+
+// Cached returns only a finished archive for the current source and loader.
+func (b *Builder) Cached(ctx context.Context, profileID int64, loader Loader) (Result, error) {
+	if !validRequest(profileID, loader) {
+		return Result{}, ErrInvalid
+	}
+	archives, err := b.Archives()
+	if err != nil {
+		return Result{}, err
+	}
+	for _, archive := range archives {
+		if archive.ProfileID == profileID && archive.Loader == loader {
+			_, _, key, _, err := b.source(ctx, profileID, loader)
+			if err != nil {
+				return Result{}, err
+			}
+			if result, ok := b.cachedResult(key); ok {
+				return result, nil
+			}
+			break
+		}
+	}
+	return Result{}, ErrMissing
+}
+
+func validRequest(profileID int64, loader Loader) bool {
+	return profileID > 0 && (loader == LoaderPCA2011 || loader == LoaderUEFICA2023)
+}
+
+func (b *Builder) source(ctx context.Context, profileID int64, loader Loader) ([]mediaFile, string, string, int64, error) {
+	if !validRequest(profileID, loader) {
+		return nil, "", "", 0, ErrInvalid
+	}
+	root := filepath.Join(b.MediaRoot, strconv.FormatInt(profileID, 10))
+	files, bootWIM, err := scanMedia(root)
+	if err != nil {
+		return nil, "", "", 0, err
+	}
+	sourceHash, sourceSize, err := hashFile(ctx, bootWIM)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, "", "", 0, ctx.Err()
+		}
+		return nil, "", "", 0, ErrMissing
+	}
+	sum := sha256.Sum256([]byte(sourceHash + "\x00" + ScriptsVersion() + "\x00" + string(loader)))
+	key := fmt.Sprintf("%d-%s-%s", profileID, loader, hex.EncodeToString(sum[:])[:16])
+	return files, bootWIM, key, sourceSize, nil
+}
+
+func (b *Builder) cachedResult(key string) (Result, bool) {
+	path := filepath.Join(b.CacheRoot, key+".zip")
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return Result{}, false
+	}
+	digest, err := os.ReadFile(path + ".sha256")
+	if err != nil || len(digest) != 64 {
+		return Result{}, false
+	}
+	return Result{Key: key, Size: info.Size(), SHA256: string(digest)}, true
 }
 
 // Open opens a built archive by its key.
@@ -319,7 +369,7 @@ func (b *Builder) use2023Loader(ctx context.Context, tmp, bootWIM string, files 
 }
 
 // writeZip writes the files sorted by name; boot.wim is stored, the rest deflated.
-func writeZip(name string, files []mediaFile) (int64, string, error) {
+func writeZip(ctx context.Context, name string, files []mediaFile) (int64, string, error) {
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 	out, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
 	if err != nil {
@@ -331,6 +381,9 @@ func writeZip(name string, files []mediaFile) (int64, string, error) {
 	z := zip.NewWriter(counter)
 	now := time.Now()
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return 0, "", err
+		}
 		method := zip.Deflate
 		if f.store {
 			method = zip.Store
@@ -357,7 +410,7 @@ func writeZip(name string, files []mediaFile) (int64, string, error) {
 		if err != nil {
 			return 0, "", err
 		}
-		_, err = io.Copy(w, src)
+		_, err = io.Copy(w, interruptibleReader{ctx: ctx, Reader: src})
 		src.Close()
 		if err != nil {
 			return 0, "", err
@@ -397,18 +450,30 @@ func (b *Builder) removeOld(prefix, keep string) {
 	}
 }
 
-func hashFile(name string) (string, int64, error) {
+func hashFile(ctx context.Context, name string) (string, int64, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, interruptibleReader{ctx: ctx, Reader: f})
 	if err != nil {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+type interruptibleReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r interruptibleReader) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(data)
 }
 
 // Archive is a built stick archive in the cache.

@@ -3,12 +3,36 @@
 
   if (typeof window.fetch !== 'function') return;
 
+  window.OMB = window.OMB || {};
+  window.OMB.watchOperation = (id, update, fail) => {
+    const poll = async () => {
+      try {
+        const response = await fetch('/api/operations', { headers: { Accept: 'application/json' } });
+        if (!response.ok || response.redirected) {
+          fail();
+          return;
+        }
+        const { items } = await response.json();
+        const operation = items.find((item) => item.id === id);
+        if (!operation) {
+          fail();
+          return;
+        }
+        update(operation);
+        if (operation.state === 'running' || operation.state === 'queued') window.setTimeout(poll, 2000);
+      } catch {
+        fail();
+      }
+    };
+    poll();
+  };
+
   const pending = new WeakSet();
   const { submitError, canceledMessage } = document.currentScript.dataset;
   const statusURL = new URL(window.location.href);
   const operationID = statusURL.searchParams.get('operation');
 
-  if (operationID && operationID.startsWith('task:')) {
+  if (operationID && operationID.startsWith('task:') && !document.querySelector('[data-ops-local-status]')) {
     const status = document.createElement('p');
     status.className = 'notice';
     status.setAttribute('role', 'status');
@@ -22,37 +46,20 @@
       statusURL.searchParams.delete('operation');
       window.history.replaceState(null, '', statusURL);
     };
-    const poll = async () => {
-      try {
-        const response = await fetch('/api/operations', { headers: { Accept: 'application/json' } });
-        if (!response.ok || response.redirected) {
-          fail(submitError);
-          return;
-        }
-        const { items } = await response.json();
-        const operation = items.find((item) => item.id === operationID);
-        if (!operation) {
-          fail(submitError);
-          return;
-        }
-        if (operation.state === 'done') {
-          statusURL.searchParams.delete('operation');
-          statusURL.searchParams.set('message', operation.detail || operation.title);
-          window.location.replace(statusURL);
-          return;
-        }
-        if (operation.state === 'error' || operation.state === 'canceled') {
-          fail(operation.error || canceledMessage);
-          return;
-        }
-        status.textContent = operation.stage_label || operation.title;
-        status.hidden = false;
-        window.setTimeout(poll, 2000);
-      } catch {
-        fail(submitError);
+    window.OMB.watchOperation(operationID, (operation) => {
+      if (operation.state === 'done') {
+        statusURL.searchParams.delete('operation');
+        statusURL.searchParams.set('message', operation.detail || operation.title);
+        window.location.replace(statusURL);
+        return;
       }
-    };
-    poll();
+      if (operation.state === 'error' || operation.state === 'canceled') {
+        fail(operation.error || canceledMessage);
+        return;
+      }
+      status.textContent = operation.stage_label || operation.title;
+      status.hidden = false;
+    }, () => fail(submitError));
   }
 
   document.addEventListener('close', (event) => {

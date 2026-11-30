@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -116,24 +117,34 @@ func (s *Server) imagesUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	uploader, canUploadImage := s.Images.(imageUploader)
+	if !canUploadImage && expectedKind != images.ImageKindISO {
+		http.Error(w, "Служба загрузки недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	title := "Загрузка ISO-образа"
+	if expectedKind != images.ImageKindISO {
+		title = "Загрузка файла образа"
+	}
+	actor := requestInfo(r).User
+	body, finish := s.ops().uploads.WrapReader("images", title, name, actor.Username, r.Body, r.ContentLength, false)
 	var (
 		result images.UploadResult
 		err    error
 	)
-	if uploader, ok := s.Images.(imageUploader); ok {
-		result, err = uploader.UploadImage(r.Context(), storage.ID, folder, name, expectedKind, r.Body, r.ContentLength)
-	} else if expectedKind == images.ImageKindISO {
-		result, err = s.Images.UploadISO(r.Context(), storage.ID, folder, name, r.Body, r.ContentLength)
+	if canUploadImage {
+		result, err = uploader.UploadImage(r.Context(), storage.ID, folder, name, expectedKind, body, r.ContentLength)
 	} else {
-		http.Error(w, "Служба загрузки недоступна", http.StatusServiceUnavailable)
-		return
+		result, err = s.Images.UploadISO(r.Context(), storage.ID, folder, name, body, r.ContentLength)
 	}
 	if err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "iso.upload", "error", strconv.FormatInt(storage.ID, 10))
+		finish(errors.New(uploadErrorMessage(err)))
+		_ = s.Store.Audit(r.Context(), actor.ID, "iso.upload", "error", strconv.FormatInt(storage.ID, 10))
 		http.Error(w, "Не удалось загрузить образ: "+uploadErrorMessage(err), http.StatusServiceUnavailable)
 		return
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "iso.upload", "ok", strconv.FormatInt(storage.ID, 10)+" "+result.Path+" "+result.SHA256)
+	finish(nil)
+	_ = s.Store.Audit(r.Context(), actor.ID, "iso.upload", "ok", strconv.FormatInt(storage.ID, 10)+" "+result.Path+" "+result.SHA256)
 	s.InvalidateResourceAuthorsCache()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

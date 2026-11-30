@@ -107,3 +107,16 @@ func TestCheckBootInstallCompat(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckBootInstallCompatEnablementBuildsNoWarning(t *testing.T) {
+	mk := func(b int) agent.WindowsWIMInfo {
+		return agent.WindowsWIMInfo{Images: []agent.WindowsWIMImage{{Index: 1, Architecture: "amd64", Build: b}}}
+	}
+	boot := WindowsBootImage{HasSetupExe: true, WIMInfo: mk(26100)}
+	if got := CheckBootInstallCompat(boot, mk(26300), false); got.Status != "compatible" {
+		t.Fatalf("26100/26300: status = %q, %v", got.Status, got.Warnings)
+	}
+	if got := CheckBootInstallCompat(WindowsBootImage{HasSetupExe: true, WIMInfo: mk(22631)}, mk(26100), false); got.Status != "warning" {
+		t.Fatalf("22631/26100: status = %q", got.Status)
+	}
+}

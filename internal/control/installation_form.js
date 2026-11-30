@@ -316,6 +316,13 @@
     return out;
   }
 
+  function wimServicingBase(build) {
+    if (build >= 19041 && build <= 19045) return 19041;
+    if (build === 22621 || build === 22631) return 22621;
+    if (build >= 26100 && build < 26400) return 26100;
+    return build;
+  }
+
   function maxWIMBuild(wim) {
     if (!wim || !wim.images || !wim.images.length) return 0;
     var best = 0;
@@ -751,7 +758,7 @@
       }
       var bBuild = maxWIMBuild(bootWIM);
       var iBuild = maxWIMBuild(activeWIM);
-      if (bBuild > 0 && iBuild > 0 && bBuild < iBuild) {
+      if (bBuild > 0 && iBuild > 0 && bBuild < iBuild && wimServicingBase(bBuild) !== wimServicingBase(iBuild)) {
         res.warnings.push(en
           ? "boot.wim build (" + bBuild + ") is older than install.wim build (" + iBuild + "); installation errors may occur"
           : "Версия boot.wim (build " + bBuild + ") ниже версии install.wim (build " + iBuild + "); возможны ошибки установки");

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -526,24 +525,6 @@ func (c *MigrationCoordinator) CancelMigration(ctx context.Context, user User, j
 	return nil
 }
 
-func (c *MigrationCoordinator) ActiveMigrations(ctx context.Context) ([]*images.MigrationJob, error) {
-	list, err := c.images.ListMigrations(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, job := range list {
-		if job.State == "ready_to_rebind" {
-			if err := c.ProcessCompletedMigration(ctx, job.ID); err != nil {
-				log.Printf("image migration %s completion failed: %v", job.ID, err)
-			}
-		}
-	}
-
-	// Re-fetch list to get up to date states
-	return c.images.ListMigrations(ctx)
-}
-
 func (s *Server) migrationCoordinator() *MigrationCoordinator {
 	if s.Images == nil {
 		return nil
@@ -597,6 +578,8 @@ func (s *Server) imageMigrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.ops().NotifyExternal()
+
 	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("X-Requested-With") == "XMLHttpRequest" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -608,14 +591,13 @@ func (s *Server) imageMigrate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) imageMigrationsAPI(w http.ResponseWriter, r *http.Request) {
-	coord := s.migrationCoordinator()
-	if coord == nil {
+	if isNilProvider(s.Images) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode([]any{})
 		return
 	}
 
-	migrations, err := coord.ActiveMigrations(r.Context())
+	migrations, err := s.Images.ListMigrations(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -639,6 +621,7 @@ func (s *Server) imageMigrateCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.ops().NotifyExternal()
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -91,6 +91,8 @@ func (s *Server) systemUpdateUpload(w http.ResponseWriter, r *http.Request) {
 	if length < 0 {
 		length = 0
 	}
+	s.ops().NotifyExternal()
+	defer s.ops().NotifyExternal()
 	status, code := s.callUpdate(ctx, http.MethodPost, "/upload", "application/gzip", r.Body, length)
 	if code == http.StatusOK {
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "update:verify", "ok", updateAuditDetail(status))
@@ -120,6 +122,9 @@ func (s *Server) systemUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "update:install", "requested", updateAuditDetail(status))
 	status, code = s.callUpdate(ctx, http.MethodPost, "/install", "application/json", bytes.NewReader(payload), int64(len(payload)))
+	if code == http.StatusAccepted {
+		s.ops().NotifyExternal()
+	}
 	writeUpdateResponse(w, status, code)
 }
 

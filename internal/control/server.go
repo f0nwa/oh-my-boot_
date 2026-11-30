@@ -243,6 +243,8 @@ type Server struct {
 	prepareQueue      *InstallPrepareManager
 	inspectQueueOnce  sync.Once
 	inspectQueue      *ImageInspectManager
+	opsOnce           sync.Once
+	opsCenter         *OperationCenter
 	updateClient      *http.Client
 }
 
@@ -253,6 +255,7 @@ type requestContext struct {
 	Path           string
 	Draft          draftSummary
 	NavBadges      map[string]navBadge
+	OpsSummary     OperationsHeaderSummary
 	PasswordPolicy PasswordPolicy
 	PasswordState  PasswordState
 	Release        ReleaseInfo
@@ -475,6 +478,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /images/delete", s.protect("delete", withPageErrors(s.imagesPage, s.imageDelete)))
 	mux.HandleFunc("POST /images/delete-batch", s.protect("delete", withPageErrors(s.imagesPage, s.imageDeleteBatch)))
 	mux.HandleFunc("POST /images/migrate", s.protect("delete", withPageErrors(s.imagesPage, s.imageMigrate)))
+	mux.HandleFunc("GET /api/operations", s.protect("view", s.apiOperations))
+	mux.HandleFunc("POST /api/operations/{id}/cancel", s.protect("images", s.apiOperationCancel))
 	mux.HandleFunc("GET /api/images/migrations", s.protect("view", s.imageMigrationsAPI))
 	mux.HandleFunc("POST /images/migrate/{id}/cancel", s.protect("delete", s.imageMigrateCancel))
 	mux.HandleFunc("GET /assets/iso-check.js", isoCheckScript)
@@ -684,6 +689,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 		if r.Method == http.MethodGet && needsDraftSummary(r) && !pwState.RequiresChange() && !user.NeedsTOTPSetup(policy) {
 			info.Draft = s.draftStatus(r.Context())
 			info.NavBadges = s.navBadges(normalizeLanguage(user.Language))
+			info.OpsSummary = s.ops().HeaderSummary(user.Role)
 		}
 		ctx := context.WithValue(r.Context(), ctxKey{}, info)
 		translateErrors(normalizeLanguage(user.Language), next)(w, r.WithContext(ctx))
@@ -995,6 +1001,7 @@ func (s *Server) imagesScan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось запустить сканирование", http.StatusServiceUnavailable)
 		return
 	}
+	s.ops().NotifyExternal()
 	msg := "Сканирование запущено"
 	if storageName != "" {
 		msg = fmt.Sprintf("Сканирование хранилища «%s» запущено", storageName)

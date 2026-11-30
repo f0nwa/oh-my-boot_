@@ -160,3 +160,32 @@ func TestStructuredMenuStoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMenuPublicationKeepsActiveVersionWhenDraftCannotBeSaved(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := t.Context()
+	before := MenuVersion{Title: productMenuTitle, Label: "Tools", Message: "Active before", Script: "#!ipxe\n", Items: []MenuVersionItem{}}
+	originalDraft := MenuDraft{Title: productMenuTitle, Label: "Tools", Message: "Draft before"}
+	if err := store.SaveActiveMenu(ctx, 0, before); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveMenuDraft(ctx, originalDraft); err != nil {
+		t.Fatal(err)
+	}
+	after := before
+	after.Message = "Active after"
+	invalidDraft := originalDraft
+	invalidDraft.Message = "Draft after"
+	invalidDraft.Items = []MenuDraftItem{{InstallationID: 99999999}}
+	if err := store.SaveMenuPublication(ctx, 0, after, invalidDraft); err == nil {
+		t.Fatal("accepted a draft with a missing installation")
+	}
+	versions, err := store.MenuVersions(ctx)
+	if err != nil || len(versions) != 1 || !versions[0].Active || versions[0].Message != before.Message {
+		t.Fatalf("failed draft write changed menu versions: %+v, err=%v", versions, err)
+	}
+	draft, _, err := store.MenuDraft(ctx)
+	if err != nil || draft.Message != originalDraft.Message {
+		t.Fatalf("failed draft write changed the existing draft: %+v, err=%v", draft, err)
+	}
+}

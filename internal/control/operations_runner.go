@@ -53,6 +53,7 @@ type taskEntry struct {
 }
 
 type taskLane struct {
+	done   chan struct{}
 	active *taskEntry
 	queue  []*taskEntry
 }
@@ -95,7 +96,7 @@ func (r *TaskRunner) Enqueue(req TaskRequest) (id string, duplicate bool, err er
 	}
 	lane := r.lanes[req.Lane]
 	if lane == nil {
-		lane = &taskLane{}
+		lane = &taskLane{done: make(chan struct{})}
 		r.lanes[req.Lane] = lane
 		go r.work(req.Lane, lane)
 	}
@@ -126,6 +127,7 @@ func (r *TaskRunner) work(name string, lane *taskLane) {
 	for {
 		r.mu.Lock()
 		if len(lane.queue) == 0 {
+			close(lane.done)
 			delete(r.lanes, name)
 			r.mu.Unlock()
 			return
@@ -206,6 +208,21 @@ func (r *TaskRunner) LaneBusy(name string) bool {
 	defer r.mu.Unlock()
 	lane := r.lanes[name]
 	return lane != nil && (lane.active != nil || len(lane.queue) > 0)
+}
+
+func (r *TaskRunner) waitLaneIdle(ctx context.Context, name string) error {
+	r.mu.Lock()
+	lane := r.lanes[name]
+	r.mu.Unlock()
+	if lane == nil {
+		return ctx.Err()
+	}
+	select {
+	case <-lane.done:
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *TaskRunner) WaitIdle(timeout time.Duration) bool {

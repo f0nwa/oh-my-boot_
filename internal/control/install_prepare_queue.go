@@ -397,7 +397,7 @@ func (s *Server) enqueueDownloadPreparationWithMenu(item Installation, actor Use
 			return err
 		}
 		if addToMenu {
-			if _, _, addErr := s.addInstallationToMenuDraft(ctx, item.ID, actor.ID); addErr != nil {
+			if addErr := s.addPreparedInstallationToMenuDraft(ctx, item.ID, actor.ID); addErr != nil {
 				s.recordSystemEvent(ctx, SystemEvent{
 					Severity:  "warning",
 					Category:  "task",

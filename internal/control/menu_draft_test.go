@@ -2,11 +2,12 @@ package control
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const testBootURL = "http://10.30.0.10:8080"
@@ -159,7 +160,7 @@ func (s *draftStore) MenuByID(_ context.Context, id int64) (MenuVersion, error) 
 			return v, nil
 		}
 	}
-	return MenuVersion{}, errors.New("not found")
+	return MenuVersion{}, pgx.ErrNoRows
 }
 
 func (s *draftStore) NextMenuVersionID(_ context.Context) (int64, error) {
@@ -179,6 +180,13 @@ func (s *draftStore) SaveActiveMenu(_ context.Context, _ int64, m MenuVersion) e
 	m.Active = true
 	s.versions = append(s.versions, m)
 	return nil
+}
+
+func (s *draftStore) SaveMenuPublication(ctx context.Context, user int64, m MenuVersion, draft MenuDraft) error {
+	if err := s.SaveActiveMenu(ctx, user, m); err != nil {
+		return err
+	}
+	return s.SaveMenuDraft(ctx, draft)
 }
 
 func TestStructuredDraftFromVersionIgnoresScript(t *testing.T) {

@@ -573,15 +573,34 @@ func (s *Server) addInstallationToMenuDraftLocked(ctx context.Context, id, actor
 }
 
 func (s *Server) addInstallationToMenuDraft(ctx context.Context, id, actorID int64) (Installation, int, error) {
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		return Installation{}, http.StatusConflict, errMenuPublishing
+	}
 	defer s.draftMu.Unlock()
 	return s.addInstallationToMenuDraftLocked(ctx, id, actorID)
+}
+
+// An accepted installation creation or preparation can finish its automatic
+// placement after the publication, while direct draft edits fail promptly.
+func (s *Server) addPreparedInstallationToMenuDraft(ctx context.Context, id, actorID int64) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, _, err := s.addInstallationToMenuDraft(ctx, id, actorID)
+		if err != errMenuPublishing {
+			return err
+		}
+		if err := s.ops().runner.waitLaneIdle(ctx, "menu"); err != nil {
+			return err
+		}
+	}
 }
 
 func (s *Server) installationAddByID(w http.ResponseWriter, r *http.Request, id int64) {
 	installation, status, err := s.addInstallationToMenuDraft(r.Context(), id, requestInfo(r).User.ID)
 	if err != nil {
-		http.Error(w, err.Error(), status)
+		writeFormOperationError(w, r, status, err.Error())
 		return
 	}
 	target := "/installations?message=Добавлено+в+черновик+меню"

@@ -122,6 +122,20 @@ func translateEN(text string, depth int) string {
 }
 
 var englishMessages = map[string]string{
+	"Не удалось подтвердить сохранение версии меню": "Could not confirm that the menu version was saved",
+	"Меню не собрано: %s": "Could not build the menu: %s",
+	"Дождитесь завершения публикации меню": "Wait for the menu publication to finish",
+	"Публикация меню запущена в фоне": "Menu publication started in the background",
+	"Откат меню запущен в фоне": "Menu rollback started in the background",
+	"Не удалось прочитать версию меню": "Could not read the menu version",
+	"Не удалось поставить задачу меню в очередь": "Could not queue the menu operation",
+	"Публикация меню": "Publish menu",
+	"Откат меню": "Roll back menu",
+	"Версия меню восстановлена": "Menu version restored",
+	"Проверка версии меню": "Checking menu version",
+	"Передача меню в omb-boot": "Sending menu to omb-boot",
+	"Сохранение версии и черновика": "Saving the menu version and draft",
+
 	"Сбой фоновой операции":      "Background operation failed",
 	"Копирование образа":         "Copying image",
 	"Перепривязка образа":        "Rebinding image",
@@ -1320,7 +1334,7 @@ var englishMessages = map[string]string{
 	"запросов":                   "requests",
 	"Удаляются все записи о загрузках: запросы к Boot, подключения WinPE к общей папке, которые уже закончились, и строки DHCP/TFTP до этого момента. Машины пропадут со страниц «Сейчас» и «Журнал», пока не загрузятся снова. Отменить нельзя.": "All boot records are deleted: requests to Boot, finished WinPE share connections and DHCP/TFTP lines up to now. Machines disappear from the Now and Journal pages until they boot again. This cannot be undone.",
 	"Вернуть версию меню": "Restore menu version",
-	"Версия сразу станет активной, а неопубликованные изменения будут потеряны.": "This version will become active immediately, and unpublished changes will be lost.",
+	"После завершения отката версия станет активной, а неопубликованные изменения будут потеряны.": "The version will become active when rollback finishes. Unpublished changes will be lost.",
 	"Очистить журнал": "Clear the log",
 	"Автоочистка удаляет запросы к Boot старше выбранного срока раз в час. Строки DHCP и TFTP система хранит в journald до 7 дней, подключения WinPE — 7 дней.": "Automatic cleanup deletes requests to Boot older than the chosen period once an hour. The system keeps DHCP and TFTP lines in journald for up to 7 days, WinPE connections for 7 days.",
 	"Не удалять":                        "Keep everything",

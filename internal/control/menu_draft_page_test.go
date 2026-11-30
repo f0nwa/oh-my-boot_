@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"omb/internal/images"
 )
@@ -65,6 +66,11 @@ func menuPost(t *testing.T, s *Server, path string, form url.Values) *httptest.R
 	t.Helper()
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, accountRequest(http.MethodPost, path, form))
+	if (path == "/menu/publish" || path == "/menu/rollback") && res.Code == http.StatusSeeOther {
+		if !s.WaitOperationsIdle(5 * time.Second) {
+			t.Fatal("menu publication did not finish")
+		}
+	}
 	return res
 }
 

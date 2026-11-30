@@ -163,6 +163,9 @@ func (s *Server) syncWinPEDriverScripts(ctx context.Context, updates []agent.Dri
 	if !ok {
 		return nil
 	}
+	// The WinPE sync also saves and republishes the active menu version.
+	s.menuMu.Lock()
+	defer s.menuMu.Unlock()
 	activeScript, err := syncer.SyncWinPEDriverScripts(ctx, updates)
 	if err != nil {
 		return err

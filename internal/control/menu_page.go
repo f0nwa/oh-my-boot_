@@ -5,12 +5,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"omb/internal/agent"
 	"omb/internal/autoinstall"
@@ -269,30 +274,38 @@ func menuVersionRestorable(version MenuVersion, sources InstallationMenuSources,
 	return err == nil
 }
 
-// verifyMenuVersion resolves structural references before checking the snapshot's
-// immutable components and the prepared files behind them. All preflight work
-// finishes before the active Boot script or saved menu/draft can change.
+// verifyMenuVersion checks immutable references and stages the selected seeds
+// before a publication can change the active menu.
 func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) error {
+	entries, err := s.checkMenuVersion(ctx, version)
+	if err != nil {
+		return err
+	}
+	return s.stageMenuAutoinstalls(ctx, entries)
+}
+
+// checkMenuVersion can be repeated by the worker without staging seeds twice.
+func (s *Server) checkMenuVersion(ctx context.Context, version MenuVersion) ([]menuProfile, error) {
 	if version.Items == nil {
-		return fmt.Errorf("menu version has no structural items")
+		return nil, fmt.Errorf("menu version has no structural items")
 	}
 	sources, err := s.installationMenuSources(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if legacyUbuntuMenuWithoutSource(version, sources) {
-		return fmt.Errorf("legacy Ubuntu menu source is not verified")
+		return nil, fmt.Errorf("legacy Ubuntu menu source is not verified")
 	}
 	if err := s.verifyLegacyUbuntuAlias(ctx, version, sources); err != nil {
-		return err
+		return nil, err
 	}
 	profiles, answers, configs, err := s.menuSources(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	draft := draftFromVersion(version)
 	if _, err := BuildMenuFromDraft(draft, previewBaseURL, profiles, answers, configs, sources); err != nil {
-		return err
+		return nil, err
 	}
 	entries := make([]menuProfile, 0, len(draft.Items))
 	ubuntuChecked := false
@@ -300,11 +313,11 @@ func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) err
 	for _, item := range draft.Items {
 		entry, _, err := resolveDraftItem(item, "", sources, profiles, answers, configs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if entry.kind == BootProfileUbuntuBuiltin && !ubuntuChecked {
 			if err := s.checkUbuntuReadiness(ctx); err != nil {
-				return err
+				return nil, err
 			}
 			ubuntuChecked = true
 		}
@@ -312,7 +325,7 @@ func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) err
 			key := fmt.Sprintf("%d/%s", entry.ubuntuSourceID, entry.ubuntuSourceSHA256)
 			if !checkedSources[key] {
 				if _, err := s.ubuntuSourceCatalogFor(ctx, entry.ubuntuSourceID, entry.ubuntuSourceSHA256); err != nil {
-					return err
+					return nil, err
 				}
 				checkedSources[key] = true
 			}
@@ -320,15 +333,15 @@ func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) err
 		entries = append(entries, entry)
 	}
 	if err := s.verifyMenuWindowsProfiles(ctx, version.Script, entries...); err != nil {
-		return err
+		return nil, err
 	}
 	if err := verifyUbuntuSourceReferences(version.Script, entries, version.LegacyUbuntuSourceID); err != nil {
-		return err
+		return nil, err
 	}
 	if err := verifyMenuAutoinstallReferences(version.Script, entries); err != nil {
-		return err
+		return nil, err
 	}
-	return s.stageMenuAutoinstalls(ctx, entries)
+	return entries, nil
 }
 
 func verifyUbuntuSourceReferences(script string, entries []menuProfile, legacySourceID int64) error {
@@ -495,28 +508,128 @@ func (s *Server) stageMenuAutoinstalls(ctx context.Context, entries []menuProfil
 	return nil
 }
 
-func (s *Server) menuPublish(w http.ResponseWriter, r *http.Request) {
+const errMenuPublishing = draftError("Дождитесь завершения публикации меню")
+
+// lockIdleMenuDraft serializes acceptance of a menu task with draft mutations.
+func (s *Server) lockIdleMenuDraft() bool {
+	runner := s.ops().runner
+	if runner.LaneBusy("menu") {
+		return false
+	}
 	s.draftMu.Lock()
+	if runner.LaneBusy("menu") {
+		s.draftMu.Unlock()
+		return false
+	}
+	return true
+}
+
+func (s *Server) menuPublish(w http.ResponseWriter, r *http.Request) {
+	s.submitMenuPublication(w, r, 0)
+}
+
+func (s *Server) menuRollback(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeFormOperationError(w, r, http.StatusBadRequest, "Неверная версия")
+		return
+	}
+	s.submitMenuPublication(w, r, id)
+}
+
+func (s *Server) submitMenuPublication(w http.ResponseWriter, r *http.Request, restoreID int64) {
+	actor := requestInfo(r).User
+	id, status, err := s.enqueueMenuPublication(r.Context(), actor, restoreID)
+	if err != nil {
+		writeFormOperationError(w, r, status, err.Error())
+		return
+	}
+	message := "Публикация меню запущена в фоне"
+	if restoreID > 0 {
+		message = "Откат меню запущен в фоне"
+	}
+	writeAsyncAccepted(w, r, "/menu", message, id, s.ops())
+}
+
+func (s *Server) enqueueMenuPublication(ctx context.Context, actor User, restoreID int64) (string, int, error) {
+	if !s.lockIdleMenuDraft() {
+		return "", http.StatusConflict, errMenuPublishing
+	}
 	defer s.draftMu.Unlock()
-	profiles, answers, configs, err := s.menuSources(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), 503)
-		return
+
+	var version MenuVersion
+	var draft MenuDraft
+	kind, action, title, result := "menu_publish", "menu.publish", "Публикация меню", "Меню опубликовано"
+	if restoreID > 0 {
+		var err error
+		version, err = s.Store.MenuByID(ctx, restoreID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", http.StatusNotFound, errors.New("Версия не найдена")
+		}
+		if err != nil {
+			return "", http.StatusServiceUnavailable, errors.New("Не удалось прочитать версию меню")
+		}
+		if len(version.Script) == 0 || len(version.Script) > 256<<10 {
+			return "", http.StatusBadRequest, errors.New("Недопустимый снимок меню")
+		}
+		draft = draftFromVersion(version)
+		kind, action, title, result = "menu_rollback", "menu.rollback", "Откат меню", "Версия меню восстановлена"
+	} else {
+		var status int
+		var err error
+		version, draft, status, err = s.menuPublicationFromDraft(ctx)
+		if err != nil {
+			return "", status, err
+		}
 	}
-	draft, _, err := s.currentDraft(r.Context())
-	if err != nil {
-		http.Error(w, "Не удалось прочитать черновик меню", 503)
-		return
+
+	s.menuMu.Lock()
+	defer s.menuMu.Unlock()
+	if s.Boot == nil {
+		return "", http.StatusServiceUnavailable, errors.New("Boot недоступен")
 	}
-	sources, err := s.installationMenuSources(r.Context())
+	if _, err := s.Boot.CurrentMenu(ctx); err != nil {
+		return "", http.StatusServiceUnavailable, errors.New("Не удалось получить текущее меню")
+	}
+	if err := s.verifyMenuVersion(ctx, version); err != nil {
+		return "", http.StatusConflict, fmt.Errorf("Загрузка недоступна: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", http.StatusServiceUnavailable, errors.New("Не удалось поставить задачу меню в очередь")
+	}
+
+	id, _, err := s.ops().runner.Enqueue(TaskRequest{
+		Lane: "menu", DedupKey: kind, Kind: kind, Category: "menu", Title: title,
+		Author: actor.Username, EventLink: "/menu", Permission: "menu",
+		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
+			if err := s.runMenuPublication(ctx, actor.ID, version, draft, action, progress); err != nil {
+				return TaskResult{}, err
+			}
+			return TaskResult{Detail: result}, nil
+		},
+	})
 	if err != nil {
-		http.Error(w, err.Error(), 503)
-		return
+		return "", http.StatusServiceUnavailable, errors.New("Не удалось поставить задачу меню в очередь")
+	}
+	return id, 0, nil
+}
+
+func (s *Server) menuPublicationFromDraft(ctx context.Context) (MenuVersion, MenuDraft, int, error) {
+	profiles, answers, configs, err := s.menuSources(ctx)
+	if err != nil {
+		return MenuVersion{}, MenuDraft{}, http.StatusServiceUnavailable, err
+	}
+	draft, _, err := s.currentDraft(ctx)
+	if err != nil {
+		return MenuVersion{}, MenuDraft{}, http.StatusServiceUnavailable, errors.New("Не удалось прочитать черновик меню")
+	}
+	sources, err := s.installationMenuSources(ctx)
+	if err != nil {
+		return MenuVersion{}, MenuDraft{}, http.StatusServiceUnavailable, err
 	}
 	script, err := BuildMenuFromDraft(draft, s.BootBaseURL, profiles, answers, configs, sources)
 	if err != nil {
-		http.Error(w, "Меню не собрано: "+err.Error(), 400)
-		return
+		return MenuVersion{}, MenuDraft{}, http.StatusBadRequest, fmt.Errorf("Меню не собрано: %w", err)
 	}
 	published := MenuVersion{Title: productMenuTitle, Label: draft.Label, Message: draft.Message, Script: string(script), NoDiagnostics: draft.NoDiagnostics, LocalTimeout: draft.LocalTimeout, NoLocalTimer: draft.NoLocalTimer, DefaultInstallationID: draft.DefaultInstallationID, Look: menuLook, Items: make([]MenuVersionItem, 0, len(draft.Items))}
 	for position, item := range draft.Items {
@@ -529,38 +642,24 @@ func (s *Server) menuPublish(w http.ResponseWriter, r *http.Request) {
 		}
 		published.Items = append(published.Items, MenuVersionItem{InstallationID: item.InstallationID, Position: position, Title: entry.title, Folder: folder, Components: item.Components})
 	}
-	if s.publishMenu(w, r, published, "menu.publish") {
-		// Keep title inheritance in the draft while the version freezes its text.
-		for i := range draft.Items {
-			draft.Items[i].Title = published.Items[i].Title
-			draft.Items[i].Folder = published.Items[i].Folder
-		}
-		if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
-			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "menu.draft.save", "error", err.Error())
-		}
+	draft.Items = slices.Clone(draft.Items)
+	for i := range draft.Items {
+		draft.Items[i].Title = published.Items[i].Title
+		draft.Items[i].Folder = published.Items[i].Folder
 	}
+	return published, draft, 0, nil
 }
 
-func (s *Server) menuRollback(w http.ResponseWriter, r *http.Request) {
-	s.draftMu.Lock()
-	defer s.draftMu.Unlock()
-	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "Неверная версия", 400)
-		return
+func (s *Server) runMenuPublication(ctx context.Context, actorID int64, version MenuVersion, draft MenuDraft, action string, progress *TaskProgress) error {
+	// Admission under draftMu excludes draft writers until this lane is idle.
+	s.menuMu.Lock()
+	defer s.menuMu.Unlock()
+	progress.SetStage("validate", "Проверка версии меню")
+	if _, err := s.checkMenuVersion(ctx, version); err != nil {
+		return fmt.Errorf("Загрузка недоступна: %w", err)
 	}
-	m, err := s.Store.MenuByID(r.Context(), id)
-	if err != nil {
-		http.Error(w, "Версия не найдена", 404)
-		return
-	}
-	if len(m.Script) == 0 || len(m.Script) > 256<<10 {
-		http.Error(w, "Недопустимый снимок меню", 400)
-		return
-	}
-	if s.publishMenu(w, r, m, "menu.rollback") {
-		s.saveDraftAfterPublish(r, m)
-	}
+	_, err := s.publishMenuSnapshot(ctx, actorID, version, &draft, action, progress)
+	return err
 }
 
 // menuDiscard throws away the unpublished draft: the draft becomes the
@@ -570,7 +669,10 @@ func (s *Server) menuDiscard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Подтвердите отмену изменений", http.StatusBadRequest)
 		return
 	}
-	s.draftMu.Lock()
+	if !s.lockIdleMenuDraft() {
+		writeFormOperationError(w, r, http.StatusConflict, errMenuPublishing.Error())
+		return
+	}
 	defer s.draftMu.Unlock()
 	_, active, err := s.currentDraft(r.Context())
 	if err != nil {
@@ -583,23 +685,6 @@ func (s *Server) menuDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "menu.draft.discard", "ok", "")
 	http.Redirect(w, r, "/menu?message="+strings.ReplaceAll("Изменения черновика отменены", " ", "+"), http.StatusSeeOther)
-}
-
-func (s *Server) saveDraftAfterPublish(r *http.Request, m MenuVersion) {
-	if err := s.Store.SaveMenuDraft(r.Context(), draftFromVersion(m)); err != nil {
-		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "menu.draft.save", "error", err.Error())
-	}
-}
-
-// publishMenu sends m to Boot and records it; it reports whether it succeeded.
-func (s *Server) publishMenu(w http.ResponseWriter, r *http.Request, m MenuVersion, action string) bool {
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
-	if !s.publishMenuLocked(w, r, m, action) {
-		return false
-	}
-	http.Redirect(w, r, "/menu?message=Меню+опубликовано", http.StatusSeeOther)
-	return true
 }
 
 type menuVersionIDAllocator interface {
@@ -623,58 +708,92 @@ func (s *Server) nextMenuVersionID(ctx context.Context) (int64, error) {
 	return maxID + 1, nil
 }
 
-// publishMenuLocked publishes without a redirect so compound actions can finish
-// under the same menu lock. The caller must hold menuMu.
-func (s *Server) publishMenuLocked(w http.ResponseWriter, r *http.Request, m MenuVersion, action string) bool {
-	if err := s.verifyMenuVersion(r.Context(), m); err != nil {
-		http.Error(w, "Загрузка недоступна: "+err.Error(), http.StatusConflict)
-		return false
-	}
-	info := requestInfo(r)
+// publishMenuSnapshot commits a verified version. The caller holds menuMu.
+func (s *Server) publishMenuSnapshot(ctx context.Context, actorID int64, m MenuVersion, draft *MenuDraft, action string, progress *TaskProgress) (int, error) {
 	if s.Boot == nil {
-		http.Error(w, "Boot недоступен", 503)
-		return false
+		return http.StatusServiceUnavailable, errors.New("Boot недоступен")
 	}
-	previous, err := s.Boot.CurrentMenu(r.Context())
+	previous, err := s.Boot.CurrentMenu(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось получить текущее меню", 503)
-		return false
+		return http.StatusServiceUnavailable, errors.New("Не удалось получить текущее меню")
 	}
-	versionID, err := s.nextMenuVersionID(r.Context())
+	versionID, err := s.nextMenuVersionID(ctx)
 	if err != nil {
-		http.Error(w, "Не удалось выделить номер версии меню", 503)
-		return false
+		return http.StatusServiceUnavailable, errors.New("Не удалось выделить номер версии меню")
 	}
 	m.reservedID = versionID
 	m.Script = stampMenuVersion(m.Script, versionID)
 	sum := sha256.Sum256([]byte(m.Script))
 	m.SHA256 = hex.EncodeToString(sum[:])
-	hash, err := s.Boot.Publish(r.Context(), []byte(m.Script))
+	if progress != nil {
+		progress.SetStage("publish", "Передача меню в omb-boot")
+	}
+	hash, err := s.Boot.Publish(ctx, []byte(m.Script))
 	if err != nil {
-		state, checkErr := s.Boot.Status(r.Context())
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		state, checkErr := s.Boot.Status(checkCtx)
 		if checkErr != nil || state.SHA256 != m.SHA256 {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "boot publish")
-			http.Error(w, "Публикация не подтверждена", 503)
-			return false
+			_ = s.Store.Audit(checkCtx, actorID, action, "error", "boot publish")
+			return http.StatusServiceUnavailable, errors.New("Публикация не подтверждена")
 		}
 		hash = state.SHA256
 	}
 	if hash != m.SHA256 {
-		http.Error(w, "Контрольная сумма Boot не совпала", 502)
-		return false
+		return http.StatusBadGateway, errors.New("Контрольная сумма Boot не совпала")
 	}
-	if err := s.Store.SaveActiveMenu(r.Context(), info.User.ID, m); err != nil {
-		_, rollbackErr := s.Boot.Publish(r.Context(), previous)
-		_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "database write")
-		if rollbackErr != nil {
-			http.Error(w, "Не удалось сохранить версию и вернуть старое меню: "+fmt.Sprint(rollbackErr), 500)
-			return false
+	if progress != nil {
+		progress.SetStage("persist", "Сохранение версии и черновика")
+	}
+	var saveErr error
+	if draft != nil {
+		saveErr = s.Store.SaveMenuPublication(ctx, actorID, m, *draft)
+	} else {
+		saveErr = s.Store.SaveActiveMenu(ctx, actorID, m)
+	}
+	if saveErr != nil {
+		var uncertain *menuCommitUncertain
+		if errors.As(saveErr, &uncertain) {
+			// Check the exact version if the database may have committed
+			// before the connection was lost.
+			probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			stored, err := s.Store.MenuByID(probeCtx, versionID)
+			if err == nil && stored.Active && stored.SHA256 == m.SHA256 {
+				_ = s.Store.Audit(probeCtx, actorID, action, "ok", "sha256="+m.SHA256)
+				cancel()
+				return 0, nil
+			}
+			cancel()
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return http.StatusServiceUnavailable, errors.New("Не удалось подтвердить сохранение версии меню")
+			}
 		}
-		http.Error(w, "Не удалось сохранить версию; старое меню восстановлено", 500)
-		return false
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		rollbackErr := s.restoreMenuScript(rollbackCtx, previous)
+		_ = s.Store.Audit(rollbackCtx, actorID, action, "error", "database write")
+		if rollbackErr != nil {
+			return http.StatusInternalServerError, fmt.Errorf("Не удалось сохранить версию и вернуть старое меню: %w", rollbackErr)
+		}
+		return http.StatusInternalServerError, errors.New("Не удалось сохранить версию; старое меню восстановлено")
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, action, "ok", "sha256="+m.SHA256)
-	return true
+	_ = s.Store.Audit(ctx, actorID, action, "ok", "sha256="+m.SHA256)
+	return 0, nil
+}
+
+func (s *Server) restoreMenuScript(ctx context.Context, script []byte) error {
+	expected := fmt.Sprintf("%x", sha256.Sum256(script))
+	hash, err := s.Boot.Publish(ctx, script)
+	if err == nil && hash == expected {
+		return nil
+	}
+	if state, checkErr := s.Boot.Status(ctx); checkErr == nil && state.SHA256 == expected {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("Контрольная сумма Boot не совпала")
 }
 
 func (s *Server) verifyMenuWindowsProfiles(ctx context.Context, script string, entries ...menuProfile) error {

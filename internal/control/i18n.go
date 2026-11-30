@@ -2144,7 +2144,6 @@ var englishMessages = map[string]string{
 	"Все категории":                                                                                                                                     "All categories",
 	"Сеть и DHCP":                                                                                                                                       "Network & DHCP",
 	"Переход":                                                                                                                                           "Link",
-	"Показать":                                                                                                                                          "Show",
 	"Поиск по тексту, MAC, хранилищу…":                                                                                                                  "Search text, MAC, storage…",
 	"Журнал системных событий недоступен":                                                                                                               "System events log is unavailable",
 	"Журнал системных событий временно недоступен":                                                                                                      "System events log is temporarily unavailable",

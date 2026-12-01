@@ -14,6 +14,7 @@ import (
 
 	"omb/internal/agent"
 	"omb/internal/boot"
+	"omb/internal/peercred"
 	"omb/internal/ueficausb"
 )
 
@@ -87,11 +88,16 @@ func main() {
 		DriverLock:            driverManager.WithLock,
 	}
 	ubuntu := &agent.UbuntuISOManager{SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs"}, LocalRoot: agent.LocalISORoot, AssetRoot: "/srv/omb/tftp", ScriptPath: *ubuntuSourceScript, RegistryRoot: boot.DefaultUbuntuRegistryRoot, LegacyConfigPath: "/etc/omb/boot.env", Runner: agent.ExecDriverCommandRunner{}}
+	allowedUIDs, err := peercred.ResolveAllowedUIDs("root", "omb-control")
+	if err != nil {
+		log.Fatal(err)
+	}
 	listener, err := agent.ListenUnix(*socket)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer listener.Close()
+	listener = peercred.RestrictListener(listener, allowedUIDs...)
 	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Windows: windows, ConfigPath: *recoveryConfig}
 	smbSessions := agent.NewSMBWatcher("/var/lib/omb-agent/smb-sessions.json")
 	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb-agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}

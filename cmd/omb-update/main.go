@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"omb/internal/peercred"
 	"omb/internal/update"
 )
 
@@ -35,6 +36,11 @@ func main() {
 	if _, ok := listener.(*net.UnixListener); !ok {
 		log.Fatal("omb-update requires a Unix socket")
 	}
+	allowedUIDs, err := peercred.ResolveAllowedUIDs("root", "omb-control")
+	if err != nil {
+		log.Fatal(err)
+	}
+	listener = peercred.RestrictListener(listener, allowedUIDs...)
 
 	service, err := update.NewService("/var/lib/omb-update", update.LocalInstaller{
 		Script:        "/usr/lib/omb/offline-update/offline-deploy.sh",

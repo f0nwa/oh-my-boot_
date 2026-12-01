@@ -297,6 +297,9 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .upload-progress{margin:0}.upload-progress progress{max-width:none;height:6px}
 
 /* New installation */
+.copy-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 14px;margin:0 0 18px;border:1px solid var(--draft-line);border-radius:8px;background:var(--draft-bg);color:var(--text);font-size:13px}
+.copy-banner a{color:var(--accent-ink);font-weight:500;text-decoration:none;white-space:nowrap}
+.copy-banner a:hover{text-decoration:underline}
 .new-install{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
 .new-install-main{flex:999 1 560px;min-width:0;max-width:820px;display:flex;flex-direction:column;gap:14px}
 .step{position:relative;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px;margin:0;min-width:0}

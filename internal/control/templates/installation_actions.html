@@ -2,14 +2,17 @@
 {{$prepare := and .ID (not .Maintenance) (or (eq .Status "needs_prepare") (eq .Status "needs_build") (eq .Status "error") (eq .Status "unavailable") (eq .Status "preparing") (eq .Status "building") (eq .Status "queued"))}}
 {{$add := and (not .Maintenance) (or (eq .Status "not_in_menu") (eq .Status "pending_remove"))}}
 {{$remove := or (eq .Status "in_menu") (eq .Status "pending_add") (eq .Status "pending_change")}}
+{{$duplicate := gt .ID 0}}
 {{$delete := and .ID (or .CanDelete .InMenu) (eq $info.User.Role "admin")}}
-{{$menu := and (or $prepare $add $remove) $delete}}
+{{$hasPrimary := or $prepare $add $remove}}
+{{$menu := or (and $hasPrimary (or $duplicate $delete)) (and $duplicate $delete)}}
 {{$buttonClass := "secondary"}}{{if $menu}}{{$buttonClass = "row-menu-item"}}{{end}}
 <td class="download-row-actions"><div class="download-actions">
 {{if $menu}}<button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="download-menu-{{.Key}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button><div id="download-menu-{{.Key}}" popover class="row-menu-popover" role="menu">{{end}}
 {{if $prepare}}<form method="post" action="/installations/{{.ID}}/prepare" data-ops-async-form="prepare"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><button class="{{$buttonClass}}"{{if $menu}} role="menuitem"{{end}}>{{if or (eq .Status "preparing") (eq .Status "building") (eq .Status "queued")}}{{t "Проверить подготовку"}}{{else}}{{t "Повторить подготовку"}}{{end}}</button></form>
 {{else if $add}}<form method="post" action="/installations/{{if .ID}}{{.ID}}{{else}}{{.Key}}{{end}}/add"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><button class="{{$buttonClass}}"{{if $menu}} role="menuitem"{{end}}>{{if eq .Status "pending_remove"}}{{t "Вернуть"}}{{else}}{{t "Добавить в меню"}}{{end}}</button></form>
 {{else if $remove}}<form method="post" action="/menu/items/{{.Key}}/remove"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="return" value="/installations"><button class="{{$buttonClass}}"{{if $menu}} role="menuitem"{{end}}>{{if eq .Status "pending_add"}}{{t "Отменить"}}{{else}}{{t "Убрать из меню"}}{{end}}</button></form>{{end}}
+{{if $duplicate}}<a class="{{$buttonClass}}" href="/installations/new?from={{.ID}}"{{if $menu}} role="menuitem"{{end}}>{{t "Дублировать"}}</a>{{end}}
 {{if $delete}}<button type="button" class="{{$buttonClass}} {{if $menu}}row-menu-danger{{else}}danger-text{{end}}"{{if $menu}} role="menuitem"{{end}} data-download-delete-open="download-delete-{{.Key}}">{{if .InMenu}}{{t "Убрать из меню и удалить"}}{{else}}{{t "Удалить"}}{{end}}</button>{{end}}
 {{if $menu}}</div>{{end}}
 </div></td>{{end}}{{end}}

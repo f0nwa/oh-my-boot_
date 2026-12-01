@@ -361,6 +361,7 @@ type pageData struct {
 	SelectedBootKind      string
 	EditInstallationID    int64
 	EditInstallation      *installationEditorActions
+	DuplicateFrom         *installationDuplicateSource
 	Form                  url.Values
 	Query                 string
 	Tab                   string

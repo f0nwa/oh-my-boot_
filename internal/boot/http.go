@@ -53,8 +53,18 @@ func NewDynamicHandlerWithISO(assetDir string, publisher *Publisher, record func
 	return NewDynamicHandlerWithTransfers(assetDir, publisher, record, isoPath, nil)
 }
 
+// DefaultDriverConfigsRoot is the isolated directory storing WinPE driver
+// startup scripts outside /srv/omb/tftp so dnsmasq TFTP cannot serve them.
+const DefaultDriverConfigsRoot = "/var/lib/omb/windows-driver-configs"
+
 // NewDynamicHandlerWithTransfers also lists the files being sent in transfers.
 func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, record func(Event), isoPath string, transfers *Transfers, registries ...*UbuntuRegistry) (http.Handler, error) {
+	return NewDynamicHandlerWithDriverConfigs(assetDir, "", publisher, record, isoPath, transfers, registries...)
+}
+
+// NewDynamicHandlerWithDriverConfigs serves /assets/* from assetDir while
+// confining /assets/windows-driver-configs/* to driverConfigsDir when non-empty.
+func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publisher *Publisher, record func(Event), isoPath string, transfers *Transfers, registries ...*UbuntuRegistry) (http.Handler, error) {
 	if publisher == nil {
 		return nil, fmt.Errorf("publisher is required")
 	}
@@ -332,58 +342,91 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		var file *os.File
-		candidate := filepath.Join(root, filepath.FromSlash(name))
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			if os.IsNotExist(err) {
-				if id, digest, ok := parseVersionedWindowsAnswerAsset(name); ok {
-					file, err = openLegacyWindowsAnswerFallback(root, id, digest)
-				}
+		if driverConfigsDir != "" && (name == "windows-driver-configs" || strings.HasPrefix(name, "windows-driver-configs/")) {
+			if !privateWinPEScript(name) {
+				notFound()
+				return
 			}
-			if file == nil {
+			driverRoot, derr := filepath.EvalSymlinks(driverConfigsDir)
+			if derr != nil {
+				notFound()
+				return
+			}
+			sub := strings.TrimPrefix(name, "windows-driver-configs/")
+			candidate := filepath.Join(driverRoot, filepath.FromSlash(sub))
+			resolved, rerr := filepath.EvalSymlinks(candidate)
+			if rerr != nil {
+				notFound()
+				return
+			}
+			rel, rerr := filepath.Rel(driverRoot, resolved)
+			if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				http.NotFound(w, r)
+				return
+			}
+			file, err = openResolvedAsset(driverRoot, rel)
+			if err != nil {
 				notFound()
 				return
 			}
 		} else {
-			rel, err := filepath.Rel(root, resolved)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				http.NotFound(w, r)
-				return
-			}
-			// Generic asset aliases must not bypass the NoCloud path validator or
-			// subnet policy by resolving into its private namespace.
-			resolvedName := filepath.ToSlash(rel)
-			if publisher.Maintenance().IsPathBlocked("/assets/" + resolvedName) {
-				http.Error(w, "installation is in maintenance mode", http.StatusServiceUnavailable)
-				return
-			}
-			if resolvedName == "ubuntu-sources" || strings.HasPrefix(resolvedName, "ubuntu-sources/") {
-				notFound()
-				return
-			}
-			if (resolvedName == "ubuntu-autoinstall" || strings.HasPrefix(resolvedName, "ubuntu-autoinstall/")) && (!autoinstall || resolvedName != name) {
-				notFound()
-				return
-			}
-			if strings.HasPrefix(resolvedName, "windows-answers/") && !validWindowsAnswerAsset(resolvedName) {
-				notFound()
-				return
-			}
-			if !private && (privateWinPEScript(resolvedName) || validWindowsAnswerAsset(resolvedName)) {
-				if !publisher.Access().Allows(r.RemoteAddr) {
+			candidate := filepath.Join(root, filepath.FromSlash(name))
+			resolved, err := filepath.EvalSymlinks(candidate)
+			if err != nil {
+				if os.IsNotExist(err) {
+					if id, digest, ok := parseVersionedWindowsAnswerAsset(name); ok {
+						file, err = openLegacyWindowsAnswerFallback(root, id, digest)
+					}
+				}
+				if file == nil {
 					notFound()
 					return
 				}
-				w.Header().Set("Cache-Control", "no-store")
-			}
-			if autoinstall {
-				file, err = openPublicAutoinstallAsset(root, name)
 			} else {
-				file, err = openResolvedAsset(root, rel)
-			}
-			if err != nil {
-				notFound()
-				return
+				rel, err := filepath.Rel(root, resolved)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					http.NotFound(w, r)
+					return
+				}
+				// Generic asset aliases must not bypass the NoCloud path validator or
+				// subnet policy by resolving into its private namespace.
+				resolvedName := filepath.ToSlash(rel)
+				if publisher.Maintenance().IsPathBlocked("/assets/" + resolvedName) {
+					http.Error(w, "installation is in maintenance mode", http.StatusServiceUnavailable)
+					return
+				}
+				if resolvedName == "ubuntu-sources" || strings.HasPrefix(resolvedName, "ubuntu-sources/") {
+					notFound()
+					return
+				}
+				if driverConfigsDir != "" && (resolvedName == "windows-driver-configs" || strings.HasPrefix(resolvedName, "windows-driver-configs/")) {
+					notFound()
+					return
+				}
+				if (resolvedName == "ubuntu-autoinstall" || strings.HasPrefix(resolvedName, "ubuntu-autoinstall/")) && (!autoinstall || resolvedName != name) {
+					notFound()
+					return
+				}
+				if strings.HasPrefix(resolvedName, "windows-answers/") && !validWindowsAnswerAsset(resolvedName) {
+					notFound()
+					return
+				}
+				if !private && (privateWinPEScript(resolvedName) || validWindowsAnswerAsset(resolvedName)) {
+					if !publisher.Access().Allows(r.RemoteAddr) {
+						notFound()
+						return
+					}
+					w.Header().Set("Cache-Control", "no-store")
+				}
+				if autoinstall {
+					file, err = openPublicAutoinstallAsset(root, name)
+				} else {
+					file, err = openResolvedAsset(root, rel)
+				}
+				if err != nil {
+					notFound()
+					return
+				}
 			}
 		}
 		defer file.Close()

@@ -1553,7 +1553,6 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .seg-opt input:checked+span{background:var(--chip);color:var(--text);font-weight:600;box-shadow:inset 0 -2px 0 var(--accent)}
 .seg-opt input:focus-visible+span{outline:2px solid var(--focus);outline-offset:-2px}
 .seg-opt input:disabled+span{opacity:.5;cursor:not-allowed}
-.net-pause-field{max-width:220px}
 .ai-rows{clear:both;display:flex;flex-direction:column}
 .ai-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:10px 0;border-top:1px solid var(--line)}
 .ai-row:first-child{border-top:0;padding-top:2px}

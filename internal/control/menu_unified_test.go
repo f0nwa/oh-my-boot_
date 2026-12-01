@@ -187,8 +187,9 @@ func TestUnifiedRestoreChecksStructuredReferences(t *testing.T) {
 				store.profiles = nil
 			}
 			res := menuPost(t, s, "/menu/rollback", url.Values{"id": {"44"}})
-			if res.Code < 400 || len(*published) != 0 || len(store.draft.Items) != 3 {
-				t.Fatalf("restored missing %s: status=%d publishes=%d draft=%+v", missing, res.Code, len(*published), store.draft)
+			op := latestMenuOperation(t, s)
+			if res.Code != http.StatusSeeOther || op.State != "error" || len(*published) != 0 || len(store.draft.Items) != 3 {
+				t.Fatalf("restored missing %s: status=%d op=%+v publishes=%d draft=%+v", missing, res.Code, op, len(*published), store.draft)
 			}
 			body := libraryGet(t, s, "/menu")
 			if strings.Contains(body, `name="id" value="44"`) {
@@ -212,8 +213,8 @@ func TestUnifiedWindowsAnswerPublicationKeepsChecks(t *testing.T) {
 	}
 	store.answers[0].SHA256 = strings.Repeat("f", 64)
 	res = menuPost(t, s, "/menu/rollback", url.Values{"id": {"100"}})
-	if res.Code < 400 || len(*published) != 1 {
-		t.Fatalf("restored changed XML: %d publishes=%d", res.Code, len(*published))
+	if op := latestMenuOperation(t, s); res.Code != http.StatusSeeOther || op.State != "error" || len(*published) != 1 {
+		t.Fatalf("restored changed XML: %d op=%+v publishes=%d", res.Code, op, len(*published))
 	}
 }
 
@@ -247,8 +248,8 @@ func TestUnifiedWindowsDriverPublicationKeepsChecks(t *testing.T) {
 	}
 	store.configs[1].Build.WIMSHA256 = strings.Repeat("a", 64)
 	res = menuPost(t, s, "/menu/rollback", url.Values{"id": {"100"}})
-	if res.Code < 400 || len(*published) != 1 {
-		t.Fatalf("restored changed driver build: %d publishes=%d", res.Code, len(*published))
+	if op := latestMenuOperation(t, s); res.Code != http.StatusSeeOther || op.State != "error" || len(*published) != 1 {
+		t.Fatalf("restored changed driver build: %d op=%+v publishes=%d", res.Code, op, len(*published))
 	}
 }
 
@@ -431,8 +432,8 @@ func TestUnifiedMenuISOBootSwapWithDriversAndSwappedInstallAnswerCompat(t *testi
 	}
 	assertDriverChecks := func() {
 		t.Helper()
-		if len(checkedReqs) != 2 {
-			t.Fatalf("expected preflight and worker checks, got %+v", checkedReqs)
+		if len(checkedReqs) != 1 {
+			t.Fatalf("expected single worker verification check, got %+v", checkedReqs)
 		}
 		for _, check := range checkedReqs {
 			if check.BootImageID != 0 || check.BootProfileID != 18 || check.ProfileID != 17 {

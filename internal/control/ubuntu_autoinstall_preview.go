@@ -1,12 +1,12 @@
 package control
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/openwall/yescrypt-go"
 	"omb/internal/autoinstall"
 	"reflect"
 	"strings"
@@ -72,7 +72,7 @@ func verifyAutoinstallPreview(token, session string) (autoinstallPreviewPayload,
 	return payload, true
 }
 
-func matchesAutoinstallPreview(payload autoinstallPreviewPayload, title string, form autoinstall.Form) bool {
+func matchesAutoinstallPreview(ctx context.Context, payload autoinstallPreviewPayload, title string, form autoinstall.Form) bool {
 	values, err := autoinstall.Normalize(form)
 	if err != nil {
 		return false
@@ -87,6 +87,6 @@ func matchesAutoinstallPreview(payload autoinstallPreviewPayload, title string, 
 	if len(form.Password) > 1024 {
 		return false
 	}
-	hash, err := yescrypt.Hash([]byte(form.Password), []byte(payload.Values.PasswordHash))
+	hash, err := autoinstall.HashYescrypt(ctx, []byte(form.Password), []byte(payload.Values.PasswordHash))
 	return err == nil && hmac.Equal(hash, []byte(payload.Values.PasswordHash))
 }

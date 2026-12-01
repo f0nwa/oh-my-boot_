@@ -57,6 +57,28 @@ func NewDynamicHandlerWithISO(assetDir string, publisher *Publisher, record func
 // startup scripts outside /srv/omb/tftp so dnsmasq TFTP cannot serve them.
 const DefaultDriverConfigsRoot = "/var/lib/omb/windows-driver-configs"
 
+var (
+	maxConcurrentAssetTransfers = 64
+	assetWriteIdleTimeout       = 60 * time.Second
+)
+
+type idleDeadlineWriter struct {
+	http.ResponseWriter
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (w *idleDeadlineWriter) Write(p []byte) (int, error) {
+	if w.idle > 0 && w.rc != nil {
+		_ = w.rc.SetWriteDeadline(time.Now().Add(w.idle))
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *idleDeadlineWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // NewDynamicHandlerWithTransfers also lists the files being sent in transfers.
 func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, record func(Event), isoPath string, transfers *Transfers, registries ...*UbuntuRegistry) (http.Handler, error) {
 	return NewDynamicHandlerWithDriverConfigs(assetDir, "", publisher, record, isoPath, transfers, registries...)
@@ -290,10 +312,19 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	})
 	// The menu reports the machine's SMBIOS (maker, model, serial, UUID) here
 	// before it shows itself; the answer is an empty script.
+	helloLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	mux.HandleFunc("/boot/hello", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !helloLimiter.allow(clientIPKey(r.RemoteAddr)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -305,10 +336,19 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	})
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
 	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
+	assetSem := make(chan struct{}, maxConcurrentAssetTransfers)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		select {
+		case assetSem <- struct{}{}:
+			defer func() { <-assetSem }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "too many concurrent asset transfers", http.StatusServiceUnavailable)
 			return
 		}
 		if publisher.Maintenance().IsPathBlocked(r.URL.Path) {
@@ -483,7 +523,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
 		defer transfers.finish(id)
-		sw := &statusWriter{ResponseWriter: w}
+		dw := &idleDeadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w), idle: assetWriteIdleTimeout}
+		sw := &statusWriter{ResponseWriter: dw}
 		http.ServeContent(sw, r, info.Name(), info.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
 		if record != nil {
 			event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}

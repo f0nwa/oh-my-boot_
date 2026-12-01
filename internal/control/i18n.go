@@ -2939,4 +2939,7 @@ var englishMessages = map[string]string{
 	"Кто может скачивать скрипты установки и образы":                                                         "Who can download installation scripts and images",
 	"Изменено параметров:":                                                                                   "Modified settings:",
 	"Сеть и доступ":                                                                                          "Network & access",
+	"не собран":                                                                                              "not built",
+	"Сборка нового архива доступна оператору и администратору.":                                              "Building a new archive requires operator or admin role.",
+	"Слишком много одновременных выгрузок драйверов, попробуйте позже":                                       "Too many concurrent driver exports, try again later",
 }

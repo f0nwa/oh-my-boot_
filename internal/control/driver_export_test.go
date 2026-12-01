@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/drivers"
@@ -23,10 +25,13 @@ type driverExportAudit struct {
 
 type driverExportTestStore struct {
 	driverPageStore
+	mu     sync.Mutex
 	audits []driverExportAudit
 }
 
 func (s *driverExportTestStore) Audit(_ context.Context, _ int64, action, result, detail string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.audits = append(s.audits, driverExportAudit{
 		action: action,
 		result: result,
@@ -104,8 +109,8 @@ func TestDriverPackageExportSingleSelectedAndAll(t *testing.T) {
 	server := &Server{Store: store, Agent: agentClient}
 	handler := server.Handler()
 
-	// 1. Single package export works for admin, operator, and observer, preserving CanonicalHash.
-	for _, role := range []string{"admin", "operator", "observer"} {
+	// 1. Single package export works for admin and operator, preserving CanonicalHash.
+	for _, role := range []string{"admin", "operator"} {
 		store.user.Role = role
 		req := httptest.NewRequest(http.MethodGet, "/drivers/packages/"+inv1.SHA256+"/export", nil)
 		req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
@@ -130,7 +135,33 @@ func TestDriverPackageExportSingleSelectedAndAll(t *testing.T) {
 		}
 	}
 
-	// ASCII title uses direct readable filename.
+	// Observer is forbidden from exporting driver packages (single, batch, and all).
+	store.user.Role = "observer"
+	csrf := CSRFToken("test-token")
+	for _, tc := range []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{"single", http.MethodGet, "/drivers/packages/" + inv1.SHA256 + "/export", ""},
+		{"all", http.MethodGet, "/drivers/packages/export", ""},
+		{"batch", http.MethodPost, "/drivers/packages/export", url.Values{"csrf": {csrf}, "item": {inv1.SHA256}}.Encode()},
+	} {
+		req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+		if tc.method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("observer %s export status = %d, want 403", tc.name, rec.Code)
+		}
+	}
+
+	// ASCII title uses direct readable filename (operator).
+	store.user.Role = "operator"
 	reqASCII := httptest.NewRequest(http.MethodGet, "/drivers/packages/"+inv2.SHA256+"/export", nil)
 	reqASCII.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	recASCII := httptest.NewRecorder()
@@ -143,10 +174,9 @@ func TestDriverPackageExportSingleSelectedAndAll(t *testing.T) {
 		t.Fatalf("ASCII Content-Disposition = %q, want %q", got, wantASCII)
 	}
 
-	// 2. Selective batch export (observer allowed, CSRF enforced, duplicate titles disambiguated).
-	store.user.Role = "observer"
+	// 2. Selective batch export (operator allowed, CSRF enforced, duplicate titles disambiguated).
+	store.user.Role = "operator"
 	store.packages[1].Title = store.packages[0].Title // identical titles must still get distinct folders via -<sha8>
-	csrf := CSRFToken("test-token")
 
 	// Bad CSRF -> 403
 	badForm := url.Values{"csrf": {"wrong"}, "item": {inv1.SHA256}}
@@ -259,6 +289,23 @@ func TestDriversPageExportUI(t *testing.T) {
 		store.user.Language = langRU
 		body := libraryGet(t, s, "/drivers")
 
+		if role == "observer" {
+			for _, forbid := range []string{
+				`href="/drivers/packages/export"`,
+				`Скачать все ZIP`,
+				`data-bulk-select-all="driver-packages"`,
+				`id="driver-packages-export-form"`,
+				`action="/drivers/packages/export"`,
+				`href="/drivers/packages/` + usedSHA + `/export"`,
+				`href="/drivers/packages/` + freeSHA + `/export"`,
+			} {
+				if strings.Contains(body, forbid) {
+					t.Fatalf("observer must not see %q in /drivers", forbid)
+				}
+			}
+			continue
+		}
+
 		for _, want := range []string{
 			`href="/drivers/packages/export"`,
 			`Скачать все ZIP`,
@@ -314,5 +361,88 @@ func TestDriversPageExportUI(t *testing.T) {
 		if !strings.Contains(enBody, want) {
 			t.Fatalf("EN /drivers missing %q", want)
 		}
+	}
+}
+
+type blockingDriverExportAPI struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingDriverExportAPI) ExportDriverPackages(ctx context.Context, _ []agent.DriverExportItem) (io.ReadCloser, error) {
+	b.started <- struct{}{}
+	select {
+	case <-b.release:
+		return io.NopCloser(strings.NewReader("PK-zip")), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestDriverPackageExportConcurrencyLimit(t *testing.T) {
+	sha := strings.Repeat("c", 64)
+	store := &driverExportTestStore{
+		driverPageStore: driverPageStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "op", Role: "operator", Enabled: true}},
+			packages:      []DriverPackage{{SHA256: sha, Title: "NIC"}},
+		},
+	}
+	api := &blockingDriverExportAPI{
+		started: make(chan struct{}, maxConcurrentDriverExports+1),
+		release: make(chan struct{}),
+	}
+	server := &Server{Store: store, DriverExport: api}
+	handler := server.Handler()
+
+	var wg sync.WaitGroup
+	codes := make(chan int, maxConcurrentDriverExports)
+	for i := 0; i < maxConcurrentDriverExports; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "/drivers/packages/"+sha+"/export", nil)
+			req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			codes <- rec.Code
+		}()
+	}
+
+	for i := 0; i < maxConcurrentDriverExports; i++ {
+		select {
+		case <-api.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for export slot to fill")
+		}
+	}
+
+	// Third concurrent export must be rejected with 503 + Retry-After.
+	reqOver := httptest.NewRequest(http.MethodGet, "/drivers/packages/export", nil)
+	reqOver.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	recOver := httptest.NewRecorder()
+	handler.ServeHTTP(recOver, reqOver)
+	if recOver.Code != http.StatusServiceUnavailable {
+		t.Fatalf("over-limit export status = %d, want 503", recOver.Code)
+	}
+	if recOver.Header().Get("Retry-After") == "" {
+		t.Fatalf("over-limit export missing Retry-After header")
+	}
+
+	close(api.release)
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("in-flight export status = %d, want 200", code)
+		}
+	}
+
+	// After slots are released, another export succeeds.
+	reqAfter := httptest.NewRequest(http.MethodGet, "/drivers/packages/"+sha+"/export", nil)
+	reqAfter.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	recAfter := httptest.NewRecorder()
+	handler.ServeHTTP(recAfter, reqAfter)
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("post-release export status = %d, want 200", recAfter.Code)
 	}
 }

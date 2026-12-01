@@ -583,16 +583,8 @@ func (s *Server) enqueueMenuPublication(ctx context.Context, actor User, restore
 		}
 	}
 
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
 	if s.Boot == nil {
 		return "", http.StatusServiceUnavailable, errors.New("Boot недоступен")
-	}
-	if _, err := s.Boot.CurrentMenu(ctx); err != nil {
-		return "", http.StatusServiceUnavailable, errors.New("Не удалось получить текущее меню")
-	}
-	if err := s.verifyMenuVersion(ctx, version); err != nil {
-		return "", http.StatusConflict, fmt.Errorf("Загрузка недоступна: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", http.StatusServiceUnavailable, errors.New("Не удалось поставить задачу меню в очередь")
@@ -655,7 +647,7 @@ func (s *Server) runMenuPublication(ctx context.Context, actorID int64, version 
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	progress.SetStage("validate", "Проверка версии меню")
-	if _, err := s.checkMenuVersion(ctx, version); err != nil {
+	if err := s.verifyMenuVersion(ctx, version); err != nil {
 		return fmt.Errorf("Загрузка недоступна: %w", err)
 	}
 	_, err := s.publishMenuSnapshot(ctx, actorID, version, &draft, action, progress)

@@ -74,6 +74,18 @@ func menuPost(t *testing.T, s *Server, path string, form url.Values) *httptest.R
 	return res
 }
 
+func latestMenuOperation(t *testing.T, s *Server) Operation {
+	t.Helper()
+	snap := s.ops().Snapshot("admin", langRU)
+	for _, op := range snap.Items {
+		if op.Kind == "menu_publish" || op.Kind == "menu_rollback" {
+			return op
+		}
+	}
+	t.Fatalf("no menu operation recorded: %+v", snap.Items)
+	return Operation{}
+}
+
 func TestPublishBuildsFromDraftAndKeepsIt(t *testing.T) {
 	store := newDraftStore(t, "operator", nil)
 	store.draft = &MenuDraft{Title: "oh my boot_", Label: "Diagnostics", Message: "Ready", Items: []MenuDraftItem{{InstallationID: 1017}}}
@@ -127,8 +139,9 @@ func TestRollbackOfUnrestorableVersionKeepsDraft(t *testing.T) {
 	store.draft = &MenuDraft{Title: "Kept", Label: "Diagnostics", Message: "Ready"}
 	s, published := draftServer(t, store)
 	res := menuPost(t, s, "/menu/rollback", url.Values{"id": {"31"}})
-	if res.Code < 400 || !strings.Contains(res.Body.String(), `role="alert"`) || len(*published) != 0 || store.draft.Title != "Kept" {
-		t.Fatalf("status=%d draft=%+v body=%s", res.Code, store.draft, res.Body.String())
+	op := latestMenuOperation(t, s)
+	if res.Code != http.StatusSeeOther || op.State != "error" || op.Error == "" || len(*published) != 0 || store.draft.Title != "Kept" {
+		t.Fatalf("status=%d op=%+v draft=%+v body=%s", res.Code, op, store.draft, res.Body.String())
 	}
 }
 

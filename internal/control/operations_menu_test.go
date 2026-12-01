@@ -141,6 +141,71 @@ func TestMenuPublishRunsInBackgroundAndBlocksDraftEdits(t *testing.T) {
 	}
 }
 
+type blockingWindowsISOCheck struct {
+	WindowsISOAPI
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	calls   int
+}
+
+func (b *blockingWindowsISOCheck) CheckWindowsISO(ctx context.Context, _ agent.WindowsISORequest) (agent.WindowsISOResult, error) {
+	b.mu.Lock()
+	b.calls++
+	b.mu.Unlock()
+	b.once.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+		return agent.WindowsISOResult{}, nil
+	case <-ctx.Done():
+		return agent.WindowsISOResult{}, ctx.Err()
+	}
+}
+
+func TestMenuPublishEnqueuesBeforeVerificationAndRunsVerifyOnce(t *testing.T) {
+	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11"}})
+	s, scripts := draftServer(t, store)
+	check := &blockingWindowsISOCheck{started: make(chan struct{}), release: make(chan struct{})}
+	s.WindowsISO = check
+	release := sync.OnceFunc(func() { close(check.release) })
+	defer release()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response <- postMenuOperation(s, ctx, "/menu/publish", url.Values{}, true) }()
+	rec := awaitMenuHTTP(t, response)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("publish during slow verification: %d %s", rec.Code, rec.Body.String())
+	}
+	cancel()
+
+	select {
+	case <-check.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("background publish never started verification")
+	}
+	status := currentMenuOperations(t, s)
+	if !status.MenuPublishing || len(status.Items) != 1 || status.Items[0].State != "running" || status.Items[0].Stage != "validate" {
+		t.Fatalf("operations during verification: %+v", status)
+	}
+	release()
+	if !s.WaitOperationsIdle(3 * time.Second) {
+		t.Fatal("background publish did not finish")
+	}
+	check.mu.Lock()
+	calls := check.calls
+	check.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("CheckWindowsISO calls = %d, want 1", calls)
+	}
+	status = currentMenuOperations(t, s)
+	if status.MenuPublishing || len(status.Items) != 1 || status.Items[0].State != "done" || len(*scripts) != 1 {
+		t.Fatalf("finished publish: %+v; scripts=%d", status, len(*scripts))
+	}
+}
+
 func TestMenuPublishFormRedirectWithoutFetch(t *testing.T) {
 	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11"}})
 	s, scripts := draftServer(t, store)
@@ -166,9 +231,12 @@ func TestMenuRollbackQueuesOnMenuLane(t *testing.T) {
 	savedAnswers := store.answers
 	store.answers = nil
 	rec := postMenuOperation(s, t.Context(), "/menu/rollback", url.Values{"id": {"32"}}, true)
-	if rec.Code != http.StatusConflict || !json.Valid(rec.Body.Bytes()) || len(*scripts) != 0 ||
-		len(currentMenuOperations(t, s).Items) != 0 {
-		t.Fatalf("unrestorable version: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"kind":"menu_rollback"`) || !s.WaitOperationsIdle(3*time.Second) {
+		t.Fatalf("unrestorable version submission: %d %s", rec.Code, rec.Body.String())
+	}
+	status := currentMenuOperations(t, s)
+	if len(*scripts) != 0 || len(status.Items) != 1 || status.Items[0].State != "error" || status.Items[0].Kind != "menu_rollback" {
+		t.Fatalf("unrestorable version result: scripts=%d status=%+v", len(*scripts), status)
 	}
 	store.answers = savedAnswers
 	store.draft = &MenuDraft{Title: productMenuTitle, Message: "Draft only"}
@@ -190,9 +258,18 @@ func TestMenuRollbackQueuesOnMenuLane(t *testing.T) {
 	}
 }
 
-func TestMenuPublishRejectsUnavailableBootBeforeQueueing(t *testing.T) {
+func TestMenuPublishRejectsNilBootAndReportsUnreachableBootInBackground(t *testing.T) {
 	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11"}})
 	s, scripts := draftServer(t, store)
+	savedBoot := s.Boot
+	s.Boot = nil
+	rec := postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true)
+	if rec.Code != http.StatusServiceUnavailable || !json.Valid(rec.Body.Bytes()) || len(*scripts) != 0 ||
+		len(currentMenuOperations(t, s).Items) != 0 {
+		t.Fatalf("nil boot: %d, body=%q", rec.Code, rec.Body.String())
+	}
+
+	s.Boot = savedBoot
 	bootTransport := s.Boot.http.Transport
 	s.Boot.http.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/menu" {
@@ -200,10 +277,14 @@ func TestMenuPublishRejectsUnavailableBootBeforeQueueing(t *testing.T) {
 		}
 		return bootTransport.RoundTrip(r)
 	})
-	rec := postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true)
-	if rec.Code != http.StatusServiceUnavailable || !json.Valid(rec.Body.Bytes()) || len(*scripts) != 0 ||
-		len(currentMenuOperations(t, s).Items) != 0 {
-		t.Fatalf("boot unavailable: %d, body=%q", rec.Code, rec.Body.String())
+	rec = postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true)
+	if rec.Code != http.StatusAccepted || !s.WaitOperationsIdle(3*time.Second) {
+		t.Fatalf("unreachable boot submission: %d, body=%q", rec.Code, rec.Body.String())
+	}
+	status := currentMenuOperations(t, s)
+	if len(*scripts) != 0 || len(status.Items) != 1 || status.Items[0].State != "error" ||
+		!strings.Contains(status.Items[0].Error, "Не удалось получить текущее меню") {
+		t.Fatalf("unreachable boot result: scripts=%d status=%+v", len(*scripts), status)
 	}
 }
 
@@ -292,21 +373,29 @@ func TestPreparedInstallationJoinsDraftAfterPublication(t *testing.T) {
 	}
 }
 
+type gatedDraftReadStore struct {
+	*draftStore
+	started chan struct{}
+	admit   chan struct{}
+	once    sync.Once
+}
+
+func (s *gatedDraftReadStore) MenuDraft(ctx context.Context) (MenuDraft, bool, error) {
+	s.once.Do(func() {
+		close(s.started)
+		<-s.admit
+	})
+	return s.draftStore.MenuDraft(ctx)
+}
+
 func TestConcurrentMenuSubmissionAndEditsAreSerializedAtAcceptance(t *testing.T) {
 	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11"}})
 	s, _ := draftServer(t, store)
-	bootTransport := s.Boot.http.Transport
 	preflightStarted := make(chan struct{})
 	admit := make(chan struct{})
-	var firstRead sync.Once
 	releasePreflight := sync.OnceFunc(func() { close(admit) })
 	defer releasePreflight()
-	s.Boot.http.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/menu" {
-			firstRead.Do(func() { close(preflightStarted); <-admit })
-		}
-		return bootTransport.RoundTrip(r)
-	})
+	s.Store = &gatedDraftReadStore{draftStore: store, started: preflightStarted, admit: admit}
 	_, release := delayMenuPublication(s)
 	defer release()
 	publish := make(chan *httptest.ResponseRecorder, 1)
@@ -314,7 +403,7 @@ func TestConcurrentMenuSubmissionAndEditsAreSerializedAtAcceptance(t *testing.T)
 	select {
 	case <-preflightStarted:
 	case <-time.After(3 * time.Second):
-		t.Fatal("publication did not enter preflight")
+		t.Fatal("publication did not enter admission")
 	}
 
 	competing := make(chan *httptest.ResponseRecorder, 2)
@@ -326,7 +415,7 @@ func TestConcurrentMenuSubmissionAndEditsAreSerializedAtAcceptance(t *testing.T)
 	}()
 	select {
 	case rec := <-competing:
-		t.Fatalf("competing request passed admission during preflight: %d", rec.Code)
+		t.Fatalf("competing request passed admission during draft capture: %d", rec.Code)
 	case <-time.After(50 * time.Millisecond):
 	}
 	releasePreflight()

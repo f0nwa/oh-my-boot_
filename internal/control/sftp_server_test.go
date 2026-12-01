@@ -1497,3 +1497,119 @@ func TestSFTPRejectsDanglingSymlinkOnOpenCreate(t *testing.T) {
 		t.Fatalf("outside target must not be created through dangling symlink, stat err=%v", err)
 	}
 }
+
+func TestMachineImportStashCapsPerUserAndTotal(t *testing.T) {
+	st := &machineImportStash{}
+	// 1. Per-user cap (2): 3rd entry evicts the 1st.
+	tok1, err := st.put(10, machineImportFile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	tok2, err := st.put(10, machineImportFile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	tok3, err := st.put(10, machineImportFile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.take(10, tok1); ok {
+		t.Fatal("oldest per-user stash entry was not evicted")
+	}
+	if _, ok := st.take(10, tok2); !ok {
+		t.Fatal("second per-user stash entry should still exist")
+	}
+	if _, ok := st.take(10, tok3); !ok {
+		t.Fatal("newest per-user stash entry should still exist")
+	}
+
+	// 2. Global cap (32): inserting 40 entries across 20 users keeps at most 32.
+	for u := int64(1); u <= 20; u++ {
+		for j := 0; j < 2; j++ {
+			if _, err := st.put(u, machineImportFile{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	st.mu.Lock()
+	total := len(st.items)
+	st.mu.Unlock()
+	if total != maxMachineImportStashTotal {
+		t.Fatalf("total stash entries = %d, want %d", total, maxMachineImportStashTotal)
+	}
+}
+
+func TestSFTPServerResourceLimitsAndAuthRateLimit(t *testing.T) {
+	origConns := maxSFTPConcurrentConns
+	origHandshake := sftpHandshakeTimeout
+	origAuthLimit := maxSFTPAuthFailuresPerMin
+	maxSFTPConcurrentConns = 1
+	sftpHandshakeTimeout = 150 * time.Millisecond
+	maxSFTPAuthFailuresPerMin = 3
+	defer func() {
+		maxSFTPConcurrentConns = origConns
+		sftpHandshakeTimeout = origHandshake
+		maxSFTPAuthFailuresPerMin = origAuthLimit
+	}()
+
+	var authCalls atomic.Int32
+	server := NewLocalSFTPServer(t.TempDir(), filepath.Join(t.TempDir(), "sftp_key"), SFTPHooks{
+		Authenticate: func(_ context.Context, _, _ string) (User, error) {
+			authCalls.Add(1)
+			return User{}, errors.New("bad password")
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+
+	// 1. Handshake timeout closes silent client quickly.
+	c1, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+
+	// 2. While c1 holds the single connection slot, c2 is immediately rejected.
+	time.Sleep(25 * time.Millisecond)
+	c2, err := net.Dial("tcp", addr)
+	if err == nil {
+		defer c2.Close()
+		_ = c2.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		buf := make([]byte, 32)
+		if n, rerr := c2.Read(buf); n > 0 || rerr == nil {
+			t.Fatalf("second connection over limit was not closed: n=%d err=%v", n, rerr)
+		}
+	}
+
+	// Wait for c1 to be closed by handshake timeout.
+	_ = c1.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	buf := make([]byte, 64)
+	for {
+		if _, err := c1.Read(buf); err != nil {
+			break
+		}
+	}
+	c1.Close()
+	time.Sleep(30 * time.Millisecond)
+
+	// 3. Per-IP failed auth rate-limit stops calling Authenticate after 3 failures.
+	for i := 0; i < 5; i++ {
+		cfg := &ssh.ClientConfig{
+			User:            "attacker",
+			Auth:            []ssh.AuthMethod{ssh.Password("wrong")},
+			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+			Timeout:         500 * time.Millisecond,
+		}
+		if cli, err := ssh.Dial("tcp", addr, cfg); err == nil {
+			cli.Close()
+		}
+	}
+	if got := authCalls.Load(); got != 3 {
+		t.Fatalf("Authenticate called %d times across 5 bad attempts (limit 3), want 3", got)
+	}
+}

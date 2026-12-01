@@ -1,6 +1,7 @@
 package autoinstall
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"regexp"
@@ -9,6 +10,23 @@ import (
 )
 
 const cryptAlphabet = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+var yescryptSem = make(chan struct{}, 4)
+
+// HashYescrypt computes a yescrypt hash under a bounded concurrency semaphore
+// so parallel HTTP requests cannot exhaust CPU or memory.
+func HashYescrypt(ctx context.Context, password, setting []byte) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case yescryptSem <- struct{}{}:
+		defer func() { <-yescryptSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return yescrypt.Hash(password, setting)
+}
 
 // This constructor only accepts its own bounded yescrypt settings. In particular,
 // stored values cannot request a more expensive hash computation in the editor.
@@ -35,7 +53,7 @@ func hashPassword(password string) (string, error) {
 	if count > 0 {
 		salt = append(salt, cryptAlphabet[bits&63])
 	}
-	hash, err := yescrypt.Hash([]byte(password), []byte("$y$j9T$"+string(salt)))
+	hash, err := HashYescrypt(context.Background(), []byte(password), []byte("$y$j9T$"+string(salt)))
 	if err != nil {
 		return "", errors.New("password: could not generate hash")
 	}

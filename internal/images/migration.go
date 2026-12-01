@@ -41,12 +41,57 @@ type MigrationJob struct {
 	StartedAt        time.Time `json:"started_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 
-	cancel         context.CancelFunc
-	tempFilePath   string
-	dstFinalPath   string
-	srcFullPath    string
-	srcDeleteRoot  string
-	deleteFailures int
+	cancel           context.CancelFunc
+	tempFilePath     string
+	tempRelPath      string
+	dstFinalPath     string
+	dstRoot          string
+	srcFullPath      string
+	srcRoot          string
+	srcDeleteRoot    string
+	srcRootDev       uint64
+	hasSrcDev        bool
+	dstRootDev       uint64
+	hasDstDev        bool
+	srcDeleteRootDev uint64
+	hasDeleteDev     bool
+	deleteFailures   int
+}
+
+func pathDev(path string) (uint64, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st == nil {
+		return 0, false
+	}
+	return uint64(st.Dev), true
+}
+
+func promoteNoReplaceInRoot(root *os.Root, tempRel, finalRel string) error {
+	if _, err := root.Lstat(finalRel); err == nil {
+		return ErrTargetExists
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := root.Link(tempRel, finalRel); err == nil {
+		_ = root.Remove(tempRel)
+		return nil
+	} else if errors.Is(err, os.ErrExist) {
+		return ErrTargetExists
+	} else if !errors.Is(err, syscall.EPERM) && !errors.Is(err, syscall.EOPNOTSUPP) && !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.EXDEV) && !errors.Is(err, syscall.EACCES) {
+		return err
+	}
+	// Fallback for filesystems without hardlink support (e.g. SMB/CIFS):
+	// re-check target absence and rename confined within os.Root.
+	if _, err := root.Lstat(finalRel); err == nil {
+		return ErrTargetExists
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return root.Rename(tempRel, finalRel)
 }
 
 type MigrationEngine struct {
@@ -137,20 +182,27 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 	if err := validateNoSymlinks(srcStorage.Root, relPath); err != nil {
 		return nil, err
 	}
-	srcFullPath := filepath.Join(srcStorage.Root, filepath.FromSlash(relPath))
-	srcInfo, err := os.Lstat(srcFullPath)
+	srcRootFS, err := os.OpenRoot(srcStorage.Root)
+	if err != nil {
+		return nil, ErrSourceNotFound
+	}
+	srcInfo, err := srcRootFS.Lstat(relPath)
+	_ = srcRootFS.Close()
 	if err != nil {
 		return nil, ErrSourceNotFound
 	}
 	if srcInfo.Mode()&os.ModeSymlink != 0 || !srcInfo.Mode().IsRegular() {
 		return nil, errors.New("source is not a regular file")
 	}
+	srcFullPath := filepath.Join(srcStorage.Root, filepath.FromSlash(relPath))
 	totalBytes := srcInfo.Size()
+	srcRootDev, hasSrcDev := pathDev(srcStorage.Root)
 
 	srcCheckRoot := srcDeleteRoot
 	if srcCheckRoot == "" {
 		srcCheckRoot = srcStorage.Root
 	}
+	srcDeleteRootDev, hasDeleteDev := pathDev(srcCheckRoot)
 	if err := validateNoSymlinks(srcCheckRoot, relPath); err != nil {
 		return nil, err
 	}
@@ -158,6 +210,7 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 		return nil, fmt.Errorf("%w: %v", ErrSourceNotWritable, err)
 	}
 
+	dstRootDev, hasDstDev := pathDev(targetWriteRoot)
 	if err := validateNoSymlinks(targetWriteRoot, relPath); err != nil {
 		return nil, err
 	}
@@ -182,6 +235,13 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 		return nil, fmt.Errorf("cannot create target temp file: %w", err)
 	}
 	tempPath := tempFile.Name()
+	tempRelPath, relErr := filepath.Rel(targetWriteRoot, tempPath)
+	if relErr != nil {
+		_ = tempFile.Close()
+		_ = os.Remove(tempPath)
+		return nil, fmt.Errorf("resolve temp file path: %w", relErr)
+	}
+	tempRelPath = filepath.ToSlash(tempRelPath)
 
 	e.mu.Lock()
 	srcKey := fmt.Sprintf("%d:%s", sourceStorageID, relPath)
@@ -215,9 +275,18 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 		UpdatedAt:        time.Now(),
 		cancel:           cancel,
 		tempFilePath:     tempPath,
+		tempRelPath:      tempRelPath,
 		dstFinalPath:     dstFinalPath,
+		dstRoot:          targetWriteRoot,
 		srcFullPath:      srcFullPath,
+		srcRoot:          srcStorage.Root,
 		srcDeleteRoot:    srcDeleteRoot,
+		srcRootDev:       srcRootDev,
+		hasSrcDev:        hasSrcDev,
+		dstRootDev:       dstRootDev,
+		hasDstDev:        hasDstDev,
+		srcDeleteRootDev: srcDeleteRootDev,
+		hasDeleteDev:     hasDeleteDev,
 	}
 
 	e.pruneFinishedJobsLocked()
@@ -242,13 +311,32 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 	}
 	defer closeTemp()
 
-	srcFile, err := os.Open(job.srcFullPath)
+	if job.hasSrcDev {
+		if dev, ok := pathDev(job.srcRoot); !ok || dev != job.srcRootDev {
+			closeTemp()
+			e.failJob(job, "source storage mount changed during migration")
+			return
+		}
+	}
+	srcRootFS, err := os.OpenRoot(job.srcRoot)
+	if err != nil {
+		closeTemp()
+		e.failJob(job, fmt.Sprintf("cannot open source storage root: %v", err))
+		return
+	}
+	srcFile, err := srcRootFS.Open(job.Path)
+	_ = srcRootFS.Close()
 	if err != nil {
 		closeTemp()
 		e.failJob(job, fmt.Sprintf("cannot open source file: %v", err))
 		return
 	}
 	defer srcFile.Close()
+	if fi, serr := srcFile.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		closeTemp()
+		e.failJob(job, "source is not a regular file")
+		return
+	}
 
 	buf := make([]byte, 1024*1024) // 1MB buffer
 	hasher := sha256.New()
@@ -325,9 +413,22 @@ func (e *MigrationEngine) runCopy(ctx context.Context, job *MigrationJob, tempFi
 		return
 	}
 
-	// Atomic rename to final path
-	if err := promoteNoReplace(job.tempFilePath, job.dstFinalPath); err != nil {
-		e.failJob(job, fmt.Sprintf("promote error: %v", err))
+	if job.hasDstDev {
+		if dev, ok := pathDev(job.dstRoot); !ok || dev != job.dstRootDev {
+			e.failJob(job, "target storage mount changed during migration")
+			return
+		}
+	}
+	// Atomic rename to final path confined within target root
+	dstRootFS, err := os.OpenRoot(job.dstRoot)
+	if err != nil {
+		e.failJob(job, fmt.Sprintf("cannot open target storage root: %v", err))
+		return
+	}
+	promoteErr := promoteNoReplaceInRoot(dstRootFS, job.tempRelPath, job.Path)
+	_ = dstRootFS.Close()
+	if promoteErr != nil {
+		e.failJob(job, fmt.Sprintf("promote error: %v", promoteErr))
 		return
 	}
 
@@ -485,6 +586,7 @@ func (e *MigrationEngine) CommitDeleteSource(ctx context.Context, id string) err
 		deletePath = filepath.Join(deleteRoot, job.Path)
 	}
 	srcStorageID, path := job.SourceStorageID, job.Path
+	hasDeleteDev, expectedDeleteDev := job.hasDeleteDev, job.srcDeleteRootDev
 	e.mu.Unlock()
 
 	if deleteRoot == "" {
@@ -493,19 +595,46 @@ func (e *MigrationEngine) CommitDeleteSource(ctx context.Context, id string) err
 		}
 	}
 
-	// 1. Delete source file from disk first so catalog stays consistent if unlink fails.
-	if err := os.Remove(deletePath); err != nil && !os.IsNotExist(err) {
+	if hasDeleteDev && deleteRoot != "" {
+		if dev, ok := pathDev(deleteRoot); !ok || dev != expectedDeleteDev {
+			return fmt.Errorf("source storage mount changed before deleting source file")
+		}
+	}
+
+	// 1. Delete source file from disk first (confined to deleteRoot via os.Root)
+	// so symlinks cannot be traversed and catalog stays consistent if unlink fails.
+	var removeErr error
+	if deleteRoot != "" {
+		delRootFS, openErr := os.OpenRoot(deleteRoot)
+		if openErr != nil {
+			removeErr = openErr
+		} else {
+			if fi, lerr := delRootFS.Lstat(path); lerr == nil {
+				if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+					removeErr = errors.New("source path is not a regular file")
+				} else {
+					removeErr = delRootFS.Remove(path)
+				}
+			} else if !os.IsNotExist(lerr) {
+				removeErr = lerr
+			}
+			_ = delRootFS.Close()
+		}
+	} else {
+		removeErr = os.Remove(deletePath)
+	}
+	if removeErr != nil && !os.IsNotExist(removeErr) {
 		e.mu.Lock()
 		job.deleteFailures++
-		permanent := errors.Is(err, syscall.EROFS) || errors.Is(err, os.ErrPermission) || job.deleteFailures >= 3
+		permanent := errors.Is(removeErr, syscall.EROFS) || errors.Is(removeErr, os.ErrPermission) || job.deleteFailures >= 3
 		if permanent {
 			job.State = "failed"
-			job.Error = fmt.Sprintf("failed to remove source file from disk: %v", err)
+			job.Error = fmt.Sprintf("failed to remove source file from disk: %v", removeErr)
 			job.UpdatedAt = time.Now()
 			e.clearActiveLocked(job)
 		}
 		e.mu.Unlock()
-		return fmt.Errorf("failed to remove source file from disk: %w", err)
+		return fmt.Errorf("failed to remove source file from disk: %w", removeErr)
 	}
 
 	if deleteRoot != "" {

@@ -909,3 +909,64 @@ func TestBootGateAndChoiceWithoutMACRateLimitedAndSymlinkEnforcesPrivatePolicy(t
 		t.Fatal("expected 429 Too Many Requests on /boot/choice without mac")
 	}
 }
+
+func TestIsolatedDriverConfigsRootBlocksTFTPRootAndEnforcesSubnet(t *testing.T) {
+	tftpRoot := t.TempDir()
+	isolatedRoot := t.TempDir()
+
+	// Put a decoy in tftpRoot and the real script in isolatedRoot.
+	if err := os.MkdirAll(filepath.Join(tftpRoot, "windows-driver-configs", "17"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tftpRoot, "windows-driver-configs", "17", "omb-setup.cmd"), []byte("DECOY-TFTP"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(isolatedRoot, "17"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolatedRoot, "17", "omb-setup.cmd"), []byte("ISOLATED-SECRET"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolatedRoot, "17", "build.json"), []byte(`{"internal":true}`), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	pub, err := NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewDynamicHandlerWithDriverConfigs(tftpRoot, isolatedRoot, pub, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PXE client gets isolated omb-setup.cmd, never the decoy in tftpRoot.
+	req := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/omb-setup.cmd", nil)
+	req.RemoteAddr = "10.30.0.15:5000"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "ISOLATED-SECRET" {
+		t.Fatalf("PXE request: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", rec.Header().Get("Cache-Control"))
+	}
+
+	// 2. Non-PXE client is denied with 404.
+	req2 := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/omb-setup.cmd", nil)
+	req2.RemoteAddr = "192.168.10.55:5000"
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotFound || strings.Contains(rec2.Body.String(), "ISOLATED-SECRET") {
+		t.Fatalf("non-PXE request: status=%d body=%q", rec2.Code, rec2.Body.String())
+	}
+
+	// 3. Non-script files like build.json in isolatedRoot are never served.
+	req3 := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/build.json", nil)
+	req3.RemoteAddr = "10.30.0.15:5000"
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusNotFound {
+		t.Fatalf("build.json must return 404, got %d", rec3.Code)
+	}
+}

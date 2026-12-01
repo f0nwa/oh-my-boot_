@@ -77,7 +77,10 @@ func main() {
 		ProfileRoot:   "/srv/omb/tftp/windows-profiles",
 		BootImageRoot: windows.BootImageRoot,
 		WIMRoot:       "/srv/omb/tftp/windows-driver-wims",
-		ConfigRoot:    "/srv/omb/tftp/windows-driver-configs",
+		ConfigRoot:    agent.DefaultDriverConfigsRoot,
+	}
+	if err := agent.MigrateDriverConfigsRoot(agent.LegacyDriverConfigsRoot, driverManager.ConfigRoot); err != nil {
+		log.Printf("migrate windows driver configs: %v", err)
 	}
 	applier.WinPE = &agent.WinPEWaitUpdater{
 		CustomTemplatePath:    agent.CustomWinPETemplatePath,

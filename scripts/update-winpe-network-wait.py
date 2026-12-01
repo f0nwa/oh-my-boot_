@@ -23,7 +23,11 @@ NEW_BLOCK = (b'wpeutil WaitForNetwork >"%SystemRoot%\\System32\\omb-network-wait
              b'if not "%OMB_WAIT_ERROR%"=="0" echo OMB: network is not ready yet; waiting for installation media...\r\n')
 MARKER = b'# omb:windrivers-v1 '
 TEMPLATE = Path('/usr/share/omb/windows-profiles/omb-setup.cmd.in')
-ROOTS = tuple(Path('/srv/omb/tftp')/name for name in ('windows-profiles','windows-answers','windows-driver-configs'))
+ROOTS = (
+    Path('/srv/omb/tftp/windows-profiles'),
+    Path('/srv/omb/tftp/windows-answers'),
+    Path('/var/lib/omb/windows-driver-configs'),
+)
 STATE = Path('/var/lib/omb-winpe-network-wait-output/state.json')
 BACKUP_PREFIX = 'omb-winpe-network-wait-output-20261102.'
 BOOT_SOCKET = '/run/omb-boot/control.sock'

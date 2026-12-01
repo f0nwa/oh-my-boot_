@@ -9,6 +9,38 @@ OMB_SKIP_ROOT_CHECK="${OMB_SKIP_ROOT_CHECK:-0}"
 OMB_SETUP_BIN="${OMB_SETUP_BIN:-/usr/bin/omb-setup}"
 OMB_INSTALL_PROMPT_STDIN="${OMB_INSTALL_PROMPT_STDIN:-0}"
 OMB_INSTALL_DISABLE_TTY="${OMB_INSTALL_DISABLE_TTY:-0}"
+OMB_RELEASE_PUBLIC_KEY_FILE="${OMB_RELEASE_PUBLIC_KEY_FILE:-}"
+
+write_default_release_pubkey() {
+    cat <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAucU9rIib4Usfi2lhufuJ
+QPxP2QSteK2CFRmcGE3hdyCymPFHVU+xTocb2JB4Beguq7SQkwxpxmZcm6SbilrL
+/uEAt31xkc1qRPGQtfg8qizKBLmobz6kWy9UqkG6aU25ler9iKACgw+00eZToDlR
+oj7KzRbgzfPSKsqx8569f2M7czygQnDn5TPO3zM7tQYIucbouedhDknCQlvzBBhz
+ODkiirWWRBFtnKcB2k+Owg2ZitnLP2jk9CGvzFxHUAHOdTCl/ElxcP4EcpRuvPs6
+K51+ujQGR28iocJWKpte3skAbW0ZBHxOTvcySPtsaVQ0cAzQZg83VRamLaNnzVxO
+C6NSJBTtw6qGVKfYeGPynh3wUuq28FEMonYbLGsnRoRRVLLZN2iIgB1pO+HXVxNX
+C7Yv51F7yh+Idp9/tclZWDerqPysfJbc55O/pe1wjH2oSvUBj8LhLvAcMq+GpBFm
+Ljog+cyJ5yDv7tD/V4dMP1WgHf3omswrwV+ANXiilAq7AgMBAAE=
+-----END PUBLIC KEY-----
+EOF
+}
+
+verify_sums_signature() {
+    local sums_file="$1"
+    local sig_file="$2"
+    local pubkey_file="$3"
+    command -v openssl >/dev/null 2>&1 || die "openssl is required to verify release signatures"
+    if [[ -n "$OMB_RELEASE_PUBLIC_KEY_FILE" ]]; then
+        [[ -r "$OMB_RELEASE_PUBLIC_KEY_FILE" ]] || die "release public key file not readable: $OMB_RELEASE_PUBLIC_KEY_FILE"
+        pubkey_file="$OMB_RELEASE_PUBLIC_KEY_FILE"
+    else
+        write_default_release_pubkey >"$pubkey_file"
+    fi
+    openssl dgst -sha256 -verify "$pubkey_file" -signature "$sig_file" "$sums_file" >/dev/null 2>&1 \
+        || die "cryptographic signature verification failed for SHA256SUMS"
+}
 
 usage() {
     cat <<'EOF'
@@ -252,8 +284,12 @@ else
     fi
 
     sums_file="$work_dir/SHA256SUMS"
-    echo "Downloading SHA256SUMS from ${release_base}/SHA256SUMS..."
+    sums_sig_file="$work_dir/SHA256SUMS.sig"
+    echo "Downloading SHA256SUMS and SHA256SUMS.sig from ${release_base}..."
     curl -fsSL "${release_base}/SHA256SUMS" -o "$sums_file"
+    curl -fsSL "${release_base}/SHA256SUMS.sig" -o "$sums_sig_file"
+    echo "Verifying SHA256SUMS signature..."
+    verify_sums_signature "$sums_file" "$sums_sig_file" "$work_dir/release-public.pem"
 
     deb_name=$(awk '
         NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ {

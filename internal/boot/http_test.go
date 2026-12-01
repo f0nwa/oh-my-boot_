@@ -607,6 +607,63 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 	if len(marks) != 0 {
 		t.Fatalf("choice without mac should not create marks, got %+v", marks)
 	}
+
+	// 6. Existing manual mark must not be overwritten or cleared by /boot/choice.
+	manualSetAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	manual := LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin", SetAt: manualSetAt}
+	if err := store.SetLocalBootMark(t.Context(), manual); err != nil {
+		t.Fatal(err)
+	}
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=10&mac="+mac))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 10 over manual status=%d", res.Code)
+	}
+	got, found, err := store.GetLocalBootMark(t.Context(), mac)
+	if err != nil || !found || got != manual {
+		t.Fatalf("manual mark overwritten by /boot/choice set: got %+v found=%v err=%v", got, found, err)
+	}
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=12&mac="+mac))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 12 over manual status=%d", res.Code)
+	}
+	got, found, err = store.GetLocalBootMark(t.Context(), mac)
+	if err != nil || !found || got != manual {
+		t.Fatalf("manual mark deleted by /boot/choice clear: got %+v found=%v err=%v", got, found, err)
+	}
+}
+
+func TestBootGateRateLimitsLocalBootEvents(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewMemoryLocalBootStore()
+	pub.SetLocalBootStore(store)
+	const mac = "52:54:00:aa:bb:ee"
+	if err := store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	var events []Event
+	h, err := NewDynamicHandler(dir, pub, func(e Event) { events = append(events, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac, nil)
+		req.RemoteAddr = "10.30.0.44:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d status=%d, want 200", i, rec.Code)
+		}
+	}
+	if len(events) != 12 {
+		t.Fatalf("recorded %d local_boot events for 20 requests from one IP, want 12", len(events))
+	}
 }
 
 func TestBootGateResponsesAndSanitization(t *testing.T) {
@@ -654,7 +711,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 		t.Fatalf("unmarked gate should not record local_boot event: %+v", recorded)
 	}
 
-	// 2. Pause mode with dirty installation title -> sanitized ASCII + prompt --key m --timeout 4000.
+	// 2. Pause mode omits installation title to prevent cross-MAC OS disclosure.
 	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, InstallationID: 10, Source: LocalBootSourceChoice})
 	res = httptest.NewRecorder()
 	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi"))
@@ -662,11 +719,11 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("pause gate code=%d", res.Code)
 	}
-	if strings.Contains(body, "${bad}") || strings.Contains(body, "тест") || strings.Contains(body, "\nset x") {
-		t.Fatalf("unsanitized title leaked into iPXE script:\n%s", body)
+	if strings.Contains(body, "System installed:") || strings.Contains(body, "Win11") || strings.Contains(body, "${bad}") || strings.Contains(body, "тест") || strings.Contains(body, "\nset x") {
+		t.Fatalf("installation title leaked into iPXE script:\n%s", body)
 	}
 	for _, want := range []string{
-		"echo System installed: Win11 set x bad",
+		"echo Booting local disk in 4 s...",
 		"prompt --key m --timeout 4000 Press M for menu && goto omb_want_menu || goto omb_want_local",
 		"gate?event=menu_key&mac=" + mac,
 		"set omb_gate local",

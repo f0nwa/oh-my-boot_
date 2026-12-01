@@ -145,6 +145,13 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	}
 	choiceLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	gateLimiter := newBootRateLimiter(60, time.Minute, 1024)
+	gateEventLimiter := newBootRateLimiter(12, time.Minute, 1024)
+	recordGateEvent := func(remoteAddr, path, mac string, at time.Time) {
+		if record == nil || !gateEventLimiter.allow(clientIPKey(remoteAddr)) {
+			return
+		}
+		record(Event{Kind: "local_boot", Path: path, RemoteAddr: remoteAddr, MAC: mac, At: at})
+	}
 	mux.HandleFunc("/boot/choice", func(w http.ResponseWriter, r *http.Request) {
 		if !publisher.Access().Allows(r.RemoteAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -176,14 +183,14 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
 					switch action {
 					case "set":
-						_ = store.SetLocalBootMark(r.Context(), LocalBootMark{
+						_ = store.SetLocalBootChoice(r.Context(), LocalBootMark{
 							MAC:            mac,
 							InstallationID: id,
 							Source:         LocalBootSourceChoice,
 							SetAt:          time.Now().UTC(),
 						})
 					case "clear":
-						_ = store.DeleteLocalBootMark(r.Context(), mac)
+						_ = store.DeleteLocalBootChoice(r.Context(), mac)
 					}
 				}
 			}
@@ -215,8 +222,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		mac, hasMAC := NormalizeMAC(query.Get("mac"))
 		if query.Get("event") == "menu_key" {
 			_, _ = w.Write([]byte("#!ipxe\n"))
-			if record != nil && hasMAC && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=menu_key&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if hasMAC && r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=menu_key&mac="+mac, mac, time.Now().UTC())
 			}
 			return
 		}
@@ -233,8 +240,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		now := time.Now().UTC()
 		gate := publisher.AfterInstall().ResolveGate(mark, true, now)
 		if gate.Expired && r.Method == http.MethodGet {
-			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted && record != nil {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=expired&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: now})
+			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=expired&mac="+mac, mac, now)
 			}
 		}
 		if !gate.Active || gate.Mode == AfterInstallServerMenu {
@@ -244,15 +251,12 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		switch gate.Mode {
 		case AfterInstallServerDisk:
 			_, _ = w.Write([]byte("#!ipxe\necho Booting local disk...\nset omb_gate local\n"))
-			if record != nil && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=disk&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=disk&mac="+mac, mac, time.Now().UTC())
 			}
 		default:
 			var script strings.Builder
 			script.WriteString("#!ipxe\n")
-			if title := sanitizeIPXEText(gate.InstallationTitle, 80); title != "" {
-				script.WriteString("echo System installed: " + title + "\n")
-			}
 			script.WriteString(fmt.Sprintf("echo Booting local disk in %d s...\n", gate.PauseSeconds))
 			script.WriteString(fmt.Sprintf("prompt --key m --timeout %d Press M for menu && goto omb_want_menu || goto omb_want_local\n", gate.PauseSeconds*1000))
 			script.WriteString(":omb_want_menu\n")
@@ -262,8 +266,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			script.WriteString(":omb_want_local\n")
 			script.WriteString("set omb_gate local\n")
 			_, _ = w.Write([]byte(script.String()))
-			if record != nil && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=pause&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=pause&mac="+mac, mac, time.Now().UTC())
 			}
 		}
 	})

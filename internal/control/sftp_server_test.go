@@ -1456,3 +1456,44 @@ func TestSFTPRevokesActiveSessionOnAccessChange(t *testing.T) {
 		t.Fatalf("expected bob's SFTP session to remain active, got %v", err)
 	}
 }
+
+func TestSFTPRejectsDanglingSymlinkOnOpenCreate(t *testing.T) {
+	rootDir := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideTarget := filepath.Join(outsideDir, "pwned.iso")
+	dangling := filepath.Join(rootDir, "escape.iso")
+	if err := os.Symlink(outsideTarget, dangling); err != nil {
+		t.Fatal(err)
+	}
+
+	keyPath := filepath.Join(t.TempDir(), "sftp_key")
+	server := NewLocalSFTPServer(rootDir, keyPath, SFTPHooks{
+		Authenticate: func(_ context.Context, username, password string) (User, error) {
+			return User{ID: 77, Username: username, Enabled: true, FSAccessMode: "rw"}, nil
+		},
+	})
+	defer server.Close()
+	if err := server.Apply(true, "127.0.0.1", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, addr := server.Running()
+
+	// 1. sanitizePath directly rejects the dangling symlink.
+	if _, _, status := server.sanitizePath("/escape.iso"); status != sftpStatusPermissionDenied {
+		t.Fatalf("sanitizePath on dangling symlink = %d, want permission denied (%d)", status, sftpStatusPermissionDenied)
+	}
+
+	// 2. Full SFTP FXP_OPEN with O_CREAT|O_WRONLY must be denied and must not create outsideTarget.
+	client, err := dialTestSFTP(t, addr, "alice", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	if _, err := client.Open("/escape.iso", sftpFXFWrite|sftpFXFCreat|sftpFXFTrunc); err == nil {
+		t.Fatal("expected Open with O_CREAT through dangling symlink to fail")
+	}
+	if _, err := os.Stat(outsideTarget); !os.IsNotExist(err) {
+		t.Fatalf("outside target must not be created through dangling symlink, stat err=%v", err)
+	}
+}

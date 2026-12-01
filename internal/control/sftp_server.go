@@ -413,6 +413,25 @@ func (s *LocalSFTPServer) sanitizePathInternal(clientPath string, allowVeto bool
 		return "", "", sftpStatusPermissionDenied
 	}
 
+	// Step-by-step Lstat check rejects any symlink component, including a
+	// dangling symlink at the leaf path before O_CREAT can follow it.
+	if cleanRel != "" {
+		curr := s.rootDir
+		for _, part := range strings.Split(filepath.ToSlash(cleanRel), "/") {
+			if part == "" || part == "." {
+				continue
+			}
+			curr = filepath.Join(curr, part)
+			if fi, lerr := os.Lstat(curr); lerr == nil {
+				if fi.Mode()&os.ModeSymlink != 0 {
+					return "", "", sftpStatusPermissionDenied
+				}
+			} else if !os.IsNotExist(lerr) {
+				return "", "", sftpStatusPermissionDenied
+			}
+		}
+	}
+
 	// Verify symlinks do not escape rootDir
 	realRoot := s.rootDir
 	if r, err := filepath.EvalSymlinks(s.rootDir); err == nil {
@@ -478,6 +497,13 @@ func (s *LocalSFTPServer) isProtected(ctx context.Context, relPath string) bool 
 
 func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user User) {
 	defer ch.Close()
+
+	rootFS, rootErr := os.OpenRoot(s.rootDir)
+	if rootErr != nil {
+		log.Printf("sftp: open root %q failed: %v", s.rootDir, rootErr)
+		return
+	}
+	defer rootFS.Close()
 
 	handles := make(map[string]*sftpHandleEntry)
 	var handleSeq uint64
@@ -584,18 +610,27 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 
 			if flags&sftpFXFCreat != 0 {
-				parent := filepath.Dir(abs)
-				_ = os.MkdirAll(parent, 0770)
-				curr := parent
-				for curr != s.rootDir && len(curr) > len(s.rootDir) {
-					_ = os.Chmod(curr, 0770|os.ModeSetgid)
-					curr = filepath.Dir(curr)
+				parentRel := filepath.Dir(rel)
+				if parentRel != "" && parentRel != "." {
+					if mkErr := rootFS.MkdirAll(parentRel, 0770); mkErr != nil {
+						_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+						continue
+					}
+					curr := parentRel
+					for curr != "" && curr != "." && curr != "/" {
+						_ = rootFS.Chmod(curr, 0770|os.ModeSetgid)
+						next := filepath.Dir(curr)
+						if next == curr {
+							break
+						}
+						curr = next
+					}
 				}
 			}
 
-			file, err := os.OpenFile(abs, osFlags, 0664)
+			file, err := rootFS.OpenFile(rel, osFlags, 0664)
 			if flags&sftpFXFCreat != 0 && err == nil {
-				_ = os.Chmod(abs, 0664)
+				_ = file.Chmod(0664)
 			}
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -883,9 +918,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusBadMessage, "bad path")
 				continue
 			}
-			rel, abs, status := s.sanitizePath(pathStr)
+			rel, _, status := s.sanitizePath(pathStr)
 			if status != sftpStatusOK && isVetoName(filepath.Base(pathStr)) {
-				rel, abs, status = s.sanitizePathAllowVeto(pathStr)
+				rel, _, status = s.sanitizePathAllowVeto(pathStr)
 			}
 			if status != sftpStatusOK || rel == "" {
 				if status == sftpStatusOK {
@@ -902,7 +937,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = os.Remove(abs)
+			err = rootFS.Remove(rel)
 			if err != nil {
 				if os.IsNotExist(err) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
@@ -930,7 +965,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusBadMessage, "bad new path")
 				continue
 			}
-			oldRel, oldAbs, statusOld := s.sanitizePath(oldPathStr)
+			oldRel, _, statusOld := s.sanitizePath(oldPathStr)
 			if statusOld != sftpStatusOK || oldRel == "" {
 				if statusOld == sftpStatusOK {
 					statusOld = sftpStatusPermissionDenied
@@ -938,7 +973,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, statusOld, "permission denied")
 				continue
 			}
-			newRel, newAbs, statusNew := s.sanitizePath(newPathStr)
+			newRel, _, statusNew := s.sanitizePath(newPathStr)
 			if statusNew != sftpStatusOK || newRel == "" {
 				if statusNew == sftpStatusOK {
 					statusNew = sftpStatusPermissionDenied
@@ -954,7 +989,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = os.Rename(oldAbs, newAbs)
+			err = rootFS.Rename(oldRel, newRel)
 			if err != nil {
 				if os.IsNotExist(err) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
@@ -977,7 +1012,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusBadMessage, "bad path")
 				continue
 			}
-			rel, abs, status := s.sanitizePath(pathStr)
+			rel, _, status := s.sanitizePath(pathStr)
 			if status != sftpStatusOK || rel == "" {
 				if status == sftpStatusOK {
 					status = sftpStatusPermissionDenied
@@ -993,9 +1028,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = os.Mkdir(abs, 0770)
+			err = rootFS.Mkdir(rel, 0770)
 			if err == nil {
-				_ = os.Chmod(abs, 0770|os.ModeSetgid)
+				_ = rootFS.Chmod(rel, 0770|os.ModeSetgid)
 			}
 			if err != nil {
 				if os.IsPermission(err) {
@@ -1033,7 +1068,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = os.Remove(abs)
+			err = rootFS.Remove(rel)
 			if err != nil {
 				if entries, readErr := os.ReadDir(abs); readErr == nil && len(entries) > 0 {
 					allVeto := true
@@ -1045,9 +1080,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 					}
 					if allVeto {
 						for _, e := range entries {
-							_ = os.Remove(filepath.Join(abs, e.Name()))
+							_ = rootFS.Remove(filepath.Join(rel, e.Name()))
 						}
-						err = os.Remove(abs)
+						err = rootFS.Remove(rel)
 					}
 				}
 			}

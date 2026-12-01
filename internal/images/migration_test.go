@@ -414,3 +414,62 @@ func TestMigrationRemovesFinalFileOnRecordUploadError(t *testing.T) {
 		t.Fatalf("expected dstFinalPath to be cleaned up on RecordUpload error, stat err=%v", err)
 	}
 }
+
+func TestMigrationCommitDeleteRejectsSymlinkAndDevMismatch(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "precious.iso")
+	if err := os.WriteFile(outsideFile, []byte("DO-NOT-DELETE"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	relPath := "win11.iso"
+	srcPath := filepath.Join(srcDir, relPath)
+	if err := os.WriteFile(srcPath, []byte("ISO-DATA"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := &memoryMigrationRepo{
+		storages: map[int64]Storage{
+			1: {ID: 1, Kind: "local", Root: srcDir, State: "ready"},
+			2: {ID: 2, Kind: "local", Root: dstDir, State: "ready", UploadsEnabled: true},
+		},
+	}
+	engine := NewMigrationEngine(repo)
+	job, err := engine.StartMigration(context.Background(), 1, relPath, srcDir, 2, dstDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _ := engine.GetMigration(job.ID)
+		if got.State == "ready_to_rebind" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Replace source file with a symlink pointing outside srcDir before CommitDeleteSource.
+	if err := os.Remove(srcPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, srcPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := engine.CommitDeleteSource(context.Background(), job.ID); err == nil {
+		t.Fatal("expected CommitDeleteSource to reject symlink replacement")
+	}
+	if _, err := os.Stat(outsideFile); err != nil {
+		t.Fatalf("outside file must remain untouched: %v", err)
+	}
+
+	// Simulate mount device ID change before CommitDeleteSource.
+	engine.mu.Lock()
+	engine.jobs[job.ID].srcDeleteRootDev ^= 1
+	engine.jobs[job.ID].hasDeleteDev = true
+	engine.mu.Unlock()
+	if err := engine.CommitDeleteSource(context.Background(), job.ID); err == nil || !strings.Contains(err.Error(), "mount changed") {
+		t.Fatalf("expected mount changed error, got %v", err)
+	}
+}

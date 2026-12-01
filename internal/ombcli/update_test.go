@@ -108,13 +108,18 @@ func TestPlanMigrationsRules(t *testing.T) {
 func TestUpdateSHA256MismatchRejected(t *testing.T) {
 	debBytes := []byte("corrupted-deb-bytes")
 	wrongSHA := sha256Hex([]byte("expected-different-bytes"))
+	root := t.TempDir()
+	sign := installTestReleaseKey(t, root)
+	sums := []byte(fmt.Sprintf("%s  omb_0.2.1_amd64.deb\n", wrongSHA))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/f0nwa/oh-my-boot_/releases/latest":
 			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.1"})
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1/SHA256SUMS":
-			fmt.Fprintf(w, "%s  omb_0.2.1_amd64.deb\n", wrongSHA)
+			_, _ = w.Write(sums)
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1/SHA256SUMS.sig":
+			_, _ = w.Write(sign(sums))
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1/omb_0.2.1_amd64.deb":
 			_, _ = w.Write(debBytes)
 		default:
@@ -124,7 +129,7 @@ func TestUpdateSHA256MismatchRejected(t *testing.T) {
 	defer srv.Close()
 
 	app := &App{
-		RootDir:         t.TempDir(),
+		RootDir:         root,
 		APIBaseURL:      srv.URL,
 		DownloadBaseURL: srv.URL,
 		HTTPClient:      srv.Client(),
@@ -144,20 +149,24 @@ func TestUpdateSHA256MismatchRejected(t *testing.T) {
 func TestUpdateAlreadyUpToDate(t *testing.T) {
 	debBytes := []byte("fake-deb")
 	debSHA := sha256Hex(debBytes)
+	root := t.TempDir()
+	sign := installTestReleaseKey(t, root)
+	sums := []byte(fmt.Sprintf("%s  omb_0.2.0_amd64.deb\n", debSHA))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/f0nwa/oh-my-boot_/releases/latest":
 			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.0/SHA256SUMS":
-			fmt.Fprintf(w, "%s  omb_0.2.0_amd64.deb\n", debSHA)
+			_, _ = w.Write(sums)
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.0/SHA256SUMS.sig":
+			_, _ = w.Write(sign(sums))
 		default:
 			t.Fatalf("unexpected HTTP request when already up to date: %s", r.URL.Path)
 		}
 	}))
 	defer srv.Close()
 
-	root := t.TempDir()
 	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -200,6 +209,9 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 	debBytes := []byte("valid-dev-deb-package-bytes")
 	debSHA := sha256Hex(debBytes)
 	newCommit := "1111111122222222333333334444444455555555"
+	root := t.TempDir()
+	sign := installTestReleaseKey(t, root)
+	sums := []byte(fmt.Sprintf("%s  omb_0.2.1~dev.3_amd64.deb\n", debSHA))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -209,7 +221,9 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 				{"tag_name": "v0.2.1-dev.3"},
 			})
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1-dev.3/SHA256SUMS":
-			fmt.Fprintf(w, "%s  omb_0.2.1~dev.3_amd64.deb\n", debSHA)
+			_, _ = w.Write(sums)
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1-dev.3/SHA256SUMS.sig":
+			_, _ = w.Write(sign(sums))
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.1-dev.3/omb_0.2.1~dev.3_amd64.deb":
 			_, _ = w.Write(debBytes)
 		default:
@@ -218,7 +232,6 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	root := t.TempDir()
 	writeTestControlEnv(t, root)
 
 	// Pre-existing state: stable channel, online mode.
@@ -663,12 +676,17 @@ func TestUpdateRejectsInvalidRepoBeforeNetwork(t *testing.T) {
 func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStableDowngrade(t *testing.T) {
 	debBytes := []byte("stable-deb-payload")
 	debSHA := sha256Hex(debBytes)
+	root := t.TempDir()
+	sign := installTestReleaseKey(t, root)
+	sums := []byte(fmt.Sprintf("%s  omb_0.2.9_amd64.deb\n", debSHA))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/f0nwa/oh-my-boot_/releases/latest":
 			_, _ = w.Write([]byte(`{"tag_name":"v0.2.9"}`))
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.9/SHA256SUMS":
-			_, _ = fmt.Fprintf(w, "%s  omb_0.2.9_amd64.deb\n", debSHA)
+			_, _ = w.Write(sums)
+		case "/f0nwa/oh-my-boot_/releases/download/v0.2.9/SHA256SUMS.sig":
+			_, _ = w.Write(sign(sums))
 		case "/f0nwa/oh-my-boot_/releases/download/v0.2.9/omb_0.2.9_amd64.deb":
 			_, _ = w.Write(debBytes)
 		default:
@@ -677,7 +695,6 @@ func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStabl
 	}))
 	defer srv.Close()
 
-	root := t.TempDir()
 	writeTestControlEnv(t, root)
 	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {

@@ -450,6 +450,18 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		if err != nil {
 			return fmt.Errorf("download SHA256SUMS: %w", err)
 		}
+		sigBytes, err := a.downloadBytes(ctx, releaseBase+"/SHA256SUMS.sig", 64<<10)
+		if err != nil {
+			return fmt.Errorf("download SHA256SUMS.sig: %w", err)
+		}
+		pubKeyPEM, err := a.releasePublicKeyPEM()
+		if err != nil {
+			return err
+		}
+		if err := VerifyReleaseSignature(pubKeyPEM, sumsBytes, sigBytes); err != nil {
+			return fmt.Errorf("%s: %w", a.t("подпись SHA256SUMS не прошла проверку", "SHA256SUMS signature verification failed"), err)
+		}
+		a.PrintOK(a.t("Подпись SHA256SUMS подтверждена.", "SHA256SUMS signature verified."))
 		debName, expectedSHA, err = ParseSHA256Sums(sumsBytes)
 		if err != nil {
 			return err

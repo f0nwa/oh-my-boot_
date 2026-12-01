@@ -24,6 +24,8 @@ type WindowsAnswerVariant struct {
 	Title       string
 	Description string
 	Author      string
+	UpdatedBy   string
+	UpdatedAt   time.Time
 	Folder      string
 	SHA256      string
 	Size        int64
@@ -207,5 +209,6 @@ func (s *Server) updateWindowsAnswer(r *http.Request, id int64, title, descripti
 		return WindowsAnswerVariant{}, http.StatusServiceUnavailable, "Не удалось обновить скрипт"
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.update", "ok", fmt.Sprintf("id=%d sha256=%s editor=1", variant.ID, variant.SHA256))
+	s.InvalidateResourceAuthorsCache()
 	return variant, 0, ""
 }

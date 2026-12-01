@@ -14,6 +14,9 @@ type UbuntuAutoinstallFile struct {
 	ID          int64
 	Title       string
 	Description string
+	Author      string
+	UpdatedBy   string
+	UpdatedAt   time.Time
 	SourceKind  string
 	Values      autoinstall.Values
 	UserData    []byte
@@ -36,6 +39,8 @@ func (f UbuntuAutoinstallFile) Size() int64 {
 // or resolving installation references. Publication fetches the body separately.
 type UbuntuAutoinstallSummary struct {
 	Author      string
+	UpdatedBy   string
+	UpdatedAt   time.Time
 	ID          int64
 	Title       string
 	Description string

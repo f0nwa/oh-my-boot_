@@ -974,7 +974,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 /* Shared Windows and Ubuntu answer-file tables. */
 .answer-section h2,.autoinstall-section h2{margin:0 0 14px;font-size:14px;font-weight:600}
 .answers-table{table-layout:fixed;min-width:1320px}
-.answers-table .answer-col-name{width:16%}.answers-table .answer-col-image{width:14%}.answers-table .answer-col-author{width:6%}.answers-table .answer-col-created{width:9%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:7%}.answers-table .answer-col-actions{width:6%}
+.answers-table .answer-col-name{width:17%}.answers-table .answer-col-image{width:13%}.answers-table .answer-col-created{width:10%}.answers-table .answer-col-edited{width:10%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:6%}.answers-table .answer-col-actions{width:5%}
 .answers-table th,.answers-table td{overflow-wrap:anywhere}
 .answers-table th{white-space:normal}
 .answers-table td{padding-top:14px;padding-bottom:14px}
@@ -992,9 +992,12 @@ tr.is-migrating td{background:var(--draft-bg)}
 .answers-table .answer-use-link{display:block;margin-top:4px;font-size:12px}
 .answers-table .answer-state{white-space:nowrap}
 .answers-table time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.answers-table .answer-time-cell time{display:block}
+.answers-table .answer-time-hm{color:var(--muted);font-size:11px;margin-left:4px}
+.answers-table .answer-who{display:block;margin-top:2px;font-size:11.5px;color:var(--text-2)}
 .answers-table .answer-actions>button{margin-top:0}
 
-.answers-table .answer-col-check{width:13%}
+.answers-table .answer-col-check{width:10%}
 .answer-check-list{display:flex;flex-direction:column;gap:6px}
 .answer-check-item{font-size:12px;line-height:1.35}
 .answer-check-item .answer-meta{margin-top:1px}
@@ -1539,8 +1542,11 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .ai-view-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;color:var(--muted);font-size:12px}
 .ai-view-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;padding:12px;margin:0 0 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .ai-view-kv dt{font-size:11px;color:var(--muted);margin:0 0 3px}
-.ai-view-kv dd{margin:0;font-size:12.5px;font-weight:500}
-.ed-save-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 10px;font-size:12px;color:var(--muted)}
+.ai-view-kv dd{margin:0;font-size:12.5px;font-weight:500;font-variant-numeric:tabular-nums}
+.ai-view-kv dd .ai-kv-sub{display:block;font-weight:400;font-size:11.5px;color:var(--muted);margin-top:2px}
+.ed-save-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ed-save-meta strong,.ed-audit-line strong{color:var(--text-2);font-weight:500}
+.ed-audit-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ed-draft-note{margin:10px 0 4px;padding:9px 11px;border-radius:8px;background:var(--draft-bg);border:1px solid var(--draft-line);color:var(--accent-ink);font-size:12px;line-height:1.45}
 
 .omb-update-dialog:modal{overscroll-behavior:contain}

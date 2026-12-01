@@ -18,7 +18,8 @@
 <dl class="ai-view-kv">
 <div><dt>{{t "Разметка диска"}}</dt><dd>{{template "answer_file_disk" .File.DiskSummary}}</dd></div>
 <div><dt>{{t "Источник"}}</dt><dd>{{t "Загруженный YAML"}}</dd></div>
-<div><dt>{{t "Изменяемость"}}</dt><dd>{{t "Только чтение"}}</dd></div>
+<div><dt>{{t "Создан"}}</dt><dd>{{if .File.Author}}{{.File.Author}}{{else}}<span class="muted">{{t "Неизвестно"}}</span>{{end}}{{if not .File.CreatedAt.IsZero}}<time class="ai-kv-sub" datetime="{{.File.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</dd></div>
+{{if not .File.UpdatedAt.IsZero}}<div><dt>{{t "Последнее изменение"}}</dt><dd>{{if .File.UpdatedBy}}{{.File.UpdatedBy}}{{else}}<span class="muted">{{t "Неизвестно"}}</span>{{end}}<time class="ai-kv-sub" datetime="{{.File.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.UpdatedAt.Local.Format "2006-01-02 15:04"}}</time></dd></div>{{else}}<div><dt>{{t "Изменяемость"}}</dt><dd>{{t "Только чтение"}}</dd></div>{{end}}
 </dl>
 <pre id="autoinstall-yaml">{{.YAML}}</pre>
 </section>
@@ -31,6 +32,7 @@
 {{if .File}}
 <h2>{{.Title}}</h2>{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}<p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
 <p class="mono">{{.File.SHA256}} · {{t "Проверен конструктором"}}</p>
+{{if or .File.Author (not .File.CreatedAt.IsZero) (not .File.UpdatedAt.IsZero)}}<div class="ed-audit-line">{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span>{{t "Создан"}}: <strong>{{if .File.Author}}{{.File.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .File.CreatedAt.IsZero}} · <time datetime="{{.File.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</span>{{end}}{{if not .File.UpdatedAt.IsZero}}{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span aria-hidden="true">·</span>{{end}}<span>{{t "Последнее изменение"}}: <strong>{{if .File.UpdatedBy}}{{.File.UpdatedBy}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{.File.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.UpdatedAt.Local.Format "2006-01-02 15:04"}}</time></span>{{end}}</div>{{end}}
 <div class="actions"><a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a>{{if ne $info.User.Role "observer"}} <a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/copy">{{t "Создать копию"}}</a>{{end}}</div>
 <dl>{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
 {{range .Issues}}<p class="notice">{{.Message}} {{.Field}}</p>{{end}}
@@ -44,7 +46,7 @@
 <nav class="ed-toc" aria-label="{{t "Разделы файла ответов"}}">{{range $i,$section := .Sections}}<button type="submit" name="section" value="{{.ID}}" formnovalidate class="ed-toc-item{{if eq .ID $v.Section}} on{{end}}" data-ai-section="{{.ID}}"><span class="ed-no">{{add1 $i}}</span><span class="ed-toc-title">{{t .Title}}</span></button>{{end}}</nav>
 <div class="ed-main">
 <fieldset class="step ed-section" data-ai-panel="source"{{if ne .Section "source"}} hidden{{end}}><legend>{{t "Файл и источник"}}</legend>
-{{if .EditID}}<div class="ed-save-meta"><span class="chip">№ {{.EditID}}</span>{{if .EditSHA}}<span class="mono">{{shortSHA .EditSHA}}</span>{{end}}{{if .MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{.MenuCount}}</span>{{end}}</div>{{end}}
+{{if .EditID}}<div class="ed-save-meta"><span class="chip">№ {{.EditID}}</span>{{if .EditSHA}}<span class="mono">{{shortSHA .EditSHA}}</span>{{end}}{{if .MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{.MenuCount}}</span>{{end}}{{if or .CreatedBy (not .CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .CreatedBy}}{{.CreatedBy}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .CreatedAt.IsZero}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</span>{{end}}{{if not .UpdatedAt.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if .UpdatedBy}}{{.UpdatedBy}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Local.Format "2006-01-02 15:04"}}</time></span>{{end}}</div>{{end}}
 {{if and .EditID .MenuCount}}<p class="ed-draft-note">{{t "Скрипт используется в опубликованном меню. После сохранения текущее меню продолжит работать с прежней версией до публикации черновика."}}</p>{{end}}
 <label for="ai-title">{{t "Название"}}</label><input id="ai-title" name="title" value="{{.Title}}" maxlength="80" required>
 <label for="ai-description">{{t "Описание (необязательно)"}}</label><textarea id="ai-description" name="description" rows="2" maxlength="400" placeholder="{{t "Для каких машин и сценариев, какие параметры заданы"}}">{{.Description}}</textarea>

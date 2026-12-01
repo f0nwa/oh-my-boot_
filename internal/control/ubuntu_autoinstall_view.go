@@ -47,14 +47,35 @@ func ubuntuSection(field string) string {
 	}
 }
 func (s *Server) prepareUbuntuView(r *http.Request, v *ubuntuAutoinstallEditorView) {
+	if v.File != nil && v.File.ID > 0 {
+		authors := s.resourceAuthors(r.Context())
+		if v.File.Author == "" {
+			v.File.Author = authors.UbuntuAnswers[v.File.ID]
+		}
+		if edited, ok := authors.UbuntuAnswerEdited[v.File.ID]; ok {
+			v.File.UpdatedBy = edited.Actor
+			v.File.UpdatedAt = edited.At
+		}
+	}
 	if v.File != nil && v.File.IsUploaded() {
 		return
 	}
 	if v.EditID > 0 {
-		if v.EditSHA == "" {
+		if v.EditSHA == "" || v.CreatedAt.IsZero() {
 			if existing, err := s.Store.UbuntuAutoinstall(r.Context(), v.EditID); err == nil {
-				v.EditSHA = existing.SHA256
+				if v.EditSHA == "" {
+					v.EditSHA = existing.SHA256
+				}
+				if v.CreatedAt.IsZero() {
+					v.CreatedAt = existing.CreatedAt
+				}
 			}
+		}
+		authors := s.resourceAuthors(r.Context())
+		v.CreatedBy = authors.UbuntuAnswers[v.EditID]
+		if edited, ok := authors.UbuntuAnswerEdited[v.EditID]; ok {
+			v.UpdatedBy = edited.Actor
+			v.UpdatedAt = edited.At
 		}
 		v.MenuCount = s.loadAnswerFileUsage(r.Context()).Ubuntu[v.EditID].Published
 	}

@@ -140,7 +140,7 @@ func (s *Server) ueficaUSBDownload(w http.ResponseWriter, r *http.Request) {
 	taskID, _, err := center.runner.Enqueue(TaskRequest{
 		Lane: "usb", DedupKey: "usb:" + detail, Kind: "usb_build", Category: "usb",
 		Title: "Сборка USB UEFI CA", Object: profile.Title, Author: user.Username, EventLink: "/usb",
-		Permission: "view",
+		Permission: "images",
 		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
 			progress.SetStage("build", "Сборка USB UEFI CA")
 			_, err := s.UEFICAUSB.BuildUEFICAUSB(ctx, id, loader)

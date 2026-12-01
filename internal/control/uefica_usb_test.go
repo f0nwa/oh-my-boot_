@@ -122,9 +122,26 @@ func TestUSBPageForEveryRole(t *testing.T) {
 	for _, role := range []string{"observer", "operator", "admin"} {
 		s, _, _ := ueficaServer(role)
 		body := libraryGet(t, s, "/usb")
-		for _, want := range []string{`href="/usb"`, "USB-носители", `action="/usb/uefica"`, `name="profile_id" value="17" checked`, `name="loader" value="2011" checked`, "omb-uefica-17-2011.zip", "Скачать архив"} {
+		common := []string{`href="/usb"`, "USB-носители", `name="profile_id" value="17" checked`, `name="loader" value="2011" checked`, "omb-uefica-17-2011.zip"}
+		for _, want := range common {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s: /usb lacks %q", role, want)
+			}
+		}
+		if role == "observer" {
+			if strings.Contains(body, `action="/usb/uefica"`) {
+				t.Fatalf("observer: /usb must not render POST build form")
+			}
+			for _, want := range []string{`id="usb-cached-download"`, `id="usb-observer-note"`, "Сборка нового архива доступна оператору и администратору."} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("observer: /usb lacks %q", want)
+				}
+			}
+		} else {
+			for _, want := range []string{`action="/usb/uefica"`, "Скачать архив"} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("%s: /usb lacks %q", role, want)
+				}
 			}
 		}
 		if strings.Contains(body, `value="18"`) {
@@ -159,7 +176,7 @@ func TestImagesPageOmitsUSBLink(t *testing.T) {
 }
 
 func TestUEFICAUSBDownload(t *testing.T) {
-	s, store, usb := ueficaServer("observer")
+	s, store, usb := ueficaServer("operator")
 	usb.cached = "17-2023-0123456789abcdef"
 	res := ueficaPost(s, "17", "2023", true)
 	if res.Code != http.StatusOK || res.Body.String() != usb.data {
@@ -173,6 +190,38 @@ func TestUEFICAUSBDownload(t *testing.T) {
 	}
 	if len(usb.builds) != 0 || strings.Join(store.audits, ",") != "uefica-usb.download|ok|17-2023" {
 		t.Fatalf("builds %v audits %v", usb.builds, store.audits)
+	}
+}
+
+func TestUEFICAUSBObserverCannotPostBuildButCanDownloadCached(t *testing.T) {
+	s, store, usb := ueficaServer("observer")
+
+	// Observer cannot trigger build via POST /usb/uefica even with valid CSRF.
+	res := ueficaPost(s, "17", "2011", true)
+	if res.Code != http.StatusForbidden || len(usb.builds) != 0 {
+		t.Fatalf("observer POST /usb/uefica: status %d builds %v", res.Code, usb.builds)
+	}
+
+	// Uncached GET /usb/uefica/download returns 404 without building.
+	reqMiss := httptest.NewRequest(http.MethodGet, "/usb/uefica/download?profile_id=17&loader=2011", nil)
+	reqMiss.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	recMiss := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recMiss, reqMiss)
+	if recMiss.Code != http.StatusNotFound || len(usb.builds) != 0 {
+		t.Fatalf("observer GET miss: status %d builds %v", recMiss.Code, usb.builds)
+	}
+
+	// Cached GET /usb/uefica/download succeeds for observer.
+	usb.cached = "17-2011-0123456789abcdef"
+	reqHit := httptest.NewRequest(http.MethodGet, "/usb/uefica/download?profile_id=17&loader=2011", nil)
+	reqHit.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	recHit := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recHit, reqHit)
+	if recHit.Code != http.StatusOK || recHit.Body.String() != usb.data {
+		t.Fatalf("observer GET hit: status %d body %q", recHit.Code, recHit.Body.String())
+	}
+	if len(usb.builds) != 0 || strings.Join(store.audits, ",") != "denied:images|denied|,uefica-usb.download|ok|17-2011" {
+		t.Fatalf("observer GET hit: builds %v audits %v", usb.builds, store.audits)
 	}
 }
 

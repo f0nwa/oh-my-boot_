@@ -247,8 +247,10 @@ type Server struct {
 	inspectQueue      *ImageInspectManager
 	opsOnce           sync.Once
 	opsCenter         *OperationCenter
-	updateClient      *http.Client
-	totpLimiter       totpRateLimiter
+	updateClient        *http.Client
+	totpLimiter         totpRateLimiter
+	driverExportSemOnce sync.Once
+	driverExportSem     chan struct{}
 }
 
 type requestContext struct {
@@ -425,7 +427,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
-	mux.HandleFunc("POST /usb/uefica", s.protect("view", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
+	mux.HandleFunc("POST /usb/uefica", s.protect("images", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
 	mux.HandleFunc("GET /usb/uefica/download", s.protect("view", s.ueficaUSBCachedDownload))
 	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
@@ -456,9 +458,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/ubuntu_autoinstall_editor.js", ubuntuAutoinstallEditorScript)
 	mux.HandleFunc("POST /answers/upload", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerUpload)))
 	mux.HandleFunc("GET /drivers", s.protect("view", s.driversPage))
-	mux.HandleFunc("GET /drivers/packages/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
-	mux.HandleFunc("POST /drivers/packages/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackagesExportBatch)))
-	mux.HandleFunc("GET /drivers/packages/{sha}/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackageExportOne)))
+	mux.HandleFunc("GET /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
+	mux.HandleFunc("POST /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportBatch)))
+	mux.HandleFunc("GET /drivers/packages/{sha}/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackageExportOne)))
 	mux.HandleFunc("POST /drivers/packages/{sha}/metadata", s.protect("images", withPageErrors(s.driversPage, s.driverPackageUpdateMetadata)))
 	mux.HandleFunc("POST /drivers/packages/{sha}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverPackageDelete)))
 	mux.HandleFunc("POST /drivers/packages/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverPackagesDeleteBatch)))

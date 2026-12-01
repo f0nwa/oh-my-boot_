@@ -46,6 +46,9 @@ func withPageErrors(page, handler http.HandlerFunc) http.HandlerFunc {
 		get := r.Clone(ctx)
 		get.Method = http.MethodGet
 		get.Body = http.NoBody
+		if retryAfter := capture.header.Get("Retry-After"); retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(capture.status)
 		page(&headerlessWriter{w}, get)

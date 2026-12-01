@@ -38,7 +38,7 @@ func (b *blockedUSBBuilder) BuildUEFICAUSB(ctx context.Context, id int64, loader
 }
 
 func TestUEFICAUSBCacheHitStreamsZipAndColdBuildQueues(t *testing.T) {
-	s, _, usb := ueficaServer("observer")
+	s, _, usb := ueficaServer("operator")
 	values := url.Values{"profile_id": {"17"}, "loader": {"2011"}}
 	usb.cached = "17-2011-0123456789abcdef"
 	res := postMenuOperation(s, t.Context(), "/usb/uefica", values, true)

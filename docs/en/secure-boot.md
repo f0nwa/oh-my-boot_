@@ -197,12 +197,12 @@ Microsoft is rotating its Secure Boot keys: **Microsoft UEFI CA 2023** is replac
 What was checked on the test server:
 
 - **Since 29 October 2026** the server serves the [official iPXE shim 16.1](https://github.com/ipxe/shim/releases/tag/ipxe-16.1), signed by Microsoft Corporation UEFI CA 2011 and Microsoft UEFI CA 2023. SHA-256: `5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf`. Both signatures were checked with `sbverify --list`. Its loaded sections and embedded iPXE certificate matched the previous shim. The iPXE-signed `ipxe.efi` and `snponly.efi` from v2.0.0 were not changed.
-- **TFTP was checked:** `ipxe-shim.efi` downloads with that SHA-256. A VM boot with only the third-party 2023 CA remains untested.
+- **TFTP and VM boots were checked:** `ipxe-shim.efi` and `snponly-shim.efi` serve that SHA-256 (`5eecca27…`). On 1–2 December 2026, all three `db` key sets were verified on VM 950 (`sb-strict-test`, OVMF with Secure Boot enabled, built with `virt-fw-vars` 26.10): third-party **Microsoft UEFI CA 2023** only (SHA-256 `72094621…`) booted the `oh my boot_` menu; third-party **Microsoft Corporation UEFI CA 2011** only (SHA-256 `a6bd6174…`) booted the `oh my boot_` menu; **Windows-only** (`win11`) received `Access Denied` with no `snponly.efi` request and showed “Firmware rejected the loader” in OMB after 30 s.
 - **We cannot add a Microsoft signature ourselves.** Microsoft signs with its private key. Modifying an already signed shim invalidates its existing signatures. We can sign our own build with our own key, but its public certificate must be enrolled in firmware `db` for the first boot stage.
 - **The new shim does not help a Windows-only `db`.** Such firmware has Windows keys but neither third-party CA. It still needs a firmware option or the [SCCM script](secure-boot-sccm.md).
 - The dual signature matters for firmware that trusts only the 2023 third-party CA. Certificate expiry alone does not force rejection; the firmware checks `db` trust and `dbx` revocations.
 
-Both pinned download sources are in the [boot assets guide](../../deploy/boot-assets/README.md). A VM test with three key sets (third-party 2023 only, third-party 2011 only, Windows only) should be run separately before fleet rollout.
+Both pinned download sources are in the [boot assets guide](../../deploy/boot-assets/README.md).
 
 ## How OMB differs from iVentoy's EFI file choice
 

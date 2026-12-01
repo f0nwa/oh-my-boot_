@@ -974,9 +974,11 @@ tr.is-migrating td{background:var(--draft-bg)}
 /* Shared Windows and Ubuntu answer-file tables. */
 .answer-section h2,.autoinstall-section h2{margin:0 0 14px;font-size:14px;font-weight:600}
 .answers-table{table-layout:fixed;min-width:1320px}
-.answers-table .answer-col-name{width:17%}.answers-table .answer-col-image{width:13%}.answers-table .answer-col-created{width:10%}.answers-table .answer-col-edited{width:10%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:6%}.answers-table .answer-col-actions{width:5%}
+.answers-table .answer-col-name{width:17%}.answers-table .answer-col-image{width:13%}.answers-table .answer-col-created{width:10%}.answers-table .answer-col-edited{width:10%}.answers-table .answer-col-disk{width:12%}.answers-table .answer-col-use{width:10%}.answers-table .answer-col-state{width:7%}.answers-table .answer-col-sha{width:6%}
+.answers-table .answer-col-actions{width:7.5rem}
 .answers-table th,.answers-table td{overflow-wrap:anywhere}
 .answers-table th{white-space:normal}
+.answers-table th.answer-actions{white-space:nowrap}
 .answers-table td{padding-top:14px;padding-bottom:14px}
 .answers-table .answer-name{font-weight:500}
 .answers-table a.answer-name{text-underline-offset:3px}

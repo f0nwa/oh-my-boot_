@@ -66,9 +66,42 @@ func redactDownloadURL(u *url.URL) string {
 	return clone.String()
 }
 
-// IsBlockedDownloadIP blocks loopback, link-local (including cloud metadata
-// 169.254.169.254), multicast and unspecified addresses while allowing public
-// internet hosts and RFC1918/ULA LAN HTTP mirrors.
+var (
+	blockedMetadataIPs = []net.IP{
+		net.ParseIP("169.254.169.254"), // AWS/GCP/Azure IPv4 IMDS
+		net.ParseIP("fd00:ec2::254"),   // AWS IPv6 IMDS
+		net.ParseIP("100.100.100.200"), // Alibaba Cloud IMDS
+	}
+	hostInterfaceAddrsFn = net.InterfaceAddrs
+)
+
+func isHostLocalIP(ip net.IP) bool {
+	if hostInterfaceAddrsFn == nil {
+		return false
+	}
+	addrs, err := hostInterfaceAddrsFn()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		var ifaceIP net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ifaceIP = v.IP
+		case *net.IPAddr:
+			ifaceIP = v.IP
+		}
+		if ifaceIP != nil && ifaceIP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsBlockedDownloadIP blocks loopback, link-local, cloud metadata endpoints
+// (169.254.169.254, fd00:ec2::254, 100.100.100.200), multicast, unspecified,
+// and any IP assigned to this OMB server's own network interfaces, while
+// allowing public internet hosts and corporate RFC1918 HTTP mirrors.
 func IsBlockedDownloadIP(ip net.IP) bool {
 	if ip == nil {
 		return true
@@ -76,11 +109,19 @@ func IsBlockedDownloadIP(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
-	return ip.IsLoopback() ||
+	if ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified() ||
-		ip.IsMulticast()
+		ip.IsMulticast() {
+		return true
+	}
+	for _, meta := range blockedMetadataIPs {
+		if meta != nil && ip.Equal(meta) {
+			return true
+		}
+	}
+	return isHostLocalIP(ip)
 }
 
 // NewURLDownloadHTTPClient creates an HTTP client that checks every resolved IP

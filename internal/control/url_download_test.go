@@ -20,7 +20,22 @@ import (
 )
 
 func TestIsBlockedDownloadIP(t *testing.T) {
-	blocked := []string{"127.0.0.1", "127.10.20.30", "::1", "169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"}
+	origAddrs := hostInterfaceAddrsFn
+	hostInterfaceAddrsFn = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("192.168.10.135"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("10.30.0.10"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("fd12:3456:789a::10"), Mask: net.CIDRMask(64, 128)},
+		}, nil
+	}
+	t.Cleanup(func() { hostInterfaceAddrsFn = origAddrs })
+
+	blocked := []string{
+		"127.0.0.1", "127.10.20.30", "::1",
+		"169.254.169.254", "fd00:ec2::254", "100.100.100.200",
+		"fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
+		"192.168.10.135", "10.30.0.10", "fd12:3456:789a::10",
+	}
 	for _, s := range blocked {
 		if !IsBlockedDownloadIP(net.ParseIP(s)) {
 			t.Errorf("expected %s to be blocked", s)

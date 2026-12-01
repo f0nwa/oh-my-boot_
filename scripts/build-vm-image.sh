@@ -242,7 +242,63 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 EOF
 
-chroot "$MNT_DIR" systemctl enable omb-ssh-hostkeys.service omb-fallback-net.service
+cat > "$MNT_DIR/usr/local/sbin/omb-cloudinit-hardening" <<'EOF'
+#!/bin/sh
+set -eu
+
+MARKER="/var/lib/omb-deployment/cloudinit-hardened"
+[ -f "$MARKER" ] && exit 0
+
+CLOUD_PROVISIONED=0
+
+# Detect active Cloud-Init datasource (other than None) with SSH keys or custom users.
+if [ -f /run/cloud-init/instance-data.json ]; then
+    if ! grep -q '"datasource"[[:space:]]*:[[:space:]]*"DataSourceNone"' /run/cloud-init/instance-data.json 2>/dev/null; then
+        for ak in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
+            if [ -s "$ak" ]; then
+                CLOUD_PROVISIONED=1
+                break
+            fi
+        done
+        if [ "$CLOUD_PROVISIONED" -eq 0 ] && [ -s /var/lib/cloud/instance/user-data.txt ]; then
+            if grep -Eq '^[[:space:]]*(users|ssh_authorized_keys|ssh_pwauth):' /var/lib/cloud/instance/user-data.txt 2>/dev/null; then
+                CLOUD_PROVISIONED=1
+            fi
+        fi
+    fi
+fi
+
+if [ "$CLOUD_PROVISIONED" -eq 1 ]; then
+    passwd -l omb >/dev/null 2>&1 || true
+    rm -f /etc/ssh/sshd_config.d/50-omb-ssh.conf
+    cat > /etc/ssh/sshd_config.d/10-omb-cloudinit.conf <<'SSHCFG'
+PasswordAuthentication no
+SSHCFG
+    chmod 0644 /etc/ssh/sshd_config.d/10-omb-cloudinit.conf
+    systemctl reload ssh.service 2>/dev/null || systemctl reload sshd.service 2>/dev/null || true
+fi
+
+mkdir -p /var/lib/omb-deployment
+touch "$MARKER"
+EOF
+chmod 0755 "$MNT_DIR/usr/local/sbin/omb-cloudinit-hardening"
+
+cat > "$MNT_DIR/etc/systemd/system/omb-cloudinit-hardening.service" <<'EOF'
+[Unit]
+Description=Lock default omb password and disable SSH password auth when provisioned via Cloud-Init
+After=cloud-final.service
+ConditionPathExists=!/var/lib/omb-deployment/cloudinit-hardened
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/omb-cloudinit-hardening
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+chroot "$MNT_DIR" systemctl enable omb-ssh-hostkeys.service omb-fallback-net.service omb-cloudinit-hardening.service
 
 # Add first-boot MOTD banner prompting sudo omb-setup until configured
 cat > "$MNT_DIR/etc/update-motd.d/99-oh-my-boot" <<'EOF'

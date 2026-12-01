@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"omb/internal/unattend"
 )
 
 func TestAnswersScriptEndpoint(t *testing.T) {
@@ -270,5 +272,131 @@ func TestAnswersPageUnboundTargetsAndPerImageChecks(t *testing.T) {
 	edPage := editorGet(ed, "/answers/editor")
 	if edPage.Code != http.StatusOK || strings.Contains(edPage.Body.String(), `name="profile_id"`) {
 		t.Fatalf("/answers/editor status=%d or still has profile_id", edPage.Code)
+	}
+}
+
+func TestAnswersPageLastEditedDisplaySearchAndSort(t *testing.T) {
+	created := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	edited := time.Date(2026, 12, 1, 11, 30, 0, 0, time.UTC)
+
+	for _, lang := range []string{langRU, langEN} {
+		data := samplePageData(lang)
+		data.WindowsAnswerVariants = []WindowsAnswerVariant{
+			{ID: 5, Title: "Win Edited", State: "ready", Author: "creator_win", CreatedAt: created, UpdatedBy: "ivanov", UpdatedAt: edited},
+			{ID: 6, Title: "Win Fresh", State: "ready", Author: "creator_win", CreatedAt: created},
+		}
+		data.UbuntuAutoinstalls = []UbuntuAutoinstallSummary{
+			{ID: 41, Title: "Ubuntu Edited", State: "validated", DiskMode: "interactive", Author: "creator_ub", CreatedAt: created, UpdatedBy: "petrov", UpdatedAt: edited},
+			{ID: 42, Title: "Ubuntu Fresh", State: "validated", DiskMode: "interactive", Author: "creator_ub", CreatedAt: created},
+		}
+		body := renderPage("answers", data)
+		wantNotEdited := `title="Не редактировался">—</span>`
+		wantEditedCol := `>Изменён</a></th>`
+		if lang == langEN {
+			wantNotEdited = `title="Not edited">—</span>`
+			wantEditedCol = `>Changed</a></th>`
+		}
+		for _, want := range []string{wantEditedCol, wantNotEdited, "ivanov", "petrov", "2026-12-01", "creator_win", "creator_ub"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: /answers missing %q", lang, want)
+			}
+		}
+	}
+
+	// Search by last editor and sort by updated date.
+	s := libraryServer()
+	s.authorsCache.set(ResourceAuthors{
+		Answers:      map[int64]string{5: "orig_author"},
+		AnswerEdited: map[int64]ResourceEdit{5: {Actor: "last_editor_win", At: edited}},
+	}, time.Now())
+	body := libraryGet(t, s, "/answers?q=last_editor_win")
+	if !strings.Contains(body, "last_editor_win") {
+		t.Fatalf("expected search by last editor to match in /answers")
+	}
+
+	winRows := []WindowsAnswerVariant{
+		{ID: 1, Title: "Unedited", CreatedAt: created},
+		{ID: 2, Title: "Older Edit", CreatedAt: created, UpdatedAt: created.Add(time.Hour)},
+		{ID: 3, Title: "Newest Edit", CreatedAt: created, UpdatedAt: edited},
+	}
+	sortWindowsAnswers(winRows, answerFileUsage{}, "updated", "desc")
+	if winRows[0].ID != 3 || winRows[1].ID != 2 || winRows[2].ID != 1 {
+		t.Fatalf("sortWindowsAnswers(updated desc) = %d,%d,%d; want 3,2,1", winRows[0].ID, winRows[1].ID, winRows[2].ID)
+	}
+
+	ubRows := []UbuntuAutoinstallSummary{
+		{ID: 1, Title: "Unedited", CreatedAt: created},
+		{ID: 2, Title: "Newest Edit", CreatedAt: created, UpdatedAt: edited},
+	}
+	sortUbuntuAutoinstalls(ubRows, answerFileUsage{}, "updated", "desc")
+	if ubRows[0].ID != 2 || ubRows[1].ID != 1 {
+		t.Fatalf("sortUbuntuAutoinstalls(updated desc) = %d,%d; want 2,1", ubRows[0].ID, ubRows[1].ID)
+	}
+}
+
+func TestAnswerEditorsShowLastEditedMetadata(t *testing.T) {
+	created := time.Date(2026, 11, 18, 10, 15, 0, 0, time.UTC)
+	edited := time.Date(2026, 12, 1, 13, 42, 0, 0, time.UTC)
+
+	// 1. Windows answer editor header
+	edData := samplePageData(langRU)
+	edData.Editor = &editorView{
+		Section:         "language",
+		Sections:        editorSections,
+		SourceID:        4,
+		SourceTitle:     "Win 11 Lab",
+		SourceAuthor:    "admin",
+		SourceCreatedAt: created,
+		SourceUpdatedBy: "ivanov",
+		SourceUpdatedAt: edited,
+		Report:          &unattend.ImportReport{Exact: true},
+	}
+	winBody := renderPage("answer_editor", edData)
+	for _, want := range []string{"ed-audit-line", "Создан:", "admin", "Последнее изменение:", "ivanov", "2026-12-01"} {
+		if !strings.Contains(winBody, want) {
+			t.Fatalf("answer_editor missing %q", want)
+		}
+	}
+
+	// 2. Ubuntu constructor editor header
+	ubData := samplePageData(langRU)
+	ubData.UbuntuEditor = &ubuntuAutoinstallEditorView{
+		Section:   "source",
+		Sections:  []ubuntuEditorSection{{"source", "Файл и источник"}},
+		EditID:    2,
+		EditSHA:   strings.Repeat("a", 64),
+		CreatedBy: "admin",
+		CreatedAt: created,
+		UpdatedBy: "ivanov",
+		UpdatedAt: edited,
+	}
+	ubEditBody := renderPage("ubuntu_autoinstall_editor", ubData)
+	for _, want := range []string{"ed-save-meta", "Создан:", "admin", "Изменён:", "ivanov", "2026-12-01"} {
+		if !strings.Contains(ubEditBody, want) {
+			t.Fatalf("ubuntu constructor editor missing %q", want)
+		}
+	}
+
+	// 3. Ubuntu uploaded YAML view
+	yamlData := samplePageData(langRU)
+	yamlData.UbuntuEditor = &ubuntuAutoinstallEditorView{
+		Title: "Ubuntu Server YAML",
+		YAML:  "#cloud-config\nautoinstall:\n  version: 1\n",
+		File: &UbuntuAutoinstallFile{
+			ID:         5,
+			Title:      "Ubuntu Server YAML",
+			SourceKind: "uploaded",
+			SHA256:     strings.Repeat("b", 64),
+			Author:     "admin",
+			CreatedAt:  created,
+			UpdatedBy:  "ivanov",
+			UpdatedAt:  edited,
+		},
+	}
+	yamlBody := renderPage("ubuntu_autoinstall_editor", yamlData)
+	for _, want := range []string{"ai-view-kv", "Создан", "admin", "Последнее изменение", "ivanov", "2026-12-01"} {
+		if !strings.Contains(yamlBody, want) {
+			t.Fatalf("ubuntu YAML view missing %q", want)
+		}
 	}
 }

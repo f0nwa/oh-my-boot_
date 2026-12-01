@@ -79,7 +79,12 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 	} else {
 		data.WindowsAnswerVariants = answers
 		for i := range data.WindowsAnswerVariants {
-			data.WindowsAnswerVariants[i].Author = authors.Answers[data.WindowsAnswerVariants[i].ID]
+			id := data.WindowsAnswerVariants[i].ID
+			data.WindowsAnswerVariants[i].Author = authors.Answers[id]
+			if edited, ok := authors.AnswerEdited[id]; ok {
+				data.WindowsAnswerVariants[i].UpdatedBy = edited.Actor
+				data.WindowsAnswerVariants[i].UpdatedAt = edited.At
+			}
 		}
 	}
 	files, err := s.Store.UbuntuAutoinstalls(r.Context())
@@ -88,7 +93,12 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 	} else {
 		data.UbuntuAutoinstalls = files
 		for i := range data.UbuntuAutoinstalls {
-			data.UbuntuAutoinstalls[i].Author = authors.UbuntuAnswers[data.UbuntuAutoinstalls[i].ID]
+			id := data.UbuntuAutoinstalls[i].ID
+			data.UbuntuAutoinstalls[i].Author = authors.UbuntuAnswers[id]
+			if edited, ok := authors.UbuntuAnswerEdited[id]; ok {
+				data.UbuntuAutoinstalls[i].UpdatedBy = edited.Actor
+				data.UbuntuAutoinstalls[i].UpdatedAt = edited.At
+			}
 		}
 	}
 	data.AnswerFileUsage = s.loadAnswerFileUsage(r.Context())
@@ -104,7 +114,7 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		for _, ans := range data.WindowsAnswerVariants {
 			disk := ans.DiskSummary()
 			chips := strings.Join(ans.Target.Chips(), " ")
-			haystack := strings.ToLower(ans.Title + " " + ans.Description + " " + chips + " " + ans.Author + " " + disk.Target + " " + disk.Title() + " " + ans.SHA256)
+			haystack := strings.ToLower(ans.Title + " " + ans.Description + " " + chips + " " + ans.Author + " " + ans.UpdatedBy + " " + disk.Target + " " + disk.Title() + " " + ans.SHA256)
 			if strings.Contains(haystack, q) || searchMatchSHA(q, ans.SHA256) {
 				filteredWin = append(filteredWin, ans)
 			}
@@ -114,7 +124,7 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		filteredUbuntu := []UbuntuAutoinstallSummary{}
 		for _, file := range data.UbuntuAutoinstalls {
 			disk := file.DiskSummary()
-			haystack := strings.ToLower(file.Title + " " + file.Description + " " + file.Author + " " + disk.Target + " " + disk.Title() + " " + file.SHA256)
+			haystack := strings.ToLower(file.Title + " " + file.Description + " " + file.Author + " " + file.UpdatedBy + " " + disk.Target + " " + disk.Title() + " " + file.SHA256)
 			if strings.Contains(haystack, q) || searchMatchSHA(q, file.SHA256) {
 				filteredUbuntu = append(filteredUbuntu, file)
 			}
@@ -127,6 +137,23 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 	}
 
 	return data
+}
+
+func compareOptionalTimes(a, b time.Time, desc bool) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		return 1
+	case b.IsZero():
+		return -1
+	default:
+		res := a.Compare(b)
+		if desc {
+			return -res
+		}
+		return res
+	}
 }
 
 func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, sortBy, dir string) {
@@ -158,6 +185,13 @@ func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, sort
 	case "created":
 		sort.SliceStable(rows, func(i, j int) bool {
 			if c := compareTimes(rows[i].CreatedAt, rows[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "updated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareOptionalTimes(rows[i].UpdatedAt, rows[j].UpdatedAt, desc); c != 0 {
 				return c < 0
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
@@ -208,6 +242,13 @@ func sortUbuntuAutoinstalls(rows []UbuntuAutoinstallSummary, usage answerFileUsa
 	case "created":
 		sort.SliceStable(rows, func(i, j int) bool {
 			if c := compareTimes(rows[i].CreatedAt, rows[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "updated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareOptionalTimes(rows[i].UpdatedAt, rows[j].UpdatedAt, desc); c != 0 {
 				return c < 0
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0

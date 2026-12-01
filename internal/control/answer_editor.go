@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/unattend"
@@ -94,11 +95,15 @@ type editorView struct {
 	Error    string
 	// Opened file: SourceID with its report; Modified for an editor file
 	// changed by hand since.
-	SourceID    int64
-	SourceTitle string
-	SourceSHA   string
-	MenuCount   int
-	Report      *unattend.ImportReport
+	SourceID        int64
+	SourceTitle     string
+	SourceSHA       string
+	SourceAuthor    string
+	SourceCreatedAt time.Time
+	SourceUpdatedBy string
+	SourceUpdatedAt time.Time
+	MenuCount       int
+	Report          *unattend.ImportReport
 	// Saved variant defaults.
 	Title       string
 	Description string
@@ -693,17 +698,28 @@ func (s *Server) answerEditorEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.newEditorView(r, unattend.FormValues(cfg))
-	v.SourceID, v.SourceTitle, v.SourceSHA, v.Report = answer.ID, answer.Title, answer.SHA256, &report
+	v.SourceID, v.SourceTitle, v.SourceSHA, v.SourceCreatedAt, v.Report = answer.ID, answer.Title, answer.SHA256, answer.CreatedAt, &report
 	v.Title, v.Description, v.Folder = answer.Title, answer.Description, answer.Folder
 	s.renderEditor(w, r, v)
 }
 
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, v *editorView) {
 	if v.SourceID > 0 {
-		if v.SourceSHA == "" {
+		if v.SourceSHA == "" || v.SourceCreatedAt.IsZero() {
 			if existing, err := s.Store.WindowsAnswer(r.Context(), v.SourceID); err == nil {
-				v.SourceSHA = existing.SHA256
+				if v.SourceSHA == "" {
+					v.SourceSHA = existing.SHA256
+				}
+				if v.SourceCreatedAt.IsZero() {
+					v.SourceCreatedAt = existing.CreatedAt
+				}
 			}
+		}
+		authors := s.resourceAuthors(r.Context())
+		v.SourceAuthor = authors.Answers[v.SourceID]
+		if edited, ok := authors.AnswerEdited[v.SourceID]; ok {
+			v.SourceUpdatedBy = edited.Actor
+			v.SourceUpdatedAt = edited.At
 		}
 		v.MenuCount = s.loadAnswerFileUsage(r.Context()).Windows[v.SourceID].Published
 	}

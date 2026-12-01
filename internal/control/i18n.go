@@ -527,6 +527,8 @@ var englishMessages = map[string]string{
 	"Не проверен":                                            "Not validated",
 	"Выбор диска вручную":                                    "Manual disk selection",
 	"Создан":                                                 "Created",
+	"Не редактировался":                                      "Not edited",
+	"Последнее изменение":                                    "Last edited",
 	"Создать файл Ubuntu":                                    "Create Ubuntu file",
 	"Точный YAML user-data":                                  "Exact user-data YAML",
 	"Сохранение файла не меняет меню. Выберите файл при создании загрузки и опубликуйте черновик.": "Saving a file does not change the menu. Select the file when creating an installation, then publish the draft.",

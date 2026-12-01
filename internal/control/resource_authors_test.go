@@ -217,3 +217,50 @@ func TestDriversPageHasNoDetails(t *testing.T) {
 		t.Fatalf("missing INF chip in rendered page: %s", mainBody)
 	}
 }
+
+func TestApplyResourceAuthorEventAnswerEdits(t *testing.T) {
+	t1 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 11, 25, 14, 30, 0, 0, time.UTC)
+	t3 := time.Date(2026, 12, 1, 9, 15, 0, 0, time.UTC)
+
+	authors := ResourceAuthors{
+		Installations:      map[int64]string{},
+		Answers:            map[int64]string{},
+		AnswerEdited:       map[int64]ResourceEdit{},
+		UbuntuAnswers:      map[int64]string{},
+		UbuntuAnswerEdited: map[int64]ResourceEdit{},
+		Images:             map[string]string{},
+		ImageUploadedAt:    map[string]time.Time{},
+		Drivers:            map[string]string{},
+		DriverConfigs:      map[int64]string{},
+	}
+
+	applyResourceAuthorEvent(&authors, "windows-answer.create", "id=4 sha256=aaa editor=1", "creator", t1)
+	applyResourceAuthorEvent(&authors, "windows-answer.update", "id=4 sha256=bbb editor=1", "editor1", t2)
+	applyResourceAuthorEvent(&authors, "windows-answer.metadata", "id=4 title=New Title", "editor2", t3)
+
+	applyResourceAuthorEvent(&authors, "ubuntu-autoinstall.create", "7", "u_creator", t1)
+	applyResourceAuthorEvent(&authors, "ubuntu-autoinstall.update", "7", "u_editor1", t2)
+	applyResourceAuthorEvent(&authors, "ubuntu-autoinstall.metadata", "id=7 title=Renamed", "", t3)
+
+	if authors.Answers[4] != "creator" {
+		t.Fatalf("windows creator = %q, want creator", authors.Answers[4])
+	}
+	if got := authors.AnswerEdited[4]; got.Actor != "editor2" || !got.At.Equal(t3) {
+		t.Fatalf("windows last edit = %+v, want editor2 @ %v", got, t3)
+	}
+	if authors.UbuntuAnswers[7] != "u_creator" {
+		t.Fatalf("ubuntu creator = %q, want u_creator", authors.UbuntuAnswers[7])
+	}
+	// Empty actor (deleted user) must still preserve the edit timestamp.
+	if got := authors.UbuntuAnswerEdited[7]; got.Actor != "" || !got.At.Equal(t3) {
+		t.Fatalf("ubuntu last edit = %+v, want empty actor @ %v", got, t3)
+	}
+
+	cloned := authors.clone()
+	cloned.AnswerEdited[4] = ResourceEdit{Actor: "mutated", At: t1}
+	cloned.UbuntuAnswerEdited[7] = ResourceEdit{Actor: "mutated", At: t1}
+	if authors.AnswerEdited[4].Actor != "editor2" || authors.UbuntuAnswerEdited[7].Actor != "" {
+		t.Fatalf("clone mutated original ResourceAuthors: %+v", authors)
+	}
+}

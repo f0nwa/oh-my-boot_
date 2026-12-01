@@ -36,6 +36,10 @@ type ubuntuAutoinstallEditorView struct {
 	ISOSelected                                                          int64
 	EditID                                                               int64
 	EditSHA                                                              string
+	CreatedBy                                                            string
+	CreatedAt                                                            time.Time
+	UpdatedBy                                                            string
+	UpdatedAt                                                            time.Time
 	MenuCount                                                            int
 }
 
@@ -254,6 +258,7 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.update", "ok", strconv.FormatInt(updated.ID, 10))
+		s.InvalidateResourceAuthorsCache()
 		msg := fmt.Sprintf("Скрипт #%d «%s» обновлён", updated.ID, updated.Title)
 		http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)
 		return
@@ -314,6 +319,7 @@ func (s *Server) ubuntuAutoinstallFile(w http.ResponseWriter, r *http.Request) {
 				CanSave:     token != "",
 				EditID:      file.ID,
 				EditSHA:     file.SHA256,
+				CreatedAt:   file.CreatedAt,
 			})
 			return
 		}

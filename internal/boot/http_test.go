@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -664,6 +666,98 @@ func TestBootGateRateLimitsLocalBootEvents(t *testing.T) {
 	if len(events) != 12 {
 		t.Fatalf("recorded %d local_boot events for 20 requests from one IP, want 12", len(events))
 	}
+}
+
+func TestBootHelloAccessAndRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disallowed IP gets 403.
+	reqDenied := httptest.NewRequest(http.MethodGet, "/boot/hello?platform=efi", nil)
+	reqDenied.RemoteAddr = "192.168.10.50:1234"
+	recDenied := httptest.NewRecorder()
+	h.ServeHTTP(recDenied, reqDenied)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("disallowed /boot/hello status=%d, want 403", recDenied.Code)
+	}
+	// Burst from allowed IP hits 429.
+	var limited bool
+	for i := 0; i < 40; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/hello?platform=efi", nil)
+		req.RemoteAddr = "10.30.0.77:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("expected 429 on /boot/hello burst")
+	}
+}
+
+func TestAssetsConcurrencyLimitReturns503(t *testing.T) {
+	orig := maxConcurrentAssetTransfers
+	maxConcurrentAssetTransfers = 1
+	defer func() { maxConcurrentAssetTransfers = orig }()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "boot.wim"), bytes.Repeat([]byte("A"), 128<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	bw := &blockingResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		started:        started,
+		release:        release,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(bw, httptest.NewRequest(http.MethodGet, "/assets/boot.wim", nil))
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first asset transfer to start")
+	}
+
+	recOver := httptest.NewRecorder()
+	h.ServeHTTP(recOver, httptest.NewRequest(http.MethodGet, "/assets/boot.wim", nil))
+	if recOver.Code != http.StatusServiceUnavailable {
+		t.Fatalf("second concurrent asset status=%d, want 503", recOver.Code)
+	}
+	if recOver.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 503")
+	}
+
+	close(release)
+	<-done
+}
+
+type blockingResponseWriter struct {
+	http.ResponseWriter
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingResponseWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		close(w.started)
+		<-w.release
+	})
+	return w.ResponseWriter.Write(p)
 }
 
 func TestBootGateResponsesAndSanitization(t *testing.T) {

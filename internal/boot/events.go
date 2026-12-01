@@ -14,14 +14,19 @@ type EventStore interface {
 
 // Recorder keeps database work outside the HTTP request path.
 type Recorder struct {
-	mu     sync.Mutex
-	queue  chan Event
-	done   chan struct{}
-	closed bool
-	store  EventStore
+	mu        sync.Mutex
+	queue     chan Event
+	telemetry chan Event
+	done      chan struct{}
+	closed    bool
+	store     EventStore
 	// lookupMAC finds a client hardware address by IP; tests replace it.
 	lookupMAC func(string) string
 	fallback  *log.Logger
+}
+
+func isTelemetryEvent(kind string) bool {
+	return kind == "hello" || kind == "ubuntu_install"
 }
 
 func NewRecorder(store EventStore, fallback *log.Logger) *Recorder {
@@ -30,6 +35,7 @@ func NewRecorder(store EventStore, fallback *log.Logger) *Recorder {
 	}
 	r := &Recorder{
 		queue:     make(chan Event, 256),
+		telemetry: make(chan Event, 256),
 		done:      make(chan struct{}),
 		store:     store,
 		lookupMAC: readNeighborMAC,
@@ -45,8 +51,12 @@ func (r *Recorder) Record(event Event) {
 		r.mu.Unlock()
 		return
 	}
+	ch := r.queue
+	if isTelemetryEvent(event.Kind) {
+		ch = r.telemetry
+	}
 	select {
-	case r.queue <- event:
+	case ch <- event:
 		r.mu.Unlock()
 	default:
 		r.mu.Unlock()
@@ -59,6 +69,7 @@ func (r *Recorder) Close(ctx context.Context) error {
 	if !r.closed {
 		r.closed = true
 		close(r.queue)
+		close(r.telemetry)
 	}
 	r.mu.Unlock()
 	select {
@@ -71,20 +82,52 @@ func (r *Recorder) Close(ctx context.Context) error {
 
 func (r *Recorder) run() {
 	defer close(r.done)
-	for event := range r.queue {
-		if event.MAC == "" && r.lookupMAC != nil {
-			event.MAC = r.lookupMAC(remoteIP(event.RemoteAddr))
+	q := r.queue
+	tel := r.telemetry
+	for q != nil || tel != nil {
+		// Prioritize critical boot events over telemetry when both are ready.
+		if q != nil {
+			select {
+			case event, ok := <-q:
+				if !ok {
+					q = nil
+					continue
+				}
+				r.persist(event)
+				continue
+			default:
+			}
 		}
-		if r.store == nil {
-			r.logFallback(event, nil)
-			continue
+		select {
+		case event, ok := <-q:
+			if !ok {
+				q = nil
+				continue
+			}
+			r.persist(event)
+		case event, ok := <-tel:
+			if !ok {
+				tel = nil
+				continue
+			}
+			r.persist(event)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := r.store.Insert(ctx, event)
-		cancel()
-		if err != nil {
-			r.logFallback(event, err)
-		}
+	}
+}
+
+func (r *Recorder) persist(event Event) {
+	if event.MAC == "" && r.lookupMAC != nil {
+		event.MAC = r.lookupMAC(remoteIP(event.RemoteAddr))
+	}
+	if r.store == nil {
+		r.logFallback(event, nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	err := r.store.Insert(ctx, event)
+	cancel()
+	if err != nil {
+		r.logFallback(event, err)
 	}
 }
 

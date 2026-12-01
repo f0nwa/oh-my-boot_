@@ -18,7 +18,7 @@ const (
 	maxUbuntuReportBodyBytes = 16 << 10
 	ubuntuReportDedupeWindow = 5 * time.Minute
 	ubuntuErrorDedupeWindow  = 10 * time.Second
-	maxUbuntuDedupeEntries   = 1024
+	maxUbuntuDedupeEntries   = 4096
 )
 
 type ubuntuReportPayload struct {
@@ -64,7 +64,19 @@ func (d *ubuntuReportDeduper) allow(ip, stage, desc string, now time.Time) bool 
 			}
 		}
 		if len(d.seen) >= maxUbuntuDedupeEntries {
-			clear(d.seen)
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, v := range d.seen {
+				if first || v.at.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = v.at
+					first = false
+				}
+			}
+			if !first {
+				delete(d.seen, oldestKey)
+			}
 		}
 	}
 	d.seen[ip] = ubuntuReportSeen{stage: stage, desc: desc, at: now}
@@ -131,6 +143,7 @@ func ubuntuReportPath(stage, name, desc string) string {
 }
 
 func handleUbuntuReport(publisher *Publisher, record func(Event), deduper *ubuntuReportDeduper) http.HandlerFunc {
+	reportLimiter := newBootRateLimiter(60, time.Minute, 1024)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
@@ -139,6 +152,10 @@ func handleUbuntuReport(publisher *Publisher, record func(Event), deduper *ubunt
 		}
 		if !publisher.Access().Allows(r.RemoteAddr) {
 			http.NotFound(w, r)
+			return
+		}
+		if !reportLimiter.allow(clientIPKey(r.RemoteAddr)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxUbuntuReportBodyBytes+1))

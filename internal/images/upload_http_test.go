@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type uploadRepository struct {
 	httpRepository
+	mu       sync.Mutex
 	recorded []Image
 }
 
@@ -35,7 +37,7 @@ func (r *pausedUploadReader) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
-func TestImagesUploadRejectsConcurrentUploadToSameStorage(t *testing.T) {
+func TestImagesUploadAllowsConcurrentDistinctPathsAndRejectsSamePath(t *testing.T) {
 	root := realTempDir(t)
 	key := "0123456789abcdef0123456789abcdef"
 	repo := &uploadRepository{httpRepository: httpRepository{memoryRepository: memoryRepository{
@@ -54,18 +56,76 @@ func TestImagesUploadRejectsConcurrentUploadToSameStorage(t *testing.T) {
 		server.Handler().ServeHTTP(httptest.NewRecorder(), req)
 	}()
 	<-reader.started
+	// Same path on the same storage must return 409 Conflict.
+	dup := httptest.NewRequest(http.MethodPost, "/smb-storages/7/upload?name=first.iso", strings.NewReader("y"))
+	dup.ContentLength = 1
+	resDup := httptest.NewRecorder()
+	server.Handler().ServeHTTP(resDup, dup)
+	if resDup.Code != http.StatusConflict {
+		close(reader.release)
+		<-done
+		t.Fatalf("duplicate path upload status=%d body=%s, want 409", resDup.Code, resDup.Body.String())
+	}
+	// Distinct path on the same storage must succeed concurrently.
 	second := httptest.NewRequest(http.MethodPost, "/smb-storages/7/upload?name=second.iso", strings.NewReader("y"))
 	second.ContentLength = 1
-	res := httptest.NewRecorder()
-	server.Handler().ServeHTTP(res, second)
+	resSecond := httptest.NewRecorder()
+	server.Handler().ServeHTTP(resSecond, second)
 	close(reader.release)
 	<-done
-	if res.Code != http.StatusConflict {
-		t.Fatalf("second upload status=%d body=%s", res.Code, res.Body.String())
+	if resSecond.Code != http.StatusCreated {
+		t.Fatalf("distinct path upload status=%d body=%s, want 201", resSecond.Code, resSecond.Body.String())
+	}
+}
+
+func TestUploadISOIdleReadTimeout(t *testing.T) {
+	orig := uploadIdleReadTimeout
+	uploadIdleReadTimeout = 100 * time.Millisecond
+	defer func() { uploadIdleReadTimeout = orig }()
+
+	root := realTempDir(t)
+	repo := &uploadRepository{httpRepository: httpRepository{memoryRepository: memoryRepository{
+		storages: map[int64]Storage{1: {ID: 1, Kind: "local", Root: root, State: "ready"}},
+		images:   map[int64]map[string]Image{}, state: map[int64]string{1: "ready"},
+	}}}
+	server := NewServer(repo)
+	ts := httptest.NewServer(server.Handler())
+	defer ts.Close()
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() {
+		_, _ = pw.Write([]byte("partial"))
+		// Stall without closing pw so server hits idle read deadline.
+	}()
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/storages/1/upload?name=stalled.iso&stream=1", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusCreated {
+			t.Fatal("stalled upload unexpectedly succeeded")
+		}
+	}
+	// Temporary .part file must be cleaned up.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".part") {
+			t.Fatalf("stale .part file left after idle timeout: %s", e.Name())
+		}
 	}
 }
 
 func (r *uploadRepository) RecordUpload(_ context.Context, image Image) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.recorded = append(r.recorded, image)
 	return nil
 }

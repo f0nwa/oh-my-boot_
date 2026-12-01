@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const statusFilename = "status.json"
@@ -18,11 +19,12 @@ type Release struct {
 }
 
 type Status struct {
-	ID      string  `json:"id,omitempty"`
-	State   string  `json:"state"`
-	Phase   string  `json:"phase,omitempty"`
-	Reason  string  `json:"reason,omitempty"`
-	Release Release `json:"release"`
+	ID         string     `json:"id,omitempty"`
+	State      string     `json:"state"`
+	Phase      string     `json:"phase,omitempty"`
+	Reason     string     `json:"reason,omitempty"`
+	Release    Release    `json:"release"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 func loadStatus(dir string) (Status, error) {

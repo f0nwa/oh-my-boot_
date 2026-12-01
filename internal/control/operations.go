@@ -51,9 +51,12 @@ type Operation struct {
 	Actions    []OperationAction `json:"actions,omitempty"`
 	Meta       map[string]string `json:"meta,omitempty"`
 
-	cancelPermission  string
-	receiptKey        string
-	redactForNonAdmin bool
+	FinishedAtDisplay string `json:"finished_at_display,omitempty"`
+
+	cancelPermission    string
+	receiptKey          string
+	redactForNonAdmin   bool
+	finishedAtEstimated bool // Used for ordering and retention when the source has no completion time.
 }
 
 type OperationsHeaderSummary struct {
@@ -121,6 +124,9 @@ func (op Operation) forViewer(role, lang string, now time.Time) Operation {
 			end = *op.FinishedAt
 		}
 		op.ElapsedSec = max(0, int64(end.Sub(*op.StartedAt).Seconds()))
+	}
+	if op.FinishedAt != nil && !op.finishedAtEstimated {
+		op.FinishedAtDisplay = op.FinishedAt.In(serverLocation()).Format("2006-01-02 15:04")
 	}
 	op.Cancelable = op.checkCancel(role) == nil
 	if op.Cancelable {

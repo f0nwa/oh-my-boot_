@@ -1632,7 +1632,9 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .ops-stats,.ops-actions{display:flex;flex-wrap:wrap;gap:4px 10px}
 .ops-actions .btn{border-color:var(--line)}
 .ops-stats{font-size:11px}
-.ops-elapsed{margin-left:auto}
+.ops-elapsed{margin-left:auto;font-family:var(--sans);white-space:nowrap}
+.ops-elapsed [data-ops-elapsed],.ops-finished-at{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.ops-finished-at{white-space:nowrap}
 .ops-footer{border-top:1px solid var(--line)}
 .ops-empty{margin:14px 0}
 #ops-error{margin:8px 14px;flex:none}

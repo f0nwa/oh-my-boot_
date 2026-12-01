@@ -30,7 +30,7 @@ type Storage interface {
 	AnswerCheckHistory(context.Context, string, int64, int64) ([]AnswerCheck, error)
 	SetUserLanguage(context.Context, int64, string) error
 	SetUserTheme(context.Context, int64, string) error
-	ChangeOwnPassword(context.Context, int64, string, string, string) error
+	ChangeOwnPassword(context.Context, int64, string, string, string) (string, error)
 	Login(context.Context, string, string) (User, string, error)
 	Session(context.Context, string) (User, error)
 	Logout(context.Context, string) error
@@ -248,6 +248,7 @@ type Server struct {
 	opsOnce           sync.Once
 	opsCenter         *OperationCenter
 	updateClient      *http.Client
+	totpLimiter       totpRateLimiter
 }
 
 type requestContext struct {
@@ -840,13 +841,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		if u.TOTPEnabled {
 			if trustCookie, err := r.Cookie(trustedBrowserCookieName); err == nil && trustCookie.Value != "" {
-				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), u.ID, trustCookie.Value, r.UserAgent(), trustedBrowserLifetime); ok {
+				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), u.ID, trustCookie.Value, r.UserAgent()); ok {
 					tok, serr := ts.CreateLocalSession(r.Context(), u.ID)
 					if serr != nil {
 						http.Error(w, "Ошибка", http.StatusInternalServerError)
 						return
 					}
-					http.SetCookie(w, makeTrustedBrowserCookie(trustCookie.Value))
 					http.SetCookie(w, &http.Cookie{Name: "omb_session", Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: time.Now().Add(sessionLifetime)})
 					http.SetCookie(w, &http.Cookie{Name: "omb_login_csrf", Path: "/login", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 					_ = s.Store.Audit(r.Context(), u.ID, "login", "ok", "2fa=trusted_browser")
@@ -859,6 +859,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 					http.Redirect(w, r, "/", 303)
 					return
 				}
+			}
+			if s.totpLimiter.isLocked(u.ID, time.Now()) {
+				http.Redirect(w, r, "/login?error="+url.QueryEscape("Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут."), http.StatusSeeOther)
+				return
 			}
 			chToken, cerr := ts.CreateLogin2FAChallenge(r.Context(), u.ID, login2FAChallengeTTL)
 			if cerr != nil {

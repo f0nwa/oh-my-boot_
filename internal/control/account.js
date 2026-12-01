@@ -389,6 +389,8 @@
       show2FAError(regen2FADialog, '');
       var pw = regen2FADialog.querySelector('input[name="current_password"]');
       if (pw) pw.value = '';
+      var rcode = regen2FADialog.querySelector('input[name="code"]');
+      if (rcode) rcode.value = '';
       regen2FADialog.showModal();
       if (pw) pw.focus();
       return;
@@ -397,6 +399,8 @@
       event.preventDefault();
       var dpw = disable2FADialog.querySelector('input[name="current_password"]');
       if (dpw) dpw.value = '';
+      var dcode = disable2FADialog.querySelector('input[name="code"]');
+      if (dcode) dcode.value = '';
       disable2FADialog.querySelectorAll('[data-dialog-error]').forEach(function (el) { el.hidden = true; });
       disable2FADialog.showModal();
       if (dpw) dpw.focus();

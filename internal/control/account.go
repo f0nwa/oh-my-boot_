@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"net/http"
+	"time"
 	"unicode/utf8"
 )
 
@@ -37,7 +38,7 @@ func (s *Server) accountPage(w http.ResponseWriter, r *http.Request) {
 				trustedCount = cnt
 			}
 			if trustCookie, err := r.Cookie(trustedBrowserCookieName); err == nil && trustCookie.Value != "" {
-				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), info.User.ID, trustCookie.Value, r.UserAgent(), trustedBrowserLifetime); ok {
+				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), info.User.ID, trustCookie.Value, r.UserAgent()); ok {
 					thisBrowserTrusted = true
 				}
 			}
@@ -87,7 +88,7 @@ func (s *Server) handleOwnPasswordUpdate(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "Новый пароль должен содержать не меньше 12 символов", http.StatusBadRequest)
 		return
 	}
-	err := s.Store.ChangeOwnPassword(r.Context(), info.User.ID, info.Token, r.FormValue("current_password"), next)
+	newToken, err := s.Store.ChangeOwnPassword(r.Context(), info.User.ID, info.Token, r.FormValue("current_password"), next)
 	switch {
 	case errors.Is(err, errWrongPassword):
 		_ = s.Store.Audit(r.Context(), info.User.ID, "account.password", "error", "wrong current password")
@@ -101,6 +102,18 @@ func (s *Server) handleOwnPasswordUpdate(w http.ResponseWriter, r *http.Request,
 		_ = s.Store.Audit(r.Context(), info.User.ID, "account.password", "error", "")
 		http.Error(w, "Не удалось сменить пароль", http.StatusServiceUnavailable)
 	default:
+		if newToken != "" {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "omb_session",
+				Value:    newToken,
+				Path:     "/",
+				Secure:   true,
+				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
+				Expires:  time.Now().Add(sessionLifetime),
+			})
+		}
+		clearTrustedBrowserCookie(w)
 		_ = s.Store.Audit(r.Context(), info.User.ID, "account.password", "ok", "")
 		http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 	}

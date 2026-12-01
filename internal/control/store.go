@@ -407,6 +407,19 @@ func (s Store) ChangeUser(ctx context.Context, id, actorID int64, role string, e
 	if _, err := tx.Exec(ctx, "UPDATE users SET role=$2,enabled=$3 WHERE id=$1", id, role, enabled); err != nil {
 		return err
 	}
+	if !enabled {
+		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1", id); err != nil {
+			return err
+		}
+	}
+	if role != oldRole || !enabled {
+		if _, err := tx.Exec(ctx, "DELETE FROM login_2fa_challenges WHERE user_id=$1", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM user_trusted_browsers WHERE user_id=$1", id); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -436,6 +449,12 @@ func (s Store) ResetPasswordWithOptions(ctx context.Context, id int64, password 
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM login_2fa_challenges WHERE user_id=$1", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM user_trusted_browsers WHERE user_id=$1", id); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -611,41 +630,58 @@ func (s Store) SetUserTheme(ctx context.Context, id int64, theme string) error {
 }
 
 // ChangeOwnPassword replaces a user's password after checking the current one,
-// and ends the user's other sessions while keeping the current one.
-func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, current, next string) error {
+// revokes all existing sessions, 2FA challenges, and trusted browsers, and
+// issues a fresh rotated session token for the current session.
+func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, current, next string) (string, error) {
 	if utf8.RuneCountInString(next) < 12 {
-		return errShortPassword
+		return "", errShortPassword
 	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback(ctx)
 	var authSource string
 	var hash string
 	if err := tx.QueryRow(ctx, "SELECT auth_source, coalesce(password_hash,'') FROM users WHERE id=$1 AND enabled FOR UPDATE", id).Scan(&authSource, &hash); err != nil {
-		return err
+		return "", err
 	}
 	if authSource != AuthSourceLocal {
-		return errExternalUserAction
+		return "", errExternalUserAction
 	}
 	if !VerifyPassword(hash, current) {
-		return errWrongPassword
+		return "", errWrongPassword
 	}
 	if VerifyPassword(hash, next) {
-		return errSamePassword
+		return "", errSamePassword
 	}
 	newHash, err := HashPassword(next)
 	if err != nil {
-		return err
+		return "", err
+	}
+	newToken, err := randomToken()
+	if err != nil {
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash=$2, password_changed_at=now(), must_change_password=false WHERE id=$1", id, newHash); err != nil {
-		return err
+		return "", err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2", id, tokenHash(sessionToken)); err != nil {
-		return err
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1", id); err != nil {
+		return "", err
 	}
-	return tx.Commit(ctx)
+	if _, err := tx.Exec(ctx, "DELETE FROM login_2fa_challenges WHERE user_id=$1", id); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM user_trusted_browsers WHERE user_id=$1", id); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO sessions (token_hash,user_id,auth_source,expires_at) VALUES ($1,$2,'local',$3)", tokenHash(newToken), id, time.Now().Add(sessionLifetime)); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return newToken, nil
 }
 
 // Machines returns the book of machines, most recently seen first.

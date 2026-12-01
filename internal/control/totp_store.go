@@ -23,7 +23,7 @@ type TOTPStore interface {
 	VerifyLocalPasswordByID(ctx context.Context, userID int64, password string) error
 	CreateLocalSession(ctx context.Context, userID int64) (string, error)
 	UserTOTPSecret(ctx context.Context, userID int64) (secretEnc []byte, enabled bool, lastStep int64, err error)
-	EnableUserTOTP(ctx context.Context, userID int64, secretEnc []byte, lastStep int64, codeHashes []string) error
+	EnableUserTOTP(ctx context.Context, userID int64, keepSessionToken string, secretEnc []byte, lastStep int64, codeHashes []string) error
 	DisableUserTOTP(ctx context.Context, userID int64) error
 	ResetUserTOTP(ctx context.Context, userID int64) error
 	ReplaceRecoveryCodes(ctx context.Context, userID int64, codeHashes []string) error
@@ -36,7 +36,7 @@ type TOTPStore interface {
 	DeleteLogin2FAChallenge(ctx context.Context, token string) error
 
 	CreateTrustedBrowser(ctx context.Context, userID int64, userAgent string, ttl time.Duration) (string, error)
-	ValidateTrustedBrowser(ctx context.Context, userID int64, token string, userAgent string, ttl time.Duration) (bool, error)
+	ValidateTrustedBrowser(ctx context.Context, userID int64, token string, userAgent string) (bool, error)
 	RevokeUserTrustedBrowsers(ctx context.Context, userID int64) error
 	CountUserTrustedBrowsers(ctx context.Context, userID int64) (int, error)
 }
@@ -82,7 +82,7 @@ func (s Store) UserTOTPSecret(ctx context.Context, userID int64) ([]byte, bool, 
 	return secret, enabled, lastStep, err
 }
 
-func (s Store) EnableUserTOTP(ctx context.Context, userID int64, secretEnc []byte, lastStep int64, codeHashes []string) error {
+func (s Store) EnableUserTOTP(ctx context.Context, userID int64, keepSessionToken string, secretEnc []byte, lastStep int64, codeHashes []string) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -101,6 +101,17 @@ func (s Store) EnableUserTOTP(ctx context.Context, userID int64, secretEnc []byt
 	}
 	for _, h := range codeHashes {
 		if _, err := tx.Exec(ctx, `INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, h); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM login_2fa_challenges WHERE user_id=$1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_trusted_browsers WHERE user_id=$1`, userID); err != nil {
+		return err
+	}
+	if keepSessionToken != "" {
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, tokenHash(keepSessionToken)); err != nil {
 			return err
 		}
 	}
@@ -208,7 +219,7 @@ func (s Store) ConsumeRecoveryCode(ctx context.Context, userID int64, codeHash s
 }
 
 func (s Store) CreateLogin2FAChallenge(ctx context.Context, userID int64, ttl time.Duration) (string, error) {
-	_, _ = s.Pool.Exec(ctx, `DELETE FROM login_2fa_challenges WHERE expires_at < now()`)
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM login_2fa_challenges WHERE user_id=$1 OR expires_at < now()`, userID)
 	token, err := randomToken()
 	if err != nil {
 		return "", err
@@ -267,17 +278,16 @@ func (s Store) CreateTrustedBrowser(ctx context.Context, userID int64, userAgent
 	}
 	expiresAt := time.Now().Add(ttl)
 	_, err = s.Pool.Exec(ctx, `INSERT INTO user_trusted_browsers (user_id, token_hash, user_agent, created_at, last_used_at, expires_at) VALUES ($1, $2, $3, now(), now(), $4)`,
-		userID, tokenHash(token), userAgent, expiresAt)
+		userID, tokenHash(token), tokenHash(userAgent), expiresAt)
 	return token, err
 }
 
-func (s Store) ValidateTrustedBrowser(ctx context.Context, userID int64, token string, userAgent string, ttl time.Duration) (bool, error) {
+func (s Store) ValidateTrustedBrowser(ctx context.Context, userID int64, token string, userAgent string) (bool, error) {
 	if token == "" {
 		return false, nil
 	}
-	expiresAt := time.Now().Add(ttl)
-	tag, err := s.Pool.Exec(ctx, `UPDATE user_trusted_browsers SET last_used_at=now(), expires_at=$1 WHERE user_id=$2 AND token_hash=$3 AND expires_at > now()`,
-		expiresAt, userID, tokenHash(token))
+	tag, err := s.Pool.Exec(ctx, `UPDATE user_trusted_browsers SET last_used_at=now() WHERE user_id=$1 AND token_hash=$2 AND user_agent=$3 AND expires_at > now()`,
+		userID, tokenHash(token), tokenHash(userAgent))
 	if err != nil {
 		return false, err
 	}

@@ -82,7 +82,7 @@ func (f *fakeTOTPStore) CreateLocalSession(_ context.Context, _ int64) (string, 
 func (f *fakeTOTPStore) UserTOTPSecret(_ context.Context, _ int64) ([]byte, bool, int64, error) {
 	return f.secretEnc, f.user.TOTPEnabled, f.user.TOTPLastStep, nil
 }
-func (f *fakeTOTPStore) EnableUserTOTP(_ context.Context, _ int64, secretEnc []byte, lastStep int64, codeHashes []string) error {
+func (f *fakeTOTPStore) EnableUserTOTP(_ context.Context, _ int64, keepSessionToken string, secretEnc []byte, lastStep int64, codeHashes []string) error {
 	now := time.Now()
 	f.secretEnc = secretEnc
 	f.user.TOTPEnabled = true
@@ -93,6 +93,10 @@ func (f *fakeTOTPStore) EnableUserTOTP(_ context.Context, _ int64, secretEnc []b
 		f.codes[h] = false
 	}
 	for k := range f.sessions {
+		if keepSessionToken != "" && k != keepSessionToken {
+			delete(f.sessions, k)
+			continue
+		}
 		f.sessions[k] = f.user
 	}
 	return nil
@@ -180,21 +184,20 @@ func (f *fakeTOTPStore) CreateTrustedBrowser(_ context.Context, userID int64, us
 	}
 	f.trusted[tokenHash(tok)] = &fakeTrustedDevice{
 		userID:    userID,
-		userAgent: userAgent,
+		userAgent: tokenHash(userAgent),
 		expiresAt: time.Now().Add(ttl),
 	}
 	return tok, nil
 }
 
-func (f *fakeTOTPStore) ValidateTrustedBrowser(_ context.Context, userID int64, token string, _ string, ttl time.Duration) (bool, error) {
+func (f *fakeTOTPStore) ValidateTrustedBrowser(_ context.Context, userID int64, token string, userAgent string) (bool, error) {
 	if token == "" {
 		return false, nil
 	}
 	dev, ok := f.trusted[tokenHash(token)]
-	if !ok || dev.userID != userID || time.Now().After(dev.expiresAt) {
+	if !ok || dev.userID != userID || dev.userAgent != tokenHash(userAgent) || time.Now().After(dev.expiresAt) {
 		return false, nil
 	}
-	dev.expiresAt = time.Now().Add(ttl)
 	return true, nil
 }
 
@@ -547,8 +550,11 @@ func TestTrustedBrowser2FAEndToEndFlow(t *testing.T) {
 			newSessionCookie = c
 		}
 	}
-	if refreshedTrustCookie == nil || newSessionCookie == nil {
-		t.Fatal("expected refreshed trust cookie and new session cookie on bypass")
+	if refreshedTrustCookie != nil {
+		t.Fatal("omb_2fa_trust must not be sliding-refreshed on bypass")
+	}
+	if newSessionCookie == nil {
+		t.Fatal("expected new session cookie on bypass")
 	}
 
 	// 5. GET /account shows trusted browsers count and revoke button

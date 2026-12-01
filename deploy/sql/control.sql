@@ -318,10 +318,12 @@ CREATE TABLE IF NOT EXISTS answer_installation_checks (
  user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
  author TEXT NOT NULL,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ,
  CHECK (num_nonnulls(windows_answer_id,ubuntu_autoinstall_id) = 1)
 );
 ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL;
 ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS profile_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS answer_checks_windows_idx ON answer_installation_checks (windows_answer_id,id DESC) WHERE windows_answer_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS answer_checks_ubuntu_idx ON answer_installation_checks (ubuntu_autoinstall_id,id DESC) WHERE ubuntu_autoinstall_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS answer_checks_profile_idx ON answer_installation_checks (COALESCE(windows_answer_id,0), COALESCE(ubuntu_autoinstall_id,0), COALESCE(windows_profile_id,0), profile_title, id DESC);

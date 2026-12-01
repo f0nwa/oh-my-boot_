@@ -18,17 +18,24 @@
 {{define "answer_check_dialog"}}
 <dialog id="answer-check-dialog" class="user-dialog answer-check-dialog" aria-labelledby="answer-check-heading"
  data-success="{{t "Установка успешна"}}" data-failure="{{t "Ошибка установки"}}" data-empty="{{t "Проверок пока нет"}}" data-old="{{t "Для прежнего содержимого"}}"
- data-load-error="{{t "Не удалось прочитать историю проверок"}}" data-save-error="{{t "Не удалось сохранить результат проверки"}}" data-saved="{{t "Результат проверки сохранён"}}" data-loading="{{t "Загрузка…"}}">
+ data-load-error="{{t "Не удалось прочитать историю проверок"}}" data-save-error="{{t "Не удалось сохранить результат проверки"}}" data-saved="{{t "Результат проверки сохранён"}}" data-loading="{{t "Загрузка…"}}"
+ data-edit-label="{{t "Изменить"}}" data-delete-label="{{t "Удалить"}}" data-actions-label="{{t "Действия"}}" data-edited-prefix="{{t "изменено"}}"
+ data-edit-banner="{{t "Редактирование записи"}}" data-edit-submit="{{t "Сохранить изменения"}}" data-record-submit="{{t "Записать результат"}}"
+ data-record-hint="{{t "Автор и дата сохранятся автоматически. Результат относится к этому файлу ответов."}}"
+ data-edit-hint="{{t "Автор и дата создания сохранятся. Изменения относятся к этой записи проверки."}}"
+ data-delete-confirm="{{t "Удалить эту запись из истории проверок?"}}" data-cancel-label="{{t "Отмена"}}"
+ data-delete-error="{{t "Не удалось удалить запись проверки"}}">
 <h2 id="answer-check-heading">{{t "Проверка установки"}}</h2><p class="answer-check-title"></p>
 <p class="error" data-check-error role="alert" hidden></p>
+<div class="answer-check-edit-banner" data-check-edit-banner hidden><span data-check-edit-banner-text></span><button type="button" class="btn btn-ghost" data-check-edit-cancel>{{t "Отменить"}}</button></div>
 <form id="answer-check-form" class="machine-form" hidden>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}"><input type="hidden" name="sha256">
 <label data-check-profile-wrap><span>{{t "Образ Windows"}} <span class="muted">· {{t "необязательно"}}</span></span><select name="windows_profile_id"><option value="">{{t "Не выбран (общая проверка)"}}</option>{{range .WindowsProfiles}}{{if and (eq .State "ready") (eq .BootMode "")}}<option value="{{.ID}}">{{.Title}}</option>{{end}}{{end}}</select></label>
 <fieldset class="answer-check-options"><legend>{{t "Результат"}}</legend><label><input type="radio" name="result" value="success" required> {{t "Установка успешна"}}</label><label><input type="radio" name="result" value="failure" required> {{t "Ошибка установки"}}</label></fieldset>
 <label><span>{{t "Машина или модель"}} <span class="muted">· {{t "необязательно"}}</span></span><input name="machine" maxlength="200" autocomplete="off"></label>
 <label><span>{{t "Комментарий"}} <span class="muted">· {{t "необязательно"}}</span></span><textarea name="comment" maxlength="2000" rows="3"></textarea></label>
-<p class="hint">{{t "Автор и дата сохранятся автоматически. Результат относится к этому файлу ответов."}}</p>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button class="btn btn-primary" type="submit" data-check-submit>{{t "Записать результат"}}</button></div>
+<p class="hint" data-check-form-hint>{{t "Автор и дата сохранятся автоматически. Результат относится к этому файлу ответов."}}</p>
+<div class="user-dialog-actions"><button type="button" class="btn" data-check-form-cancel>{{t "Отмена"}}</button><button class="btn btn-primary" type="submit" data-check-submit>{{t "Записать результат"}}</button></div>
 </form>
 <section class="answer-check-history-section" aria-labelledby="answer-check-history-heading"><h3 id="answer-check-history-heading">{{t "История проверок"}}</h3><div data-check-history-list aria-live="polite"></div><button type="button" class="secondary" data-check-more hidden>{{t "Показать ещё"}}</button></section>
 <div class="user-dialog-actions" data-check-view-close><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>

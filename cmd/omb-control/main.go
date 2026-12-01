@@ -79,6 +79,9 @@ func main() {
 		"/var/lib/omb-control/sftp_host_ed25519_key",
 		control.SFTPHooks{
 			Authenticate: func(ctx context.Context, username, password string) (control.User, error) {
+				if server != nil {
+					return server.AuthenticateSFTPUser(ctx, username, password)
+				}
 				return store.AuthenticateFSUser(ctx, username, password)
 			},
 			IsLocalMaintenance: func(ctx context.Context) bool {

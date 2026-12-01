@@ -210,6 +210,9 @@ func (s *Server) integrationLDAPSave(w http.ResponseWriter, r *http.Request) {
 				LastTestOK:     lastTestOK,
 				LastTestDetail: lastTestDetail,
 			})
+			_ = es.RevokeProviderSessions(r.Context(), AuthSourceLDAP)
+			s.invalidateExternalProviderCache(AuthSourceLDAP)
+			s.revokeProviderFSAccess(r.Context(), AuthSourceLDAP)
 			_ = s.Store.Audit(r.Context(), info.User.ID, "integrations.ldap.save", "error", "enable test failed")
 			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Настройки сохранены, но включение отклонено: "+testErr.Error()), http.StatusSeeOther)
 			return
@@ -235,6 +238,9 @@ func (s *Server) integrationLDAPSave(w http.ResponseWriter, r *http.Request) {
 	if criticalChanged || !nextEnabled {
 		_ = es.RevokeProviderSessions(r.Context(), AuthSourceLDAP)
 		s.invalidateExternalProviderCache(AuthSourceLDAP)
+	}
+	if !nextEnabled {
+		s.revokeProviderFSAccess(r.Context(), AuthSourceLDAP)
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "integrations.ldap.save", "ok", fmt.Sprintf("enabled=%v server=%s", nextEnabled, cfg.ServerURL))
 	msg := "Настройки Active Directory / LDAP сохранены"
@@ -382,6 +388,9 @@ func (s *Server) integrationKeycloakSave(w http.ResponseWriter, r *http.Request)
 				LastTestOK:     lastTestOK,
 				LastTestDetail: lastTestDetail,
 			})
+			_ = es.RevokeProviderSessions(r.Context(), AuthSourceKeycloak)
+			s.invalidateExternalProviderCache(AuthSourceKeycloak)
+			s.revokeProviderFSAccess(r.Context(), AuthSourceKeycloak)
 			_ = s.Store.Audit(r.Context(), info.User.ID, "integrations.keycloak.save", "error", "enable test failed")
 			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Настройки сохранены, но включение отклонено: "+testErr.Error()), http.StatusSeeOther)
 			return
@@ -407,6 +416,9 @@ func (s *Server) integrationKeycloakSave(w http.ResponseWriter, r *http.Request)
 	if criticalChanged || !nextEnabled {
 		_ = es.RevokeProviderSessions(r.Context(), AuthSourceKeycloak)
 		s.invalidateExternalProviderCache(AuthSourceKeycloak)
+	}
+	if !nextEnabled {
+		s.revokeProviderFSAccess(r.Context(), AuthSourceKeycloak)
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "integrations.keycloak.save", "ok", fmt.Sprintf("enabled=%v issuer=%s", nextEnabled, cfg.IssuerURL))
 	msg := "Настройки Keycloak сохранены"

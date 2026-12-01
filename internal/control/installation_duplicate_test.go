@@ -202,3 +202,14 @@ func TestInstallationDuplicateEntryPointsAndPermissions(t *testing.T) {
 		t.Errorf("observer GET /installations/new?from=5: got %d, want 403", recDup.Code)
 	}
 }
+
+func TestWIMModeSwitchButtonResetsGlobalMarginAndMinHeight(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	want := ".wim-mode-btn{height:28px;min-height:0;margin:0;"
+	if !strings.Contains(string(cssBytes), want) {
+		t.Fatalf("style.css missing %q (global button margin-top/min-height would break .wim-mode-switch)", want)
+	}
+}

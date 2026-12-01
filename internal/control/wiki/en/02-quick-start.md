@@ -51,6 +51,6 @@ On [Library → Images](/images), click “Upload ISO” and add a file from you
 
 ## Step 5. Test a client boot
 
-Boot a client machine over the network (PXE) and open [Now](/). You will see each stage in real time: DHCP request, TFTP download of the bootloader (`undionly.kpxe` for BIOS or `ipxe-shim.efi` for UEFI), loading `menu.ipxe`, and the selected installation item.
+Boot a client machine over the network (PXE) and open [Activity](/). You will see each stage in real time: DHCP request, TFTP download of the bootloader (`undionly.kpxe` for BIOS or `ipxe-shim.efi` for UEFI), loading `menu.ipxe`, and the selected installation item.
 
-If a UEFI Secure Boot client downloads `ipxe-shim.efi` but never reaches `ipxe.efi` and the Now screen shows “Firmware rejected bootloader”, see [Secure Boot, iPXE shim 16.1, and UEFI CA Keys](/wiki/secure-boot).
+If a UEFI Secure Boot client downloads `ipxe-shim.efi` but never reaches `ipxe.efi` and the Activity screen shows “Firmware rejected bootloader”, see [Secure Boot, iPXE shim 16.1, and UEFI CA Keys](/wiki/secure-boot).

@@ -13,7 +13,7 @@ Network clients never see half-finished edits. All changes to the menu structure
 
 When you add a boot item to the menu, rename an entry, reorder rows, or change the timeout, changes are saved in `menu_draft` and `menu_draft_items` in the `omb_control` database.
 
-Whenever the draft differs from the published version, an amber bar appears at the top of every page (except Now):
+Whenever the draft differs from the published version, an amber bar appears at the top of every page (except Activity):
 
 - active version indicator (`v12 → draft`);
 - diff summary: `+N` added, `−N` removed, `~N` modified;

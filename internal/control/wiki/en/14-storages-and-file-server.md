@@ -58,4 +58,4 @@ Before planned NAS maintenance or replacing an image, enable **maintenance mode*
 
 - in-progress installations finish normally (**Drain** mode);
 - new image download requests receive HTTP `503`, while `omb-boot` dynamically marks affected menu entries with `[MAINTENANCE]` and displays a pause screen without republishing the draft;
-- a maintenance banner appears on the [Now](/) page.
+- a maintenance banner appears on the [Activity](/) page.

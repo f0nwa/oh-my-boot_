@@ -51,6 +51,6 @@ systemctl is-active omb-control omb-boot omb-images omb-agent omb-dnsmasq postgr
 
 ## Шаг 5. Проверьте загрузку клиента
 
-Запустите клиентскую машину по сети (PXE) и откройте страницу [Сейчас](/). Вы увидите этапы в реальном времени: запрос DHCP, скачивание загрузчика по TFTP (`undionly.kpxe` для BIOS или `ipxe-shim.efi` для UEFI), открытие `menu.ipxe` и выбранный пункт установки.
+Запустите клиентскую машину по сети (PXE) и откройте страницу [Активность](/). Вы увидите этапы в реальном времени: запрос DHCP, скачивание загрузчика по TFTP (`undionly.kpxe` для BIOS или `ipxe-shim.efi` для UEFI), открытие `menu.ipxe` и выбранный пункт установки.
 
-Если клиент с UEFI Secure Boot скачал `ipxe-shim.efi`, но не дошёл до `ipxe.efi` и на экране «Сейчас» появилась пометка «Прошивка отклонила загрузчик», откройте статью [Secure Boot, iPXE shim 16.1 и ключи UEFI CA](/wiki/secure-boot).
+Если клиент с UEFI Secure Boot скачал `ipxe-shim.efi`, но не дошёл до `ipxe.efi` и на экране «Активность» появилась пометка «Прошивка отклонила загрузчик», откройте статью [Secure Boot, iPXE shim 16.1 и ключи UEFI CA](/wiki/secure-boot).

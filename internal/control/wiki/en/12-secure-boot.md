@@ -28,7 +28,7 @@ On network boot, UEFI firmware verifies `shim` against its built-in `db` signatu
 
 Some corporate laptops (Secured-core PCs and newer Lenovo, Dell, and HP models) ship with only Windows certificates enabled in `db` (`Windows Production PCA 2011` / `Windows UEFI CA 2023`), while the BIOS option for third-party Microsoft UEFI CA bootloaders is disabled.
 
-In that case, the client downloads `ipxe-shim.efi` over TFTP, firmware silently rejects it, and `ipxe.efi` is never requested. If no iPXE request arrives within 30 s after TFTP delivers `shim`, the [Now](/) page displays the hint **“Firmware rejected bootloader”**.
+In that case, the client downloads `ipxe-shim.efi` over TFTP, firmware silently rejects it, and `ipxe.efi` is never requested. If no iPXE request arrives within 30 s after TFTP delivers `shim`, the [Activity](/) page displays the hint **“Firmware rejected bootloader”**.
 
 ## Method 1. Enabling the key in a domain (SCCM / PowerShell)
 

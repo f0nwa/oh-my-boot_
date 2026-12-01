@@ -67,7 +67,7 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 	for _, group := range groups {
 		titles = append(titles, group.Title)
 	}
-	if strings.Join(titles, ",") != "Сейчас,Меню,Библиотека,Журнал,Система" {
+	if strings.Join(titles, ",") != "Активность,Меню,Библиотека,Журнал,Система" {
 		t.Fatalf("sections=%v", titles)
 	}
 	tabs := subnav(groups)
@@ -113,7 +113,10 @@ func TestStylesheetUsesEmbeddedFontsOnly(t *testing.T) {
 	}
 }
 
-func TestNowSectionIsNowInEnglish(t *testing.T) {
+func TestNowSectionIsActivityInEnglish(t *testing.T) {
+	if got := translate(langEN, "Активность"); got != "Activity" {
+		t.Fatalf("Активность → %q", got)
+	}
 	if got := translate(langEN, "Сейчас"); got != "Now" {
 		t.Fatalf("Сейчас → %q", got)
 	}

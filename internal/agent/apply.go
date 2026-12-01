@@ -130,6 +130,12 @@ func (a *Applier) ReconcileNAT(ctx context.Context) error {
 func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := network.ValidateTFTPRoot(c.TFTPRoot); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(c.TFTPRoot); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("TFTP root must not be a symlink")
+	}
 	content, err := network.RenderDnsmasqWithHosts(c, a.hostsPath)
 	if err != nil {
 		return err

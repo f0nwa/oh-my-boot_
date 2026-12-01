@@ -22,6 +22,28 @@ const (
 const maxAllowedClientSubnets = 64
 const maxDHCPDNS = 4
 
+// DefaultTFTPRoot is the fixed base directory served by dnsmasq TFTP.
+const DefaultTFTPRoot = "/srv/omb/tftp"
+
+// ValidateTFTPRoot restricts dnsmasq's tftp-root to DefaultTFTPRoot or a clean
+// subdirectory beneath it so TFTP clients cannot read arbitrary host files.
+func ValidateTFTPRoot(root string) error {
+	if !filepath.IsAbs(root) || strings.ContainsAny(root, "\n\r,#\\") ||
+		strings.ContainsFunc(root, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return fmt.Errorf("TFTP root must be under %s without separators", DefaultTFTPRoot)
+	}
+	for _, seg := range strings.Split(root, "/") {
+		if seg == ".." {
+			return fmt.Errorf("TFTP root must not contain path traversal segments")
+		}
+	}
+	clean := filepath.Clean(root)
+	if clean != DefaultTFTPRoot && !strings.HasPrefix(clean, DefaultTFTPRoot+"/") {
+		return fmt.Errorf("TFTP root must be %s or a subdirectory of it", DefaultTFTPRoot)
+	}
+	return nil
+}
+
 type Config struct {
 	ReuseFirmwareNetwork bool     `json:"reuse_firmware_network,omitempty"`
 	DefaultDriver        string   `json:"default_driver,omitempty"`
@@ -199,8 +221,8 @@ func Validate(c Config) error {
 			return fmt.Errorf("boot URL is too long or contains characters unsafe for firmware network startup; use a shorter, percent-encoded URL")
 		}
 	}
-	if !filepath.IsAbs(c.TFTPRoot) || strings.ContainsAny(c.TFTPRoot, "\n\r,#") || strings.ContainsFunc(c.TFTPRoot, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return fmt.Errorf("TFTP root must be an absolute path without separators")
+	if err := ValidateTFTPRoot(c.TFTPRoot); err != nil {
+		return err
 	}
 	if c.Mode == "proxy" {
 		if c.DHCPStart != "" || c.DHCPEnd != "" {

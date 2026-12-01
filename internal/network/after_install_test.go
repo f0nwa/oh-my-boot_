@@ -5,7 +5,7 @@ import "testing"
 func TestConfigAfterInstallDefaultsAndValidation(t *testing.T) {
 	base := Config{
 		Mode: "proxy", Interface: "eth0", ServerIP: "10.30.0.10",
-		Subnet: "10.30.0.0/24", BootURL: "http://10.30.0.10/boot/menu.ipxe", TFTPRoot: "/srv/tftp",
+		Subnet: "10.30.0.0/24", BootURL: "http://10.30.0.10/boot/menu.ipxe", TFTPRoot: "/srv/omb/tftp",
 	}
 	if got := base.EffectiveAfterInstallServerMode(); got != AfterInstallServerPause {
 		t.Fatalf("default mode = %q, want %q", got, AfterInstallServerPause)

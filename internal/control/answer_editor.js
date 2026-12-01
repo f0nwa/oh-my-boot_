@@ -39,6 +39,21 @@
     });
   });
 
+  // Browsers can leave a partly visible control at the edge of a scrollport.
+  form.addEventListener('focusin', function (e) {
+    var scroller = e.target.closest('.ed-table-wrap');
+    if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+    var control = e.target.matches('[data-script-file]') ? e.target.parentElement : e.target;
+    var bounds = control.getBoundingClientRect();
+    var style = getComputedStyle(scroller);
+    var left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+    var right = left + scroller.clientWidth;
+    left += parseFloat(style.paddingLeft);
+    right -= parseFloat(style.paddingRight);
+    if (bounds.left < left) scroller.scrollLeft += bounds.left - left;
+    else if (bounds.right > right) scroller.scrollLeft += bounds.right - right;
+  });
+
   // New list rows: copy the last row with the next number, emptied.
   function addRow(path) {
     var table = form.querySelector('table[data-rows="' + path + '"]');

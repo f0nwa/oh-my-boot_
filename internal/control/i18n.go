@@ -2767,7 +2767,7 @@ var englishMessages = map[string]string{
 	"Удалённый сервер вернул ошибку":                                                                         "Remote server returned an error",
 	"Размер файла превышает допустимый предел 32 ГБ":                                                         "File size exceeds the 32 GB limit",
 	"Проверьте алгоритм и формат контрольной суммы (hex)":                                                    "Check the checksum algorithm and hex format",
-	"В это хранилище уже идёт загрузка по URL":                                                               "A URL download to this storage is already running",
+	"Этот файл уже загружается по URL в выбранное хранилище":                                                 "This file is already being downloaded by URL to the selected storage",
 	"Достигнут лимит одновременных загрузок по URL (%d)":                                                     "Concurrent URL download limit reached (%d)",
 	"Контрольная сумма не совпала — временный файл удалён":                                                   "Checksum mismatch — temporary file removed",
 	"Файл с таким именем уже существует или хранилище занято":                                                "A file with this name already exists or the storage is busy",

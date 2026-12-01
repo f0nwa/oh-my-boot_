@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,27 @@ const (
 	urlDownloadProbeTimeout  = 15 * time.Second
 	urlDownloadMaxDuration   = 4 * time.Hour
 )
+
+var (
+	errURLDownloadSamePath     = errors.New("url download already running for target path")
+	errURLDownloadLimitReached = errors.New("concurrent url download limit reached")
+)
+
+func normalizeURLDownloadPath(folder, filename string) string {
+	cleanFolder := strings.Trim(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(folder), "\\", "/")), "/")
+	if cleanFolder != "" && cleanFolder != "." {
+		return cleanFolder + "/" + filename
+	}
+	return filename
+}
+
+func normalizeURLDownloadRelPath(relPath string) string {
+	clean := strings.Trim(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")), "/")
+	if clean == "." {
+		return ""
+	}
+	return clean
+}
 
 type imageOptionsUploader interface {
 	UploadImageWithOptions(context.Context, int64, string, string, string, io.Reader, int64, images.ReceiveOptions) (images.UploadResult, error)
@@ -87,17 +109,18 @@ func (m *URLDownloadManager) reserve(job URLDownloadJob, cancel context.CancelFu
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cleanupLocked(time.Now())
+	targetPath := normalizeURLDownloadRelPath(job.Path)
 	running := 0
 	for _, e := range m.jobs {
 		if e.job.State == "running" {
 			running++
-			if e.job.StorageID == job.StorageID {
-				return fmt.Errorf("В это хранилище уже идёт загрузка по URL")
+			if targetPath != "" && e.job.StorageID == job.StorageID && normalizeURLDownloadRelPath(e.job.Path) == targetPath {
+				return errURLDownloadSamePath
 			}
 		}
 	}
 	if running >= urlDownloadMaxConcurrent {
-		return fmt.Errorf("Достигнут лимит одновременных загрузок по URL (%d)", urlDownloadMaxConcurrent)
+		return errURLDownloadLimitReached
 	}
 	m.jobs[job.ID] = &urlDownloadEntry{job: job, cancel: cancel}
 	return nil
@@ -420,10 +443,7 @@ func (s *Server) imagesURLDownloadStart(w http.ResponseWriter, r *http.Request) 
 	}
 
 	folder := strings.TrimSpace(req.Folder)
-	relPath := filename
-	if folder != "" {
-		relPath = folder + "/" + filename
-	}
+	relPath := normalizeURLDownloadPath(folder, filename)
 	jobCtx, cancel := context.WithTimeout(context.Background(), urlDownloadMaxDuration)
 	job := URLDownloadJob{
 		ID:           newDownloadJobID(),
@@ -444,7 +464,16 @@ func (s *Server) imagesURLDownloadStart(w http.ResponseWriter, r *http.Request) 
 	mgr := s.urlDownloadsManager()
 	if err := mgr.reserve(job, cancel); err != nil {
 		cancel()
-		writeURLJSONError(w, http.StatusConflict, translate(lang, err.Error()))
+		var msg string
+		switch {
+		case errors.Is(err, errURLDownloadSamePath):
+			msg = translate(lang, "Этот файл уже загружается по URL в выбранное хранилище")
+		case errors.Is(err, errURLDownloadLimitReached):
+			msg = fmt.Sprintf(translate(lang, "Достигнут лимит одновременных загрузок по URL (%d)"), urlDownloadMaxConcurrent)
+		default:
+			msg = translate(lang, err.Error())
+		}
+		writeURLJSONError(w, http.StatusConflict, msg)
 		return
 	}
 

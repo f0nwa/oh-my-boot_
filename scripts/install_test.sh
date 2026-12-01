@@ -6,6 +6,16 @@ installer="$repo/scripts/install.sh"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+test_priv_key="$work/test-signing.pem"
+test_pub_key="$work/test-public.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$test_priv_key" 2>/dev/null
+openssl pkey -in "$test_priv_key" -pubout -out "$test_pub_key" 2>/dev/null
+
+sign_sums() {
+    local sums_file="$1"
+    openssl dgst -sha256 -sign "$test_priv_key" -out "${sums_file}.sig" "$sums_file"
+}
+
 fail() {
     echo "FAIL: $*" >&2
     exit 1
@@ -91,6 +101,9 @@ case "$url" in
     *"/SHA256SUMS")
         src="$MOCK_CURL_FIXTURES/SHA256SUMS"
         ;;
+    *"/SHA256SUMS.sig")
+        src="$MOCK_CURL_FIXTURES/SHA256SUMS.sig"
+        ;;
     *.deb)
         src="$MOCK_CURL_FIXTURES/$(basename "$url")"
         ;;
@@ -133,6 +146,7 @@ run_installer() {
         OMB_INSTALL_DISABLE_TTY=1 \
         OMB_OS_RELEASE="$os_file" \
         OMB_SETUP_BIN="$env_dir/bin/omb-setup" \
+        OMB_RELEASE_PUBLIC_KEY_FILE="$test_pub_key" \
         MOCK_CURL_LOG="$env_dir/logs/curl.log" \
         MOCK_CURL_FIXTURES="$env_dir/fixtures" \
         bash "$installer" "$@" </dev/null
@@ -205,6 +219,7 @@ mkdir -p "$t7/fixtures"
 printf 'valid-deb-payload-v020' >"$t7/fixtures/omb_0.2.0_amd64.deb"
 good_sha=$(sha256_file "$t7/fixtures/omb_0.2.0_amd64.deb")
 printf '%s  omb_0.2.0_amd64.deb\n' "$good_sha" >"$t7/fixtures/SHA256SUMS"
+sign_sums "$t7/fixtures/SHA256SUMS"
 run_installer "$t7" "$t7/os-release" -- --lang ru
 grep -Fq "https://github.com/f0nwa/oh-my-boot_/releases/latest/download/SHA256SUMS" "$t7/logs/curl.log" || fail "t7: wrong SHA256SUMS URL"
 grep -Fq "https://github.com/f0nwa/oh-my-boot_/releases/latest/download/omb_0.2.0_amd64.deb" "$t7/logs/curl.log" || fail "t7: wrong deb URL"
@@ -219,6 +234,7 @@ write_os_release "$t8/os-release" ubuntu 26.04
 mkdir -p "$t8/fixtures"
 printf 'tampered-deb-payload' >"$t8/fixtures/omb_0.2.0_amd64.deb"
 printf '0000000000000000000000000000000000000000000000000000000000000000  omb_0.2.0_amd64.deb\n' >"$t8/fixtures/SHA256SUMS"
+sign_sums "$t8/fixtures/SHA256SUMS"
 if run_installer "$t8" "$t8/os-release" >"$t8/out" 2>&1; then
     fail "t8: SHA-256 mismatch must fail"
 fi
@@ -233,6 +249,7 @@ mkdir -p "$t9/fixtures"
 printf 'versioned-deb-payload' >"$t9/fixtures/omb_0.3.0_amd64.deb"
 v_sha=$(sha256_file "$t9/fixtures/omb_0.3.0_amd64.deb")
 printf '%s  omb_0.3.0_amd64.deb\n' "$v_sha" >"$t9/fixtures/SHA256SUMS"
+sign_sums "$t9/fixtures/SHA256SUMS"
 run_installer "$t9" "$t9/os-release" --version v0.3.0 --repo acme/OMB
 grep -Fq "https://github.com/acme/OMB/releases/download/v0.3.0/SHA256SUMS" "$t9/logs/curl.log" || fail "t9: wrong custom repo/version SHA256SUMS URL"
 grep -Fq "https://github.com/acme/OMB/releases/download/v0.3.0/omb_0.3.0_amd64.deb" "$t9/logs/curl.log" || fail "t9: wrong custom repo/version deb URL"
@@ -251,6 +268,7 @@ JSON
 printf 'dev-deb-payload' >"$t10/fixtures/omb_0.2.1~dev.2_amd64.deb"
 dev_sha=$(sha256_file "$t10/fixtures/omb_0.2.1~dev.2_amd64.deb")
 printf '%s  omb_0.2.1~dev.2_amd64.deb\n' "$dev_sha" >"$t10/fixtures/SHA256SUMS"
+sign_sums "$t10/fixtures/SHA256SUMS"
 run_installer "$t10" "$t10/os-release" --channel dev
 grep -Fq "https://api.github.com/repos/f0nwa/oh-my-boot_/releases?per_page=20" "$t10/logs/curl.log" || fail "t10: did not query GitHub releases API"
 grep -Fq "https://github.com/f0nwa/oh-my-boot_/releases/download/v0.2.1-dev.2/SHA256SUMS" "$t10/logs/curl.log" || fail "t10: wrong dev SHA256SUMS URL"
@@ -291,12 +309,14 @@ JSON
 printf 'dev-deb-prompt' >"$t12/fixtures/omb_0.2.1~dev.3_amd64.deb"
 t12_sha=$(sha256_file "$t12/fixtures/omb_0.2.1~dev.3_amd64.deb")
 printf '%s  omb_0.2.1~dev.3_amd64.deb\n' "$t12_sha" >"$t12/fixtures/SHA256SUMS"
+sign_sums "$t12/fixtures/SHA256SUMS"
 printf '2\n' | env PATH="$t12/bin:$PATH" \
     OMB_SKIP_ROOT_CHECK=1 \
     OMB_INSTALL_PROMPT_STDIN=1 \
     OMB_INSTALL_DISABLE_TTY=1 \
     OMB_OS_RELEASE="$t12/os-release" \
     OMB_SETUP_BIN="$t12/bin/omb-setup" \
+    OMB_RELEASE_PUBLIC_KEY_FILE="$test_pub_key" \
     MOCK_CURL_LOG="$t12/logs/curl.log" \
     MOCK_CURL_FIXTURES="$t12/fixtures" \
     bash "$installer" >"$t12/out" 2>&1
@@ -313,17 +333,47 @@ mkdir -p "$t13/fixtures"
 printf 'stable-deb-prompt' >"$t13/fixtures/omb_0.2.0_amd64.deb"
 t13_sha=$(sha256_file "$t13/fixtures/omb_0.2.0_amd64.deb")
 printf '%s  omb_0.2.0_amd64.deb\n' "$t13_sha" >"$t13/fixtures/SHA256SUMS"
+sign_sums "$t13/fixtures/SHA256SUMS"
 printf '\n' | env PATH="$t13/bin:$PATH" \
     OMB_SKIP_ROOT_CHECK=1 \
     OMB_INSTALL_PROMPT_STDIN=1 \
     OMB_INSTALL_DISABLE_TTY=1 \
     OMB_OS_RELEASE="$t13/os-release" \
     OMB_SETUP_BIN="$t13/bin/omb-setup" \
+    OMB_RELEASE_PUBLIC_KEY_FILE="$test_pub_key" \
     MOCK_CURL_LOG="$t13/logs/curl.log" \
     MOCK_CURL_FIXTURES="$t13/fixtures" \
     bash "$installer" >"$t13/out" 2>&1
 grep -Fq "Выберите ветку / Select release channel:" "$t13/out" || fail "t13: branch prompt not shown"
 grep -Fq "https://github.com/f0nwa/oh-my-boot_/releases/latest/download/omb_0.2.0_amd64.deb" "$t13/logs/curl.log" || fail "t13: wrong stable deb URL"
 grep -Fq "omb-setup --install-mode online --channel stable" "$t13/logs/omb-setup.log" || fail "t13: omb-setup did not receive --channel stable"
+
+# 14. Download mode: refuses to install when SHA256SUMS.sig is missing
+t14="$work/t14"
+setup_mock_env "$t14" amd64
+write_os_release "$t14/os-release" ubuntu 26.04
+mkdir -p "$t14/fixtures"
+printf 'unsigned-deb-payload' >"$t14/fixtures/omb_0.2.0_amd64.deb"
+t14_sha=$(sha256_file "$t14/fixtures/omb_0.2.0_amd64.deb")
+printf '%s  omb_0.2.0_amd64.deb\n' "$t14_sha" >"$t14/fixtures/SHA256SUMS"
+if run_installer "$t14" "$t14/os-release" >"$t14/out" 2>&1; then
+    fail "t14: missing SHA256SUMS.sig must fail"
+fi
+test ! -e "$t14/logs/apt-get.log" || fail "t14: apt-get must NOT run without SHA256SUMS.sig"
+
+# 15. Download mode: refuses to install when SHA256SUMS.sig is invalid
+t15="$work/t15"
+setup_mock_env "$t15" amd64
+write_os_release "$t15/os-release" ubuntu 26.04
+mkdir -p "$t15/fixtures"
+printf 'tampered-sig-deb-payload' >"$t15/fixtures/omb_0.2.0_amd64.deb"
+t15_sha=$(sha256_file "$t15/fixtures/omb_0.2.0_amd64.deb")
+printf '%s  omb_0.2.0_amd64.deb\n' "$t15_sha" >"$t15/fixtures/SHA256SUMS"
+printf 'invalid-signature-bytes' >"$t15/fixtures/SHA256SUMS.sig"
+if run_installer "$t15" "$t15/os-release" >"$t15/out" 2>&1; then
+    fail "t15: invalid SHA256SUMS.sig must fail"
+fi
+grep -Fq "signature verification failed" "$t15/out" || fail "t15: expected signature verification error"
+test ! -e "$t15/logs/apt-get.log" || fail "t15: apt-get must NOT run on invalid signature"
 
 echo "install_test.sh: ALL PASS"

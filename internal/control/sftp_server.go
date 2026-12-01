@@ -618,7 +618,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 					}
 					curr := parentRel
 					for curr != "" && curr != "." && curr != "/" {
-						_ = rootFS.Chmod(curr, 0770|os.ModeSetgid)
+						if cerr := rootFS.Chmod(curr, 0770|os.ModeSetgid); cerr != nil {
+							_ = rootFS.Chmod(curr, 0770)
+						}
 						next := filepath.Dir(curr)
 						if next == curr {
 							break
@@ -1030,7 +1032,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 			err = rootFS.Mkdir(rel, 0770)
 			if err == nil {
-				_ = rootFS.Chmod(rel, 0770|os.ModeSetgid)
+				if cerr := rootFS.Chmod(rel, 0770|os.ModeSetgid); cerr != nil {
+					_ = rootFS.Chmod(rel, 0770)
+				}
 			}
 			if err != nil {
 				if os.IsPermission(err) {

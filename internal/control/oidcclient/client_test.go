@@ -162,6 +162,7 @@ func TestOIDCClientFullFlowAndBackChannelLogout(t *testing.T) {
 		"sub":    "user-sub-1",
 		"sid":    "sid-999",
 		"jti":    "jti-unique-1",
+		"iat":    time.Now().Unix(),
 		"exp":    time.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
 	})
@@ -173,12 +174,65 @@ func TestOIDCClientFullFlowAndBackChannelLogout(t *testing.T) {
 		t.Fatalf("unexpected logout claims: %+v", lc)
 	}
 
+	// Logout token without iat must be rejected.
+	noIAT := signTestRS256(t, priv, "k1", map[string]any{
+		"iss":    srv.URL + "/realms/corp",
+		"aud":    "omb-control",
+		"sid":    "sid-999",
+		"jti":    "jti-no-iat",
+		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
+	})
+	if _, err := cl.ValidateLogoutToken(noIAT, fetchedJWKS, time.Now()); err == nil {
+		t.Fatal("expected logout_token without iat to be rejected")
+	}
+
+	// Logout token with stale iat (> 15m) must be rejected.
+	staleIAT := signTestRS256(t, priv, "k1", map[string]any{
+		"iss":    srv.URL + "/realms/corp",
+		"aud":    "omb-control",
+		"sid":    "sid-999",
+		"jti":    "jti-stale",
+		"iat":    time.Now().Add(-16 * time.Minute).Unix(),
+		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
+	})
+	if _, err := cl.ValidateLogoutToken(staleIAT, fetchedJWKS, time.Now()); err == nil {
+		t.Fatal("expected logout_token with stale iat to be rejected")
+	}
+
+	// Logout token with future iat (> 60s) must be rejected.
+	futureIAT := signTestRS256(t, priv, "k1", map[string]any{
+		"iss":    srv.URL + "/realms/corp",
+		"aud":    "omb-control",
+		"sid":    "sid-999",
+		"jti":    "jti-future",
+		"iat":    time.Now().Add(2 * time.Minute).Unix(),
+		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
+	})
+	if _, err := cl.ValidateLogoutToken(futureIAT, fetchedJWKS, time.Now()); err == nil {
+		t.Fatal("expected logout_token with future iat to be rejected")
+	}
+
+	// Logout token with excessive exp (> 16m) must be rejected.
+	farExp := signTestRS256(t, priv, "k1", map[string]any{
+		"iss":    srv.URL + "/realms/corp",
+		"aud":    "omb-control",
+		"sid":    "sid-999",
+		"jti":    "jti-far-exp",
+		"iat":    time.Now().Unix(),
+		"exp":    time.Now().Add(2 * time.Hour).Unix(),
+		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
+	})
+	if _, err := cl.ValidateLogoutToken(farExp, fetchedJWKS, time.Now()); err == nil {
+		t.Fatal("expected logout_token with far exp to be rejected")
+	}
+
 	// Logout token containing nonce must be rejected.
 	badLogout := signTestRS256(t, priv, "k1", map[string]any{
 		"iss":    srv.URL + "/realms/corp",
 		"aud":    "omb-control",
 		"sid":    "sid-999",
 		"jti":    "jti-2",
+		"iat":    time.Now().Unix(),
 		"nonce":  "forbidden",
 		"events": map[string]any{backChannelLogoutEvent: map[string]any{}},
 	})

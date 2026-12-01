@@ -248,3 +248,154 @@ func TestExternalUserCanLogoutWhenProviderUnavailable(t *testing.T) {
 		t.Fatal("expected omb_session cookie to be cleared")
 	}
 }
+
+type externalFSRevocationStore struct {
+	authOnlyStore
+	extUsers     []User
+	revokedFSIDs []int64
+	revokedSess  []int64
+}
+
+func (s *externalFSRevocationStore) AuthenticateFSUser(_ context.Context, username, password string) (User, error) {
+	if password != "fs-secret-123" {
+		return User{}, errors.New("bad password")
+	}
+	for _, u := range s.extUsers {
+		if u.Username == username {
+			return u, nil
+		}
+	}
+	return User{}, errors.New("not found")
+}
+
+func (s *externalFSRevocationStore) ExternalFSUsers(context.Context) ([]User, error) {
+	return append([]User(nil), s.extUsers...), nil
+}
+
+func (s *externalFSRevocationStore) SetUserFileAccess(_ context.Context, userID int64, mode, _ string) (string, error) {
+	if mode == FSAccessNone {
+		s.revokedFSIDs = append(s.revokedFSIDs, userID)
+		for i := range s.extUsers {
+			if s.extUsers[i].ID == userID {
+				s.extUsers[i].FSAccessMode = FSAccessNone
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *externalFSRevocationStore) RevokeUserSessions(_ context.Context, userID int64) error {
+	s.revokedSess = append(s.revokedSess, userID)
+	return nil
+}
+
+func (s *externalFSRevocationStore) FileServerSettings(context.Context) (FileServerSettings, error) {
+	return FileServerSettings{}, nil
+}
+
+func (s *externalFSRevocationStore) FileServerUsers(context.Context) ([]FileServerUser, error) {
+	return nil, nil
+}
+
+func (s *externalFSRevocationStore) SetFileServerSettings(context.Context, FileServerSettings) error {
+	return nil
+}
+
+func (s *externalFSRevocationStore) SetOwnFilePassword(context.Context, int64, string) (string, error) {
+	return "", nil
+}
+
+func (s *externalFSRevocationStore) SessionWithMeta(context.Context, string) (SessionRecord, error) {
+	return SessionRecord{}, nil
+}
+
+func (s *externalFSRevocationStore) CountActiveSessionsBySource(context.Context, string) (int, error) {
+	return 0, nil
+}
+
+func (s *externalFSRevocationStore) ListAuthIntegrations(context.Context) ([]AuthIntegrationRecord, error) {
+	return nil, nil
+}
+
+func (s *externalFSRevocationStore) SetAuthIntegrationEnabled(context.Context, string, bool) error {
+	return nil
+}
+
+func (s *externalFSRevocationStore) SetAuthIntegrationTestResult(context.Context, string, bool, string) error {
+	return nil
+}
+
+func (s *externalFSRevocationStore) HasEncryptedIntegrations(context.Context) (bool, error) {
+	return false, nil
+}
+
+var (
+	_ ExternalAuthStore = (*externalFSRevocationStore)(nil)
+	_ FileServerStore   = (*externalFSRevocationStore)(nil)
+)
+
+func (s *externalFSRevocationStore) UpsertExternalUser(context.Context, string, string, string, string, string) (User, error) {
+	return User{}, nil
+}
+func (s *externalFSRevocationStore) CreateExternalSession(context.Context, int64, string, string) (string, error) {
+	return "", nil
+}
+func (s *externalFSRevocationStore) UpdateExternalUserRole(context.Context, int64, string) error {
+	return nil
+}
+func (s *externalFSRevocationStore) RevokeProviderSessions(context.Context, string) error { return nil }
+func (s *externalFSRevocationStore) RevokeSessionsByExternalSID(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+func (s *externalFSRevocationStore) RevokeSessionsByExternalID(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+func (s *externalFSRevocationStore) GetAuthIntegration(context.Context, string) (AuthIntegrationRecord, error) {
+	return AuthIntegrationRecord{}, nil
+}
+func (s *externalFSRevocationStore) SaveAuthIntegration(context.Context, AuthIntegrationRecord) error {
+	return nil
+}
+func (s *externalFSRevocationStore) SaveOIDCLoginState(context.Context, OIDCLoginState) error {
+	return nil
+}
+func (s *externalFSRevocationStore) ConsumeOIDCLoginState(context.Context, string) (OIDCLoginState, error) {
+	return OIDCLoginState{}, nil
+}
+func (s *externalFSRevocationStore) RecordOIDCLogoutJTI(context.Context, string, time.Time) (bool, error) {
+	return true, nil
+}
+
+func TestAuthenticateSFTPUserChecksExternalProviderAndRevokesStaleAccess(t *testing.T) {
+	ldapUser := User{ID: 50, Username: "ad.user", AuthSource: AuthSourceLDAP, ExternalID: "ad:50", Role: "operator", Enabled: true, FSAccessMode: FSAccessRW}
+	kcUser := User{ID: 51, Username: "kc.user", AuthSource: AuthSourceKeycloak, ExternalID: "kc:51", Role: "operator", Enabled: true, FSAccessMode: FSAccessRO}
+
+	// 1. Active external user passes SFTP auth.
+	st := &externalFSRevocationStore{extUsers: []User{ldapUser, kcUser}}
+	checker := &stubExternalChecker{status: ExternalUserStatus{Active: true, Role: "operator"}}
+	srv := &Server{Store: st, ExternalChecker: checker}
+	got, err := srv.AuthenticateSFTPUser(context.Background(), "ad.user", "fs-secret-123")
+	if err != nil || got.ID != 50 {
+		t.Fatalf("expected active LDAP user to pass SFTP auth, got user=%+v err=%v", got, err)
+	}
+
+	// 2. Disabled provider fails closed and revokes FS access.
+	checker.err = errProviderDisabled
+	if _, err := srv.AuthenticateSFTPUser(context.Background(), "ad.user", "fs-secret-123"); err == nil {
+		t.Fatal("expected SFTP auth to fail when external provider is disabled")
+	}
+	if len(st.revokedFSIDs) != 1 || st.revokedFSIDs[0] != 50 {
+		t.Fatalf("expected FS access revoked for user 50, got %v", st.revokedFSIDs)
+	}
+
+	// 3. Revoking LDAP provider FS access only revokes LDAP users, leaving Keycloak user intact.
+	st.extUsers[0].FSAccessMode = FSAccessRW
+	st.revokedFSIDs = nil
+	srv.revokeProviderFSAccess(context.Background(), AuthSourceLDAP)
+	if len(st.revokedFSIDs) != 1 || st.revokedFSIDs[0] != 50 {
+		t.Fatalf("expected only LDAP user 50 revoked, got %v", st.revokedFSIDs)
+	}
+	if st.extUsers[1].FSAccessMode != FSAccessRO {
+		t.Fatalf("expected Keycloak user 51 FS access untouched, got %q", st.extUsers[1].FSAccessMode)
+	}
+}

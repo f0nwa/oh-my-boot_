@@ -68,10 +68,11 @@ func TestOIDCBackChannelLogoutWithPostgreSQL(t *testing.T) {
 	if _, err := store.CreateExternalSession(ctx, user.ID, AuthSourceKeycloak, sid); err != nil {
 		t.Fatal(err)
 	}
-	exp := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	now := time.Now().UTC().Truncate(time.Second)
+	exp := now.Add(10 * time.Minute)
 	claims, err := json.Marshal(map[string]any{
 		"iss": issuer.URL, "aud": clientID, "sid": sid, "jti": jti,
-		"exp": exp.Unix(), "events": map[string]any{event: map[string]any{}},
+		"iat": now.Unix(), "exp": exp.Unix(), "events": map[string]any{event: map[string]any{}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -69,8 +69,8 @@ func TestNavigationWithBadgesAggregationAndRoles(t *testing.T) {
 		byTitle[g.Title] = g
 	}
 
-	if b := byTitle["Сейчас"].Badge; b.Level != "" || b.Count != 0 {
-		t.Fatalf("expected no badge on Сейчас, got %+v", b)
+	if b := byTitle["Активность"].Badge; b.Level != "" || b.Count != 0 {
+		t.Fatalf("expected no badge on Активность, got %+v", b)
 	}
 	if b := byTitle["Журнал"].Badge; b.Level != "bad" || b.Count != 2 {
 		t.Fatalf("expected bad(2) on Журнал, got %+v", b)

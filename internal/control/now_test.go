@@ -85,7 +85,7 @@ func TestHomeIsNowAndInstallationsMoved(t *testing.T) {
 	s := libraryServer()
 	s.Store = authOnlyStore{user: User{ID: 2, Role: "operator", Enabled: true}}
 	body := libraryGet(t, s, "/")
-	for _, want := range []string{`id="live"`, "<h1>Сейчас</h1>", `class="service-strip"`, "DSM", `src="/assets/now.js"`, `href="/" class="active"`} {
+	for _, want := range []string{`id="live"`, "<h1>Активность</h1>", `class="service-strip"`, "DSM", `src="/assets/now.js"`, `href="/" class="active"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("home lacks %q: %s", want, body)
 		}
@@ -128,8 +128,10 @@ func TestNowPageHidesPublishForObservers(t *testing.T) {
 func TestNowPageFiltersMachines(t *testing.T) {
 	now := time.Now()
 	live := machineRow{MAC: "aa:aa:aa:aa:aa:01", Stage: "menu", LastSeen: now}
-	failed := machineRow{MAC: "aa:aa:aa:aa:aa:02", Stage: "files_failed", Problem: "missing:boot.wim", LastSeen: now.Add(-2 * time.Hour)}
-	old := machineRow{MAC: "aa:aa:aa:aa:aa:03", Stage: "files", LastSeen: now.Add(-48 * time.Hour)}
+	failedDay := machineRow{MAC: "aa:aa:aa:aa:aa:02", Stage: "files_failed", Problem: "missing:boot.wim", LastSeen: now.Add(-2 * time.Hour)}
+	weekOK := machineRow{MAC: "aa:aa:aa:aa:aa:03", Stage: "files", LastSeen: now.Add(-48 * time.Hour)}
+	weekFailed := machineRow{MAC: "aa:aa:aa:aa:aa:04", Stage: "loader_failed", LastSeen: now.Add(-5 * 24 * time.Hour)}
+	tooOld := machineRow{MAC: "aa:aa:aa:aa:aa:05", Stage: "loader_failed", LastSeen: now.Add(-10 * 24 * time.Hour)}
 	render := func(show string, rows ...machineRow) string {
 		view := &nowView{Show: show}
 		fillNowMachines(view, rows, now)
@@ -139,18 +141,63 @@ func TestNowPageFiltersMachines(t *testing.T) {
 		return renderPage("now", data)
 	}
 	view := &nowView{Show: "day"}
-	fillNowMachines(view, []machineRow{live, failed, old}, now)
-	if view.Booting != 1 || view.Day != 2 || view.Failed != 1 || len(view.Machines) != 2 || view.Last == nil || view.Last.MAC != live.MAC {
+	fillNowMachines(view, []machineRow{live, failedDay, weekOK, weekFailed, tooOld}, now)
+	if view.Booting != 1 || view.Day != 2 || view.Week != 4 || view.Failed != 2 || len(view.Machines) != 2 || view.Last == nil || view.Last.MAC != live.MAC {
 		t.Fatalf("view=%+v", view)
 	}
-	if body := render("now", live, failed, old); !strings.Contains(body, live.MAC) || strings.Contains(body, failed.MAC) || strings.Contains(body, old.MAC) {
+	if body := render("now", live, failedDay, weekOK, weekFailed, tooOld); !strings.Contains(body, live.MAC) || strings.Contains(body, failedDay.MAC) || strings.Contains(body, weekOK.MAC) || !strings.Contains(body, `/?show=week`) || !strings.Contains(body, "За неделю") {
 		t.Fatalf("now: %s", body)
 	}
-	if body := render("failed", live, failed, old); strings.Contains(body, live.MAC+"</a></div>") || !strings.Contains(body, failed.MAC) {
+	if body := render("week", live, failedDay, weekOK, weekFailed, tooOld); !strings.Contains(body, live.MAC) || !strings.Contains(body, failedDay.MAC) || !strings.Contains(body, weekOK.MAC) || !strings.Contains(body, weekFailed.MAC) || strings.Contains(body, tooOld.MAC) {
+		t.Fatalf("week: %s", body)
+	}
+	if body := render("failed", live, failedDay, weekOK, weekFailed, tooOld); strings.Contains(body, live.MAC+"</a></div>") || !strings.Contains(body, failedDay.MAC) || !strings.Contains(body, weekFailed.MAC) || strings.Contains(body, tooOld.MAC) {
 		t.Fatalf("failed: %s", body)
 	}
-	if body := render("now", failed, old); !strings.Contains(body, "Сейчас никто не грузится.") || !strings.Contains(body, "Последняя загрузка:") || !strings.Contains(body, failed.MAC) {
+	if body := render("now", failedDay, weekOK); !strings.Contains(body, "Сейчас никто не грузится.") || !strings.Contains(body, "Последняя загрузка:") || !strings.Contains(body, failedDay.MAC) {
 		t.Fatalf("empty now: %s", body)
+	}
+	if body := render("week", tooOld); !strings.Contains(body, "За неделю загрузок не было.") {
+		t.Fatalf("empty week: %s", body)
+	}
+	if body := render("failed", live, weekOK); !strings.Contains(body, "Ошибок за неделю нет.") {
+		t.Fatalf("empty failed: %s", body)
+	}
+}
+
+func TestNowPageAutoFallsBackFromNowToDayToWeek(t *testing.T) {
+	now := time.Now()
+	live := machineRow{MAC: "aa:aa:aa:aa:aa:01", Stage: "menu", LastSeen: now}
+	dayRow := machineRow{MAC: "aa:aa:aa:aa:aa:02", Stage: "files", LastSeen: now.Add(-3 * time.Hour)}
+	weekRow := machineRow{MAC: "aa:aa:aa:aa:aa:03", Stage: "files", LastSeen: now.Add(-72 * time.Hour)}
+	oldRow := machineRow{MAC: "aa:aa:aa:aa:aa:04", Stage: "files", LastSeen: now.Add(-10 * 24 * time.Hour)}
+
+	// Active machine exists -> stays on "now".
+	v1 := &nowView{}
+	fillNowMachines(v1, []machineRow{live, dayRow, weekRow}, now)
+	if v1.Show != "now" || len(v1.Machines) != 1 || v1.Machines[0].MAC != live.MAC {
+		t.Fatalf("live fallback: show=%q machines=%d", v1.Show, len(v1.Machines))
+	}
+
+	// No active machines, day exists -> falls back to "day".
+	v2 := &nowView{}
+	fillNowMachines(v2, []machineRow{dayRow, weekRow}, now)
+	if v2.Show != "day" || len(v2.Machines) != 1 || v2.Machines[0].MAC != dayRow.MAC {
+		t.Fatalf("day fallback: show=%q machines=%d", v2.Show, len(v2.Machines))
+	}
+
+	// No active or day machines, week exists -> falls back to "week".
+	v3 := &nowView{}
+	fillNowMachines(v3, []machineRow{weekRow, oldRow}, now)
+	if v3.Show != "week" || len(v3.Machines) != 1 || v3.Machines[0].MAC != weekRow.MAC {
+		t.Fatalf("week fallback: show=%q machines=%d", v3.Show, len(v3.Machines))
+	}
+
+	// Nothing in 7 days -> falls back to empty "now" with Last populated.
+	v4 := &nowView{}
+	fillNowMachines(v4, []machineRow{oldRow}, now)
+	if v4.Show != "now" || len(v4.Machines) != 0 || v4.Last == nil || v4.Last.MAC != oldRow.MAC {
+		t.Fatalf("empty fallback: show=%q machines=%d last=%+v", v4.Show, len(v4.Machines), v4.Last)
 	}
 }
 

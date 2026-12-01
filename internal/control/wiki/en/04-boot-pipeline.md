@@ -7,7 +7,7 @@ summary: End-to-end journey of a client machine from the first DHCP packet to st
 keywords: [pipeline, pxe, ipxe, dhcp, tftp, wimboot, casper, strelec, boot]
 ---
 
-Understanding the boot stages helps pinpoint failures quickly: simply check the [Now](/) screen to see which step the client reached.
+Understanding the boot stages helps pinpoint failures quickly: simply check the [Activity](/) screen to see which step the client reached.
 
 ## Stage 1. DHCP and TFTP bootloader delivery
 

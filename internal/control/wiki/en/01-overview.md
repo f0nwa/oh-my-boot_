@@ -20,7 +20,7 @@ oh my boot_ (OMB) is a self-contained network boot and operating system deployme
 
 | Role | What it can view and do |
 | --- | --- |
-| **Observer** (`observer`) | View the Now screen, published menu, library, logs, machines, network settings, and this Wiki. No modifications allowed. |
+| **Observer** (`observer`) | View the Activity screen, published menu, library, logs, machines, network settings, and this Wiki. No modifications allowed. |
 | **Operator** (`operator`) | Everything an observer can do, plus library operations (ISO upload, installation scripts, drivers, creating and editing boots), editing the menu draft, publishing the menu, and editing machine records. |
 | **Administrator** (`admin`) | Full access: PXE network configuration, connecting and removing storages, local file server, maintenance mode, user management, security policy, AD/LDAP and Keycloak integrations, system time, and log cleanup. |
 

@@ -38,7 +38,7 @@ var navLayout = []struct {
 	title   string
 	entries []navEntry
 }{
-	{"Сейчас", []navEntry{{label: "Сейчас", path: "/", action: "view"}}},
+	{"Активность", []navEntry{{label: "Активность", path: "/", action: "view"}}},
 	{"Меню", []navEntry{{label: "Меню загрузки", path: "/menu", action: "view"}}},
 	{"Библиотека", []navEntry{{label: "Загрузки", path: "/installations", action: "view"}, {label: "Образы", path: "/images", action: "view"}, {label: "Драйверы", path: "/drivers", action: "view"}, {label: "Скрипты установки", path: "/answers", action: "view", also: []string{"/ubuntu-autoinstall"}}, {label: "USB-носители", path: "/usb", action: "view"}}},
 	{"Журнал", []navEntry{{label: "Журнал", path: "/events", action: "view"}}},

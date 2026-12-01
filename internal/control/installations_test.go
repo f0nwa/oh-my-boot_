@@ -475,7 +475,8 @@ func TestWIMPickerDialogKeepsHorizontalChoiceAndRadioSize(t *testing.T) {
 	}
 	css := string(cssBytes)
 	for _, want := range []string{
-		`.user-dialog input:not([type=checkbox]):not([type=radio]),.user-dialog select,.user-dialog textarea{width:100%;max-width:none;box-sizing:border-box}`,
+		`.user-dialog input:where(:not([type=checkbox]):not([type=radio])),.user-dialog select,.user-dialog textarea{width:100%;max-width:none;box-sizing:border-box}`,
+		`.user-dialog .storage-task-controls input{width:68px;height:28px;min-height:0;`,
 		`.wim-picker-dialog[open]{display:flex;flex-direction:column}`,
 		`.wim-picker-body{flex:1;min-height:0;padding:14px 16px;overflow-y:auto}`,
 		`.wim-filter-chip{height:36px;min-height:0;margin:0;padding:0 11px;border-radius:6px;border:1px solid var(--line-strong);background:transparent;color:var(--text-2);font:500 12px/1 var(--sans);cursor:pointer}`,

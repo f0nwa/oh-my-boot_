@@ -34,7 +34,7 @@ func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 		return xmlData
 	}
 	cmd1 := fmt.Sprintf(
-		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 '1..18|%%{try{irm -Method Post -TimeoutSec 5 (''http://%s/boot/ir?t=%s&h=''+$env:COMPUTERNAME);break}catch{sleep 5}}'"`,
+		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 'foreach($i in 1..18){try{irm -Method Post -TimeoutSec 5 (''http://%s/boot/ir?t=%s&h=''+$env:COMPUTERNAME);break}catch{sleep 5}}'"`,
 		host, token,
 	)
 	cmd2 := `powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`

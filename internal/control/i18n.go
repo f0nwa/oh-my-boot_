@@ -2968,4 +2968,5 @@ var englishMessages = map[string]string{
 	"ОС установлена":                                                                                         "OS installed",
 	"✓ ОС запущена":                                                                                          "✓ OS booted",
 	"Первый запуск ОС подтверждён":                                                                           "First OS boot confirmed",
+	"Установленная ОС загрузилась с диска и подтвердила первый запуск.":                                      "The installed OS booted from disk and confirmed its first start.",
 }

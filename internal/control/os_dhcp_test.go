@@ -75,6 +75,9 @@ func TestOSDHCPAfterInstallDoesNotCreateBootSessionsOrResetStatus(t *testing.T) 
 	if sessions[0].Outcome != "install_complete" {
 		t.Fatalf("expected session outcome install_complete, got %q", sessions[0].Outcome)
 	}
+	if !sessions[0].OK() {
+		t.Fatalf("expected install_complete session to report OK()=true")
+	}
 
 	var sawWinPEDHCP bool
 	for _, st := range sessions[0].Steps {

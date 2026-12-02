@@ -157,7 +157,7 @@ func (b bootSession) ProblemFile() string { return problemFile(b.Problem) }
 // OK reports whether the attempt reached the installation files.
 func (b bootSession) OK() bool {
 	switch b.Outcome {
-	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done", "local_boot":
+	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done", "install_complete", "local_boot":
 		return true
 	}
 	return false

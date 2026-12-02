@@ -70,6 +70,14 @@ type Config struct {
 	AfterInstallPauseSeconds           int    `json:"after_install_pause_seconds,omitempty"`
 	AfterInstallLocalBootWindowMinutes int    `json:"after_install_local_boot_window_minutes,omitempty"`
 	AfterInstallClientUEFIFirst        bool   `json:"after_install_client_uefi_first,omitempty"`
+	AfterInstallReportDisabled         bool   `json:"after_install_report_disabled,omitempty"`
+}
+
+// EffectiveAfterInstallReportEnabled reports whether automatic first-boot OS
+// completion reports should be injected into Windows XML and Ubuntu user-data.
+// Enabled by default unless explicitly disabled.
+func (c Config) EffectiveAfterInstallReportEnabled() bool {
+	return !c.AfterInstallReportDisabled
 }
 
 // EffectiveDHCPGateway returns the router IPv4 address advertised via DHCP

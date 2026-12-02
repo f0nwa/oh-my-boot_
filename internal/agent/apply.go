@@ -187,7 +187,8 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	afterInstallChanged := c.EffectiveAfterInstallServerMode() != a.current.EffectiveAfterInstallServerMode() ||
 		c.EffectiveAfterInstallPause() != a.current.EffectiveAfterInstallPause() ||
 		c.EffectiveAfterInstallLocalBootWindow() != a.current.EffectiveAfterInstallLocalBootWindow() ||
-		c.AfterInstallClientUEFIFirst != a.current.AfterInstallClientUEFIFirst
+		c.AfterInstallClientUEFIFirst != a.current.AfterInstallClientUEFIFirst ||
+		c.AfterInstallReportDisabled != a.current.AfterInstallReportDisabled
 	dnsmasqUnchanged := a.status.Applied && previousExists && string(previous) == content && (winpeChanged || clientAccessChanged || natChanged || afterInstallChanged)
 	if !dnsmasqUnchanged {
 		candidate, err := writeCandidate(a.configPath, []byte(content), 0o640)

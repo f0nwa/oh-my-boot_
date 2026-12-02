@@ -14,14 +14,35 @@ const maxMenuSize = 256 << 10
 
 // Publisher owns the durable menu snapshot and its live in-memory copy.
 type Publisher struct {
-	mu             sync.RWMutex
-	path           string
-	menu           []byte
-	hash           string
-	maintenance    *MaintenanceManager
-	access         *AccessPolicyManager
-	afterInstall   *AfterInstallManager
-	localBootStore LocalBootStore
+	mu                  sync.RWMutex
+	path                string
+	menu                []byte
+	hash                string
+	maintenance         *MaintenanceManager
+	access              *AccessPolicyManager
+	afterInstall        *AfterInstallManager
+	localBootStore      LocalBootStore
+	installReportTokens InstallReportTokenStore
+}
+
+// SetInstallReportTokenStore attaches the store for single-use install report tokens.
+func (p *Publisher) SetInstallReportTokenStore(s InstallReportTokenStore) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.installReportTokens = s
+	p.mu.Unlock()
+}
+
+// InstallReportTokens returns the attached install report token store, if any.
+func (p *Publisher) InstallReportTokens() InstallReportTokenStore {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.installReportTokens
 }
 
 // SetAfterInstall attaches the after-install policy manager.

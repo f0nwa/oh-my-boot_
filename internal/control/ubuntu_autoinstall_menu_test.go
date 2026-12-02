@@ -151,7 +151,7 @@ func TestUbuntuAutoinstallMixedMenuStagesSelectedFilesBeforePublish(t *testing.T
 	for i, id := range []int64{71, 73} {
 		block := installationScript(t, string(script), id)
 		t.Logf("automated Ubuntu installation %d:\n%s", id, block)
-		seed := s.BootBaseURL + seedPath(id, store.files[i])
+		seed := s.BootBaseURL + seedPath(id, store.files[i]) + "mac/${netX/mac:hexraw}/"
 		want := fmt.Sprintf("kernel %s/assets/ubuntu/vmlinuz initrd=initrd boot=casper ip=dhcp iso-url=%s/images/ubuntu-desktop.iso autoinstall ds=nocloud-net;s=%s --- || goto install_%d_failed\n", s.BootBaseURL, s.BootBaseURL, seed, id)
 		if !strings.Contains(block, want) {
 			t.Errorf("wrong kernel argument for %d:\n%s", id, block)

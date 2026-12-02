@@ -222,9 +222,10 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 		key         string
 		install     int // share session state; install moments never start a new boot
 		read        int64
-		started     time.Time // share session start of an install moment
-		ubuntuStage string    // Subiquity/Curtin webhook stage; never starts a new boot
-		file        string    // boot file name of an HTTP request
+		started         time.Time // share session start of an install moment
+		ubuntuStage     string    // Subiquity/Curtin webhook stage; never starts a new boot
+		installComplete bool      // confirmed first-boot OS report; never starts a new boot
+		file            string    // boot file name of an HTTP request
 		problem     string    // missing or cut, from fileProblem
 		bootWIM     bool      // WinPE was fetched
 	}
@@ -251,6 +252,10 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 			if info, ok := parseUbuntuReportEvent(e); ok {
 				byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "ubuntu_install", ubuntuStage: info.Stage})
 			}
+			continue
+		}
+		if e.Kind == "install_complete" {
+			byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "install_complete", installComplete: true})
 			continue
 		}
 		if e.Kind == "local_boot" {
@@ -311,6 +316,19 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 				// stays attached to the current boot attempt without starting a new one.
 				boot.addUbuntu(en.ubuntuStage)
 				row.UbuntuPhase = en.ubuntuStage
+				if en.ip != "" {
+					row.IP = en.ip
+				}
+				if en.at.After(row.LastSeen) {
+					row.LastSeen = en.at
+				}
+				last = en.at
+				continue
+			}
+			if en.installComplete {
+				// First-boot OS report arrives after reboot and confirms the
+				// current installation attempt without starting a new boot.
+				boot.addInstallComplete()
 				if en.ip != "" {
 					row.IP = en.ip
 				}
@@ -435,9 +453,10 @@ type bootProgress struct {
 	// shim is a UEFI shim sent; chain is the loader it fetched after it.
 	// Without chain the shim never ran, and a DHCP answer after it is the
 	// firmware trying again, not iPXE.
-	shim, chain bool
-	install     int    // furthest share session state
-	ubuntuStage string // latest Ubuntu Autoinstall webhook stage
+	shim, chain     bool
+	install         int    // furthest share session state
+	ubuntuStage     string // latest Ubuntu Autoinstall webhook stage
+	installComplete bool   // confirmed first-boot OS report
 }
 
 // restartedBy tells whether a step can only belong to a new boot of the
@@ -445,7 +464,7 @@ type bootProgress struct {
 // iPXE fetching the menu again after the boot files. A quick reboot then
 // starts a new row state instead of piling onto the last one.
 func (b bootProgress) restartedBy(stage string) bool {
-	hasInstall := b.install > 0 || b.ubuntuStage != ""
+	hasInstall := b.install > 0 || b.ubuntuStage != "" || b.installComplete
 	switch stage {
 	case "loader", "loader_failed":
 		return b.ipxe || b.menu || b.choice || b.files || hasInstall || b.localBoot
@@ -465,6 +484,10 @@ func (b *bootProgress) addUbuntu(stage string) {
 	if stage != "" {
 		b.ubuntuStage = stage
 	}
+}
+
+func (b *bootProgress) addInstallComplete() {
+	b.installComplete = true
 }
 
 func (b *bootProgress) add(stage string) {
@@ -495,13 +518,16 @@ func (b *bootProgress) add(stage string) {
 
 // shimOnly reports a boot that got a UEFI shim and nothing after it.
 func (b bootProgress) shimOnly() bool {
-	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0 && b.ubuntuStage == "" && !b.localBoot
+	return b.shim && !b.chain && !b.ipxe && !b.menu && !b.choice && !b.files && b.install == 0 && b.ubuntuStage == "" && !b.installComplete && !b.localBoot
 }
 
-// stage names the furthest step: copied, copy, winpe, winpe_left,
+// stage names the furthest step: install_complete, copied, copy, winpe, winpe_left,
 // ubuntu_install, ubuntu_done, ubuntu_failed, files, choice, local_boot, menu,
 // ipxe, loader, loader_failed or pxe.
 func (b bootProgress) stage() string {
+	if b.installComplete {
+		return "install_complete"
+	}
 	switch b.ubuntuStage {
 	case "error":
 		return "ubuntu_failed"
@@ -598,6 +624,8 @@ func machineStageLabel(stage string) string {
 		return "Устанавливается Ubuntu"
 	case "ubuntu_done":
 		return "Ubuntu установлена, перезагрузка"
+	case "install_complete":
+		return "ОС установлена"
 	case "ubuntu_failed":
 		return "Ошибка установки Ubuntu"
 	}

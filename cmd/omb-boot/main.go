@@ -51,8 +51,10 @@ func main() {
 		reader = boot.PostgresStore{Pool: pool}
 		journal.Store = boot.PostgresStore{Pool: pool}
 		publisher.SetLocalBootStore(boot.PostgresStore{Pool: pool})
+		publisher.SetInstallReportTokenStore(boot.PostgresStore{Pool: pool})
 	} else {
 		publisher.SetLocalBootStore(boot.NewMemoryLocalBootStore())
+		publisher.SetInstallReportTokenStore(boot.NewMemoryInstallReportTokenStore())
 	}
 	recorder := boot.NewRecorder(store, log.Default())
 	transfers := boot.NewTransfers()

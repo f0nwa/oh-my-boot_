@@ -336,6 +336,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	})
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
 	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
+	// First-boot OS completion reporting from installed Windows/Ubuntu clients.
+	mux.HandleFunc("/boot/install-report", handleInstallReport(publisher, record))
 	assetSem := make(chan struct{}, maxConcurrentAssetTransfers)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -356,6 +358,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/assets/")
+		name, ubuntuPathMAC := splitUbuntuAutoinstallMACPath(name)
 		// A missing file is logged too: a 404 on boot.wim is where an
 		// installation stops.
 		notFound := func() {
@@ -486,8 +489,14 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 				return
 			}
 			body := injectUbuntuReporting(raw, r.Host)
-			if instID, ok := parseUbuntuAutoinstallInstallationID(name); ok && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
+			instID, hasInstID := parseUbuntuAutoinstallInstallationID(name)
+			if hasInstID && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
 				body = injectUbuntuUEFIBootFirst(body)
+			}
+			if r.Method == http.MethodGet {
+				if tok, ok := issueInstallReportToken(r.Context(), publisher, ubuntuPathMAC, r.RemoteAddr, instID, InstallReportOSUbuntu); ok {
+					body = injectUbuntuInstallReport(body, r.Host, tok)
+				}
 			}
 			sw := &statusWriter{ResponseWriter: w}
 			http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
@@ -501,24 +510,39 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			return
 		}
 		if validWindowsAnswerAsset(name) {
+			var instID int64
 			if rawID := strings.TrimSpace(r.URL.Query().Get("installation")); rawID != "" {
-				if instID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && instID > 0 && strconv.FormatInt(instID, 10) == rawID && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
-					raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
-					if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
-						body := injectWindowsUEFIBootFirst(raw)
-						sw := &statusWriter{ResponseWriter: w}
-						http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
-						if record != nil {
-							event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
-							if r.Method == http.MethodGet {
-								event.Size = int64(len(body))
-							}
-							record(event)
-						}
-						return
-					}
-					_, _ = file.Seek(0, io.SeekStart)
+				if parsedID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && parsedID > 0 && strconv.FormatInt(parsedID, 10) == rawID {
+					instID = parsedID
 				}
+			}
+			needUEFI := instID > 0 && publisher.AfterInstall().ClientUEFIFirstFor(instID)
+			var reportToken string
+			if r.Method == http.MethodGet {
+				reportToken, _ = issueInstallReportToken(r.Context(), publisher, r.URL.Query().Get("mac"), r.RemoteAddr, instID, InstallReportOSWindows)
+			}
+			if needUEFI || reportToken != "" {
+				raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
+				if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
+					body := raw
+					if needUEFI {
+						body = injectWindowsUEFIBootFirst(body)
+					}
+					if reportToken != "" {
+						body = injectWindowsInstallReport(body, r.Host, reportToken)
+					}
+					sw := &statusWriter{ResponseWriter: w}
+					http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
+					if record != nil {
+						event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+						if r.Method == http.MethodGet {
+							event.Size = int64(len(body))
+						}
+						record(event)
+					}
+					return
+				}
+				_, _ = file.Seek(0, io.SeekStart)
 			}
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
@@ -569,6 +593,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		// ServeMux redirects dot segments and repeated slashes before routing.
 		// Reject malformed NoCloud paths here so they get an exact 404 instead.
 		name := strings.TrimPrefix(r.URL.Path, "/assets/")
+		name, _ = splitUbuntuAutoinstallMACPath(name)
 		cleanName := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
 		if name == "ubuntu-autoinstall" || strings.HasPrefix(name, "ubuntu-autoinstall/") || cleanName == "ubuntu-autoinstall" || strings.HasPrefix(cleanName, "ubuntu-autoinstall/") {
 			if !validUbuntuAutoinstallAsset(name) {

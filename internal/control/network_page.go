@@ -69,6 +69,10 @@ func networkForm(r *http.Request) network.Config {
 			}
 		}
 	}
+	afterInstallReportDisabled := false
+	if r.FormValue("after_install_report_present") == "1" || r.FormValue("after_install_report_enabled") != "" {
+		afterInstallReportDisabled = r.FormValue("after_install_report_enabled") != "true"
+	}
 	return network.Config{
 		Mode: mode, Interface: r.FormValue("interface"), ServerIP: serverIP, Subnet: r.FormValue("subnet"),
 		ClientAccess:         clientAccess,
@@ -87,6 +91,7 @@ func networkForm(r *http.Request) network.Config {
 		AfterInstallServerMode:      strings.TrimSpace(r.FormValue("after_install_server_mode")),
 		AfterInstallPauseSeconds:    parseNetworkFormInt(r.FormValue("after_install_pause"), 1),
 		AfterInstallClientUEFIFirst: r.FormValue("after_install_client_uefi_first") == "true",
+		AfterInstallReportDisabled:  afterInstallReportDisabled,
 
 		AfterInstallLocalBootWindowMinutes: parseNetworkFormInt(r.FormValue("after_install_local_boot_window"), 0),
 	}
@@ -348,7 +353,7 @@ func (s *Server) applyNetworkOperation(ctx context.Context, c network.Config, ac
 	if err != nil {
 		result = "error"
 	}
-	_ = s.Store.Audit(ctx, actorID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_window=%d after_install_client=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.EffectiveAfterInstallLocalBootWindow(), c.AfterInstallClientUEFIFirst))
+	_ = s.Store.Audit(ctx, actorID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_window=%d after_install_client=%t after_install_report=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.EffectiveAfterInstallLocalBootWindow(), c.AfterInstallClientUEFIFirst, c.EffectiveAfterInstallReportEnabled()))
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -427,6 +432,10 @@ func (p pageData) NetworkChangedAfterInstallWindow() bool {
 
 func (p pageData) NetworkChangedAfterInstallClient() bool {
 	return p.OldNetwork.AfterInstallClientUEFIFirst != p.Network.AfterInstallClientUEFIFirst
+}
+
+func (p pageData) NetworkChangedAfterInstallReport() bool {
+	return p.OldNetwork.EffectiveAfterInstallReportEnabled() != p.Network.EffectiveAfterInstallReportEnabled()
 }
 
 func (p pageData) NetworkChangedDHCPPool() bool {

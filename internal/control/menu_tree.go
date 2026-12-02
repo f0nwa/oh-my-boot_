@@ -588,7 +588,7 @@ func windowsAnswerAssetURL(base string, id int64, sha string, installationID ...
 		u = base + "/assets/windows-answers/" + fmt.Sprintf("%d", id) + "/omb-answer.xml"
 	}
 	if len(installationID) > 0 && installationID[0] > 0 {
-		u += "?installation=" + strconv.FormatInt(installationID[0], 10)
+		u += "?installation=" + strconv.FormatInt(installationID[0], 10) + "&mac=${netX/mac}"
 	}
 	return u
 }

@@ -441,12 +441,13 @@ func verifyMenuAutoinstallReferences(script string, entries []menuProfile) error
 			if !ok {
 				continue
 			}
-			u, err := url.Parse(seed)
+			canonicalSeed := strings.TrimSuffix(seed, "mac/${netX/mac:hexraw}/")
+			u, err := url.Parse(canonicalSeed)
 			if err != nil {
 				return fmt.Errorf("Ubuntu Autoinstall snapshot references are invalid")
 			}
 			base, err := validatedBootURL(u.Scheme + "://" + u.Host)
-			if err != nil || seed != base+u.Path || !expected[u.Path] {
+			if err != nil || canonicalSeed != base+u.Path || !expected[u.Path] {
 				return fmt.Errorf("Ubuntu Autoinstall snapshot references are invalid or changed")
 			}
 			delete(expected, u.Path)

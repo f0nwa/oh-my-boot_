@@ -49,6 +49,7 @@ type AfterInstallPolicy struct {
 	PauseSeconds           int                                      `json:"pause_seconds"`
 	LocalBootWindowMinutes int                                      `json:"local_boot_window_minutes"`
 	ClientUEFIFirst        bool                                     `json:"client_uefi_first"`
+	ReportDisabled         bool                                     `json:"report_disabled,omitempty"`
 	Installations          map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
 }
 
@@ -124,6 +125,7 @@ func validateAfterInstallPolicy(p AfterInstallPolicy) (AfterInstallPolicy, error
 		PauseSeconds:           p.PauseSeconds,
 		LocalBootWindowMinutes: p.LocalBootWindowMinutes,
 		ClientUEFIFirst:        p.ClientUEFIFirst,
+		ReportDisabled:         p.ReportDisabled,
 	}
 	switch out.ServerMode {
 	case "":
@@ -379,6 +381,11 @@ func (m *AfterInstallManager) ServerMarksOnChoice(installationID int64) (string,
 
 func (m *AfterInstallManager) ClientUEFIFirstFor(installationID int64) bool {
 	return m.Current().ClientUEFIFirstFor(installationID)
+}
+
+// InstallReportEnabled reports whether automatic OS first-boot reporting is enabled.
+func (m *AfterInstallManager) InstallReportEnabled() bool {
+	return !m.Current().ReportDisabled
 }
 
 // MemoryLocalBootStore is a thread-safe in-memory LocalBootStore for tests and

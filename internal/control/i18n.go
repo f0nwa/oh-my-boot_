@@ -2961,4 +2961,10 @@ var englishMessages = map[string]string{
 	"не собран":                                                                                              "not built",
 	"Сборка нового архива доступна оператору и администратору.":                                              "Building a new archive requires operator or admin role.",
 	"Слишком много одновременных выгрузок драйверов, попробуйте позже":                                       "Too many concurrent driver exports, try again later",
+	"Отправлять автоматический отчёт при первом запуске ОС":                                                  "Send automatic report on first OS boot",
+	"OMB подмешивает одноразовый скрипт с токеном (TTL 4 ч) в Windows XML и Ubuntu user-data. После отправки отчёта или через 90 с скрипт самоудаляется.": "OMB injects a one-time script with a token (4 h TTL) into Windows XML and Ubuntu user-data. After sending the report or 90 s, the script removes itself.",
+	"Отчёт о запуске ОС":                                                                                     "OS first-boot report",
+	"ОС установлена":                                                                                         "OS installed",
+	"✓ ОС запущена":                                                                                          "✓ OS booted",
+	"Первый запуск ОС подтверждён":                                                                           "First OS boot confirmed",
 }

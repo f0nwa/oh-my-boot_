@@ -76,6 +76,74 @@ func currentMenuOperations(t *testing.T, s *Server) OperationsSnapshot {
 	return status
 }
 
+type blockedMenuDriverBuild struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b blockedMenuDriverBuild) PrepareDriverConfig(ctx context.Context, _ agent.DriverBuildRequest) (agent.DriverBuildResult, error) {
+	close(b.started)
+	select {
+	case <-b.release:
+		hash := strings.Repeat("a", 64)
+		return agent.DriverBuildResult{WIMKey: hash, WIMSHA256: hash, ScriptSHA256: hash}, nil
+	case <-ctx.Done():
+		return agent.DriverBuildResult{}, ctx.Err()
+	}
+}
+
+func (b blockedMenuDriverBuild) CheckDriverConfig(context.Context, agent.DriverBuildCheck) error {
+	return nil
+}
+
+func TestMenuPublishExplainsWinPEPreparationAndAllowsRetry(t *testing.T) {
+	s, store := newInstallServer(t)
+	const title = "Windows 11 RU test"
+	store.installations = []Installation{{ID: 100, BootProfileID: 50, Title: title}}
+	store.draft = &MenuDraft{Title: productMenuTitle, Label: "Diagnostics", Message: "Ready", Items: []MenuDraftItem{{InstallationID: 100, Title: title}}}
+	if rec := menuPost(t, s, "/menu/publish", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("initial publication: %d %s", rec.Code, rec.Body.String())
+	}
+	build := blockedMenuDriverBuild{started: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(build.release) })
+	defer release()
+	s.DriverConfigs = build
+	s.DriverPackages = &recordingPackageCheck{}
+	if rec := menuPost(t, s, "/installations/100", url.Values{
+		"boot_profile_id": {"50"}, "title": {title}, "package": {strings.Repeat("a", 64)},
+	}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("save existing boot entry: %d %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-build.started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("WinPE preparation did not start")
+	}
+	for _, check := range []struct{ lang, message string }{
+		{langRU, "WinPE для «Windows 11 RU test» ещё готовится. Дождитесь окончания сборки и повторите публикацию."},
+		{langEN, "WinPE for “Windows 11 RU test” is still being prepared. Wait for the build to finish, then publish again."},
+	} {
+		store.user.Language = check.lang
+		rec := postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true)
+		var result struct{ Detail string }
+		if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Detail != check.message {
+			t.Errorf("publish during WinPE preparation (%s): %d %s", check.lang, rec.Code, rec.Body.String())
+		}
+	}
+	if len(store.versions) != 1 {
+		t.Fatalf("published during preparation: %d versions", len(store.versions))
+	}
+	release()
+	waitQueues(t, s)
+	if rec := postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true); rec.Code != http.StatusAccepted {
+		t.Fatalf("retry after preparation: %d %s", rec.Code, rec.Body.String())
+	}
+	waitQueues(t, s)
+	if len(store.versions) != 2 {
+		t.Fatalf("retry did not publish: %+v", currentMenuOperations(t, s).Items)
+	}
+}
+
 func TestMenuPublishRunsInBackgroundAndBlocksDraftEdits(t *testing.T) {
 	store := newDraftStore(t, "admin", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11"}})
 	store.user.Username = "operator"

@@ -19,26 +19,33 @@ func sanitizeReportEndpointHost(host string) string {
 
 const maxWindowsRunSyncPathLen = 259
 
-// injectWindowsInstallReport inserts a specialize RunSynchronousCommand that
-// launches a hidden background PowerShell one-liner (strictly under Windows
-// Setup's 259-char Path limit) to report first boot without leaving files on disk.
+// injectWindowsInstallReport inserts three short specialize RunSynchronousCommands
+// (each strictly under Windows Setup's 259-char Path limit) that write a
+// self-deleting PowerShell script to %WINDIR%\Temp\omb-ir.ps1 and register a
+// one-shot ONSTART SYSTEM scheduled task (OMBReport) so the report runs after
+// the post-specialize reboot once Windows networking is up, before user logon.
 func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 	host = sanitizeReportEndpointHost(host)
 	if len(xmlData) == 0 || host == "" || token == "" || !xmlIsWellFormed(xmlData) {
 		return xmlData
 	}
 	lower := strings.ToLower(string(bytes.TrimPrefix(xmlData, []byte{0xEF, 0xBB, 0xBF})))
-	if strings.Contains(lower, "/boot/ir?t=") || strings.Contains(lower, "/boot/install-report") {
+	if strings.Contains(lower, "/boot/ir?t=") || strings.Contains(lower, "/boot/install-report") || strings.Contains(lower, "ombreport") {
 		return xmlData
 	}
-	cmdPath := fmt.Sprintf(
-		`cmd /c start "" /b powershell -NoP -W Hidden -C "1..18|%%{try{irm -Method Post -TimeoutSec 5 ('http://%s/boot/ir?t=%s&h='+$env:COMPUTERNAME);break}catch{sleep 5}}"`,
+	cmd1 := fmt.Sprintf(
+		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 '1..18|%%{try{irm -Method Post -TimeoutSec 5 (''http://%s/boot/ir?t=%s&h=''+$env:COMPUTERNAME);break}catch{sleep 5}}'"`,
 		host, token,
 	)
-	if len(cmdPath) >= maxWindowsRunSyncPathLen {
+	cmd2 := `powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`
+	cmd3 := `schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport /TR "powershell -NoP -W Hidden -EP Bypass -File %WINDIR%\Temp\omb-ir.ps1"`
+	if len(cmd1) >= maxWindowsRunSyncPathLen || len(cmd2) >= maxWindowsRunSyncPathLen || len(cmd3) >= maxWindowsRunSyncPathLen {
 		return xmlData
 	}
-	return injectWindowsSpecializeRunSync(xmlData, "OMB first-boot install report", cmdPath)
+	out := injectWindowsSpecializeRunSync(xmlData, "OMB first-boot install report (1/3)", cmd1)
+	out = injectWindowsSpecializeRunSync(out, "OMB first-boot install report (2/3)", cmd2)
+	out = injectWindowsSpecializeRunSync(out, "OMB first-boot install report (3/3)", cmd3)
+	return out
 }
 
 func buildUbuntuInstallReportScript(endpoint, token string) string {

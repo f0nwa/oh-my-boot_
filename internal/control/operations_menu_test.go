@@ -138,7 +138,9 @@ func TestMenuPublishExplainsWinPEPreparationAndAllowsRetry(t *testing.T) {
 	if rec := postMenuOperation(s, t.Context(), "/menu/publish", url.Values{}, true); rec.Code != http.StatusAccepted {
 		t.Fatalf("retry after preparation: %d %s", rec.Code, rec.Body.String())
 	}
-	waitQueues(t, s)
+	if !s.WaitOperationsIdle(5 * time.Second) {
+		t.Fatal("retried menu publication did not finish")
+	}
 	if len(store.versions) != 2 {
 		t.Fatalf("retry did not publish: %+v", currentMenuOperations(t, s).Items)
 	}

@@ -31,7 +31,8 @@ func TestMachineTrailMarksDoneCurrentAndFailedSteps(t *testing.T) {
 		{machineRow{Stage: "files", Choice: "Win11"}, false, "done,done,done,done,done,done,none"},
 		{machineRow{Stage: "files", Choice: "Win11"}, true, "done,done,done,done,done,done,current"},
 		{machineRow{Stage: "copy", Choice: "Win11"}, false, "done,done,done,done,done,done,current"},
-		{machineRow{Stage: "copied", Choice: "Win11"}, false, "done,done,done,done,done,done,done"},
+		{machineRow{Stage: "copied", Choice: "Win11"}, false, "done,done,done,done,done,done,wait"},
+		{machineRow{Stage: "install_complete", Choice: "Win11"}, false, "done,done,done,done,done,done,done"},
 		{machineRow{Stage: "stuck", Choice: "Win11"}, false, "done,done,done,done,done,done,failed"},
 		{machineRow{Stage: "files"}, true, "done,done,done,done,none,done,current"},
 	}

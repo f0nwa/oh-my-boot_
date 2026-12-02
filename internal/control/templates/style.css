@@ -478,9 +478,9 @@ button[disabled]{opacity:.45;cursor:default}
 .machine-id{display:flex;flex-direction:column;min-width:0}.machine-id small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.machine-id a{text-decoration:none}.machine-id small{color:var(--muted)}
 .trail{display:flex;flex-direction:column;gap:5px;min-width:0}
 .trail-bar{height:4px;border-radius:2px;background:var(--line-strong)}
-.trail-done .trail-bar{background:var(--ok)}.trail-current .trail-bar{background:var(--accent)}.trail-failed .trail-bar{background:var(--bad)}
+.trail-done .trail-bar{background:var(--ok)}.trail-wait .trail-bar{background:var(--focus)}.trail-current .trail-bar{background:var(--accent)}.trail-failed .trail-bar{background:var(--bad)}
 .trail-label{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.trail-done .trail-label{color:var(--text-2)}.trail-current .trail-label{color:var(--text)}.trail-failed .trail-label{color:var(--bad)}
+.trail-done .trail-label{color:var(--text-2)}.trail-wait .trail-label{color:var(--focus)}.trail-current .trail-label{color:var(--text)}.trail-failed .trail-label{color:var(--bad)}
 .machine-when{color:var(--text-2);font-size:12px}
 .machine-note{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--bad-bg);color:var(--bad-text);font-size:12px}
 .machine-note a{margin-left:auto;color:var(--bad-text)}

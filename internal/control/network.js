@@ -35,11 +35,13 @@
   var dynNAT = document.getElementById('dyn-nat');
   var dynAIServer = document.getElementById('dyn-ai-server');
   var dynAIClient = document.getElementById('dyn-ai-client');
+  var dynAIReport = document.getElementById('dyn-ai-report');
   var aiPauseRow = form.querySelector('[data-after-install-pause-row]');
   var inpAIPause = form.querySelector('input[name="after_install_pause"]');
   var aiWindowRow = form.querySelector('[data-after-install-window-row]');
   var inpAIWindow = form.querySelector('input[name="after_install_local_boot_window"]');
   var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
+  var chkAIReport = form.querySelector('input[name="after_install_report_enabled"]');
   var condMode = document.getElementById('dyn-cond-mode');
   var condDriver = document.getElementById('dyn-cond-driver');
   var dynSummary = document.getElementById('dyn-summary');
@@ -322,6 +324,9 @@
     }
     if (dynAIClient && chkAIClient) {
       dynAIClient.textContent = chkAIClient.checked ? (card.dataset.txtOn || 'On') : (card.dataset.txtOff || 'Off');
+    }
+    if (dynAIReport && chkAIReport) {
+      dynAIReport.textContent = chkAIReport.checked ? (card.dataset.txtOn || 'On') : (card.dataset.txtOff || 'Off');
     }
 
     updateSaveButton();

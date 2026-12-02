@@ -90,7 +90,7 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		done = 6
 	case "stuck", "winpe_left", "copy_broken", "ubuntu_failed":
 		done, failed = 6, 6
-	case "copied", "ubuntu_done":
+	case "copied", "ubuntu_done", "install_complete":
 		done = 7
 	}
 	// A boot file still on its way: the choice is made but not yet loaded.
@@ -142,7 +142,10 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		steps[5].File, steps[5].Sub = fileName(row.Download.Path), ""
 		steps[5].Bytes, steps[5].Total = row.Download.Bytes, row.Download.Size
 	}
-	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась", "ubuntu_done": "Ubuntu установлена, перезагрузка", "ubuntu_failed": "ошибка установки"}[row.Stage]
+	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась", "ubuntu_done": "Ubuntu установлена, перезагрузка", "ubuntu_failed": "ошибка установки", "install_complete": "✓ ОС запущена"}[row.Stage]
+	if row.Stage == "copied" || row.Stage == "ubuntu_done" {
+		steps[6].State = "wait"
+	}
 	if row.Stage == "ubuntu_install" {
 		steps[6].Sub = ubuntuPhaseTrailLabel(row.UbuntuPhase)
 	}

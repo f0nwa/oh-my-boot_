@@ -16,6 +16,30 @@ import (
 
 var macAddress = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
 
+func formatInstallCompleteDetail(rawPath string) string {
+	u, err := url.Parse(rawPath)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	osName := ""
+	switch strings.ToLower(strings.TrimSpace(q.Get("os"))) {
+	case "windows":
+		osName = "Windows"
+	case "ubuntu":
+		osName = "Ubuntu"
+	}
+	host := strings.TrimSpace(q.Get("host"))
+	switch {
+	case osName != "" && host != "":
+		return osName + " · " + host
+	case osName != "":
+		return osName
+	default:
+		return host
+	}
+}
+
 // bootSessionGap separates two boots of the same machine: a pause this long
 // between its requests starts a new attempt.
 const bootSessionGap = 10 * time.Minute
@@ -32,10 +56,11 @@ type machineStep struct {
 	// problem marks a boot file this step failed to deliver.
 	problem string
 
-	bootWIM       bool
-	ubuntuStage   string
-	ubuntuDetail  string
-	localBootMode string
+	bootWIM         bool
+	ubuntuStage     string
+	ubuntuDetail    string
+	localBootMode   string
+	installComplete bool
 }
 
 // bootSession is one boot attempt of a machine: its steps in time order and
@@ -86,6 +111,8 @@ func (b bootSession) OutcomeLabel() string {
 		return "Устанавливается Ubuntu"
 	case "ubuntu_done":
 		return "Ubuntu установлена, перезагрузка"
+	case "install_complete":
+		return "ОС установлена"
 	case "ubuntu_failed":
 		return "Ошибка установки Ubuntu"
 	case "local_boot":
@@ -187,6 +214,17 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			steps = append(steps, step)
 			continue
 		}
+		if e.Kind == "install_complete" {
+			detail := formatInstallCompleteDetail(e.Path)
+			steps = append(steps, machineStep{
+				At:              e.At,
+				Stage:           "Установка",
+				Text:            "Первый запуск ОС подтверждён",
+				Raw:             detail,
+				installComplete: true,
+			})
+			continue
+		}
 		problem := fileProblem(e)
 		step := machineStep{At: e.At, Stage: "Файлы", Text: "Файл загрузки", Raw: e.Path, bootWIM: isBootWIM(e) && problem == "", Size: e.Size, Bytes: e.Bytes}
 		switch problem {
@@ -225,6 +263,17 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				progress = bootProgress{}
 			}
 			progress.addUbuntu(step.ubuntuStage)
+			current := &sessions[len(sessions)-1]
+			current.Steps = append(current.Steps, step)
+			current.End = step.At
+			continue
+		}
+		if step.installComplete {
+			if len(sessions) == 0 {
+				sessions = append(sessions, bootSession{Start: step.At})
+				progress = bootProgress{}
+			}
+			progress.addInstallComplete()
 			current := &sessions[len(sessions)-1]
 			current.Steps = append(current.Steps, step)
 			current.End = step.At
@@ -277,6 +326,8 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				problems[fileName(step.Raw)] = step.problem
 			}
 			switch {
+			case step.installComplete:
+				progress.addInstallComplete()
 			case step.ubuntuStage != "":
 				progress.addUbuntu(step.ubuntuStage)
 				if step.ubuntuDetail != "" {
@@ -326,7 +377,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		}
 		sort.Strings(failed)
 		progress.addInstall(installState[i])
-		session.Outcome = map[string]string{"choice": "choice", "files": "files", "local_boot": "local_boot", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed"}[progress.stage()]
+		session.Outcome = map[string]string{"choice": "choice", "files": "files", "local_boot": "local_boot", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed", "install_complete": "install_complete"}[progress.stage()]
 		if progress.shimOnly() && now.Sub(shimAt) > shimRejectAfter {
 			session.Outcome = "loader_rejected"
 		}

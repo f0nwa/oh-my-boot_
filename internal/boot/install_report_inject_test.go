@@ -30,18 +30,17 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	if !strings.Contains(s, "OMB first-boot install report") || !strings.Contains(s, "<Order>2</Order>") {
 		t.Fatalf("expected Order 2 report command, got:\n%s", s)
 	}
-	m := regexp.MustCompile(`FromBase64String\('([^']+)'\)`).FindStringSubmatch(html.UnescapeString(s))
+	m := regexp.MustCompile(`<Description>OMB first-boot install report</Description>\s*<Path>([^<]+)</Path>`).FindStringSubmatch(s)
 	if len(m) != 2 {
-		t.Fatalf("missing base64 payload in XML:\n%s", s)
+		t.Fatalf("missing injected Path in XML:\n%s", s)
 	}
-	decoded, err := base64.StdEncoding.DecodeString(m[1])
-	if err != nil {
-		t.Fatalf("decode ps1: %v", err)
+	cmdPath := html.UnescapeString(m[1])
+	if len(cmdPath) >= maxWindowsRunSyncPathLen {
+		t.Fatalf("RunSynchronousCommand Path length = %d, must be < %d:\n%s", len(cmdPath), maxWindowsRunSyncPathLen, cmdPath)
 	}
-	ps := string(decoded)
-	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_test_12345678901234567890123456789012", "Remove-Item"} {
-		if !strings.Contains(ps, want) {
-			t.Fatalf("ps1 missing %q:\n%s", want, ps)
+	for _, want := range []string{"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=", "start \"\" /b", "irm -Method Post"} {
+		if !strings.Contains(cmdPath, want) {
+			t.Fatalf("cmdPath missing %q:\n%s", want, cmdPath)
 		}
 	}
 

@@ -17,44 +17,27 @@ func sanitizeReportEndpointHost(host string) string {
 	return host
 }
 
-func buildWindowsInstallReportPS1(endpoint, token string) string {
-	return fmt.Sprintf(`$u='%s'
-$t='%s'
-try {
-  $b = ConvertTo-Json @{ token = $t; hostname = $env:COMPUTERNAME } -Compress
-  for ($i = 0; $i -lt 18; $i++) {
-    try {
-      Invoke-RestMethod -Uri $u -Method Post -ContentType 'application/json' -Body $b -TimeoutSec 5 -ErrorAction Stop | Out-Null
-      break
-    } catch {
-      Start-Sleep -Seconds 5
-    }
-  }
-} finally {
-  Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-}
-`, endpoint, token)
-}
+const maxWindowsRunSyncPathLen = 259
 
 // injectWindowsInstallReport inserts a specialize RunSynchronousCommand that
-// writes a self-deleting PowerShell script to %WINDIR%\Temp\omb-install-report.ps1
-// and launches it asynchronously so first-boot reporting does not block setup.
+// launches a hidden background PowerShell one-liner (strictly under Windows
+// Setup's 259-char Path limit) to report first boot without leaving files on disk.
 func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 	host = sanitizeReportEndpointHost(host)
 	if len(xmlData) == 0 || host == "" || token == "" || !xmlIsWellFormed(xmlData) {
 		return xmlData
 	}
 	lower := strings.ToLower(string(bytes.TrimPrefix(xmlData, []byte{0xEF, 0xBB, 0xBF})))
-	if strings.Contains(lower, "omb-install-report.ps1") {
+	if strings.Contains(lower, "/boot/ir?t=") || strings.Contains(lower, "/boot/install-report") {
 		return xmlData
 	}
-	endpoint := "http://" + host + "/boot/install-report"
-	ps1 := buildWindowsInstallReportPS1(endpoint, token)
-	b64 := base64.StdEncoding.EncodeToString([]byte(ps1))
 	cmdPath := fmt.Sprintf(
-		`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$p=Join-Path $env:WINDIR 'Temp\omb-install-report.ps1';[IO.File]::WriteAllText($p,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s')));Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$p"`,
-		b64,
+		`cmd /c start "" /b powershell -NoP -W Hidden -C "1..18|%%{try{irm -Method Post -TimeoutSec 5 ('http://%s/boot/ir?t=%s&h='+$env:COMPUTERNAME);break}catch{sleep 5}}"`,
+		host, token,
 	)
+	if len(cmdPath) >= maxWindowsRunSyncPathLen {
+		return xmlData
+	}
 	return injectWindowsSpecializeRunSync(xmlData, "OMB first-boot install report", cmdPath)
 }
 

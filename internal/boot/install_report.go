@@ -168,9 +168,14 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 			return
 		}
 		var req installReportRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
+		if len(strings.TrimSpace(string(body))) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+		} else {
+			req.Token = r.URL.Query().Get("t")
+			req.Hostname = r.URL.Query().Get("h")
 		}
 		tokenHash, ok := HashInstallReportToken(req.Token)
 		if !ok {

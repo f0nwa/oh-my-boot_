@@ -337,7 +337,9 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
 	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
 	// First-boot OS completion reporting from installed Windows/Ubuntu clients.
-	mux.HandleFunc("/boot/install-report", handleInstallReport(publisher, record))
+	installReportHandler := handleInstallReport(publisher, record)
+	mux.HandleFunc("/boot/install-report", installReportHandler)
+	mux.HandleFunc("/boot/ir", installReportHandler)
 	assetSem := make(chan struct{}, maxConcurrentAssetTransfers)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

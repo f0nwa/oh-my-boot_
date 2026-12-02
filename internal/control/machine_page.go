@@ -72,6 +72,7 @@ type machineStep struct {
 	problem string
 
 	bootWIM         bool
+	osDHCP          bool
 	ubuntuStage     string
 	ubuntuDetail    string
 	localBootMode   string
@@ -178,11 +179,13 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		key string
 	}
 	var choices []choice
-	for _, e := range resolveDHCPMACs(dhcp, httpEvents) {
+	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
+	osDHCP := markOSDHCP(resolvedDHCP)
+	for i, e := range resolvedDHCP {
 		if e.MAC != mac {
 			continue
 		}
-		step := machineStep{At: e.At, Stage: "DHCP", Text: dhcpKindLabel(e.Kind), Raw: strings.TrimSpace(e.IP + " " + e.Detail)}
+		step := machineStep{At: e.At, Stage: "DHCP", Text: dhcpKindLabel(e.Kind), Raw: strings.TrimSpace(e.IP + " " + e.Detail), osDHCP: osDHCP[i]}
 		switch e.Kind {
 		case "tftp-sent":
 			step.Stage, step.Text, step.Raw = "TFTP", "Загрузчик отдан", e.Detail
@@ -296,6 +299,18 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			current := &sessions[len(sessions)-1]
 			current.Steps = append(current.Steps, step)
 			current.End = step.At
+			continue
+		}
+		if step.osDHCP {
+			// A named DHCP lease comes from a running OS or installer (such as
+			// WinPE minint-*). Keep it inside an active boot that already
+			// fetched boot files for diagnostics, but never open a new PXE
+			// session for an installed OS renewing or booting from disk.
+			if len(sessions) > 0 && progress.files && step.At.Sub(sessions[len(sessions)-1].End) <= bootSessionGap {
+				current := &sessions[len(sessions)-1]
+				current.Steps = append(current.Steps, step)
+				current.End = step.At
+			}
 			continue
 		}
 		stage := stepStage(step)
@@ -413,7 +428,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				if loaderStage(step.Raw) == "loader_shim" {
 					shimAt = step.At
 				}
-			case step.Stage == "DHCP" && progress.loaderSent:
+			case step.Stage == "DHCP" && progress.loaderSent && !step.osDHCP && !progress.files:
 				// iPXE asks for an address itself after the loader.
 				step.Stage, step.Text = "iPXE", "iPXE запросил адрес"
 				progress.add("pxe")

@@ -1,7 +1,6 @@
 package boot
 
 import (
-	"encoding/base64"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -64,19 +63,11 @@ func TestInstallReportEndToEndWindowsAndUbuntu(t *testing.T) {
 	if res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", res.Header().Get("Cache-Control"))
 	}
-	m := regexp.MustCompile(`FromBase64String\('([^']+)'\)`).FindStringSubmatch(html.UnescapeString(res.Body.String()))
+	m := regexp.MustCompile(`/boot/ir\?t=([A-Za-z0-9_-]+)&h=`).FindStringSubmatch(html.UnescapeString(res.Body.String()))
 	if len(m) != 2 {
-		t.Fatalf("missing injected ps1 payload")
+		t.Fatalf("missing injected short report URL in XML:\n%s", res.Body.String())
 	}
-	psBytes, err := base64.StdEncoding.DecodeString(m[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	tm := regexp.MustCompile(`\$t='([^']+)'`).FindStringSubmatch(string(psBytes))
-	if len(tm) != 2 {
-		t.Fatalf("missing token in ps1:\n%s", string(psBytes))
-	}
-	winToken := tm[1]
+	winToken := m[1]
 
 	// 2. Ubuntu user-data and meta-data via /mac/<12hex>/ segment.
 	reqMeta := httptest.NewRequest(http.MethodGet, "/assets/ubuntu-autoinstall/7/"+ubuSHA+"/mac/5254008a1104/meta-data", nil)
@@ -114,9 +105,9 @@ func TestInstallReportEndToEndWindowsAndUbuntu(t *testing.T) {
 		t.Fatalf("GET status = %d, want 405", res405.Code)
 	}
 
-	// 5. Valid POST from PXE subnet records install_complete once and sanitizes hostname.
+	// 5. Valid POST via short /boot/ir?t=...&h=... from PXE subnet records install_complete once and sanitizes hostname.
 	recorded = nil
-	reqOK := httptest.NewRequest(http.MethodPost, "/boot/install-report", strings.NewReader(`{"token":"`+winToken+`","hostname":"NB-042;rm -rf /"}`))
+	reqOK := httptest.NewRequest(http.MethodPost, "/boot/ir?t="+winToken+"&h=NB-042%3Brm+-rf+%2F", nil)
 	reqOK.RemoteAddr = "10.30.0.105:1234"
 	resOK := httptest.NewRecorder()
 	handler.ServeHTTP(resOK, reqOK)

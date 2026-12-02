@@ -523,29 +523,27 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			if r.Method == http.MethodGet {
 				reportToken, _ = issueInstallReportToken(r.Context(), publisher, r.URL.Query().Get("mac"), r.RemoteAddr, instID, InstallReportOSWindows)
 			}
-			if needUEFI || reportToken != "" {
-				raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
-				if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
-					body := raw
-					if needUEFI {
-						body = injectWindowsUEFIBootFirst(body)
-					}
-					if reportToken != "" {
-						body = injectWindowsInstallReport(body, r.Host, reportToken)
-					}
-					sw := &statusWriter{ResponseWriter: w}
-					http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
-					if record != nil {
-						event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
-						if r.Method == http.MethodGet {
-							event.Size = int64(len(body))
-						}
-						record(event)
-					}
-					return
+			raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
+			if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
+				body := softenWindowsPEBCDEdit(raw)
+				if needUEFI {
+					body = injectWindowsUEFIBootFirst(body)
 				}
-				_, _ = file.Seek(0, io.SeekStart)
+				if reportToken != "" {
+					body = injectWindowsInstallReport(body, r.Host, reportToken)
+				}
+				sw := &statusWriter{ResponseWriter: w}
+				http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
+				if record != nil {
+					event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+					if r.Method == http.MethodGet {
+						event.Size = int64(len(body))
+					}
+					record(event)
+				}
+				return
 			}
+			_, _ = file.Seek(0, io.SeekStart)
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
 		defer transfers.finish(id)

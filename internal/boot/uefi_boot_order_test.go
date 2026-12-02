@@ -286,3 +286,102 @@ func TestInjectWindowsUEFIBootFirstHandlesTurkishCapitalIUTF8(t *testing.T) {
 		t.Fatalf("resulting XML is not well-formed:\n%s", string(out))
 	}
 }
+
+func TestSoftenWindowsPEBCDEdit(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "unattend", "testdata", "golden", "pe-gpt-disk0.xml"))
+	if err != nil {
+		t.Fatalf("read golden xml: %v", err)
+	}
+	out := softenWindowsPEBCDEdit(raw)
+	if !xmlIsWellFormed(out) {
+		t.Fatalf("softened XML is not well-formed")
+	}
+	s := string(out)
+	if strings.Contains(s, peBCDEditFailEscaped) || strings.Contains(s, peBCDEditFailPlain) {
+		t.Fatalf("fatal bcdedit fail handler still present in softened XML")
+	}
+	if !strings.Contains(s, peBCDEditWarnEscaped) || !strings.Contains(s, peBCDEditWarnPlain) {
+		t.Fatalf("expected non-fatal bcdedit warning handler in softened XML")
+	}
+	if !strings.Contains(s, `bcdboot.exe W:\Windows /s S: ^|^| call :fail ^"bcdboot.exe encountered an error.^"`) {
+		t.Fatalf("bcdboot.exe fatal check must remain intact")
+	}
+	if out2 := softenWindowsPEBCDEdit(out); !bytes.Equal(out2, out) {
+		t.Fatalf("softenWindowsPEBCDEdit is not idempotent")
+	}
+
+	// Verify all <Path> values remain below Windows Setup's 259-char MAX_PATH limit.
+	dec := xml.NewDecoder(bytes.NewReader(out))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("xml decode: %v", err)
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "Path" {
+			continue
+		}
+		var pathVal string
+		if err := dec.DecodeElement(&pathVal, &se); err != nil {
+			t.Fatalf("decode Path: %v", err)
+		}
+		if len(pathVal) >= 259 {
+			t.Fatalf("RunSynchronousCommand Path length = %d (must be < 259): %s", len(pathVal), pathVal)
+		}
+	}
+}
+
+func TestDynamicHandlerSoftensWindowsPEBCDEditWithoutUEFIOrReport(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "unattend", "testdata", "golden", "pe-gpt-disk0.xml"))
+	if err != nil {
+		t.Fatalf("read golden xml: %v", err)
+	}
+	wSum := sha256.Sum256(raw)
+	wSHA := hex.EncodeToString(wSum[:])
+
+	dir := t.TempDir()
+	assetsRoot := filepath.Join(dir, "assets")
+	winDir := filepath.Join(assetsRoot, "windows-answers", "5", wSHA)
+	if err := os.MkdirAll(winDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(winDir, "omb-answer.xml"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager("", "*"))
+	aiMgr := NewAfterInstallManager("")
+	_ = aiMgr.Update(AfterInstallPolicy{
+		ServerMode:      AfterInstallServerPause,
+		PauseSeconds:    3,
+		ClientUEFIFirst: false,
+		ReportDisabled:  true,
+	})
+	pub.SetAfterInstall(aiMgr)
+
+	h, err := NewDynamicHandler(assetsRoot, pub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://10.30.0.10:8080/assets/windows-answers/5/"+wSHA+"/omb-answer.xml", nil)
+	req.RemoteAddr = "10.30.0.50:12345"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, `call :fail ^"bcdedit.exe encountered an error.^"`) {
+		t.Fatalf("expected bcdedit fail handler to be softened even without UEFI/report flags")
+	}
+	if !strings.Contains(body, peBCDEditWarnEscaped) {
+		t.Fatalf("expected non-fatal bcdedit warning in served XML")
+	}
+}

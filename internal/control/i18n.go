@@ -201,6 +201,7 @@ var englishMessages = map[string]string{
 
 	"Не удалось подтвердить сохранение версии меню": "Could not confirm that the menu version was saved",
 	"Меню не собрано: %s": "Could not build the menu: %s",
+	menuWinPEPreparingMessage: "WinPE for “%s” is still being prepared. Wait for the build to finish, then publish again.",
 	"Дождитесь завершения публикации меню": "Wait for the menu publication to finish",
 	"Публикация меню запущена в фоне": "Menu publication started in the background",
 	"Откат меню запущен в фоне": "Menu rollback started in the background",

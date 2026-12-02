@@ -510,6 +510,7 @@ func (s *Server) stageMenuAutoinstalls(ctx context.Context, entries []menuProfil
 }
 
 const errMenuPublishing = draftError("Дождитесь завершения публикации меню")
+const menuWinPEPreparingMessage = "WinPE для «%s» ещё готовится. Дождитесь окончания сборки и повторите публикацию."
 
 // lockIdleMenuDraft serializes acceptance of a menu task with draft mutations.
 func (s *Server) lockIdleMenuDraft() bool {
@@ -622,6 +623,10 @@ func (s *Server) menuPublicationFromDraft(ctx context.Context) (MenuVersion, Men
 	}
 	script, err := BuildMenuFromDraft(draft, s.BootBaseURL, profiles, answers, configs, sources)
 	if err != nil {
+		var preparing menuWinPEPreparing
+		if errors.As(err, &preparing) {
+			return MenuVersion{}, MenuDraft{}, http.StatusBadRequest, fmt.Errorf(menuWinPEPreparingMessage, preparing.title)
+		}
 		return MenuVersion{}, MenuDraft{}, http.StatusBadRequest, fmt.Errorf("Меню не собрано: %w", err)
 	}
 	published := MenuVersion{Title: productMenuTitle, Label: draft.Label, Message: draft.Message, Script: string(script), NoDiagnostics: draft.NoDiagnostics, LocalTimeout: draft.LocalTimeout, NoLocalTimer: draft.NoLocalTimer, DefaultInstallationID: draft.DefaultInstallationID, Look: menuLook, Items: make([]MenuVersionItem, 0, len(draft.Items))}

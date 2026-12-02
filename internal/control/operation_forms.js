@@ -94,7 +94,9 @@
     if (submitter) submitter.disabled = true;
     menuStatus(true);
 
-    let error = form.querySelector('[data-ops-form-error]');
+    const errorTarget = form.dataset.opsErrorTarget;
+    let error = errorTarget ? document.getElementById(errorTarget) : null;
+    error ??= form.querySelector('[data-ops-form-error]');
     if (!error) {
       error = document.createElement('p');
       error.className = 'field-error';

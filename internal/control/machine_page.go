@@ -16,6 +16,21 @@ import (
 
 var macAddress = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
 
+func installCompleteInstallationKey(rawPath string) string {
+	u, err := url.Parse(rawPath)
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(u.Query().Get("installation"))
+	if id == "" || id == "0" {
+		return ""
+	}
+	if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+		return ""
+	}
+	return "install_" + id
+}
+
 func formatInstallCompleteDetail(rawPath string) string {
 	u, err := url.Parse(rawPath)
 	if err != nil {
@@ -61,6 +76,7 @@ type machineStep struct {
 	ubuntuDetail    string
 	localBootMode   string
 	installComplete bool
+	installKey      string
 }
 
 // bootSession is one boot attempt of a machine: its steps in time order and
@@ -156,6 +172,7 @@ func machineSessions(mac string, httpEvents []boot.Event, dhcp []agent.DHCPEvent
 // boot they followed.
 func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPEvent, install installLog, names map[string]string, now time.Time) []bootSession {
 	var steps []machineStep
+	var installCompleteSteps []machineStep
 	type choice struct {
 		at  time.Time
 		key string
@@ -216,12 +233,13 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		}
 		if e.Kind == "install_complete" {
 			detail := formatInstallCompleteDetail(e.Path)
-			steps = append(steps, machineStep{
+			installCompleteSteps = append(installCompleteSteps, machineStep{
 				At:              e.At,
 				Stage:           "Установка",
 				Text:            "Первый запуск ОС подтверждён",
 				Raw:             detail,
 				installComplete: true,
+				installKey:      installCompleteInstallationKey(e.Path),
 			})
 			continue
 		}
@@ -246,6 +264,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				title = key
 			}
 			step.Stage = "Выбор"
+			step.installKey = key
 			if problem == "" {
 				step.Text = title
 			}
@@ -308,6 +327,56 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				sessions[i].CopyRead = max(sessions[i].CopyRead, e.Read)
 				break
 			}
+		}
+	}
+	// Attach first-boot OS completion reports to the matching installation
+	// session rather than intermediate local-boot gate passes after reboot.
+	sort.SliceStable(installCompleteSteps, func(a, b int) bool { return installCompleteSteps[a].At.Before(installCompleteSteps[b].At) })
+	for _, cs := range installCompleteSteps {
+		target := -1
+		if cs.installKey != "" {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if sessions[i].Start.After(cs.At) {
+					continue
+				}
+				for _, st := range sessions[i].Steps {
+					if st.installKey == cs.installKey && !st.installComplete {
+						target = i
+						break
+					}
+				}
+				if target >= 0 {
+					break
+				}
+			}
+		}
+		if target < 0 {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if sessions[i].Start.After(cs.At) {
+					continue
+				}
+				if installState[i] > 0 || sessionHasInstallActivity(sessions[i]) {
+					target = i
+					break
+				}
+			}
+		}
+		if target < 0 {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if !sessions[i].Start.After(cs.At) {
+					target = i
+					break
+				}
+			}
+		}
+		if target < 0 {
+			sessions = append(sessions, bootSession{Start: cs.At, End: cs.At, Steps: []machineStep{cs}})
+			installState = append(installState, 0)
+			continue
+		}
+		sessions[target].Steps = append(sessions[target].Steps, cs)
+		if cs.At.After(sessions[target].End) {
+			sessions[target].End = cs.At
 		}
 	}
 	for i := range sessions {
@@ -400,6 +469,15 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		sessions[i], sessions[j] = sessions[j], sessions[i]
 	}
 	return sessions
+}
+
+func sessionHasInstallActivity(s bootSession) bool {
+	for _, st := range s.Steps {
+		if st.Stage == "Выбор" || st.Stage == "Файлы" || st.Stage == "Установка" || st.ubuntuStage != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // stepStage classifies a timeline step the way machineRows classifies log

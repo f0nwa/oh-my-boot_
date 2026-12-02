@@ -27,20 +27,29 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	if !strings.Contains(s, "bcdedit /set {fwbootmgr}") {
 		t.Fatal("lost UEFI boot order command")
 	}
-	if !strings.Contains(s, "OMB first-boot install report") || !strings.Contains(s, "<Order>2</Order>") {
-		t.Fatalf("expected Order 2 report command, got:\n%s", s)
+	if !strings.Contains(s, "OMB first-boot install report (1/3)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>3</Order>") || !strings.Contains(s, "<Order>4</Order>") {
+		t.Fatalf("expected Orders 2..4 report commands, got:\n%s", s)
 	}
-	m := regexp.MustCompile(`<Description>OMB first-boot install report</Description>\s*<Path>([^<]+)</Path>`).FindStringSubmatch(s)
-	if len(m) != 2 {
-		t.Fatalf("missing injected Path in XML:\n%s", s)
+	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
+	if len(matches) != 3 {
+		t.Fatalf("expected 3 injected Path elements, got %d:\n%s", len(matches), s)
 	}
-	cmdPath := html.UnescapeString(m[1])
-	if len(cmdPath) >= maxWindowsRunSyncPathLen {
-		t.Fatalf("RunSynchronousCommand Path length = %d, must be < %d:\n%s", len(cmdPath), maxWindowsRunSyncPathLen, cmdPath)
+	var paths []string
+	for _, m := range matches {
+		p := html.UnescapeString(m[1])
+		if len(p) >= maxWindowsRunSyncPathLen {
+			t.Fatalf("RunSynchronousCommand Path length = %d, must be < %d:\n%s", len(p), maxWindowsRunSyncPathLen, p)
+		}
+		paths = append(paths, p)
 	}
-	for _, want := range []string{"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=", "start \"\" /b", "irm -Method Post"} {
-		if !strings.Contains(cmdPath, want) {
-			t.Fatalf("cmdPath missing %q:\n%s", want, cmdPath)
+	joined := strings.Join(paths, "\n")
+	for _, want := range []string{
+		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=",
+		"schtasks /Delete /TN OMBReport /F",
+		"schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("injected commands missing %q:\n%s", want, joined)
 		}
 	}
 

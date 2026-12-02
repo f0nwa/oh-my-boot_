@@ -290,8 +290,19 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 	for mac, entries := range byMAC {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
 		row := machineRow{MAC: mac}
-		var boot bootProgress
-		var last, bootWIMAt, bootStart, shimAt time.Time
+		var boot, lastInstallBoot bootProgress
+		var last, bootWIMAt, bootStart, shimAt, lastInstallAt time.Time
+		var lastInstallChoice string
+		var lastInstallCopyRead int64
+		saveFinishedInstall := func(at time.Time) {
+			st := boot.stage()
+			if st == "copied" || st == "ubuntu_done" || st == "install_complete" {
+				lastInstallBoot = boot
+				lastInstallChoice = row.Choice
+				lastInstallCopyRead = row.CopyRead
+				lastInstallAt = at
+			}
+		}
 		problems := map[string]string{} // boot file -> its last problem in this boot
 		for _, en := range entries {
 			if en.install > 0 {
@@ -309,6 +320,7 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 				if en.at.After(row.LastSeen) {
 					row.LastSeen = en.at
 				}
+				saveFinishedInstall(en.at)
 				continue
 			}
 			if en.ubuntuStage != "" {
@@ -323,11 +335,18 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 					row.LastSeen = en.at
 				}
 				last = en.at
+				saveFinishedInstall(en.at)
 				continue
 			}
 			if en.installComplete {
 				// First-boot OS report arrives after reboot and confirms the
-				// current installation attempt without starting a new boot.
+				// current or immediately preceding installation attempt even if
+				// intermediate local_boot gate passes occurred after reboot.
+				if !lastInstallAt.IsZero() && en.at.Sub(lastInstallAt) <= 4*time.Hour && (boot.stage() == "local_boot" || row.Choice == "") {
+					boot = lastInstallBoot
+					row.Choice = lastInstallChoice
+					row.CopyRead = lastInstallCopyRead
+				}
 				boot.addInstallComplete()
 				if en.ip != "" {
 					row.IP = en.ip
@@ -336,9 +355,11 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 					row.LastSeen = en.at
 				}
 				last = en.at
+				saveFinishedInstall(en.at)
 				continue
 			}
 			if last.IsZero() || en.at.Sub(last) > bootSessionGap || boot.restartedBy(en.stage) {
+				saveFinishedInstall(last)
 				// A new boot attempt: progress and choice start over.
 				boot, row.Choice, row.UbuntuPhase, bootWIMAt, row.CopyRead, shimAt = bootProgress{}, "", "", time.Time{}, 0, time.Time{}
 				problems = map[string]string{}
@@ -372,6 +393,11 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 			if en.key != "" {
 				row.Choice = en.key
 			}
+		}
+		if boot.stage() == "local_boot" && !lastInstallAt.IsZero() && last.Sub(lastInstallAt) <= 4*time.Hour {
+			boot = lastInstallBoot
+			row.Choice = lastInstallChoice
+			row.CopyRead = lastInstallCopyRead
 		}
 		row.Stage = boot.stage()
 		if boot.shimOnly() && now.Sub(shimAt) > shimRejectAfter {

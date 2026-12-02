@@ -283,230 +283,77 @@ func markOSDHCP(events []agent.DHCPEvent) []bool {
 }
 
 // machineRowsWith also follows WinPE on the install share; now decides when
-// a silent WinPE counts as stuck.
+// a silent WinPE counts as stuck. It delegates session assembly to
+// buildMachineSessionsForMAC so the Machines/Activity summary and the machine
+// detail page share a single source of truth.
 func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install installLog, names map[string]string, now time.Time) []machineRow {
-	type entry struct {
-		at              time.Time
-		stage, ip       string
-		firmware        string
-		key             string
-		install         int // share session state; install moments never start a new boot
-		read            int64
-		started         time.Time // share session start of an install moment
-		ubuntuStage     string    // Subiquity/Curtin webhook stage; never starts a new boot
-		installComplete bool      // confirmed first-boot OS report; never starts a new boot
-		osDHCP          bool      // DHCP lease with hostname from an OS/installer; never starts a new boot
-		file            string    // boot file name of an HTTP request
-		problem         string    // missing or cut, from fileProblem
-		bootWIM         bool      // WinPE was fetched
-	}
-	byMAC := map[string][]entry{}
+	macs := map[string]struct{}{}
+	dhcpByMAC := map[string][]agent.DHCPEvent{}
+	osDHCPByMAC := map[string][]bool{}
 	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
 	osDHCP := markOSDHCP(resolvedDHCP)
 	for i, e := range resolvedDHCP {
 		if e.MAC == "" {
 			continue
 		}
-		en := entry{at: e.At, ip: e.IP, stage: "pxe", osDHCP: osDHCP[i]}
-		switch e.Kind {
-		case "tftp-sent":
-			en.stage, en.firmware = loaderStage(e.Detail), firmwareOf(e.Detail)
-		case "tftp-failed":
-			en.stage, en.firmware = "loader_failed", firmwareOf(e.Detail)
-		}
-		byMAC[e.MAC] = append(byMAC[e.MAC], en)
+		macs[e.MAC] = struct{}{}
+		dhcpByMAC[e.MAC] = append(dhcpByMAC[e.MAC], e)
+		osDHCPByMAC[e.MAC] = append(osDHCPByMAC[e.MAC], osDHCP[i])
 	}
+	httpByMAC := map[string][]boot.Event{}
 	for _, e := range httpEvents {
 		// A hello report is not a boot step; the book of machines reads it.
 		if e.MAC == "" || e.Kind == "hello" {
 			continue
 		}
+		if e.Kind == "choice" && choiceKey(e) == "" {
+			continue
+		}
 		if e.Kind == "ubuntu_install" {
-			if info, ok := parseUbuntuReportEvent(e); ok {
-				byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "ubuntu_install", ubuntuStage: info.Stage})
-			}
-			continue
-		}
-		if e.Kind == "install_complete" {
-			byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "install_complete", installComplete: true})
-			continue
-		}
-		if e.Kind == "local_boot" {
-			stage := "local_boot"
-			if localBootShowsMenu(parseLocalBootEventMode(e)) {
-				stage = "local_boot_menu"
-			}
-			byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: stage})
-			continue
-		}
-		en := entry{at: e.At, ip: eventIP(e.RemoteAddr), stage: "files"}
-		if e.Kind == "menu" {
-			en.stage = "menu"
-		} else if e.Kind == "choice" {
-			en.key = choiceKey(e)
-			if en.key == "" {
+			if _, ok := parseUbuntuReportEvent(e); !ok {
 				continue
 			}
-			en.stage = "choice"
 		}
-		en.problem = fileProblem(e)
-		en.bootWIM = isBootWIM(e) && en.problem == ""
-		if e.Kind == "asset" || e.Kind == "iso" {
-			en.file = fileName(e.Path)
-		}
-		byMAC[e.MAC] = append(byMAC[e.MAC], en)
+		macs[e.MAC] = struct{}{}
+		httpByMAC[e.MAC] = append(httpByMAC[e.MAC], e)
 	}
+	installByMAC := map[string][]installEvent{}
 	for _, e := range install.Events {
-		byMAC[e.MAC] = append(byMAC[e.MAC], entry{at: e.At, ip: e.IP, stage: "install", install: e.State, read: e.Read, started: e.Started})
+		if e.MAC == "" {
+			continue
+		}
+		macs[e.MAC] = struct{}{}
+		installByMAC[e.MAC] = append(installByMAC[e.MAC], e)
 	}
 	var rows []machineRow
-	for mac, entries := range byMAC {
-		sort.Slice(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
-		row := machineRow{MAC: mac}
-		var boot, lastInstallBoot bootProgress
-		var last, bootWIMAt, bootStart, shimAt, lastInstallAt time.Time
-		var lastInstallChoice string
-		var lastInstallCopyRead int64
-		saveFinishedInstall := func(at time.Time) {
-			st := boot.stage()
-			if st == "copied" || st == "ubuntu_done" || st == "install_complete" {
-				lastInstallBoot = boot
-				lastInstallChoice = row.Choice
-				lastInstallCopyRead = row.CopyRead
-				lastInstallAt = at
-			}
+	for mac := range macs {
+		sessions, meta := buildMachineSessionsForMAC(httpByMAC[mac], dhcpByMAC[mac], osDHCPByMAC[mac], installByMAC[mac], install.Known, install.Since, names, now)
+		row := machineRow{
+			MAC:      mac,
+			IP:       meta.IP,
+			Firmware: meta.Firmware,
+			LastSeen: meta.LastSeen,
+			Boots:    meta.Boots,
+			Stage:    "pxe",
 		}
-		problems := map[string]string{} // boot file -> its last problem in this boot
-		for _, en := range entries {
-			if en.install > 0 {
-				// Setup may run for an hour after the last boot request; it
-				// belongs to that boot. A share session that began before
-				// this boot belongs to an earlier one, even if Samba still
-				// lists it after the machine rebooted.
-				if en.started.Before(bootStart) {
-					continue
-				}
-				if en.install >= boot.install {
-					row.CopyRead = en.read
-				}
-				boot.addInstall(en.install)
-				if en.at.After(row.LastSeen) {
-					row.LastSeen = en.at
-				}
-				saveFinishedInstall(en.at)
-				continue
-			}
-			if en.ubuntuStage != "" {
-				// Ubuntu Autoinstall runs for 10-30 minutes after ISO fetch; it
-				// stays attached to the current boot attempt without starting a new one.
-				boot.addUbuntu(en.ubuntuStage)
-				row.UbuntuPhase = en.ubuntuStage
-				if en.ip != "" {
-					row.IP = en.ip
-				}
-				if en.at.After(row.LastSeen) {
-					row.LastSeen = en.at
-				}
-				last = en.at
-				saveFinishedInstall(en.at)
-				continue
-			}
-			if en.installComplete {
-				// First-boot OS report arrives after reboot and confirms the
-				// current or immediately preceding installation attempt even if
-				// intermediate local_boot gate passes occurred after reboot.
-				if !lastInstallAt.IsZero() && en.at.Sub(lastInstallAt) <= 4*time.Hour && (boot.stage() == "local_boot" || row.Choice == "") {
-					boot = lastInstallBoot
-					row.Choice = lastInstallChoice
-					row.CopyRead = lastInstallCopyRead
-				}
-				boot.addInstallComplete()
-				if en.ip != "" {
-					row.IP = en.ip
-				}
-				if en.at.After(row.LastSeen) {
-					row.LastSeen = en.at
-				}
-				last = en.at
-				saveFinishedInstall(en.at)
-				continue
-			}
-			if en.osDHCP {
-				// A named DHCP lease comes from a running OS or installer, not
-				// PXE firmware. Keep the IP fresh without starting a new boot
-				// attempt, resetting the install outcome, or pulling an
-				// installed machine back into the live boot view.
-				if en.ip != "" {
-					row.IP = en.ip
-				}
-				if row.LastSeen.IsZero() {
-					row.LastSeen = en.at
-				}
-				continue
-			}
-			if last.IsZero() || en.at.Sub(last) > bootSessionGap || boot.restartedBy(en.stage) {
-				saveFinishedInstall(last)
-				// A new boot attempt: progress and choice start over.
-				boot, row.Choice, row.UbuntuPhase, bootWIMAt, row.CopyRead, shimAt = bootProgress{}, "", "", time.Time{}, 0, time.Time{}
-				problems = map[string]string{}
-				bootStart = en.at
-			}
-			last = en.at
-			if en.at.After(row.LastSeen) {
-				row.LastSeen = en.at
-			}
-			if en.bootWIM {
-				bootWIMAt = en.at
-			}
-			if en.stage == "loader_shim" {
-				shimAt = en.at
-			}
-			if en.file != "" {
-				// A file fetched again after a failure is fine again.
-				problems[en.file] = en.problem
-			}
-			if en.ip != "" {
-				row.IP = en.ip
-			}
-			if en.firmware != "" {
-				row.Firmware = en.firmware
-			}
-			boot.add(en.stage)
-			if en.stage == "menu" {
-				row.Boots++
-				row.Choice = ""
-			}
-			if en.key != "" {
-				row.Choice = en.key
-			}
-		}
-		if boot.stage() == "local_boot" && !lastInstallAt.IsZero() && last.Sub(lastInstallAt) <= 4*time.Hour {
-			boot = lastInstallBoot
-			row.Choice = lastInstallChoice
-			row.CopyRead = lastInstallCopyRead
-		}
-		row.Stage = boot.stage()
-		if boot.shimOnly() && now.Sub(shimAt) > shimRejectAfter {
-			row.Stage = "loader_rejected"
-		}
-		if row.Stage == "files" {
-			var failed []string
-			for file, problem := range problems {
-				if problem != "" {
-					failed = append(failed, file)
+		if len(sessions) > 0 {
+			active := sessions[0]
+			// A local_boot gate pass shortly after a finished install keeps
+			// the installation outcome visible on Activity and Machines.
+			if active.stage == "local_boot" {
+				for i := 1; i < len(sessions); i++ {
+					s := sessions[i]
+					if (s.stage == "copied" || s.stage == "ubuntu_done" || s.stage == "install_complete") && active.End.Sub(s.End) <= 4*time.Hour {
+						active = s
+						break
+					}
 				}
 			}
-			sort.Strings(failed)
-			if len(failed) > 0 {
-				row.Stage, row.Problem = "files_failed", problems[failed[0]]+":"+failed[0]
-			}
-		}
-		// WinPE that never reached the share while the Agent was watching.
-		if row.Stage == "files" && install.Known && !bootWIMAt.IsZero() && bootWIMAt.After(install.Since) && now.Sub(bootWIMAt) > stuckAfter {
-			row.Stage = "stuck"
-		}
-		if title, ok := names[row.Choice]; ok {
-			row.Choice = title
+			row.Stage = active.stage
+			row.Choice = active.Choice
+			row.CopyRead = active.CopyRead
+			row.Problem = active.Problem
+			row.UbuntuPhase = active.ubuntuPhase
 		}
 		rows = append(rows, row)
 	}

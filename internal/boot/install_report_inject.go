@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -40,6 +41,7 @@ func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 	cmd2 := `powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`
 	cmd3 := `schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport /TR "powershell -NoP -W Hidden -EP Bypass -File %WINDIR%\Temp\omb-ir.ps1"`
 	if len(cmd1) >= maxWindowsRunSyncPathLen || len(cmd2) >= maxWindowsRunSyncPathLen || len(cmd3) >= maxWindowsRunSyncPathLen {
+		log.Printf("install-report: skipping Windows XML injection for host %q: command length (%d/%d/%d) reaches %d-char limit", host, len(cmd1), len(cmd2), len(cmd3), maxWindowsRunSyncPathLen)
 		return xmlData
 	}
 	out := injectWindowsSpecializeRunSync(xmlData, "OMB first-boot install report (1/3)", cmd1)

@@ -191,3 +191,25 @@ func TestMarkOSDHCPDoesNotLeakAcrossTFTPBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalBootRedirectDoesNotInflateMenuBootsCount(t *testing.T) {
+	const mac = "aa:bb:cc:dd:ee:02"
+	t0 := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	httpEvents := []boot.Event{
+		// First boot: real menu shown and installation chosen.
+		{At: t0, Kind: "menu", MAC: mac, RemoteAddr: "10.30.0.102:50001", Path: "/boot/menu.ipxe", Status: 200},
+		{At: t0.Add(5 * time.Second), Kind: "choice", MAC: mac, RemoteAddr: "10.30.0.102:50002", Path: "/boot/choice?id=4", Status: 200},
+		{At: t0.Add(15 * time.Second), Kind: "asset", MAC: mac, RemoteAddr: "10.30.0.102:50003", Path: "/assets/windows-driver-wims/abc/boot.wim", Status: 200, Size: 100, Bytes: 100},
+		// Second boot 20 min later: menu.ipxe runs gate, which redirects straight to local disk.
+		{At: t0.Add(20 * time.Minute), Kind: "menu", MAC: mac, RemoteAddr: "10.30.0.102:50010", Path: "/boot/menu.ipxe", Status: 200},
+		{At: t0.Add(20*time.Minute + time.Second), Kind: "local_boot", MAC: mac, RemoteAddr: "10.30.0.102:50011", Path: "/boot/gate?mode=pause&mac=" + mac, Status: 200},
+	}
+
+	rows := machineRowsWith(httpEvents, nil, installLog{}, map[string]string{"install_4": "Windows 11"}, t0.Add(21*time.Minute))
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 machine row, got %d", len(rows))
+	}
+	if rows[0].Boots != 1 {
+		t.Fatalf("expected Boots=1 (local_boot redirect must not count as menu boot), got %d", rows[0].Boots)
+	}
+}

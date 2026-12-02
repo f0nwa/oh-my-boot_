@@ -44,12 +44,33 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	}
 	joined := strings.Join(paths, "\n")
 	for _, want := range []string{
+		"foreach($i in 1..18){",
 		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=",
 		"schtasks /Delete /TN OMBReport /F",
 		"schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("injected commands missing %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "|%{") {
+		t.Fatalf("must not use ForEach-Object pipeline with break (skips cleanup):\n%s", joined)
+	}
+
+	// Longest IPv4:port + real generated token must still stay under 259 chars.
+	rawTok, _, err := GenerateInstallReportToken()
+	if err != nil {
+		t.Fatalf("GenerateInstallReportToken: %v", err)
+	}
+	withMaxHost := injectWindowsInstallReport(baseXML, "255.255.255.255:65535", rawTok)
+	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
+	if len(maxMatches) != 3 {
+		t.Fatalf("expected 3 injected commands for max-length host+token, got %d", len(maxMatches))
+	}
+	for _, m := range maxMatches {
+		p := html.UnescapeString(m[1])
+		if len(p) >= maxWindowsRunSyncPathLen {
+			t.Fatalf("max-length Path = %d, must be < %d:\n%s", len(p), maxWindowsRunSyncPathLen, p)
 		}
 	}
 

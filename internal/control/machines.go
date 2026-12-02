@@ -212,29 +212,102 @@ func machineRows(httpEvents []boot.Event, dhcp []agent.DHCPEvent, names map[stri
 	return machineRowsWith(httpEvents, dhcp, installLog{}, names, time.Now())
 }
 
+// osDHCPExchangeWindow is how long a single DHCP handshake (DISCOVER..ACK or
+// REQUEST..ACK) from a running OS may take before its named DHCPACK.
+const osDHCPExchangeWindow = 15 * time.Second
+
+func dhcpPhaseRank(kind string) int {
+	switch kind {
+	case "DHCPDISCOVER":
+		return 1
+	case "DHCPOFFER":
+		return 2
+	case "DHCPREQUEST":
+		return 3
+	case "DHCPINFORM":
+		return 4
+	case "DHCPACK":
+		return 5
+	case "PXE":
+		return 6
+	case "tftp-sent", "tftp-failed":
+		return 7
+	default:
+		return 8
+	}
+}
+
+// markOSDHCP marks DHCP handshake events that belong to an installed OS or
+// installer (any client sending DHCP option 12 hostname in DHCPACK) rather
+// than PXE firmware or iPXE, which omit the hostname.
+func markOSDHCP(events []agent.DHCPEvent) []bool {
+	osFlags := make([]bool, len(events))
+	byMAC := map[string][]int{}
+	for i, e := range events {
+		if e.MAC != "" {
+			byMAC[e.MAC] = append(byMAC[e.MAC], i)
+		}
+	}
+	for _, idxs := range byMAC {
+		sort.SliceStable(idxs, func(a, b int) bool {
+			ea, eb := events[idxs[a]], events[idxs[b]]
+			if !ea.At.Equal(eb.At) {
+				return ea.At.Before(eb.At)
+			}
+			return dhcpPhaseRank(ea.Kind) < dhcpPhaseRank(eb.Kind)
+		})
+		for pos, idx := range idxs {
+			ev := events[idx]
+			if ev.Kind != "DHCPACK" || strings.TrimSpace(ev.Detail) == "" {
+				continue
+			}
+			osFlags[idx] = true
+			for back := pos - 1; back >= 0; back-- {
+				pidx := idxs[back]
+				prev := events[pidx]
+				if ev.At.Sub(prev.At) > osDHCPExchangeWindow {
+					break
+				}
+				switch prev.Kind {
+				case "DHCPDISCOVER", "DHCPOFFER", "DHCPREQUEST", "DHCPINFORM":
+					osFlags[pidx] = true
+				default:
+					// Stop at an earlier ACK, proxy-DHCP or TFTP transfer so an
+					// adjacent PXE handshake is never grouped with the OS lease.
+					back = 0
+				}
+			}
+		}
+	}
+	return osFlags
+}
+
 // machineRowsWith also follows WinPE on the install share; now decides when
 // a silent WinPE counts as stuck.
 func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install installLog, names map[string]string, now time.Time) []machineRow {
 	type entry struct {
-		at          time.Time
-		stage, ip   string
-		firmware    string
-		key         string
-		install     int // share session state; install moments never start a new boot
-		read        int64
+		at              time.Time
+		stage, ip       string
+		firmware        string
+		key             string
+		install         int // share session state; install moments never start a new boot
+		read            int64
 		started         time.Time // share session start of an install moment
 		ubuntuStage     string    // Subiquity/Curtin webhook stage; never starts a new boot
 		installComplete bool      // confirmed first-boot OS report; never starts a new boot
+		osDHCP          bool      // DHCP lease with hostname from an OS/installer; never starts a new boot
 		file            string    // boot file name of an HTTP request
-		problem     string    // missing or cut, from fileProblem
-		bootWIM     bool      // WinPE was fetched
+		problem         string    // missing or cut, from fileProblem
+		bootWIM         bool      // WinPE was fetched
 	}
 	byMAC := map[string][]entry{}
-	for _, e := range resolveDHCPMACs(dhcp, httpEvents) {
+	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
+	osDHCP := markOSDHCP(resolvedDHCP)
+	for i, e := range resolvedDHCP {
 		if e.MAC == "" {
 			continue
 		}
-		en := entry{at: e.At, ip: e.IP, stage: "pxe"}
+		en := entry{at: e.At, ip: e.IP, stage: "pxe", osDHCP: osDHCP[i]}
 		switch e.Kind {
 		case "tftp-sent":
 			en.stage, en.firmware = loaderStage(e.Detail), firmwareOf(e.Detail)
@@ -356,6 +429,19 @@ func machineRowsWith(httpEvents []boot.Event, dhcp []agent.DHCPEvent, install in
 				}
 				last = en.at
 				saveFinishedInstall(en.at)
+				continue
+			}
+			if en.osDHCP {
+				// A named DHCP lease comes from a running OS or installer, not
+				// PXE firmware. Keep the IP fresh without starting a new boot
+				// attempt, resetting the install outcome, or pulling an
+				// installed machine back into the live boot view.
+				if en.ip != "" {
+					row.IP = en.ip
+				}
+				if row.LastSeen.IsZero() {
+					row.LastSeen = en.at
+				}
 				continue
 			}
 			if last.IsZero() || en.at.Sub(last) > bootSessionGap || boot.restartedBy(en.stage) {

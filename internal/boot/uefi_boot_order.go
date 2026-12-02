@@ -18,6 +18,31 @@ const ubuntuUEFIBootFirstCmd = `sh -c 'if [ -d /sys/firmware/efi ]; then curtin 
 
 const windowsUEFIBootFirstPath = `cmd /c bcdedit /set {fwbootmgr} displayorder {bootmgr} /addfirst`
 
+const (
+	peBCDEditFailEscaped = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} ^|^| call :fail ^"bcdedit.exe encountered an error.^"`
+	peBCDEditWarnEscaped = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} ^|^| echo:Warning: bcdedit skipped.`
+	peBCDEditFailPlain   = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} || call :fail "bcdedit.exe encountered an error."`
+	peBCDEditWarnPlain   = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} || echo:Warning: bcdedit skipped.`
+)
+
+// softenWindowsPEBCDEdit turns the GPT-only bcdedit bootsequence step in
+// unattend-generator's X:\pe.cmd from a fatal error into a non-fatal warning.
+// When WinPE boots over PXE on a machine with multiple EFI System Partitions
+// (for example, a second disk or an attached USB drive), bcdboot.exe /s S:
+// succeeds while bcdedit.exe without /store fails with 0xC0000452 (multiple
+// indistinguishable devices), aborting an otherwise complete Windows install.
+func softenWindowsPEBCDEdit(xmlData []byte) []byte {
+	if len(xmlData) == 0 {
+		return xmlData
+	}
+	if !bytes.Contains(xmlData, []byte(peBCDEditFailEscaped)) && !bytes.Contains(xmlData, []byte(peBCDEditFailPlain)) {
+		return xmlData
+	}
+	out := bytes.ReplaceAll(xmlData, []byte(peBCDEditFailEscaped), []byte(peBCDEditWarnEscaped))
+	out = bytes.ReplaceAll(out, []byte(peBCDEditFailPlain), []byte(peBCDEditWarnPlain))
+	return out
+}
+
 // parseUbuntuAutoinstallInstallationID extracts the numeric installation ID
 // from an asset name like "ubuntu-autoinstall/7/<sha>/user-data".
 func parseUbuntuAutoinstallInstallationID(assetName string) (int64, bool) {

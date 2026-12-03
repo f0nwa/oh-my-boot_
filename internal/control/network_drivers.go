@@ -11,11 +11,18 @@ import (
 
 type EffectiveNetworkDriver struct {
 	Driver, Source, Prefix string
+	RuleID                 int64
+	RuleTitle              string
+	InheritedDriver        string
+	InheritedSource        string
+	InheritedPrefix        string
+	InheritedRuleID        int64
+	InheritedRuleTitle     string
 }
 
 func effectiveNetworkDriver(info MachineInfo, rules macRules, defaultDriver string) EffectiveNetworkDriver {
-	if info.NetworkDriver != "" {
-		return EffectiveNetworkDriver{Driver: info.NetworkDriver, Source: "machine"}
+	if defaultDriver == "" {
+		defaultDriver = "ipxe"
 	}
 	var best *MacRule
 	var bestPrefix string
@@ -29,13 +36,28 @@ func effectiveNetworkDriver(info MachineInfo, rules macRules, defaultDriver stri
 			bestPrefix = matched
 		}
 	}
+	eff := EffectiveNetworkDriver{
+		InheritedDriver: defaultDriver,
+		InheritedSource: "global",
+	}
 	if best != nil {
-		return EffectiveNetworkDriver{Driver: best.NetworkDriver, Source: "prefix", Prefix: bestPrefix}
+		eff.InheritedDriver = best.NetworkDriver
+		eff.InheritedSource = "prefix"
+		eff.InheritedPrefix = bestPrefix
+		eff.InheritedRuleID = best.ID
+		eff.InheritedRuleTitle = best.Title
 	}
-	if defaultDriver == "" {
-		defaultDriver = "ipxe"
+	if info.NetworkDriver != "" {
+		eff.Driver = info.NetworkDriver
+		eff.Source = "machine"
+		return eff
 	}
-	return EffectiveNetworkDriver{Driver: defaultDriver, Source: "global"}
+	eff.Driver = eff.InheritedDriver
+	eff.Source = eff.InheritedSource
+	eff.Prefix = eff.InheritedPrefix
+	eff.RuleID = eff.InheritedRuleID
+	eff.RuleTitle = eff.InheritedRuleTitle
+	return eff
 }
 
 type BootDriverSync interface {

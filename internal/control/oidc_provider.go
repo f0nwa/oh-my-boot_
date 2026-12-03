@@ -330,9 +330,12 @@ func (s *Server) oidcBackChannelLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid logout_token", http.StatusBadRequest)
 		return
 	}
-	exp := time.Now().Add(15 * time.Minute)
+	minExp := time.Now().Add(16 * time.Minute)
+	exp := minExp
 	if claims.Exp > 0 {
-		exp = time.Unix(claims.Exp, 0)
+		if tokenExp := time.Unix(claims.Exp, 0); tokenExp.After(minExp) {
+			exp = tokenExp
+		}
 	}
 	fresh, err := es.RecordOIDCLogoutJTI(r.Context(), claims.JTI, exp)
 	if err != nil || !fresh {

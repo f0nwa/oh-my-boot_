@@ -9,7 +9,7 @@
 - id: panel
   order: 30
   title: Web Panel
-  description: Menu draft and publishing, the Now screen, machine inventory, event logs, and global search.
+  description: Menu draft and publishing, the Activity screen, machine inventory, event logs, and global search.
 - id: os-scenarios
   order: 40
   title: OS Deployment Scenarios

@@ -77,7 +77,7 @@ func TestPasswordPolicyStoreLifecycle(t *testing.T) {
 	}
 
 	// ChangeOwnPassword rejects reusing the current password.
-	if err := store.ChangeOwnPassword(ctx, tempUser.ID, token, "TempSecret123!", "TempSecret123!"); !errors.Is(err, errSamePassword) {
+	if _, err := store.ChangeOwnPassword(ctx, tempUser.ID, token, "TempSecret123!", "TempSecret123!"); !errors.Is(err, errSamePassword) {
 		t.Fatalf("expected errSamePassword, got %v", err)
 	}
 	// Backdate password_changed_at so we verify ChangeOwnPassword refreshes it and clears must_change_password.
@@ -85,10 +85,17 @@ func TestPasswordPolicyStoreLifecycle(t *testing.T) {
 	if _, err := store.Pool.Exec(ctx, "UPDATE users SET password_changed_at=$2 WHERE id=$1", tempUser.ID, oldTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ChangeOwnPassword(ctx, tempUser.ID, token, "TempSecret123!", "NewOperatorPass123!"); err != nil {
+	newToken, err := store.ChangeOwnPassword(ctx, tempUser.ID, token, "TempSecret123!", "NewOperatorPass123!")
+	if err != nil {
 		t.Fatalf("ChangeOwnPassword: %v", err)
 	}
-	sessAfter, err := store.Session(ctx, token)
+	if newToken == "" || newToken == token {
+		t.Fatalf("expected rotated session token, got %q", newToken)
+	}
+	if _, err := store.Session(ctx, token); err == nil {
+		t.Fatalf("old session token must be invalidated after ChangeOwnPassword")
+	}
+	sessAfter, err := store.Session(ctx, newToken)
 	if err != nil || sessAfter.MustChangePassword || !sessAfter.PasswordChangedAt.After(oldTime.Add(24*time.Hour)) {
 		t.Fatalf("Session after change=%+v err=%v", sessAfter, err)
 	}

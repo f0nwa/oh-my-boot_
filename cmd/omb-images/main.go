@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"omb/internal/images"
+	"omb/internal/peercred"
 )
 
 func main() {
@@ -52,6 +53,10 @@ func main() {
 	} else if !os.IsNotExist(err) {
 		log.Fatal(err)
 	}
+	allowedUIDs, err := peercred.ResolveAllowedUIDs("root", "omb-control")
+	if err != nil {
+		log.Fatal(err)
+	}
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {
 		log.Fatal(err)
@@ -60,6 +65,7 @@ func main() {
 	if err := os.Chmod(*socket, 0660); err != nil {
 		log.Fatal(err)
 	}
+	listener = peercred.RestrictListener(listener, allowedUIDs...)
 	api := images.NewServer(store)
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

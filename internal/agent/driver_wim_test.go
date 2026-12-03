@@ -457,3 +457,47 @@ func TestDriverWarmConfigHashesPreloadsCache(t *testing.T) {
 		t.Fatalf("CheckConfig after WarmConfigHashes: %v", err)
 	}
 }
+
+func TestMigrateDriverConfigsRootMovesAndTightensPerms(t *testing.T) {
+	base := t.TempDir()
+	oldRoot := filepath.Join(base, "tftp", "windows-driver-configs")
+	newRoot := filepath.Join(base, "var", "lib", "omb", "windows-driver-configs")
+	if err := os.MkdirAll(filepath.Join(oldRoot, "17"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldRoot, "17", "omb-setup.cmd"), []byte("net use \\\\10.30.0.10\\iso secret"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldRoot, "17", "build.json"), []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MigrateDriverConfigsRoot(oldRoot, newRoot); err != nil {
+		t.Fatalf("MigrateDriverConfigsRoot: %v", err)
+	}
+	if _, err := os.Stat(oldRoot); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy TFTP driver configs dir to be removed, stat err=%v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(newRoot, "17", "omb-setup.cmd"))
+	if err != nil || !strings.Contains(string(data), "secret") {
+		t.Fatalf("migrated script read err=%v data=%q", err, string(data))
+	}
+	info, err := os.Stat(filepath.Join(newRoot, "17", "omb-setup.cmd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0640 {
+		t.Fatalf("migrated script perm=%o want 0640", perm)
+	}
+	dirInfo, err := os.Stat(filepath.Join(newRoot, "17"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := dirInfo.Mode().Perm(); perm != 0750 {
+		t.Fatalf("migrated dir perm=%o want 0750", perm)
+	}
+	// Second run is idempotent.
+	if err := MigrateDriverConfigsRoot(oldRoot, newRoot); err != nil {
+		t.Fatalf("second MigrateDriverConfigsRoot: %v", err)
+	}
+}

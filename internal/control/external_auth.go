@@ -196,6 +196,7 @@ func (s *Server) verifyExternalSession(ctx context.Context, user User, method st
 		if err != nil {
 			if errors.Is(err, errProviderDisabled) {
 				s.invalidateExternalProviderCache(user.AuthSource)
+				s.revokeExternalUserAccess(ctx, user)
 				return user, http.StatusUnauthorized, translate(normalizeLanguage(user.Language), "Внешний вход отключён")
 			}
 			s.recordAuthProviderEvent(ctx, user.AuthSource, false, err.Error())
@@ -225,11 +226,46 @@ func (s *Server) revokeExternalUserAccess(ctx context.Context, user User) {
 	if es := s.externalAuthStore(); es != nil {
 		_ = es.RevokeUserSessions(ctx, user.ID)
 	}
+	if s.SFTPServer != nil {
+		s.SFTPServer.DisconnectUsers(user.ID)
+	}
 	if user.FSAccessMode == FSAccessRO || user.FSAccessMode == FSAccessRW {
 		if fsStore, ok := s.Store.(FileServerStore); ok && fsStore != nil {
 			_, _ = fsStore.SetUserFileAccess(ctx, user.ID, FSAccessNone, "")
 			_ = s.SyncLocalFileServer(ctx)
 		}
+	}
+}
+
+// revokeProviderFSAccess revokes local SMB/SFTP access for all external users
+// belonging to the given provider and resynchronizes local file servers.
+func (s *Server) revokeProviderFSAccess(ctx context.Context, provider string) {
+	es := s.externalAuthStore()
+	if es == nil {
+		return
+	}
+	users, err := es.ExternalFSUsers(ctx)
+	if err != nil || len(users) == 0 {
+		return
+	}
+	fsStore, _ := s.Store.(FileServerStore)
+	var disconnected []int64
+	changed := false
+	for _, u := range users {
+		if u.AuthSource != provider {
+			continue
+		}
+		disconnected = append(disconnected, u.ID)
+		if fsStore != nil {
+			_, _ = fsStore.SetUserFileAccess(ctx, u.ID, FSAccessNone, "")
+			changed = true
+		}
+	}
+	if s.SFTPServer != nil && len(disconnected) > 0 {
+		s.SFTPServer.DisconnectUsers(disconnected...)
+	}
+	if changed {
+		_ = s.SyncLocalFileServer(ctx)
 	}
 }
 

@@ -6,6 +6,8 @@
   if (!form) return;
   var operation = document.getElementById('usb-operation');
   var submit = form.querySelector('button.usb-download');
+  var cachedDownload = document.getElementById('usb-cached-download');
+  var observerNote = document.getElementById('usb-observer-note');
   function text(id, s) { document.getElementById(id).textContent = s; }
   function update() {
     var image = form.querySelector('input[name=profile_id]:checked');
@@ -17,9 +19,15 @@
     var size = image.dataset[loader.value];
     const matches = operation && operation.dataset.profile === image.value && operation.dataset.loader === loader.value;
     const state = matches ? operation.dataset.state : '';
-    text('usb-size', size ? size + ' · ' + form.dataset.cached : state === 'done' ? form.dataset.cached : form.dataset.build);
+    var emptyLabel = cachedDownload ? form.dataset.notBuilt : form.dataset.build;
+    text('usb-size', size ? size + ' · ' + form.dataset.cached : state === 'done' ? form.dataset.cached : emptyLabel);
     if (operation) operation.hidden = !matches;
     if (submit) submit.hidden = ['queued', 'running', 'done'].includes(state);
+    if (cachedDownload) {
+      cachedDownload.href = '/usb/uefica/download?profile_id=' + encodeURIComponent(image.value) + '&loader=' + encodeURIComponent(loader.value);
+      cachedDownload.hidden = !size;
+    }
+    if (observerNote) observerNote.hidden = !!size;
   }
   form.addEventListener('change', update);
   update();

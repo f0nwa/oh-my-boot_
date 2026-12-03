@@ -445,7 +445,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"/srv/omb/tftp/windows-profiles",
 		"/srv/omb/tftp/windows-answers",
 		"/srv/omb/tftp/windows-driver-wims",
-		"/srv/omb/tftp/windows-driver-configs",
+		"/var/lib/omb/windows-driver-configs",
 		"/srv/omb/tftp/ubuntu-sources",
 	} {
 		if err := in.ensureDir(sub, 0o755, "", ""); err != nil {

@@ -18,6 +18,31 @@ const ubuntuUEFIBootFirstCmd = `sh -c 'if [ -d /sys/firmware/efi ]; then curtin 
 
 const windowsUEFIBootFirstPath = `cmd /c bcdedit /set {fwbootmgr} displayorder {bootmgr} /addfirst`
 
+const (
+	peBCDEditFailEscaped = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} ^|^| call :fail ^"bcdedit.exe encountered an error.^"`
+	peBCDEditWarnEscaped = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} ^|^| echo:Warning: bcdedit skipped.`
+	peBCDEditFailPlain   = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} || call :fail "bcdedit.exe encountered an error."`
+	peBCDEditWarnPlain   = `bcdedit.exe /set {fwbootmgr} bootsequence {bootmgr} || echo:Warning: bcdedit skipped.`
+)
+
+// softenWindowsPEBCDEdit turns the GPT-only bcdedit bootsequence step in
+// unattend-generator's X:\pe.cmd from a fatal error into a non-fatal warning.
+// When WinPE boots over PXE on a machine with multiple EFI System Partitions
+// (for example, a second disk or an attached USB drive), bcdboot.exe /s S:
+// succeeds while bcdedit.exe without /store fails with 0xC0000452 (multiple
+// indistinguishable devices), aborting an otherwise complete Windows install.
+func softenWindowsPEBCDEdit(xmlData []byte) []byte {
+	if len(xmlData) == 0 {
+		return xmlData
+	}
+	if !bytes.Contains(xmlData, []byte(peBCDEditFailEscaped)) && !bytes.Contains(xmlData, []byte(peBCDEditFailPlain)) {
+		return xmlData
+	}
+	out := bytes.ReplaceAll(xmlData, []byte(peBCDEditFailEscaped), []byte(peBCDEditWarnEscaped))
+	out = bytes.ReplaceAll(out, []byte(peBCDEditFailPlain), []byte(peBCDEditWarnPlain))
+	return out
+}
+
 // parseUbuntuAutoinstallInstallationID extracts the numeric installation ID
 // from an asset name like "ubuntu-autoinstall/7/<sha>/user-data".
 func parseUbuntuAutoinstallInstallationID(assetName string) (int64, bool) {
@@ -153,19 +178,25 @@ func detectWindowsAnswerArch(s string) string {
 	return "amd64"
 }
 
-func windowsRunSyncCommandSnippet(order int) string {
+func xmlEscapeString(s string) string {
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(s))
+	return buf.String()
+}
+
+func windowsRunSyncCommandSnippet(order int, description, cmdPath string) string {
 	return fmt.Sprintf(
 		"\n        <RunSynchronousCommand wcm:action=\"add\">\n"+
 			"          <Order>%d</Order>\n"+
-			"          <Description>OMB UEFI boot order</Description>\n"+
+			"          <Description>%s</Description>\n"+
 			"          <Path>%s</Path>\n"+
 			"          <WillReboot>Never</WillReboot>\n"+
 			"        </RunSynchronousCommand>",
-		order, windowsUEFIBootFirstPath,
+		order, xmlEscapeString(description), xmlEscapeString(cmdPath),
 	)
 }
 
-func windowsDeploymentComponentSnippet(arch string, needWCMNS bool) string {
+func windowsDeploymentComponentSnippet(arch string, needWCMNS bool, description, cmdPath string) string {
 	ns := ""
 	if needWCMNS {
 		ns = ` xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"`
@@ -174,7 +205,7 @@ func windowsDeploymentComponentSnippet(arch string, needWCMNS bool) string {
 		"\n    <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"%s\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\"%s>\n"+
 			"      <RunSynchronous>%s\n      </RunSynchronous>\n"+
 			"    </component>",
-		arch, ns, windowsRunSyncCommandSnippet(1),
+		arch, ns, windowsRunSyncCommandSnippet(1, description, cmdPath),
 	)
 }
 
@@ -192,13 +223,22 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 	if len(xmlData) == 0 || !xmlIsWellFormed(xmlData) {
 		return xmlData
 	}
-	bom := []byte{0xEF, 0xBB, 0xBF}
-	hasBOM := bytes.HasPrefix(xmlData, bom)
-	text := string(bytes.TrimPrefix(xmlData, bom))
-	lower := strings.ToLower(text)
+	lower := strings.ToLower(string(bytes.TrimPrefix(xmlData, []byte{0xEF, 0xBB, 0xBF})))
 	if strings.Contains(lower, "{fwbootmgr}") && strings.Contains(lower, "displayorder") {
 		return xmlData
 	}
+	return injectWindowsSpecializeRunSync(xmlData, "OMB UEFI boot order", windowsUEFIBootFirstPath)
+}
+
+// injectWindowsSpecializeRunSync inserts a specialize RunSynchronousCommand
+// into a Windows unattend XML document, returning xmlData untouched on error.
+func injectWindowsSpecializeRunSync(xmlData []byte, description, cmdPath string) []byte {
+	if len(xmlData) == 0 || !xmlIsWellFormed(xmlData) {
+		return xmlData
+	}
+	bom := []byte{0xEF, 0xBB, 0xBF}
+	hasBOM := bytes.HasPrefix(xmlData, bom)
+	text := string(bytes.TrimPrefix(xmlData, bom))
 
 	arch := detectWindowsAnswerArch(text)
 	hasWCMNS := strings.Contains(text, "xmlns:wcm=")
@@ -209,7 +249,7 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 		specOpen := text[specLoc[0]:specLoc[1]]
 		if strings.HasSuffix(strings.TrimSpace(specOpen), "/>") {
 			expanded := strings.TrimSuffix(strings.TrimSpace(specOpen), "/>") + ">" +
-				windowsDeploymentComponentSnippet(arch, !hasWCMNS) + "\n  </settings>"
+				windowsDeploymentComponentSnippet(arch, !hasWCMNS, description, cmdPath) + "\n  </settings>"
 			result = text[:specLoc[0]] + expanded + text[specLoc[1]:]
 		} else {
 			specEndLoc := xmlSettingsCloseRe.FindStringIndex(text[specLoc[1]:])
@@ -228,7 +268,7 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 						ns = ` xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"`
 					}
 					expanded := strings.TrimSuffix(strings.TrimSpace(compOpen), "/>") + ns +
-						">\n      <RunSynchronous>" + windowsRunSyncCommandSnippet(1) + "\n      </RunSynchronous>\n    </component>"
+						">\n      <RunSynchronous>" + windowsRunSyncCommandSnippet(1, description, cmdPath) + "\n      </RunSynchronous>\n    </component>"
 					result = text[:specBodyStart+compLoc[0]] + expanded + text[specBodyStart+compLoc[1]:]
 				} else {
 					compEndLoc := xmlComponentCloseRe.FindStringIndex(specBody[compLoc[1]:])
@@ -249,7 +289,7 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 					if rsLoc := xmlRunSyncOpenRe.FindStringIndex(compBody); rsLoc != nil {
 						rsOpen := compBody[rsLoc[0]:rsLoc[1]]
 						if strings.HasSuffix(strings.TrimSpace(rsOpen), "/>") {
-							expanded := "<RunSynchronous>" + windowsRunSyncCommandSnippet(1) + "\n      </RunSynchronous>"
+							expanded := "<RunSynchronous>" + windowsRunSyncCommandSnippet(1, description, cmdPath) + "\n      </RunSynchronous>"
 							result = prefix + compBody[:rsLoc[0]] + expanded + compBody[rsLoc[1]:] + text[compBodyEnd:]
 						} else {
 							rsEndLoc := xmlRunSyncCloseRe.FindStringIndex(compBody[rsLoc[1]:])
@@ -264,14 +304,14 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 								}
 							}
 							insertPos := rsLoc[1] + rsEndLoc[0]
-							result = prefix + compBody[:insertPos] + windowsRunSyncCommandSnippet(maxOrder+1) + "\n      " + compBody[insertPos:] + text[compBodyEnd:]
+							result = prefix + compBody[:insertPos] + windowsRunSyncCommandSnippet(maxOrder+1, description, cmdPath) + "\n      " + compBody[insertPos:] + text[compBodyEnd:]
 						}
 					} else {
-						result = prefix + compBody + "\n      <RunSynchronous>" + windowsRunSyncCommandSnippet(1) + "\n      </RunSynchronous>\n    " + text[compBodyEnd:]
+						result = prefix + compBody + "\n      <RunSynchronous>" + windowsRunSyncCommandSnippet(1, description, cmdPath) + "\n      </RunSynchronous>\n    " + text[compBodyEnd:]
 					}
 				}
 			} else {
-				result = text[:specBodyEnd] + windowsDeploymentComponentSnippet(arch, !hasWCMNS) + "\n  " + text[specBodyEnd:]
+				result = text[:specBodyEnd] + windowsDeploymentComponentSnippet(arch, !hasWCMNS, description, cmdPath) + "\n  " + text[specBodyEnd:]
 			}
 		}
 	} else {
@@ -280,7 +320,7 @@ func injectWindowsUEFIBootFirst(xmlData []byte) []byte {
 			return xmlData
 		}
 		closeIdx := allCloses[len(allCloses)-1][0]
-		block := fmt.Sprintf("  <settings pass=\"specialize\">%s\n  </settings>\n", windowsDeploymentComponentSnippet(arch, !hasWCMNS))
+		block := fmt.Sprintf("  <settings pass=\"specialize\">%s\n  </settings>\n", windowsDeploymentComponentSnippet(arch, !hasWCMNS, description, cmdPath))
 		result = text[:closeIdx] + block + text[closeIdx:]
 	}
 

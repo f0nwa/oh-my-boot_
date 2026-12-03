@@ -18,11 +18,14 @@ import (
 )
 
 const (
-	MaxArchiveBytes   int64 = 256 << 20
-	MaxExtractedBytes int64 = 512 << 20
-	MaxFiles                = 4096
-	MaxPathComponents       = 16
-	maxINFBytes       int64 = 4 << 20
+	MaxArchiveBytes          int64  = 256 << 20
+	MaxExtractedBytes        int64  = 512 << 20
+	MaxFiles                        = 4096
+	MaxPathComponents               = 16
+	maxINFBytes              int64  = 4 << 20
+	maxTotalINFBytes         int64  = 16 << 20
+	compressionRatioMinBytes int64  = 1 << 20
+	maxCompressionRatio      uint64 = 100
 )
 
 type File struct {
@@ -65,9 +68,15 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 	byBase := make(map[string]bool, len(entries))
 	infData := make(map[string][]byte)
 	var total int64
+	var totalINF int64
 	for _, entry := range entries {
 		if entry.file.UncompressedSize64 > uint64(MaxExtractedBytes-total) {
 			return result, fmt.Errorf("driver package exceeds extracted size limit")
+		}
+		if entry.file.Method != zip.Store && entry.file.UncompressedSize64 > uint64(compressionRatioMinBytes) {
+			if entry.file.CompressedSize64 == 0 || entry.file.UncompressedSize64 > entry.file.CompressedSize64*maxCompressionRatio {
+				return result, fmt.Errorf("driver package compression ratio exceeds limit: %s", entry.name)
+			}
 		}
 		r, err := entry.file.Open()
 		if err != nil {
@@ -83,8 +92,15 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 				r.Close()
 				return result, fmt.Errorf("INF is too large: %s", entry.name)
 			}
+			if int64(entry.file.UncompressedSize64) > maxTotalINFBytes-totalINF {
+				r.Close()
+				return result, fmt.Errorf("driver package INF total size exceeds limit")
+			}
 			if maxINFBytes < readLimit {
 				readLimit = maxINFBytes
+			}
+			if remINF := maxTotalINFBytes - totalINF; remINF < readLimit {
+				readLimit = remINF
 			}
 			dst = io.MultiWriter(h, &infContent)
 		}
@@ -96,13 +112,22 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 		if isINF && written > maxINFBytes {
 			return result, fmt.Errorf("INF is too large: %s", entry.name)
 		}
+		if isINF && written > maxTotalINFBytes-totalINF {
+			return result, fmt.Errorf("driver package INF total size exceeds limit")
+		}
+		if entry.file.Method != zip.Store && written > compressionRatioMinBytes {
+			if entry.file.CompressedSize64 == 0 || uint64(written) > entry.file.CompressedSize64*maxCompressionRatio {
+				return result, fmt.Errorf("driver package compression ratio exceeds limit: %s", entry.name)
+			}
+		}
 		if written != int64(entry.file.UncompressedSize64) || written > MaxExtractedBytes-total {
 			return result, fmt.Errorf("driver package member size differs: %s", entry.name)
 		}
 		total += written
 		result.Files = append(result.Files, File{Path: entry.name, SHA256: hex.EncodeToString(h.Sum(nil)), Size: written})
 		byBase[strings.ToLower(path.Base(entry.name))] = true
-		if strings.EqualFold(path.Ext(entry.name), ".inf") {
+		if isINF {
+			totalINF += written
 			infData[entry.name] = []byte(infContent.String())
 		}
 	}

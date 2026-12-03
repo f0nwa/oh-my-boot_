@@ -16,6 +16,45 @@ import (
 
 var macAddress = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
 
+func installCompleteInstallationKey(rawPath string) string {
+	u, err := url.Parse(rawPath)
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(u.Query().Get("installation"))
+	if id == "" || id == "0" {
+		return ""
+	}
+	if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+		return ""
+	}
+	return "install_" + id
+}
+
+func formatInstallCompleteDetail(rawPath string) string {
+	u, err := url.Parse(rawPath)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	osName := ""
+	switch strings.ToLower(strings.TrimSpace(q.Get("os"))) {
+	case "windows":
+		osName = "Windows"
+	case "ubuntu":
+		osName = "Ubuntu"
+	}
+	host := strings.TrimSpace(q.Get("host"))
+	switch {
+	case osName != "" && host != "":
+		return osName + " · " + host
+	case osName != "":
+		return osName
+	default:
+		return host
+	}
+}
+
 // bootSessionGap separates two boots of the same machine: a pause this long
 // between its requests starts a new attempt.
 const bootSessionGap = 10 * time.Minute
@@ -32,10 +71,13 @@ type machineStep struct {
 	// problem marks a boot file this step failed to deliver.
 	problem string
 
-	bootWIM       bool
-	ubuntuStage   string
-	ubuntuDetail  string
-	localBootMode string
+	bootWIM         bool
+	osDHCP          bool
+	ubuntuStage     string
+	ubuntuDetail    string
+	localBootMode   string
+	installComplete bool
+	installKey      string
 }
 
 // bootSession is one boot attempt of a machine: its steps in time order and
@@ -49,8 +91,19 @@ type bootSession struct {
 	Problem      string // with files_failed: "missing:boot.wim" or "cut:boot.wim"
 	UbuntuDetail string // detail/error reported by Ubuntu Subiquity/Curtin
 	// Download is the boot file being sent now; only the latest boot has it.
-	Download  *boot.Transfer
-	bootWIMAt time.Time
+	Download    *boot.Transfer
+	bootWIMAt   time.Time
+	bootEnd     time.Time
+	stage       string
+	ubuntuPhase string
+	menuCount   int
+}
+
+type machineSummaryMeta struct {
+	IP       string
+	Firmware string
+	LastSeen time.Time
+	Boots    int
 }
 
 // OutcomeLabel names where the attempt stopped, in words.
@@ -86,6 +139,8 @@ func (b bootSession) OutcomeLabel() string {
 		return "Устанавливается Ubuntu"
 	case "ubuntu_done":
 		return "Ubuntu установлена, перезагрузка"
+	case "install_complete":
+		return "ОС установлена"
 	case "ubuntu_failed":
 		return "Ошибка установки Ubuntu"
 	case "local_boot":
@@ -102,7 +157,7 @@ func (b bootSession) ProblemFile() string { return problemFile(b.Problem) }
 // OK reports whether the attempt reached the installation files.
 func (b bootSession) OK() bool {
 	switch b.Outcome {
-	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done", "local_boot":
+	case "files", "winpe", "copy", "copied", "ubuntu_install", "ubuntu_done", "install_complete", "local_boot":
 		return true
 	}
 	return false
@@ -128,29 +183,92 @@ func machineSessions(mac string, httpEvents []boot.Event, dhcp []agent.DHCPEvent
 // machineSessionsWith also places the machine's install-share moments in the
 // boot they followed.
 func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPEvent, install installLog, names map[string]string, now time.Time) []bootSession {
+	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
+	osDHCP := markOSDHCP(resolvedDHCP)
+	var macDHCP []agent.DHCPEvent
+	var macOSDHCP []bool
+	for i, e := range resolvedDHCP {
+		if e.MAC == mac {
+			macDHCP = append(macDHCP, e)
+			macOSDHCP = append(macOSDHCP, osDHCP[i])
+		}
+	}
+	var macHTTP []boot.Event
+	for _, e := range httpEvents {
+		if e.MAC == mac {
+			macHTTP = append(macHTTP, e)
+		}
+	}
+	var macInstall []installEvent
+	for _, e := range install.Events {
+		if e.MAC == mac {
+			macInstall = append(macInstall, e)
+		}
+	}
+	sessions, _ := buildMachineSessionsForMAC(macHTTP, macDHCP, macOSDHCP, macInstall, install.Known, install.Since, names, now)
+	return sessions
+}
+
+// buildMachineSessionsForMAC is the single source of truth for turning one
+// machine's DHCP/TFTP, HTTP and install-share events into chronological boot
+// sessions (returned newest first) and summary metadata for machineRowsWith.
+func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent, osDHCP []bool, installEvents []installEvent, installKnown bool, installSince time.Time, names map[string]string, now time.Time) ([]bootSession, machineSummaryMeta) {
 	var steps []machineStep
+	var installCompleteSteps []machineStep
+	var meta machineSummaryMeta
+	var lastIPAt, lastFirmwareAt, firstOSDHCPAt time.Time
+	recordIP := func(at time.Time, ip string) {
+		if ip != "" && !at.Before(lastIPAt) {
+			lastIPAt = at
+			meta.IP = ip
+		}
+	}
+	recordFirmware := func(at time.Time, fw string) {
+		if fw != "" && !at.Before(lastFirmwareAt) {
+			lastFirmwareAt = at
+			meta.Firmware = fw
+		}
+	}
+	recordSeen := func(at time.Time) {
+		if at.After(meta.LastSeen) {
+			meta.LastSeen = at
+		}
+	}
 	type choice struct {
 		at  time.Time
 		key string
 	}
 	var choices []choice
-	for _, e := range resolveDHCPMACs(dhcp, httpEvents) {
-		if e.MAC != mac {
-			continue
+	for i, e := range dhcp {
+		isOS := i < len(osDHCP) && osDHCP[i]
+		recordIP(e.At, e.IP)
+		if isOS {
+			if firstOSDHCPAt.IsZero() || e.At.Before(firstOSDHCPAt) {
+				firstOSDHCPAt = e.At
+			}
+		} else {
+			recordSeen(e.At)
 		}
-		step := machineStep{At: e.At, Stage: "DHCP", Text: dhcpKindLabel(e.Kind), Raw: strings.TrimSpace(e.IP + " " + e.Detail)}
+		step := machineStep{At: e.At, Stage: "DHCP", Text: dhcpKindLabel(e.Kind), Raw: strings.TrimSpace(e.IP + " " + e.Detail), osDHCP: isOS}
 		switch e.Kind {
 		case "tftp-sent":
-			step.Stage, step.Text, step.Raw = "TFTP", "Загрузчик отдан", e.Detail
+			if isAutoexecFile(e.Detail) {
+				step.Stage, step.Text, step.Raw = "iPXE", "iPXE взял настройки сети прошивки", e.Detail
+			} else {
+				step.Stage, step.Text, step.Raw = "TFTP", "Загрузчик отдан", e.Detail
+				recordFirmware(e.At, firmwareOf(e.Detail))
+			}
 		case "tftp-failed":
-			step.Stage, step.Text, step.Raw, step.Failed = "TFTP", "Загрузчик не отдан", e.Detail, true
+			if isAutoexecFile(e.Detail) {
+				step.Stage, step.Text, step.Raw, step.Failed = "iPXE", "Стартовый скрипт iPXE не отдан", e.Detail, true
+			} else {
+				step.Stage, step.Text, step.Raw, step.Failed = "TFTP", "Загрузчик не отдан", e.Detail, true
+				recordFirmware(e.At, firmwareOf(e.Detail))
+			}
 		}
 		steps = append(steps, step)
 	}
 	for _, e := range httpEvents {
-		if e.MAC != mac {
-			continue
-		}
 		if e.Kind == "hello" {
 			text := "Машина сообщила о себе"
 			if manufacturer, product, serial, _, ok := helloDetails(e); ok {
@@ -162,13 +280,18 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			}
 			continue
 		}
+		ip := eventIP(e.RemoteAddr)
 		if e.Kind == "ubuntu_install" {
 			if info, ok := parseUbuntuReportEvent(e); ok {
+				recordIP(e.At, ip)
+				recordSeen(e.At)
 				steps = append(steps, ubuntuStep(e, info))
 			}
 			continue
 		}
 		if e.Kind == "local_boot" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
 			mode := parseLocalBootEventMode(e)
 			step := machineStep{At: e.At, Stage: "Диск", Text: "Загрузка с диска (пауза)", localBootMode: "pause"}
 			switch mode {
@@ -187,6 +310,26 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			steps = append(steps, step)
 			continue
 		}
+		if e.Kind == "install_complete" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
+			detail := formatInstallCompleteDetail(e.Path)
+			installCompleteSteps = append(installCompleteSteps, machineStep{
+				At:              e.At,
+				Stage:           "Установка",
+				Text:            "Первый запуск ОС подтверждён",
+				Raw:             detail,
+				installComplete: true,
+				installKey:      installCompleteInstallationKey(e.Path),
+			})
+			continue
+		}
+		key := choiceKey(e)
+		if e.Kind == "choice" && key == "" {
+			continue
+		}
+		recordIP(e.At, ip)
+		recordSeen(e.At)
 		problem := fileProblem(e)
 		step := machineStep{At: e.At, Stage: "Файлы", Text: "Файл загрузки", Raw: e.Path, bootWIM: isBootWIM(e) && problem == "", Size: e.Size, Bytes: e.Bytes}
 		switch problem {
@@ -194,10 +337,6 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			step.Text, step.Failed, step.problem = "Файл не найден", true, "missing:"+fileName(e.Path)
 		case "cut":
 			step.Text, step.Failed, step.problem = "Передача прервалась", true, "cut:"+fileName(e.Path)
-		}
-		key := choiceKey(e)
-		if e.Kind == "choice" && key == "" {
-			continue
 		}
 		switch {
 		case e.Kind == "menu":
@@ -208,6 +347,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				title = key
 			}
 			step.Stage = "Выбор"
+			step.installKey = key
 			if problem == "" {
 				step.Text = title
 			}
@@ -221,24 +361,52 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 	for _, step := range steps {
 		if step.ubuntuStage != "" {
 			if len(sessions) == 0 {
-				sessions = append(sessions, bootSession{Start: step.At})
+				sessions = append(sessions, bootSession{Start: step.At, bootEnd: step.At})
 				progress = bootProgress{}
 			}
 			progress.addUbuntu(step.ubuntuStage)
 			current := &sessions[len(sessions)-1]
 			current.Steps = append(current.Steps, step)
 			current.End = step.At
+			current.bootEnd = step.At
+			continue
+		}
+		if step.installComplete {
+			if len(sessions) == 0 {
+				sessions = append(sessions, bootSession{Start: step.At, bootEnd: step.At})
+				progress = bootProgress{}
+			}
+			progress.addInstallComplete()
+			current := &sessions[len(sessions)-1]
+			current.Steps = append(current.Steps, step)
+			current.End = step.At
+			current.bootEnd = step.At
+			continue
+		}
+		if step.osDHCP {
+			// A named DHCP lease comes from a running OS or installer (such as
+			// WinPE minint-*). Keep it inside an active boot that already
+			// fetched boot files for diagnostics, but never open a new PXE
+			// session or advance bootEnd for bootSessionGap.
+			if len(sessions) > 0 && progress.files && step.At.Sub(sessions[len(sessions)-1].bootEnd) <= bootSessionGap {
+				current := &sessions[len(sessions)-1]
+				current.Steps = append(current.Steps, step)
+				if step.At.After(current.End) {
+					current.End = step.At
+				}
+			}
 			continue
 		}
 		stage := stepStage(step)
-		if len(sessions) == 0 || step.At.Sub(sessions[len(sessions)-1].End) > bootSessionGap || progress.restartedBy(stage) {
-			sessions = append(sessions, bootSession{Start: step.At})
+		if len(sessions) == 0 || step.At.Sub(sessions[len(sessions)-1].bootEnd) > bootSessionGap || progress.restartedBy(stage) {
+			sessions = append(sessions, bootSession{Start: step.At, bootEnd: step.At})
 			progress = bootProgress{}
 		}
 		progress.add(stage)
 		current := &sessions[len(sessions)-1]
 		current.Steps = append(current.Steps, step)
 		current.End = step.At
+		current.bootEnd = step.At
 		if step.bootWIM {
 			current.bootWIMAt = step.At
 		}
@@ -246,19 +414,76 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 	// Setup can run long after the last boot request, so share moments join
 	// the latest boot that started before them instead of opening a new one.
 	installState := make([]int, len(sessions))
-	for _, e := range install.Events {
-		if e.MAC != mac || e.Kind == "seen" {
-			continue
+	for _, e := range installEvents {
+		recordSeen(e.At)
+		if len(sessions) == 0 {
+			sessions = append(sessions, bootSession{Start: e.Started, End: e.At, bootEnd: e.At})
+			installState = append(installState, 0)
 		}
 		// The boot the share session began in, not the one running when
 		// Samba last listed it.
 		for i := len(sessions) - 1; i >= 0; i-- {
 			if !sessions[i].Start.After(e.Started) {
-				sessions[i].Steps = append(sessions[i].Steps, installStep(e))
+				if e.Kind != "seen" {
+					sessions[i].Steps = append(sessions[i].Steps, installStep(e))
+				}
 				installState[i] = max(installState[i], e.State)
 				sessions[i].CopyRead = max(sessions[i].CopyRead, e.Read)
+				if e.At.After(sessions[i].End) {
+					sessions[i].End = e.At
+				}
 				break
 			}
+		}
+	}
+	// Attach first-boot OS completion reports to the matching installation
+	// session rather than intermediate local-boot gate passes after reboot.
+	sort.SliceStable(installCompleteSteps, func(a, b int) bool { return installCompleteSteps[a].At.Before(installCompleteSteps[b].At) })
+	for _, cs := range installCompleteSteps {
+		target := -1
+		if cs.installKey != "" {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if sessions[i].Start.After(cs.At) {
+					continue
+				}
+				for _, st := range sessions[i].Steps {
+					if st.installKey == cs.installKey && !st.installComplete {
+						target = i
+						break
+					}
+				}
+				if target >= 0 {
+					break
+				}
+			}
+		}
+		if target < 0 {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if sessions[i].Start.After(cs.At) {
+					continue
+				}
+				if installState[i] > 0 || sessionHasInstallActivity(sessions[i]) {
+					target = i
+					break
+				}
+			}
+		}
+		if target < 0 {
+			for i := len(sessions) - 1; i >= 0; i-- {
+				if !sessions[i].Start.After(cs.At) {
+					target = i
+					break
+				}
+			}
+		}
+		if target < 0 {
+			sessions = append(sessions, bootSession{Start: cs.At, End: cs.At, bootEnd: cs.At, Steps: []machineStep{cs}})
+			installState = append(installState, 0)
+			continue
+		}
+		sessions[target].Steps = append(sessions[target].Steps, cs)
+		if cs.At.After(sessions[target].End) {
+			sessions[target].End = cs.At
 		}
 	}
 	for i := range sessions {
@@ -269,16 +494,19 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		var progress bootProgress
 		var shimAt time.Time
 		problems := map[string]string{}
-		for i := range session.Steps {
-			step := &session.Steps[i]
+		for j := range session.Steps {
+			step := &session.Steps[j]
 			if step.Stage == "Файлы" {
 				// The last request for a file decides: a retry that worked
 				// clears the earlier failure.
 				problems[fileName(step.Raw)] = step.problem
 			}
 			switch {
+			case step.installComplete:
+				progress.addInstallComplete()
 			case step.ubuntuStage != "":
 				progress.addUbuntu(step.ubuntuStage)
+				session.ubuntuPhase = step.ubuntuStage
 				if step.ubuntuDetail != "" {
 					session.UbuntuDetail = step.ubuntuDetail
 				}
@@ -286,6 +514,10 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				// counted from the share sessions below
 			case step.problem != "":
 				progress.add("files")
+			case step.Stage == "iPXE" && isAutoexecFile(step.Raw):
+				if !step.Failed {
+					progress.add("ipxe")
+				}
 			case step.Failed:
 				progress.add("loader_failed")
 			case step.Stage == "TFTP":
@@ -293,7 +525,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				if loaderStage(step.Raw) == "loader_shim" {
 					shimAt = step.At
 				}
-			case step.Stage == "DHCP" && progress.loaderSent:
+			case step.Stage == "DHCP" && progress.loaderSent && !step.osDHCP && !progress.files:
 				// iPXE asks for an address itself after the loader.
 				step.Stage, step.Text = "iPXE", "iPXE запросил адрес"
 				progress.add("pxe")
@@ -303,6 +535,7 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 				progress.add("local_boot")
 			case step.Stage == "Меню":
 				progress.add("menu")
+				session.menuCount++
 			case step.Stage == "Выбор":
 				progress.add("choice")
 			case step.Stage == "Файлы":
@@ -312,9 +545,16 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		// A failed transfer followed by a good one is the UEFI shim checking
 		// the file size; it is not an error.
 		if progress.loaderSent {
-			for i := range session.Steps {
-				if session.Steps[i].Failed && session.Steps[i].Stage == "TFTP" {
-					session.Steps[i].Failed, session.Steps[i].Text = false, "Передача прервана клиентом и повторена"
+			for j := range session.Steps {
+				if session.Steps[j].Failed && session.Steps[j].Stage == "TFTP" {
+					session.Steps[j].Failed, session.Steps[j].Text = false, "Передача прервана клиентом и повторена"
+				}
+			}
+		}
+		if progress.ipxe || progress.menu {
+			for j := range session.Steps {
+				if session.Steps[j].Failed && session.Steps[j].Stage == "iPXE" && isAutoexecFile(session.Steps[j].Raw) {
+					session.Steps[j].Failed, session.Steps[j].Text = false, "Передача прервана клиентом и повторена"
 				}
 			}
 		}
@@ -326,17 +566,25 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 		}
 		sort.Strings(failed)
 		progress.addInstall(installState[i])
-		session.Outcome = map[string]string{"choice": "choice", "files": "files", "local_boot": "local_boot", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed"}[progress.stage()]
+		stage := progress.stage()
 		if progress.shimOnly() && now.Sub(shimAt) > shimRejectAfter {
-			session.Outcome = "loader_rejected"
+			stage = "loader_rejected"
 		}
-		if session.Outcome == "files" && len(failed) > 0 {
-			session.Outcome, session.Problem = "files_failed", failed[0]
+		if stage == "files" && len(failed) > 0 {
+			stage, session.Problem = "files_failed", failed[0]
 		}
 		// Only the latest boot can still be waiting for WinPE.
-		if session.Outcome == "files" && install.Known && i == len(sessions)-1 && !session.bootWIMAt.IsZero() && session.bootWIMAt.After(install.Since) && now.Sub(session.bootWIMAt) > stuckAfter {
-			session.Outcome = "stuck"
+		if stage == "files" && installKnown && i == len(sessions)-1 && !session.bootWIMAt.IsZero() && session.bootWIMAt.After(installSince) && now.Sub(session.bootWIMAt) > stuckAfter {
+			stage = "stuck"
 		}
+		session.stage = stage
+		session.Outcome = map[string]string{"choice": "choice", "files": "files", "files_failed": "files_failed", "stuck": "stuck", "local_boot": "local_boot", "menu": "menu", "ipxe": "loader", "loader": "loader", "loader_failed": "loader_failed", "loader_rejected": "loader_rejected", "pxe": "dhcp_only", "winpe": "winpe", "winpe_left": "winpe_left", "copy_broken": "copy_broken", "copy": "copy", "copied": "copied", "ubuntu_install": "ubuntu_install", "ubuntu_done": "ubuntu_done", "ubuntu_failed": "ubuntu_failed", "install_complete": "install_complete"}[stage]
+		// Do not count a gate redirect to local disk (where the menu was never
+		// shown to the operator) as a menu boot.
+		if stage == "local_boot" {
+			session.menuCount = 0
+		}
+		meta.Boots += session.menuCount
 		var chosenAt time.Time
 		for _, c := range choices {
 			if !c.at.Before(session.Start) && !c.at.After(session.End) && !c.at.Before(chosenAt) {
@@ -345,10 +593,22 @@ func machineSessionsWith(mac string, httpEvents []boot.Event, dhcp []agent.DHCPE
 			}
 		}
 	}
+	if meta.LastSeen.IsZero() {
+		meta.LastSeen = firstOSDHCPAt
+	}
 	for i, j := 0, len(sessions)-1; i < j; i, j = i+1, j-1 {
 		sessions[i], sessions[j] = sessions[j], sessions[i]
 	}
-	return sessions
+	return sessions, meta
+}
+
+func sessionHasInstallActivity(s bootSession) bool {
+	for _, st := range s.Steps {
+		if st.Stage == "Выбор" || st.Stage == "Файлы" || st.Stage == "Установка" || st.ubuntuStage != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // stepStage classifies a timeline step the way machineRows classifies log
@@ -359,6 +619,11 @@ func stepStage(step machineStep) string {
 		return "loader_failed"
 	case step.Stage == "TFTP":
 		return loaderStage(step.Raw)
+	case step.Stage == "iPXE" && isAutoexecFile(step.Raw):
+		if step.Failed {
+			return ""
+		}
+		return "ipxe"
 	case localBootShowsMenu(step.localBootMode):
 		return "local_boot_menu"
 	case step.localBootMode != "":

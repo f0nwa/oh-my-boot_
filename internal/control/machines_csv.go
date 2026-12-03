@@ -321,6 +321,11 @@ type stashedMachineImport struct {
 	at   time.Time
 }
 
+const (
+	maxMachineImportStashTotal   = 32
+	maxMachineImportStashPerUser = 2
+)
+
 func (st *machineImportStash) put(user int64, file machineImportFile) (string, error) {
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
@@ -332,12 +337,48 @@ func (st *machineImportStash) put(user int64, file machineImportFile) (string, e
 	if st.items == nil {
 		st.items = map[string]stashedMachineImport{}
 	}
+	now := time.Now()
 	for k, v := range st.items {
-		if time.Since(v.at) > machineImportTTL {
+		if now.Sub(v.at) > machineImportTTL {
 			delete(st.items, k)
 		}
 	}
-	st.items[token] = stashedMachineImport{user: user, file: file, at: time.Now()}
+	// Evict oldest entries for this user until below per-user cap.
+	for {
+		var userCount int
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range st.items {
+			if v.user != user {
+				continue
+			}
+			userCount++
+			if oldestKey == "" || v.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = v.at
+			}
+		}
+		if userCount < maxMachineImportStashPerUser {
+			break
+		}
+		delete(st.items, oldestKey)
+	}
+	// Evict globally oldest entries until below total cap.
+	for len(st.items) >= maxMachineImportStashTotal {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range st.items {
+			if oldestKey == "" || v.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = v.at
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(st.items, oldestKey)
+	}
+	st.items[token] = stashedMachineImport{user: user, file: file, at: now}
 	return token, nil
 }
 
@@ -474,7 +515,7 @@ func (l machineList) ExportLink() string {
 		v.Set("q", l.Query)
 	}
 	if l.RuleFilter != nil {
-		v.Set("rule", l.RuleFilter.Prefix)
+		v.Set("rule", l.RuleFilter.FilterValue())
 	}
 	if len(v) == 0 {
 		return "/machines.csv"

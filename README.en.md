@@ -181,6 +181,7 @@ Open **Wiki** in the control panel header (`/wiki`). The article sources are ava
 | **Windows 11 WinPE guide** | [docs/en/windows11-winpe-pxe.md](docs/en/windows11-winpe-pxe.md) | [docs/windows11-winpe-pxe.md](docs/windows11-winpe-pxe.md) |
 | **Offline `.deb` releases, updates, and rollback** | [docs/en/offline-release.md](docs/en/offline-release.md) | [docs/offline-release.md](docs/offline-release.md) |
 | **Offline air-gapped installation bundle** | [docs/en/offline-installation.md](docs/en/offline-installation.md) | [docs/offline-installation.md](docs/offline-installation.md) |
+| **Dependencies and third-party components** | [docs/en/dependencies.md](docs/en/dependencies.md) | [docs/dependencies.md](docs/dependencies.md) |
 | **Architecture & acceptance plan** | [docs/en/omb-design.md](docs/en/omb-design.md) | — |
 | **Brand: mark, logos, and usage rules** | — | [docs/brand/README.md](docs/brand/README.md) |
 

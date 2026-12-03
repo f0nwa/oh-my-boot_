@@ -20,7 +20,22 @@ import (
 )
 
 func TestIsBlockedDownloadIP(t *testing.T) {
-	blocked := []string{"127.0.0.1", "127.10.20.30", "::1", "169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"}
+	origAddrs := hostInterfaceAddrsFn
+	hostInterfaceAddrsFn = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("192.168.10.135"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("10.30.0.10"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("fd12:3456:789a::10"), Mask: net.CIDRMask(64, 128)},
+		}, nil
+	}
+	t.Cleanup(func() { hostInterfaceAddrsFn = origAddrs })
+
+	blocked := []string{
+		"127.0.0.1", "127.10.20.30", "::1",
+		"169.254.169.254", "fd00:ec2::254", "100.100.100.200",
+		"fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
+		"192.168.10.135", "10.30.0.10", "fd12:3456:789a::10",
+	}
 	for _, s := range blocked {
 		if !IsBlockedDownloadIP(net.ParseIP(s)) {
 			t.Errorf("expected %s to be blocked", s)
@@ -370,6 +385,107 @@ func TestURLDownloadsManagerConcurrentInit(t *testing.T) {
 	for i := 1; i < workers; i++ {
 		if ptrs[i] != ptrs[0] {
 			t.Fatalf("goroutine %d got different URLDownloadManager pointer", i)
+		}
+	}
+}
+
+func TestURLDownloadConcurrentSameStorageAndPathConflict(t *testing.T) {
+	release := make(chan struct{})
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := []byte("iso-data-" + r.URL.Path)
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+		w.WriteHeader(http.StatusOK)
+		select {
+		case <-release:
+			_, _ = w.Write(payload)
+		case <-r.Context().Done():
+		}
+	}))
+	defer remote.Close()
+
+	localSt := images.Storage{ID: 1, Name: "Local", Kind: "local", Root: "/var/lib/omb-images/iso", State: "ready", Uploads: true, Total: 100 << 30, Free: 50 << 30}
+	api := &fakeStreamImagesAPI{fakeImagesAPI: fakeImagesAPI{catalog: images.Catalog{Storages: []images.Storage{localSt}}}}
+	s := &Server{
+		Store:  authOnlyStore{user: User{ID: 2, Username: "op", Role: "operator", Enabled: true}},
+		Images: api,
+		urlDownloadClient: func(insecureTLS bool, timeout time.Duration) *http.Client {
+			return NewURLDownloadHTTPClient(insecureTLS, timeout, func(net.IP) bool { return false })
+		},
+	}
+	h := s.Handler()
+
+	startDownload := func(filename, folder string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{
+			"url":        remote.URL + "/" + filename,
+			"filename":   filename,
+			"storage_id": 1,
+			"folder":     folder,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/images/url/download", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("X-CSRF-Token", CSRFToken("test-token"))
+		req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Start 3 concurrent downloads into the SAME storage and SAME folder with different filenames.
+	for _, name := range []string{"first.iso", "second.iso", "third.iso"} {
+		rec := startDownload(name, "linux")
+		if rec.Code != http.StatusAccepted {
+			close(release)
+			t.Fatalf("download %s: expected 202 Accepted, got %d body=%s", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Same storage and same file path (even with trailing slash in folder) must return 409 Conflict.
+	dupRec := startDownload("first.iso", "linux/")
+	if dupRec.Code != http.StatusConflict {
+		close(release)
+		t.Fatalf("duplicate path: expected 409 Conflict, got %d body=%s", dupRec.Code, dupRec.Body.String())
+	}
+	if !strings.Contains(dupRec.Body.String(), "Этот файл уже загружается по URL") {
+		close(release)
+		t.Fatalf("duplicate path: unexpected error body=%s", dupRec.Body.String())
+	}
+
+	// 4th distinct file exceeds urlDownloadMaxConcurrent (3) and must return 409 Conflict.
+	fourthRec := startDownload("fourth.iso", "linux")
+	if fourthRec.Code != http.StatusConflict {
+		close(release)
+		t.Fatalf("4th download: expected 409 Conflict, got %d body=%s", fourthRec.Code, fourthRec.Body.String())
+	}
+	if !strings.Contains(fourthRec.Body.String(), "Достигнут лимит одновременных загрузок по URL (3)") {
+		close(release)
+		t.Fatalf("4th download: unexpected error body=%s", fourthRec.Body.String())
+	}
+
+	// Release all 3 active downloads and verify they finish cleanly.
+	close(release)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		jobs := s.urlDownloadsManager().List()
+		done := 0
+		for _, j := range jobs {
+			if j.State == "done" {
+				done++
+			}
+		}
+		if done == 3 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	jobs := s.urlDownloadsManager().List()
+	if len(jobs) != 3 {
+		t.Fatalf("expected 3 jobs, got %d", len(jobs))
+	}
+	for _, j := range jobs {
+		if j.State != "done" {
+			t.Fatalf("expected job %s done, got state=%s err=%s", j.Filename, j.State, j.Error)
 		}
 	}
 }

@@ -10,6 +10,8 @@
     "В очереди": "Queued",
     "Недавние": "Recent",
     "Выполняется": "Running",
+    "Прошло": "Elapsed",
+    "Время завершения по часам сервера": "Completion time in the server time zone",
     "На паузе": "Paused",
     "Завершено": "Completed",
     "Ошибка": "Error",
@@ -190,7 +192,18 @@
     header.append(element('strong', '', op.title), element('span', 'ops-state', labels[op.state]));
     row.append(header);
     const meta = [op.object, op.author].filter((value) => value && value !== op.title).join(' · ');
-    if (meta) row.append(element('p', 'muted', meta));
+    const finishedAt = terminal(op) && op.finished_at && op.finished_at_display;
+    if (meta || finishedAt) {
+      const metadata = element('p', 'muted', meta);
+      if (finishedAt) {
+        const date = element('time', 'ops-finished-at', finishedAt);
+        date.dateTime = op.finished_at;
+        date.title = tr('Время завершения по часам сервера');
+        if (meta) metadata.append(' · ');
+        metadata.append(date);
+      }
+      row.append(metadata);
+    }
     const detail = [...new Set([op.stage_label, op.detail].filter((value) => value && value !== op.title && value !== meta))].join(' · ');
     if (detail) row.append(element('p', '', detail));
     if (op.error && ![op.detail, op.stage_label].includes(op.error)) row.append(element('p', 'ops-item-error', op.error));
@@ -208,11 +221,13 @@
     if (op.bytes_total > 0) stats.append(element('span', '', formatBytes(op.bytes_done || 0) + ' / ' + formatBytes(op.bytes_total)));
     else if (op.bytes_done > 0) stats.append(element('span', '', formatBytes(op.bytes_done)));
     if (op.speed_bps > 0) stats.append(element('span', '', formatBytes(op.speed_bps) + '/s'));
-    if (op.started_at) {
+    if (op.state === 'running' && op.started_at) {
       const elapsed = Math.max(0, Number(op.elapsed_sec) || 0);
-      const clock = element('span', 'ops-elapsed', elapsedText(elapsed));
-      if (op.state === 'running') clock.dataset.opsElapsed = String(elapsed);
-      stats.append(clock);
+      const clock = element('span', '', elapsedText(elapsed));
+      clock.dataset.opsElapsed = String(elapsed);
+      const timer = element('span', 'ops-elapsed', tr('Прошло') + '\u00a0');
+      timer.append(clock);
+      stats.append(timer);
     }
     if (stats.childElementCount) row.append(stats);
 

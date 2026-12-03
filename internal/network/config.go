@@ -22,8 +22,29 @@ const (
 const maxAllowedClientSubnets = 64
 const maxDHCPDNS = 4
 
+// DefaultTFTPRoot is the fixed base directory served by dnsmasq TFTP.
+const DefaultTFTPRoot = "/srv/omb/tftp"
+
+// ValidateTFTPRoot restricts dnsmasq's tftp-root to DefaultTFTPRoot or a clean
+// subdirectory beneath it so TFTP clients cannot read arbitrary host files.
+func ValidateTFTPRoot(root string) error {
+	if !filepath.IsAbs(root) || strings.ContainsAny(root, "\n\r,#\\") ||
+		strings.ContainsFunc(root, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return fmt.Errorf("TFTP root must be under %s without separators", DefaultTFTPRoot)
+	}
+	for _, seg := range strings.Split(root, "/") {
+		if seg == ".." {
+			return fmt.Errorf("TFTP root must not contain path traversal segments")
+		}
+	}
+	clean := filepath.Clean(root)
+	if clean != DefaultTFTPRoot && !strings.HasPrefix(clean, DefaultTFTPRoot+"/") {
+		return fmt.Errorf("TFTP root must be %s or a subdirectory of it", DefaultTFTPRoot)
+	}
+	return nil
+}
+
 type Config struct {
-	ReuseFirmwareNetwork bool     `json:"reuse_firmware_network,omitempty"`
 	DefaultDriver        string   `json:"default_driver,omitempty"`
 	Mode                 string   `json:"mode"`
 	Interface            string   `json:"interface"`
@@ -48,6 +69,14 @@ type Config struct {
 	AfterInstallPauseSeconds           int    `json:"after_install_pause_seconds,omitempty"`
 	AfterInstallLocalBootWindowMinutes int    `json:"after_install_local_boot_window_minutes,omitempty"`
 	AfterInstallClientUEFIFirst        bool   `json:"after_install_client_uefi_first,omitempty"`
+	AfterInstallReportDisabled         bool   `json:"after_install_report_disabled,omitempty"`
+}
+
+// EffectiveAfterInstallReportEnabled reports whether automatic first-boot OS
+// completion reports should be injected into Windows XML and Ubuntu user-data.
+// Enabled by default unless explicitly disabled.
+func (c Config) EffectiveAfterInstallReportEnabled() bool {
+	return !c.AfterInstallReportDisabled
 }
 
 // EffectiveDHCPGateway returns the router IPv4 address advertised via DHCP
@@ -187,20 +216,12 @@ func Validate(c Config) error {
 	}
 	u, err := url.Parse(c.BootURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" ||
-		strings.ContainsAny(c.BootURL, "\n\r,#") ||
+		strings.ContainsAny(c.BootURL, "\n\r,#\"\\$;") ||
 		strings.ContainsFunc(c.BootURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return fmt.Errorf("invalid HTTP boot URL")
 	}
-	if c.ReuseFirmwareNetwork {
-		// DHCP suboptions have an 8-bit length; the enclosing option also
-		// needs two bytes for the suboption header. The URL must stay one
-		// literal iPXE token inside a quoted dnsmasq string.
-		if len(firmwareNetworkScript(c.BootURL)) > 253 || strings.ContainsAny(c.BootURL, "\"\\$") || strings.ContainsFunc(c.BootURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-			return fmt.Errorf("boot URL is too long or contains characters unsafe for firmware network startup; use a shorter, percent-encoded URL")
-		}
-	}
-	if !filepath.IsAbs(c.TFTPRoot) || strings.ContainsAny(c.TFTPRoot, "\n\r,#") || strings.ContainsFunc(c.TFTPRoot, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return fmt.Errorf("TFTP root must be an absolute path without separators")
+	if err := ValidateTFTPRoot(c.TFTPRoot); err != nil {
+		return err
 	}
 	if c.Mode == "proxy" {
 		if c.DHCPStart != "" || c.DHCPEnd != "" {

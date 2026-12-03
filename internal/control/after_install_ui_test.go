@@ -168,7 +168,9 @@ func TestAfterInstallUIWindowDefaultAndMenuMode(t *testing.T) {
 	}
 	body := renderPage("network", data)
 	for _, want := range []string{
-		`class="net-field net-pause-field net-pool-disabled" data-after-install-window-row`,
+		`class="net-row-2"><div class="net-field net-pool-disabled" data-after-install-pause-row`,
+		`class="net-field net-pool-disabled" data-after-install-window-row`,
+		`</div></div><p class="hint net-hint-after-row" id="after-install-window-hint">`,
 		`name="after_install_local_boot_window" min="5" max="1440" value="60"`,
 		`aria-describedby="after-install-window-hint"`,
 		`Отсчёт от выбора установки в меню. По истечении машина снова получает меню, пометка снимается. Ручные пометки из карточки машины действуют бессрочно.`,

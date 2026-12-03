@@ -151,7 +151,7 @@ func systemEventLinkLabel(link string) string {
 	case strings.HasPrefix(link, "/system"):
 		return "Система →"
 	case link == "/":
-		return "Сейчас →"
+		return "Активность →"
 	default:
 		return "Открыть →"
 	}

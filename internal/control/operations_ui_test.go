@@ -88,6 +88,20 @@ func TestOperationsHeaderRenderedWithMenuActions(t *testing.T) {
 	}
 }
 
+func TestDraftbarPublishErrorHasOwnRowAfterActions(t *testing.T) {
+	data := samplePageData(langRU)
+	data.Info.Path = "/installations"
+	data.Info.Draft.Add = 1
+	res := httptest.NewRecorder()
+	render(res, "installations", data)
+	body := res.Body.String()
+	bar := regexp.MustCompile(`(?s)<div id="draftbar-region".*?</div></div>`).FindString(body)
+	if !strings.Contains(bar, `action="/menu/publish" data-ops-async-form="menu" data-ops-error-target="draftbar-publish-error"`) ||
+		!strings.Contains(bar, `</form></span><p id="draftbar-publish-error" class="notice error draftbar-error" role="alert" tabindex="-1" data-ops-draft-idle hidden></p>`) {
+		t.Fatal("the draft bar needs a hidden error row outside the publish form and its actions")
+	}
+}
+
 func TestOperationsHeaderRenderedOnlyAfterSignIn(t *testing.T) {
 	s := &Server{}
 	res := httptest.NewRecorder()

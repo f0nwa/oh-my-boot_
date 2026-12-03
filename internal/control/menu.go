@@ -62,6 +62,9 @@ func ubuntuBootScriptAt(label, seed, assetsURL, isoURL string) string {
 		// terminator. Keep this one literal token; quotes/backslashes would be
 		// passed to the kernel. See src/core/exec.c split_command and
 		// command_terminator: https://github.com/ipxe/ipxe/blob/v2.0.0/src/core/exec.c#L115-L198
+		if strings.HasSuffix(seed, "/") && !strings.Contains(seed, "/mac/") {
+			seed += "mac/${netX/mac:hexraw}/"
+		}
 		args = " autoinstall ds=nocloud-net;s=" + seed
 	}
 	return ":" + label + "\n" +

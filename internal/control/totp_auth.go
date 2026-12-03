@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"omb/internal/control/totp"
@@ -18,10 +20,107 @@ const (
 	login2FACookieName       = "omb_2fa"
 	login2FACSRFCookie       = "omb_2fa_csrf"
 	trustedBrowserCookieName = "omb_2fa_trust"
-	trustedBrowserLifetime   = 365 * 24 * time.Hour
+	trustedBrowserLifetime   = 90 * 24 * time.Hour
 	login2FAChallengeTTL     = 5 * time.Minute
 	login2FAMaxAttempts      = 5
+	totpRateLimitWindow      = 5 * time.Minute
 )
+
+type totpUserRate struct {
+	failures    int
+	windowStart time.Time
+	lockedUntil time.Time
+}
+
+// totpRateLimiter enforces per-user TOTP verification rate limiting across
+// login challenges and step-up actions (disable 2FA / regenerate codes).
+type totpRateLimiter struct {
+	mu    sync.Mutex
+	users map[int64]*totpUserRate
+}
+
+func (l *totpRateLimiter) isLocked(userID int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.users == nil {
+		return false
+	}
+	st, ok := l.users[userID]
+	if !ok {
+		return false
+	}
+	if !st.lockedUntil.IsZero() {
+		if now.Before(st.lockedUntil) {
+			return true
+		}
+		delete(l.users, userID)
+		return false
+	}
+	if now.Sub(st.windowStart) >= totpRateLimitWindow {
+		delete(l.users, userID)
+	}
+	return false
+}
+
+func (l *totpRateLimiter) recordFailure(userID int64, now time.Time) (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.users == nil {
+		l.users = make(map[int64]*totpUserRate)
+	}
+	// Opportunistic cleanup of expired entries to keep memory bounded.
+	if len(l.users) > 256 {
+		for id, st := range l.users {
+			if (!st.lockedUntil.IsZero() && !now.Before(st.lockedUntil)) ||
+				(st.lockedUntil.IsZero() && now.Sub(st.windowStart) >= totpRateLimitWindow) {
+				delete(l.users, id)
+			}
+		}
+	}
+	st, ok := l.users[userID]
+	if !ok || (!st.lockedUntil.IsZero() && !now.Before(st.lockedUntil)) || (st.lockedUntil.IsZero() && now.Sub(st.windowStart) >= totpRateLimitWindow) {
+		st = &totpUserRate{windowStart: now}
+		l.users[userID] = st
+	}
+	st.failures++
+	if st.failures >= login2FAMaxAttempts {
+		st.lockedUntil = now.Add(totpRateLimitWindow)
+		return st.failures, true
+	}
+	return st.failures, false
+}
+
+func (l *totpRateLimiter) reset(userID int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.users != nil {
+		delete(l.users, userID)
+	}
+}
+
+func (s *Server) verifyUser2FACode(ctx context.Context, ts TOTPStore, userID int64, code string) bool {
+	code = strings.TrimSpace(code)
+	if code == "" || ts == nil {
+		return false
+	}
+	secretEnc, enabled, lastStep, err := ts.UserTOTPSecret(ctx, userID)
+	if err != nil || !enabled {
+		return false
+	}
+	if box := s.secretBox(); box != nil && len(secretEnc) > 0 {
+		if secret, derr := box.Decrypt(totpUserAAD(userID), secretEnc); derr == nil {
+			if step, ok := totp.VerifyCode(secret, code, time.Now(), lastStep); ok {
+				if err := ts.UpdateTOTPLastStep(ctx, userID, step); err == nil {
+					return true
+				}
+			}
+		}
+	}
+	if ok, err := ts.ConsumeRecoveryCode(ctx, userID, totp.HashRecoveryCode(code)); err == nil && ok {
+		return true
+	}
+	return false
+}
 
 func makeTrustedBrowserCookie(token string) *http.Cookie {
 	return &http.Cookie{
@@ -139,6 +238,12 @@ func (s *Server) login2FASubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?error="+url.QueryEscape("Сессия подтверждения истекла. Войдите снова."), http.StatusSeeOther)
 		return
 	}
+	if s.totpLimiter.isLocked(ch.User.ID, time.Now()) {
+		_ = ts.DeleteLogin2FAChallenge(r.Context(), c.Value)
+		clear2FACookies(w)
+		http.Redirect(w, r, "/login?error="+url.QueryEscape("Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут."), http.StatusSeeOther)
+		return
+	}
 	code := r.FormValue("code")
 	mode := r.FormValue("mode")
 	var verified bool
@@ -162,19 +267,21 @@ func (s *Server) login2FASubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !verified {
 		attempts, _ := ts.IncrementLogin2FAAttempts(r.Context(), c.Value)
-		_ = s.Store.Audit(r.Context(), ch.User.ID, "login.2fa", "error", fmt.Sprintf("attempt=%d", attempts))
-		if attempts >= login2FAMaxAttempts {
+		userAttempts, locked := s.totpLimiter.recordFailure(ch.User.ID, time.Now())
+		_ = s.Store.Audit(r.Context(), ch.User.ID, "login.2fa", "error", fmt.Sprintf("attempt=%d user_attempts=%d", attempts, userAttempts))
+		if locked || attempts >= login2FAMaxAttempts {
 			_ = ts.DeleteLogin2FAChallenge(r.Context(), c.Value)
 			clear2FACookies(w)
-			http.Redirect(w, r, "/login?error="+url.QueryEscape("Превышено число попыток подтверждения 2FA. Войдите снова."), http.StatusSeeOther)
+			http.Redirect(w, r, "/login?error="+url.QueryEscape("Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут."), http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/login/2fa?error="+url.QueryEscape("Неверный код подтверждения"), http.StatusSeeOther)
 		return
 	}
+	s.totpLimiter.reset(ch.User.ID)
 	_ = ts.DeleteLogin2FAChallenge(r.Context(), c.Value)
 	clear2FACookies(w)
-	if r.FormValue("trust_browser") == "true" || r.FormValue("trust_browser") == "on" || r.FormValue("trust_browser") == "1" {
+	if method == "totp" && (r.FormValue("trust_browser") == "true" || r.FormValue("trust_browser") == "on" || r.FormValue("trust_browser") == "1") {
 		trustToken, terr := ts.CreateTrustedBrowser(r.Context(), ch.User.ID, r.UserAgent(), trustedBrowserLifetime)
 		if terr == nil {
 			http.SetCookie(w, makeTrustedBrowserCookie(trustToken))
@@ -311,7 +418,7 @@ func (s *Server) account2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сгенерировать резервные коды"))
 		return
 	}
-	if err := ts.EnableUserTOTP(r.Context(), info.User.ID, storedEnc, step, codeHashes); err != nil {
+	if err := ts.EnableUserTOTP(r.Context(), info.User.ID, info.Token, storedEnc, step, codeHashes); err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, translate(lang, "Не удалось включить 2FA"))
 		return
 	}
@@ -335,11 +442,22 @@ func (s *Server) account2FADisable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Нельзя отключить 2FA: она обязательна по политике безопасности", http.StatusForbidden)
 		return
 	}
+	if s.totpLimiter.isLocked(info.User.ID, time.Now()) {
+		http.Error(w, "Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут.", http.StatusTooManyRequests)
+		return
+	}
 	if err := ts.VerifyLocalPasswordByID(r.Context(), info.User.ID, r.FormValue("current_password")); err != nil {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "user.disable_2fa", "error", "wrong password")
 		http.Error(w, "Текущий пароль неверен", http.StatusBadRequest)
 		return
 	}
+	if !s.verifyUser2FACode(r.Context(), ts, info.User.ID, r.FormValue("code")) {
+		s.totpLimiter.recordFailure(info.User.ID, time.Now())
+		_ = s.Store.Audit(r.Context(), info.User.ID, "user.disable_2fa", "error", "wrong 2fa code")
+		http.Error(w, "Неверный код подтверждения", http.StatusBadRequest)
+		return
+	}
+	s.totpLimiter.reset(info.User.ID)
 	if err := ts.DisableUserTOTP(r.Context(), info.User.ID); err != nil {
 		http.Error(w, "Не удалось отключить 2FA", http.StatusServiceUnavailable)
 		return
@@ -370,11 +488,22 @@ func (s *Server) account2FARecoveryCodes(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "2FA не включена"))
 		return
 	}
+	if s.totpLimiter.isLocked(info.User.ID, time.Now()) {
+		writeJSONError(w, http.StatusTooManyRequests, translate(lang, "Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут."))
+		return
+	}
 	if err := ts.VerifyLocalPasswordByID(r.Context(), info.User.ID, r.FormValue("current_password")); err != nil {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "user.regenerate_recovery_codes", "error", "wrong password")
 		writeJSONError(w, http.StatusBadRequest, translate(lang, "Текущий пароль неверен"))
 		return
 	}
+	if !s.verifyUser2FACode(r.Context(), ts, info.User.ID, r.FormValue("code")) {
+		s.totpLimiter.recordFailure(info.User.ID, time.Now())
+		_ = s.Store.Audit(r.Context(), info.User.ID, "user.regenerate_recovery_codes", "error", "wrong 2fa code")
+		writeJSONError(w, http.StatusBadRequest, translate(lang, "Неверный код подтверждения"))
+		return
+	}
+	s.totpLimiter.reset(info.User.ID)
 	plainCodes, codeHashes, err := totp.GenerateRecoveryCodes(totp.RecoveryCodeCount)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "Не удалось сгенерировать резервные коды"))

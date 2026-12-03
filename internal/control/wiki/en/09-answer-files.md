@@ -31,19 +31,20 @@ The published PXE menu continues serving the previous XML. Republish the draft t
 
 For Ubuntu, you can open an editor-generated script for editing or view an uploaded YAML file. [Ubuntu Desktop and Autoinstall](/wiki/ubuntu-desktop).
 
+In both the Windows and Ubuntu tables, **Created** shows the account, date, and time for script creation or upload. **Changed** shows who last edited the content, name, or description and when. A dash means no edit is recorded. Click the Changed heading to sort by edit date, or search for a username to find scripts they edited. The editors and the uploaded YAML viewer also show this information.
+
 ## Compatibility checks with Windows images
 
-When creating or editing a boot under [Library → Boots](/installations), OMB runs a three-level compatibility check of the selected XML against the image's `install.wim` metadata:
-
-1. **Architecture:** CPU match (`amd64`).
-2. **Edition and image index:** verifies that the edition name or index specified in the XML (for example, `Windows 11 Pro`) exists in that specific `install.wim`.
-3. **OS family and partitioning:** warns about potential conflicts (such as partition-wiping scripts or mismatched language settings).
+When you select a Windows script for a boot entry, OMB compares it against `install.wim` metadata. An architecture, edition, or index mismatch blocks the script selection. Confirm warnings such as a language mismatch or MBR partitioning. OMB also shows the manual check result for the script with the selected image. [Library → Boot entries](/installations).
 
 Creating a boot also uses smart **“OS + Script”** menu title composition that strips duplicated OS prefixes automatically.
 
-## Manual verification tracking
+## Manual installation checks
 
-The technical “Ready” status only means the XML is valid and saved. So the team knows which scripts have actually been tested on VMs or physical hardware, `/answers` includes a dedicated **“Check”** column:
+**Ready** means the file is prepared for use. Windows and Ubuntu test results appear in the **Checks by image** column under [Library → Installation scripts](/answers).
 
-- via the `☰` row menu, an operator records a test outcome (“Passed” or “Failed”), optionally linking it to a specific Windows image with a note (laptop model, BIOS version, observations);
-- full check history is retained with author and date; the latest entry per `(script, image)` pair determines the displayed status.
+1. After installation, open the script row’s **Actions** menu (☰) and choose **Record result…**. Select **Installation succeeded** or **Installation failed**. For Windows scripts, you can select the image you tested. Add the machine or model and a comment if needed, then select **Record result**.
+2. Select **History** or **more N** in the Checks by image column. To correct an entry, open its **Actions** menu (☰), choose **Edit**, make the changes, and select **Save changes**. The edit date appears alongside the original author and creation date.
+3. To remove an entry, choose **Delete** from its menu and confirm. OMB refreshes the table when you close the dialog. If you delete an image’s latest check, the table shows the previous one, if available.
+
+Administrators can edit or delete any entry. Operators can edit or delete their own entries. Observers can open the history. If the script content changes, test the new version and record a new result. Earlier checks are marked **For earlier content** in the history.

@@ -25,12 +25,14 @@ import (
 type Storage interface {
 	FileServerStore
 	SaveAnswerCheck(context.Context, AnswerCheck) error
+	UpdateAnswerCheck(context.Context, AnswerCheck, User) (AnswerCheck, error)
+	DeleteAnswerCheck(context.Context, string, int64, int64, User) (AnswerCheck, error)
 	LatestAnswerChecks(context.Context) ([]AnswerCheck, error)
 	LatestAnswerChecksByProfile(context.Context) ([]AnswerCheck, error)
 	AnswerCheckHistory(context.Context, string, int64, int64) ([]AnswerCheck, error)
 	SetUserLanguage(context.Context, int64, string) error
 	SetUserTheme(context.Context, int64, string) error
-	ChangeOwnPassword(context.Context, int64, string, string, string) error
+	ChangeOwnPassword(context.Context, int64, string, string, string) (string, error)
 	Login(context.Context, string, string) (User, string, error)
 	Session(context.Context, string) (User, error)
 	Logout(context.Context, string) error
@@ -247,7 +249,10 @@ type Server struct {
 	inspectQueue      *ImageInspectManager
 	opsOnce           sync.Once
 	opsCenter         *OperationCenter
-	updateClient      *http.Client
+	updateClient        *http.Client
+	totpLimiter         totpRateLimiter
+	driverExportSemOnce sync.Once
+	driverExportSem     chan struct{}
 }
 
 type requestContext struct {
@@ -285,6 +290,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /answers/{kind}/{id}/checks", s.protect("view", s.answerCheckHistory))
 	mux.HandleFunc("POST /answers/{kind}/{id}/checks", s.protect("images", s.answerCheckRecord))
+	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/edit", s.protect("images", s.answerCheckEdit))
+	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/delete", s.protect("images", s.answerCheckDelete))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
@@ -382,10 +389,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/machines.js", machinesScript)
 	mux.HandleFunc("GET /assets/machine-page.js", machinePageScript)
 	mux.HandleFunc("GET /machines.csv", s.protect("view", s.machinesCSV))
-	mux.HandleFunc("POST /machine-rules", s.protect("images", withPageErrors(s.machinesPage, s.macRuleAdd)))
-	mux.HandleFunc("POST /machine-rules/{prefix}", s.protect("images", withPageErrors(s.machinesPage, s.macRuleEdit)))
-	mux.HandleFunc("POST /machine-rules/{prefix}/delete", s.protect("delete", withPageErrors(s.machinesPage, s.macRuleDelete)))
-	mux.HandleFunc("POST /machine-rules/delete-batch", s.protect("delete", withPageErrors(s.machinesPage, s.macRulesDeleteBatch)))
+	mux.HandleFunc("GET /machine-rules", s.protect("view", s.macRulesPage))
+	mux.HandleFunc("POST /machine-rules", s.protect("images", withPageErrors(s.macRulesPage, s.macRuleAdd)))
+	mux.HandleFunc("POST /machine-rules/{id}", s.protect("images", withPageErrors(s.macRulesPage, s.macRuleEdit)))
+	mux.HandleFunc("POST /machine-rules/{id}/delete", s.protect("delete", withPageErrors(s.macRulesPage, s.macRuleDelete)))
+	mux.HandleFunc("POST /machine-rules/delete-batch", s.protect("delete", withPageErrors(s.macRulesPage, s.macRulesDeleteBatch)))
 	mux.HandleFunc("POST /machines/import", s.protect("images", withPageErrors(s.machinesPage, s.machineImportPreview)))
 	mux.HandleFunc("POST /machines/import-apply", s.protect("images", withPageErrors(s.machinesPage, s.machineImportApply)))
 	mux.HandleFunc("GET /network", s.protect("view", s.networkPage))
@@ -424,7 +432,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
-	mux.HandleFunc("POST /usb/uefica", s.protect("view", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
+	mux.HandleFunc("POST /usb/uefica", s.protect("images", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
 	mux.HandleFunc("GET /usb/uefica/download", s.protect("view", s.ueficaUSBCachedDownload))
 	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
@@ -455,9 +463,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/ubuntu_autoinstall_editor.js", ubuntuAutoinstallEditorScript)
 	mux.HandleFunc("POST /answers/upload", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerUpload)))
 	mux.HandleFunc("GET /drivers", s.protect("view", s.driversPage))
-	mux.HandleFunc("GET /drivers/packages/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
-	mux.HandleFunc("POST /drivers/packages/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackagesExportBatch)))
-	mux.HandleFunc("GET /drivers/packages/{sha}/export", s.protect("view", withPageErrors(s.driversPage, s.driverPackageExportOne)))
+	mux.HandleFunc("GET /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
+	mux.HandleFunc("POST /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportBatch)))
+	mux.HandleFunc("GET /drivers/packages/{sha}/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackageExportOne)))
 	mux.HandleFunc("POST /drivers/packages/{sha}/metadata", s.protect("images", withPageErrors(s.driversPage, s.driverPackageUpdateMetadata)))
 	mux.HandleFunc("POST /drivers/packages/{sha}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverPackageDelete)))
 	mux.HandleFunc("POST /drivers/packages/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverPackagesDeleteBatch)))
@@ -621,7 +629,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, maxMachineCSVBytes+(64<<10))
 				err = r.ParseMultipartForm(2 << 20)
-			} else if r.Pattern == "POST /answers/{kind}/{id}/checks" {
+			} else if r.Pattern == "POST /answers/{kind}/{id}/checks" || r.Pattern == "POST /answers/{kind}/{id}/checks/{check_id}/edit" {
 				// 2200 Unicode characters may need 26400 bytes in percent-encoded UTF-8.
 				r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 				err = r.ParseForm()
@@ -840,13 +848,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		if u.TOTPEnabled {
 			if trustCookie, err := r.Cookie(trustedBrowserCookieName); err == nil && trustCookie.Value != "" {
-				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), u.ID, trustCookie.Value, r.UserAgent(), trustedBrowserLifetime); ok {
+				if ok, _ := ts.ValidateTrustedBrowser(r.Context(), u.ID, trustCookie.Value, r.UserAgent()); ok {
 					tok, serr := ts.CreateLocalSession(r.Context(), u.ID)
 					if serr != nil {
 						http.Error(w, "Ошибка", http.StatusInternalServerError)
 						return
 					}
-					http.SetCookie(w, makeTrustedBrowserCookie(trustCookie.Value))
 					http.SetCookie(w, &http.Cookie{Name: "omb_session", Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: time.Now().Add(sessionLifetime)})
 					http.SetCookie(w, &http.Cookie{Name: "omb_login_csrf", Path: "/login", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 					_ = s.Store.Audit(r.Context(), u.ID, "login", "ok", "2fa=trusted_browser")
@@ -859,6 +866,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 					http.Redirect(w, r, "/", 303)
 					return
 				}
+			}
+			if s.totpLimiter.isLocked(u.ID, time.Now()) {
+				http.Redirect(w, r, "/login?error="+url.QueryEscape("Превышено число попыток подтверждения 2FA. Попробуйте через 5 минут."), http.StatusSeeOther)
+				return
 			}
 			chToken, cerr := ts.CreateLogin2FAChallenge(r.Context(), u.ID, login2FAChallengeTTL)
 			if cerr != nil {

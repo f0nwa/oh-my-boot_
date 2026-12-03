@@ -95,18 +95,18 @@ func (s *passwordPolicyHTTPStore) SetUserPasswordPolicy(_ context.Context, id, a
 	return nil
 }
 
-func (s *passwordPolicyHTTPStore) ChangeOwnPassword(_ context.Context, id int64, token, current, next string) error {
+func (s *passwordPolicyHTTPStore) ChangeOwnPassword(_ context.Context, id int64, token, current, next string) (string, error) {
 	if s.wrongCurrent {
-		return errWrongPassword
+		return "", errWrongPassword
 	}
 	if len([]rune(next)) < 12 {
-		return errShortPassword
+		return "", errShortPassword
 	}
 	if current == next {
-		return errSamePassword
+		return "", errSamePassword
 	}
 	s.changedOwn.id, s.changedOwn.token, s.changedOwn.current, s.changedOwn.next = id, token, current, next
-	return nil
+	return "rotated-token", nil
 }
 
 func (s *passwordPolicyHTTPStore) Audit(_ context.Context, _ int64, action, result, detail string) error {

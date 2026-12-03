@@ -77,6 +77,30 @@ func (s PostgresStore) SetLocalBootMark(ctx context.Context, mark LocalBootMark)
 	return err
 }
 
+func (s PostgresStore) SetLocalBootChoice(ctx context.Context, mark LocalBootMark) error {
+	norm, ok := NormalizeMAC(mark.MAC)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mark.MAC)
+	}
+	if mark.SetAt.IsZero() {
+		mark.SetAt = time.Now().UTC()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := s.Pool.Exec(ctx,
+		`INSERT INTO machine_local_boot (mac, installation_id, source, set_by, set_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (mac) DO UPDATE
+		 SET installation_id = EXCLUDED.installation_id,
+		     source = EXCLUDED.source,
+		     set_by = EXCLUDED.set_by,
+		     set_at = EXCLUDED.set_at
+		 WHERE machine_local_boot.source <> 'manual'`,
+		norm, mark.InstallationID, LocalBootSourceChoice, mark.SetBy, mark.SetAt,
+	)
+	return err
+}
+
 func (s PostgresStore) DeleteLocalBootMark(ctx context.Context, mac string) error {
 	norm, ok := NormalizeMAC(mac)
 	if !ok {
@@ -85,6 +109,17 @@ func (s PostgresStore) DeleteLocalBootMark(ctx context.Context, mac string) erro
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_, err := s.Pool.Exec(ctx, `DELETE FROM machine_local_boot WHERE mac = $1`, norm)
+	return err
+}
+
+func (s PostgresStore) DeleteLocalBootChoice(ctx context.Context, mac string) error {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mac)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := s.Pool.Exec(ctx, `DELETE FROM machine_local_boot WHERE mac = $1 AND source <> 'manual'`, norm)
 	return err
 }
 

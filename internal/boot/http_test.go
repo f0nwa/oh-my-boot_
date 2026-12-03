@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -607,6 +609,155 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 	if len(marks) != 0 {
 		t.Fatalf("choice without mac should not create marks, got %+v", marks)
 	}
+
+	// 6. Existing manual mark must not be overwritten or cleared by /boot/choice.
+	manualSetAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	manual := LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin", SetAt: manualSetAt}
+	if err := store.SetLocalBootMark(t.Context(), manual); err != nil {
+		t.Fatal(err)
+	}
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=10&mac="+mac))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 10 over manual status=%d", res.Code)
+	}
+	got, found, err := store.GetLocalBootMark(t.Context(), mac)
+	if err != nil || !found || got != manual {
+		t.Fatalf("manual mark overwritten by /boot/choice set: got %+v found=%v err=%v", got, found, err)
+	}
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/choice?id=12&mac="+mac))
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice 12 over manual status=%d", res.Code)
+	}
+	got, found, err = store.GetLocalBootMark(t.Context(), mac)
+	if err != nil || !found || got != manual {
+		t.Fatalf("manual mark deleted by /boot/choice clear: got %+v found=%v err=%v", got, found, err)
+	}
+}
+
+func TestBootGateRateLimitsLocalBootEvents(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewMemoryLocalBootStore()
+	pub.SetLocalBootStore(store)
+	const mac = "52:54:00:aa:bb:ee"
+	if err := store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	var events []Event
+	h, err := NewDynamicHandler(dir, pub, func(e Event) { events = append(events, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+mac, nil)
+		req.RemoteAddr = "10.30.0.44:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d status=%d, want 200", i, rec.Code)
+		}
+	}
+	if len(events) != 12 {
+		t.Fatalf("recorded %d local_boot events for 20 requests from one IP, want 12", len(events))
+	}
+}
+
+func TestBootHelloAccessAndRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disallowed IP gets 403.
+	reqDenied := httptest.NewRequest(http.MethodGet, "/boot/hello?platform=efi", nil)
+	reqDenied.RemoteAddr = "192.168.10.50:1234"
+	recDenied := httptest.NewRecorder()
+	h.ServeHTTP(recDenied, reqDenied)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("disallowed /boot/hello status=%d, want 403", recDenied.Code)
+	}
+	// Burst from allowed IP hits 429.
+	var limited bool
+	for i := 0; i < 40; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/boot/hello?platform=efi", nil)
+		req.RemoteAddr = "10.30.0.77:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("expected 429 on /boot/hello burst")
+	}
+}
+
+func TestAssetsConcurrencyLimitReturns503(t *testing.T) {
+	orig := maxConcurrentAssetTransfers
+	maxConcurrentAssetTransfers = 1
+	defer func() { maxConcurrentAssetTransfers = orig }()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "boot.wim"), bytes.Repeat([]byte("A"), 128<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	bw := &blockingResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		started:        started,
+		release:        release,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(bw, httptest.NewRequest(http.MethodGet, "/assets/boot.wim", nil))
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first asset transfer to start")
+	}
+
+	recOver := httptest.NewRecorder()
+	h.ServeHTTP(recOver, httptest.NewRequest(http.MethodGet, "/assets/boot.wim", nil))
+	if recOver.Code != http.StatusServiceUnavailable {
+		t.Fatalf("second concurrent asset status=%d, want 503", recOver.Code)
+	}
+	if recOver.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 503")
+	}
+
+	close(release)
+	<-done
+}
+
+type blockingResponseWriter struct {
+	http.ResponseWriter
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingResponseWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		close(w.started)
+		<-w.release
+	})
+	return w.ResponseWriter.Write(p)
 }
 
 func TestBootGateResponsesAndSanitization(t *testing.T) {
@@ -654,7 +805,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 		t.Fatalf("unmarked gate should not record local_boot event: %+v", recorded)
 	}
 
-	// 2. Pause mode with dirty installation title -> sanitized ASCII + prompt --key m --timeout 4000.
+	// 2. Pause mode omits installation title to prevent cross-MAC OS disclosure.
 	_ = store.SetLocalBootMark(t.Context(), LocalBootMark{MAC: mac, InstallationID: 10, Source: LocalBootSourceChoice})
 	res = httptest.NewRecorder()
 	h.ServeHTTP(res, pxeReq(http.MethodGet, "/boot/gate?mac="+mac+"&platform=efi"))
@@ -662,11 +813,11 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("pause gate code=%d", res.Code)
 	}
-	if strings.Contains(body, "${bad}") || strings.Contains(body, "тест") || strings.Contains(body, "\nset x") {
-		t.Fatalf("unsanitized title leaked into iPXE script:\n%s", body)
+	if strings.Contains(body, "System installed:") || strings.Contains(body, "Win11") || strings.Contains(body, "${bad}") || strings.Contains(body, "тест") || strings.Contains(body, "\nset x") {
+		t.Fatalf("installation title leaked into iPXE script:\n%s", body)
 	}
 	for _, want := range []string{
-		"echo System installed: Win11 set x bad",
+		"echo Booting local disk in 4 s...",
 		"prompt --key m --timeout 4000 Press M for menu && goto omb_want_menu || goto omb_want_local",
 		"gate?event=menu_key&mac=" + mac,
 		"set omb_gate local",
@@ -907,5 +1058,66 @@ func TestBootGateAndChoiceWithoutMACRateLimitedAndSymlinkEnforcesPrivatePolicy(t
 	}
 	if !choiceLimited {
 		t.Fatal("expected 429 Too Many Requests on /boot/choice without mac")
+	}
+}
+
+func TestIsolatedDriverConfigsRootBlocksTFTPRootAndEnforcesSubnet(t *testing.T) {
+	tftpRoot := t.TempDir()
+	isolatedRoot := t.TempDir()
+
+	// Put a decoy in tftpRoot and the real script in isolatedRoot.
+	if err := os.MkdirAll(filepath.Join(tftpRoot, "windows-driver-configs", "17"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tftpRoot, "windows-driver-configs", "17", "omb-setup.cmd"), []byte("DECOY-TFTP"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(isolatedRoot, "17"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolatedRoot, "17", "omb-setup.cmd"), []byte("ISOLATED-SECRET"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolatedRoot, "17", "build.json"), []byte(`{"internal":true}`), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	pub, err := NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewDynamicHandlerWithDriverConfigs(tftpRoot, isolatedRoot, pub, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PXE client gets isolated omb-setup.cmd, never the decoy in tftpRoot.
+	req := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/omb-setup.cmd", nil)
+	req.RemoteAddr = "10.30.0.15:5000"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "ISOLATED-SECRET" {
+		t.Fatalf("PXE request: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", rec.Header().Get("Cache-Control"))
+	}
+
+	// 2. Non-PXE client is denied with 404.
+	req2 := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/omb-setup.cmd", nil)
+	req2.RemoteAddr = "192.168.10.55:5000"
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotFound || strings.Contains(rec2.Body.String(), "ISOLATED-SECRET") {
+		t.Fatalf("non-PXE request: status=%d body=%q", rec2.Code, rec2.Body.String())
+	}
+
+	// 3. Non-script files like build.json in isolatedRoot are never served.
+	req3 := httptest.NewRequest(http.MethodGet, "/assets/windows-driver-configs/17/build.json", nil)
+	req3.RemoteAddr = "10.30.0.15:5000"
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusNotFound {
+		t.Fatalf("build.json must return 404, got %d", rec3.Code)
 	}
 }

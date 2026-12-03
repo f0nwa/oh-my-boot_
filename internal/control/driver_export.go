@@ -189,12 +189,41 @@ func (s *Server) driverPackagesExportBatch(w http.ResponseWriter, r *http.Reques
 	s.streamDriverPackagesExport(w, r, chosen, multi, detail)
 }
 
+const maxConcurrentDriverExports = 2
+
+func (s *Server) driverExportSemaphore() chan struct{} {
+	s.driverExportSemOnce.Do(func() {
+		s.driverExportSem = make(chan struct{}, maxConcurrentDriverExports)
+	})
+	return s.driverExportSem
+}
+
+func (s *Server) acquireDriverExportSlot() bool {
+	sem := s.driverExportSemaphore()
+	select {
+	case sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) releaseDriverExportSlot() {
+	<-s.driverExportSemaphore()
+}
+
 func (s *Server) streamDriverPackagesExport(w http.ResponseWriter, r *http.Request, pkgs []DriverPackage, multi bool, auditDetail string) {
 	api := s.driverExportAPI()
 	if api == nil {
 		http.Error(w, "Экспорт драйверов недоступен", http.StatusServiceUnavailable)
 		return
 	}
+	if !s.acquireDriverExportSlot() {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Слишком много одновременных выгрузок драйверов, попробуйте позже", http.StatusServiceUnavailable)
+		return
+	}
+	defer s.releaseDriverExportSlot()
 	items := make([]agent.DriverExportItem, 0, len(pkgs))
 	for _, pkg := range pkgs {
 		items = append(items, agent.DriverExportItem{

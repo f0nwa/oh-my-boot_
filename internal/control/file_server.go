@@ -180,6 +180,45 @@ func (s *Server) OnISOUploaded(ctx context.Context, user User, relPath string) {
 	}
 }
 
+// AuthenticateSFTPUser authenticates a local or external user for SFTP access.
+// For external users (LDAP/Keycloak), it also performs a live status/provider
+// check and revokes stale file-server access if the provider is disabled or
+// the user lost access.
+func (s *Server) AuthenticateSFTPUser(ctx context.Context, username, password string) (User, error) {
+	fsStore, ok := s.Store.(interface {
+		AuthenticateFSUser(ctx context.Context, username, password string) (User, error)
+	})
+	if !ok || fsStore == nil {
+		return User{}, errors.New("file server auth unavailable")
+	}
+	user, err := fsStore.AuthenticateFSUser(ctx, username, password)
+	if err != nil {
+		return User{}, err
+	}
+	if !user.Enabled || (user.FSAccessMode != FSAccessRO && user.FSAccessMode != FSAccessRW) {
+		return User{}, errors.New("access denied")
+	}
+	if !user.IsLocal() {
+		st, err := s.checkExternalUserLive(ctx, user.AuthSource, user.ExternalID)
+		if err != nil {
+			if errors.Is(err, errProviderDisabled) {
+				s.invalidateExternalProviderCache(user.AuthSource)
+				s.revokeExternalUserAccess(ctx, user)
+				return User{}, errors.New("external auth provider disabled")
+			}
+			s.recordAuthProviderEvent(ctx, user.AuthSource, false, err.Error())
+			return User{}, errors.New("external auth provider unavailable")
+		}
+		s.recordAuthProviderEvent(ctx, user.AuthSource, true, "")
+		if !st.Active || !Allowed(st.Role, "view") {
+			s.invalidateExternalUserCache(user.AuthSource, user.ExternalID)
+			s.revokeExternalUserAccess(ctx, user)
+			return User{}, errors.New("external access revoked")
+		}
+	}
+	return user, nil
+}
+
 func (s *Server) SyncLocalFileServer(ctx context.Context) error {
 	var settings FileServerSettings
 	if s.Store != nil {

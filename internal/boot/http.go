@@ -53,8 +53,40 @@ func NewDynamicHandlerWithISO(assetDir string, publisher *Publisher, record func
 	return NewDynamicHandlerWithTransfers(assetDir, publisher, record, isoPath, nil)
 }
 
+// DefaultDriverConfigsRoot is the isolated directory storing WinPE driver
+// startup scripts outside /srv/omb/tftp so dnsmasq TFTP cannot serve them.
+const DefaultDriverConfigsRoot = "/var/lib/omb/windows-driver-configs"
+
+var (
+	maxConcurrentAssetTransfers = 64
+	assetWriteIdleTimeout       = 60 * time.Second
+)
+
+type idleDeadlineWriter struct {
+	http.ResponseWriter
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (w *idleDeadlineWriter) Write(p []byte) (int, error) {
+	if w.idle > 0 && w.rc != nil {
+		_ = w.rc.SetWriteDeadline(time.Now().Add(w.idle))
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *idleDeadlineWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // NewDynamicHandlerWithTransfers also lists the files being sent in transfers.
 func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, record func(Event), isoPath string, transfers *Transfers, registries ...*UbuntuRegistry) (http.Handler, error) {
+	return NewDynamicHandlerWithDriverConfigs(assetDir, "", publisher, record, isoPath, transfers, registries...)
+}
+
+// NewDynamicHandlerWithDriverConfigs serves /assets/* from assetDir while
+// confining /assets/windows-driver-configs/* to driverConfigsDir when non-empty.
+func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publisher *Publisher, record func(Event), isoPath string, transfers *Transfers, registries ...*UbuntuRegistry) (http.Handler, error) {
 	if publisher == nil {
 		return nil, fmt.Errorf("publisher is required")
 	}
@@ -135,6 +167,13 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 	}
 	choiceLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	gateLimiter := newBootRateLimiter(60, time.Minute, 1024)
+	gateEventLimiter := newBootRateLimiter(12, time.Minute, 1024)
+	recordGateEvent := func(remoteAddr, path, mac string, at time.Time) {
+		if record == nil || !gateEventLimiter.allow(clientIPKey(remoteAddr)) {
+			return
+		}
+		record(Event{Kind: "local_boot", Path: path, RemoteAddr: remoteAddr, MAC: mac, At: at})
+	}
 	mux.HandleFunc("/boot/choice", func(w http.ResponseWriter, r *http.Request) {
 		if !publisher.Access().Allows(r.RemoteAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -166,14 +205,14 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
 					switch action {
 					case "set":
-						_ = store.SetLocalBootMark(r.Context(), LocalBootMark{
+						_ = store.SetLocalBootChoice(r.Context(), LocalBootMark{
 							MAC:            mac,
 							InstallationID: id,
 							Source:         LocalBootSourceChoice,
 							SetAt:          time.Now().UTC(),
 						})
 					case "clear":
-						_ = store.DeleteLocalBootMark(r.Context(), mac)
+						_ = store.DeleteLocalBootChoice(r.Context(), mac)
 					}
 				}
 			}
@@ -205,8 +244,8 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		mac, hasMAC := NormalizeMAC(query.Get("mac"))
 		if query.Get("event") == "menu_key" {
 			_, _ = w.Write([]byte("#!ipxe\n"))
-			if record != nil && hasMAC && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=menu_key&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if hasMAC && r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=menu_key&mac="+mac, mac, time.Now().UTC())
 			}
 			return
 		}
@@ -223,8 +262,8 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		now := time.Now().UTC()
 		gate := publisher.AfterInstall().ResolveGate(mark, true, now)
 		if gate.Expired && r.Method == http.MethodGet {
-			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted && record != nil {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=expired&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: now})
+			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=expired&mac="+mac, mac, now)
 			}
 		}
 		if !gate.Active || gate.Mode == AfterInstallServerMenu {
@@ -234,15 +273,12 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		switch gate.Mode {
 		case AfterInstallServerDisk:
 			_, _ = w.Write([]byte("#!ipxe\necho Booting local disk...\nset omb_gate local\n"))
-			if record != nil && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=disk&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=disk&mac="+mac, mac, time.Now().UTC())
 			}
 		default:
 			var script strings.Builder
 			script.WriteString("#!ipxe\n")
-			if title := sanitizeIPXEText(gate.InstallationTitle, 80); title != "" {
-				script.WriteString("echo System installed: " + title + "\n")
-			}
 			script.WriteString(fmt.Sprintf("echo Booting local disk in %d s...\n", gate.PauseSeconds))
 			script.WriteString(fmt.Sprintf("prompt --key m --timeout %d Press M for menu && goto omb_want_menu || goto omb_want_local\n", gate.PauseSeconds*1000))
 			script.WriteString(":omb_want_menu\n")
@@ -252,8 +288,8 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			script.WriteString(":omb_want_local\n")
 			script.WriteString("set omb_gate local\n")
 			_, _ = w.Write([]byte(script.String()))
-			if record != nil && r.Method == http.MethodGet {
-				record(Event{Kind: "local_boot", Path: "/boot/gate?mode=pause&mac=" + mac, RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			if r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=pause&mac="+mac, mac, time.Now().UTC())
 			}
 		}
 	})
@@ -276,10 +312,19 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 	})
 	// The menu reports the machine's SMBIOS (maker, model, serial, UUID) here
 	// before it shows itself; the answer is an empty script.
+	helloLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	mux.HandleFunc("/boot/hello", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !helloLimiter.allow(clientIPKey(r.RemoteAddr)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -291,10 +336,23 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 	})
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
 	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
+	// First-boot OS completion reporting from installed Windows/Ubuntu clients.
+	installReportHandler := handleInstallReport(publisher, record)
+	mux.HandleFunc("/boot/install-report", installReportHandler)
+	mux.HandleFunc("/boot/ir", installReportHandler)
+	assetSem := make(chan struct{}, maxConcurrentAssetTransfers)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		select {
+		case assetSem <- struct{}{}:
+			defer func() { <-assetSem }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "too many concurrent asset transfers", http.StatusServiceUnavailable)
 			return
 		}
 		if publisher.Maintenance().IsPathBlocked(r.URL.Path) {
@@ -302,6 +360,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/assets/")
+		name, ubuntuPathMAC := splitUbuntuAutoinstallMACPath(name)
 		// A missing file is logged too: a 404 on boot.wim is where an
 		// installation stops.
 		notFound := func() {
@@ -332,58 +391,91 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		var file *os.File
-		candidate := filepath.Join(root, filepath.FromSlash(name))
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			if os.IsNotExist(err) {
-				if id, digest, ok := parseVersionedWindowsAnswerAsset(name); ok {
-					file, err = openLegacyWindowsAnswerFallback(root, id, digest)
-				}
+		if driverConfigsDir != "" && (name == "windows-driver-configs" || strings.HasPrefix(name, "windows-driver-configs/")) {
+			if !privateWinPEScript(name) {
+				notFound()
+				return
 			}
-			if file == nil {
+			driverRoot, derr := filepath.EvalSymlinks(driverConfigsDir)
+			if derr != nil {
+				notFound()
+				return
+			}
+			sub := strings.TrimPrefix(name, "windows-driver-configs/")
+			candidate := filepath.Join(driverRoot, filepath.FromSlash(sub))
+			resolved, rerr := filepath.EvalSymlinks(candidate)
+			if rerr != nil {
+				notFound()
+				return
+			}
+			rel, rerr := filepath.Rel(driverRoot, resolved)
+			if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				http.NotFound(w, r)
+				return
+			}
+			file, err = openResolvedAsset(driverRoot, rel)
+			if err != nil {
 				notFound()
 				return
 			}
 		} else {
-			rel, err := filepath.Rel(root, resolved)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				http.NotFound(w, r)
-				return
-			}
-			// Generic asset aliases must not bypass the NoCloud path validator or
-			// subnet policy by resolving into its private namespace.
-			resolvedName := filepath.ToSlash(rel)
-			if publisher.Maintenance().IsPathBlocked("/assets/" + resolvedName) {
-				http.Error(w, "installation is in maintenance mode", http.StatusServiceUnavailable)
-				return
-			}
-			if resolvedName == "ubuntu-sources" || strings.HasPrefix(resolvedName, "ubuntu-sources/") {
-				notFound()
-				return
-			}
-			if (resolvedName == "ubuntu-autoinstall" || strings.HasPrefix(resolvedName, "ubuntu-autoinstall/")) && (!autoinstall || resolvedName != name) {
-				notFound()
-				return
-			}
-			if strings.HasPrefix(resolvedName, "windows-answers/") && !validWindowsAnswerAsset(resolvedName) {
-				notFound()
-				return
-			}
-			if !private && (privateWinPEScript(resolvedName) || validWindowsAnswerAsset(resolvedName)) {
-				if !publisher.Access().Allows(r.RemoteAddr) {
+			candidate := filepath.Join(root, filepath.FromSlash(name))
+			resolved, err := filepath.EvalSymlinks(candidate)
+			if err != nil {
+				if os.IsNotExist(err) {
+					if id, digest, ok := parseVersionedWindowsAnswerAsset(name); ok {
+						file, err = openLegacyWindowsAnswerFallback(root, id, digest)
+					}
+				}
+				if file == nil {
 					notFound()
 					return
 				}
-				w.Header().Set("Cache-Control", "no-store")
-			}
-			if autoinstall {
-				file, err = openPublicAutoinstallAsset(root, name)
 			} else {
-				file, err = openResolvedAsset(root, rel)
-			}
-			if err != nil {
-				notFound()
-				return
+				rel, err := filepath.Rel(root, resolved)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					http.NotFound(w, r)
+					return
+				}
+				// Generic asset aliases must not bypass the NoCloud path validator or
+				// subnet policy by resolving into its private namespace.
+				resolvedName := filepath.ToSlash(rel)
+				if publisher.Maintenance().IsPathBlocked("/assets/" + resolvedName) {
+					http.Error(w, "installation is in maintenance mode", http.StatusServiceUnavailable)
+					return
+				}
+				if resolvedName == "ubuntu-sources" || strings.HasPrefix(resolvedName, "ubuntu-sources/") {
+					notFound()
+					return
+				}
+				if driverConfigsDir != "" && (resolvedName == "windows-driver-configs" || strings.HasPrefix(resolvedName, "windows-driver-configs/")) {
+					notFound()
+					return
+				}
+				if (resolvedName == "ubuntu-autoinstall" || strings.HasPrefix(resolvedName, "ubuntu-autoinstall/")) && (!autoinstall || resolvedName != name) {
+					notFound()
+					return
+				}
+				if strings.HasPrefix(resolvedName, "windows-answers/") && !validWindowsAnswerAsset(resolvedName) {
+					notFound()
+					return
+				}
+				if !private && (privateWinPEScript(resolvedName) || validWindowsAnswerAsset(resolvedName)) {
+					if !publisher.Access().Allows(r.RemoteAddr) {
+						notFound()
+						return
+					}
+					w.Header().Set("Cache-Control", "no-store")
+				}
+				if autoinstall {
+					file, err = openPublicAutoinstallAsset(root, name)
+				} else {
+					file, err = openResolvedAsset(root, rel)
+				}
+				if err != nil {
+					notFound()
+					return
+				}
 			}
 		}
 		defer file.Close()
@@ -399,8 +491,14 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 				return
 			}
 			body := injectUbuntuReporting(raw, r.Host)
-			if instID, ok := parseUbuntuAutoinstallInstallationID(name); ok && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
+			instID, hasInstID := parseUbuntuAutoinstallInstallationID(name)
+			if hasInstID && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
 				body = injectUbuntuUEFIBootFirst(body)
+			}
+			if r.Method == http.MethodGet {
+				if tok, ok := issueInstallReportToken(r.Context(), publisher, ubuntuPathMAC, r.RemoteAddr, instID, InstallReportOSUbuntu); ok {
+					body = injectUbuntuInstallReport(body, r.Host, tok)
+				}
 			}
 			sw := &statusWriter{ResponseWriter: w}
 			http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
@@ -414,29 +512,43 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 			return
 		}
 		if validWindowsAnswerAsset(name) {
+			var instID int64
 			if rawID := strings.TrimSpace(r.URL.Query().Get("installation")); rawID != "" {
-				if instID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && instID > 0 && strconv.FormatInt(instID, 10) == rawID && publisher.AfterInstall().ClientUEFIFirstFor(instID) {
-					raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
-					if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
-						body := injectWindowsUEFIBootFirst(raw)
-						sw := &statusWriter{ResponseWriter: w}
-						http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
-						if record != nil {
-							event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
-							if r.Method == http.MethodGet {
-								event.Size = int64(len(body))
-							}
-							record(event)
-						}
-						return
-					}
-					_, _ = file.Seek(0, io.SeekStart)
+				if parsedID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && parsedID > 0 && strconv.FormatInt(parsedID, 10) == rawID {
+					instID = parsedID
 				}
 			}
+			needUEFI := instID > 0 && publisher.AfterInstall().ClientUEFIFirstFor(instID)
+			var reportToken string
+			if r.Method == http.MethodGet {
+				reportToken, _ = issueInstallReportToken(r.Context(), publisher, r.URL.Query().Get("mac"), r.RemoteAddr, instID, InstallReportOSWindows)
+			}
+			raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
+			if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
+				body := softenWindowsPEBCDEdit(raw)
+				if needUEFI {
+					body = injectWindowsUEFIBootFirst(body)
+				}
+				if reportToken != "" {
+					body = injectWindowsInstallReport(body, r.Host, reportToken)
+				}
+				sw := &statusWriter{ResponseWriter: w}
+				http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
+				if record != nil {
+					event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
+					if r.Method == http.MethodGet {
+						event.Size = int64(len(body))
+					}
+					record(event)
+				}
+				return
+			}
+			_, _ = file.Seek(0, io.SeekStart)
 		}
 		id, live := transfers.startWithCancel(r.URL.Path, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
 		defer transfers.finish(id)
-		sw := &statusWriter{ResponseWriter: w}
+		dw := &idleDeadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w), idle: assetWriteIdleTimeout}
+		sw := &statusWriter{ResponseWriter: dw}
 		http.ServeContent(sw, r, info.Name(), info.ModTime(), countingFile{File: file, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled})
 		if record != nil {
 			event := Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes}
@@ -481,6 +593,7 @@ func NewDynamicHandlerWithTransfers(assetDir string, publisher *Publisher, recor
 		// ServeMux redirects dot segments and repeated slashes before routing.
 		// Reject malformed NoCloud paths here so they get an exact 404 instead.
 		name := strings.TrimPrefix(r.URL.Path, "/assets/")
+		name, _ = splitUbuntuAutoinstallMACPath(name)
 		cleanName := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
 		if name == "ubuntu-autoinstall" || strings.HasPrefix(name, "ubuntu-autoinstall/") || cleanName == "ubuntu-autoinstall" || strings.HasPrefix(cleanName, "ubuntu-autoinstall/") {
 			if !validUbuntuAutoinstallAsset(name) {

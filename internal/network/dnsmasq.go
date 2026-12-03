@@ -58,11 +58,6 @@ func renderUEFIDriverOffers(b *strings.Builder, c Config, bootFile string) {
 	offer := func(tags, file string) {
 		if c.Mode == "full" {
 			fmt.Fprintf(b, "dhcp-boot=tag:!ipxe,tag:efi64,%s%s,,%s\n", tags, file, c.ServerIP)
-			if c.ReuseFirmwareNetwork && file == "ipxeboot/x86_64-sb/snponly-shim.efi" {
-				// Use exactly the boot-file predicates, including exclusions for
-				// more specific rules. Existing iPXE clients never get scriptlet.
-				fmt.Fprintf(b, "dhcp-option-force=tag:!ipxe,tag:efi64,%sencap:175,81,\"%s\"\n", tags, firmwareNetworkScript(c.BootURL))
-			}
 		} else {
 			for _, arch := range []string{"BC_EFI", "X86-64_EFI"} {
 				fmt.Fprintf(b, "pxe-service=tag:!ipxe,%s%s,PXE,%s,%s\n", tags, arch, file, c.ServerIP)
@@ -84,11 +79,4 @@ func renderUEFIDriverOffers(b *strings.Builder, c Config, bootFile string) {
 		bootFile = "ipxeboot/x86_64-sb/snponly-shim.efi"
 	}
 	offer(excluded, bootFile)
-}
-
-func firmwareNetworkScript(bootURL string) string {
-	// autoboot runs netboot/ifconf directly; it does not re-enter the
-	// startup scriptlet. It therefore provides the ordinary DHCP fallback
-	// without retrying this scriptlet recursively.
-	return "chain " + bootURL + " || autoboot"
 }

@@ -46,11 +46,23 @@ func TestAnswerFileMetadata(t *testing.T) {
 	if err := store.Audit(ctx, uid, "ubuntu-autoinstall.create", "ok", "44"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Audit(ctx, uid, "windows-answer.update", "ok", "id=1 sha256=aaa editor=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Audit(ctx, uid, "ubuntu-autoinstall.metadata", "ok", "id=44 title=Updated"); err != nil {
+		t.Fatal(err)
+	}
 	authors, err := store.ResourceAuthors(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if authors.UbuntuAnswers[44] != "creator" || authors.clone().UbuntuAnswers[44] != "creator" {
 		t.Fatalf("ubuntu author=%+v", authors)
+	}
+	if authors.AnswerEdited[1].Actor != "creator" || authors.AnswerEdited[1].At.IsZero() {
+		t.Fatalf("windows last edit=%+v", authors.AnswerEdited[1])
+	}
+	if authors.UbuntuAnswerEdited[44].Actor != "creator" || authors.UbuntuAnswerEdited[44].At.IsZero() {
+		t.Fatalf("ubuntu last edit=%+v", authors.UbuntuAnswerEdited[44])
 	}
 }

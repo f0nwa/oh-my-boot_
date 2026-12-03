@@ -71,6 +71,7 @@ func buildAfterInstallPolicy(cfg network.Config, installations []Installation, p
 		PauseSeconds:           cfg.EffectiveAfterInstallPause(),
 		LocalBootWindowMinutes: cfg.EffectiveAfterInstallLocalBootWindow(),
 		ClientUEFIFirst:        cfg.AfterInstallClientUEFIFirst,
+		ReportDisabled:         cfg.AfterInstallReportDisabled,
 	}
 	if len(installations) > 0 {
 		pol.Installations = make(map[int64]boot.AfterInstallInstallationPolicy, len(installations))

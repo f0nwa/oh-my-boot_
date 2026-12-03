@@ -146,8 +146,10 @@ func TestHelloRecordsMachineDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := httptest.NewRequest(http.MethodGet, "/boot/hello?mac=bc:24:11:52:02:37&manufacturer=Dell%20Inc.&product=OptiPlex%207090&serial=7XK2JQ3&uuid=4c4c4544-0058&platform=efi&evil=1", nil)
+	req.RemoteAddr = "10.30.0.10:1234"
 	res := httptest.NewRecorder()
-	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/boot/hello?mac=bc:24:11:52:02:37&manufacturer=Dell%20Inc.&product=OptiPlex%207090&serial=7XK2JQ3&uuid=4c4c4544-0058&platform=efi&evil=1", nil))
+	h.ServeHTTP(res, req)
 	if res.Code != 200 || res.Body.String() != "#!ipxe\n" || len(events) != 1 || events[0].Kind != "hello" {
 		t.Fatalf("code=%d events=%+v", res.Code, events)
 	}
@@ -165,7 +167,9 @@ func TestHelloKeepsPlusSigns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/boot/hello?manufacturer=QEMU&product=Standard%20PC%20%28Q35%20+%20ICH9%2C%202009%29&platform=efi", nil))
+	req := httptest.NewRequest(http.MethodGet, "/boot/hello?manufacturer=QEMU&product=Standard%20PC%20%28Q35%20+%20ICH9%2C%202009%29&platform=efi", nil)
+	req.RemoteAddr = "10.30.0.10:1234"
+	h.ServeHTTP(httptest.NewRecorder(), req)
 	if len(events) != 1 {
 		t.Fatal("no event")
 	}

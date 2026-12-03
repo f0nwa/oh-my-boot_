@@ -151,10 +151,11 @@
   <div class="notice error" role="alert" data-2fa-error hidden></div>
   <div data-2fa-regen-step1>
     <h2>{{t "Перевыпустить резервные коды"}}</h2>
-    <p class="hint">{{t "Прежние неиспользованные резервные коды перестанут действовать. Подтвердите действие текущим паролем."}}</p>
+    <p class="hint">{{t "Прежние неиспользованные резервные коды перестанут действовать. Подтвердите действие текущим паролем и кодом 2FA."}}</p>
     <form data-2fa-regen-form>
       <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
       <label>{{t "Текущий пароль"}}<input type="password" name="current_password" autocomplete="current-password" required></label>
+      <label>{{t "Код 2FA (6 цифр или резервный код)"}}<input name="code" class="input-otp" autocomplete="one-time-code" placeholder="000000" required></label>
       <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary">{{t "Перевыпустить коды"}}</button></div>
     </form>
   </div>
@@ -179,6 +180,7 @@
   <form method="post" action="/account/2fa/disable">
     <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
     <label>{{t "Текущий пароль"}}<input type="password" name="current_password" autocomplete="current-password" required></label>
+    <label>{{t "Код 2FA (6 цифр или резервный код)"}}<input name="code" class="input-otp" autocomplete="one-time-code" placeholder="000000" required></label>
     <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-danger">{{t "Выключить 2FA"}}</button></div>
   </form>
 </dialog>

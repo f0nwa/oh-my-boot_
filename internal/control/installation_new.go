@@ -42,7 +42,30 @@ type installationEditorActions struct {
 	InDraft, InActive bool
 }
 
+type installationDuplicateSource struct {
+	ID               int64
+	Title            string
+	BootProfileValue string
+}
+
 func (a installationEditorActions) InMenu() bool { return a.InDraft || a.InActive }
+
+// composeDuplicateTitle appends " (copy)" to an installation title while keeping
+// it within the 80-character iPXE menu title limit.
+func composeDuplicateTitle(title string) string {
+	const suffix = " (copy)"
+	const maxLen = 80
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return ""
+	}
+	runes := []rune(title)
+	limit := maxLen - len([]rune(suffix))
+	if len(runes) > limit {
+		title = strings.TrimSpace(string(runes[:limit]))
+	}
+	return title + suffix
+}
 
 // packageChoice is a driver package offered on the installation form.
 // Label holds its x64 INF base names as a fallback when Title is empty.
@@ -418,6 +441,77 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		if !found {
 			http.NotFound(w, r)
 			return
+		}
+	}
+	if data.EditInstallationID == 0 {
+		if rawFrom := strings.TrimSpace(r.URL.Query().Get("from")); rawFrom != "" {
+			fromID, fromErr := strconv.ParseInt(rawFrom, 10, 64)
+			if fromErr != nil || fromID <= 0 {
+				http.Error(w, "Неверная загрузка", http.StatusBadRequest)
+				return
+			}
+			var src *Installation
+			for i := range sources.Installations {
+				if sources.Installations[i].ID == fromID {
+					src = &sources.Installations[i]
+					break
+				}
+			}
+			if src == nil {
+				http.NotFound(w, r)
+				return
+			}
+			bpVal := strconv.FormatInt(src.BootProfileID, 10)
+			data.DuplicateFrom = &installationDuplicateSource{
+				ID:               src.ID,
+				Title:            src.Title,
+				BootProfileValue: bpVal,
+			}
+			if data.Form == nil {
+				data.Form = url.Values{
+					"title":                {composeDuplicateTitle(src.Title)},
+					"folder":               {src.Folder},
+					"answer_id":            {strconv.FormatInt(src.AnswerID, 10)},
+					"autoinstall_id":       {strconv.FormatInt(src.AutoinstallID, 10)},
+					"after_install_server": {src.AfterInstallServer},
+					"after_install_client": {src.AfterInstallClient},
+				}
+				for _, profile := range data.BootProfileChoices {
+					if profile.Value == bpVal {
+						data.Form.Set("boot_profile_id", bpVal)
+						break
+					}
+				}
+				if data.Form.Get("boot_profile_id") == "" {
+					for _, profile := range data.BootProfileChoices {
+						if profile.Kind != BootProfileWindowsWIM && profile.Selectable() {
+							data.Form.Set("boot_profile_id", profile.Value)
+							break
+						}
+					}
+				}
+				if src.BootImageID > 0 {
+					data.Form.Set("boot_image_id", strconv.FormatInt(src.BootImageID, 10))
+				}
+				if src.InstallImageID > 0 {
+					data.Form.Set("install_image_id", strconv.FormatInt(src.InstallImageID, 10))
+				}
+				if src.DriverConfigID > 0 {
+					configs, err := s.Store.DriverConfigs(r.Context())
+					if err != nil {
+						http.Error(w, "Не удалось прочитать конфигурации драйверов", http.StatusServiceUnavailable)
+						return
+					}
+					for _, config := range configs {
+						if config.ID == src.DriverConfigID {
+							data.Form.Set("answer_id", strconv.FormatInt(config.AnswerID, 10))
+							for _, inf := range config.PackageINFs {
+								data.Form.Add("inf", inf.PackageSHA256+":"+inf.INFPath)
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	if data.Form == nil {

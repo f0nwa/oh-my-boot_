@@ -65,7 +65,7 @@ Secure Boot checks whether loader signatures are acceptable, but it does not pre
 - **Trusting Microsoft's third-party UEFI CA is a practical compromise in the current OMB scheme.** Secure Boot stays on, but firmware accepts not only our shim: it also accepts other Microsoft-signed loaders that have not been revoked through `dbx`. For a long-term scheme with narrower trust, use an internal certificate.
 - **Turning Secure Boot off temporarily is only a controlled servicing scenario.** While it is off, firmware does not check loader signatures at all, so this is not safer than trusting the third-party CA. Use it only with controlled physical access and turn protection back on after installation.
 
-Choosing the iPXE network driver is a separate compatibility decision, not a trust decision; see [below](#how-the-lab-switch-differs-from-iventoys-efi-file-choice).
+You can [choose a UEFI driver](#choosing-a-uefi-driver) for a network adapter or dock. Both options use a signed shim.
 
 ### Our own keys and exporting laptop keys
 
@@ -103,7 +103,7 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 The machine then tries IPv6 or the next boot device, and our menu never appears. Other models say “Security Violation” or “Image authorization failed” instead of “Access Denied”.
 
-In the panel, on the “Now” tab, DHCP and TFTP are green and the iPXE step is red with the note “rejected by firmware”. On the machine's page the outcome is “Firmware rejected the loader”. The panel shows this when the machine downloaded `ipxe-shim.efi` but did not ask for the next file, `ipxe.efi`, within 30 seconds. This is **evidence of failure before iPXE, not proof of its cause**: firmware may have rejected shim, but shim could also have failed before requesting the second file. Inspect the laptop screen and `db`/`dbx`.
+On **Activity**, **Firmware rejected the loader** appears if the client received `ipxe-shim.efi` or `snponly-shim.efi` and did not request the next EFI file within about 30 seconds. Check the client screen. If the firmware reports `Access Denied` or `Security Violation` after downloading shim, check the keys in `db` and the revocation list `dbx`.
 
 ### Why
 
@@ -136,7 +136,7 @@ If there is no such option, look for a key mode like “Factory Keys” or “Re
 
 ### USB stick for machines outside the domain
 
-**Library → USB media** (or **USB media →** next to a prepared profile under ISO images): choose the WinPE image and the boot loader; the summary on the right has **Download the archive**. The admin page builds `omb-uefica-<profile>-<2011|2023>.zip` from that ISO's WinPE (about 600 MB; the first build takes up to a minute, later downloads come from a cache). Unpack it into the root of a FAT32 USB stick (MBR or GPT) and boot the machine from it with the boot menu (F12). Secure Boot may stay on: WinPE is signed with the Windows key. All roles can download it; the audit log records `uefica-usb.download`.
+**Library → USB media** (or **USB media →** next to a prepared profile under ISO images): choose the WinPE image and the boot loader; the summary on the right has **Download the archive**. The admin page builds `omb-uefica-<profile>-<2011|2023>.zip` from that ISO's WinPE (about 600 MB; the first build takes up to a minute, later downloads come from a cache). Unpack it into the root of a FAT32 USB stick (MBR or GPT) and boot the machine from it with the boot menu (F12). Secure Boot may stay on: WinPE is signed with the Windows key. Operators and administrators can build a new archive. Observers can download an archive that has already been built.
 
 On screen (in English, with the keyboard switched to US):
 
@@ -197,18 +197,16 @@ Microsoft is rotating its Secure Boot keys: **Microsoft UEFI CA 2023** is replac
 What was checked on the test server:
 
 - **Since 29 October 2026** the server serves the [official iPXE shim 16.1](https://github.com/ipxe/shim/releases/tag/ipxe-16.1), signed by Microsoft Corporation UEFI CA 2011 and Microsoft UEFI CA 2023. SHA-256: `5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf`. Both signatures were checked with `sbverify --list`. Its loaded sections and embedded iPXE certificate matched the previous shim. The iPXE-signed `ipxe.efi` and `snponly.efi` from v2.0.0 were not changed.
-- **TFTP was checked:** `ipxe-shim.efi` downloads with that SHA-256. A VM boot with only the third-party 2023 CA remains untested.
+- **TFTP and VM boots were checked:** `ipxe-shim.efi` and `snponly-shim.efi` serve that SHA-256 (`5eecca27…`). On 1–2 December 2026, all three `db` key sets were verified on VM 950 (`sb-strict-test`, OVMF with Secure Boot enabled, built with `virt-fw-vars` 26.10): third-party **Microsoft UEFI CA 2023** only (SHA-256 `72094621…`) booted the `oh my boot_` menu; third-party **Microsoft Corporation UEFI CA 2011** only (SHA-256 `a6bd6174…`) booted the `oh my boot_` menu; **Windows-only** (`win11`) received `Access Denied` with no `snponly.efi` request and showed “Firmware rejected the loader” in OMB after 30 s.
 - **We cannot add a Microsoft signature ourselves.** Microsoft signs with its private key. Modifying an already signed shim invalidates its existing signatures. We can sign our own build with our own key, but its public certificate must be enrolled in firmware `db` for the first boot stage.
 - **The new shim does not help a Windows-only `db`.** Such firmware has Windows keys but neither third-party CA. It still needs a firmware option or the [SCCM script](secure-boot-sccm.md).
 - The dual signature matters for firmware that trusts only the 2023 third-party CA. Certificate expiry alone does not force rejection; the firmware checks `db` trust and `dbx` revocations.
 
-Both pinned download sources are in the [boot assets guide](../../deploy/boot-assets/README.md). A VM test with three key sets (third-party 2023 only, third-party 2011 only, Windows only) should be run separately before fleet rollout.
+Both pinned download sources are in the [boot assets guide](../../deploy/boot-assets/README.md).
 
-## How OMB differs from iVentoy's EFI file choice
+## Choosing a UEFI driver
 
-iVentoy lets you pick which EFI file to send to machines. Its loader is unsigned, so the file is matched to the firmware. In oh my boot_, the chain is signed and all UEFI clients receive the same iPXE loader.
-
-The choice that does matter is iPXE's network driver. `ipxe.efi` has its own network card drivers, while `snponly.efi` uses the firmware's driver. Some hardware (USB-C docks, USB adapters, some new network cards) works only with the latter. For iPXE, `snponly.efi` is the preferred baseline after compatibility is confirmed on the target models; `ipxe.efi` remains the fallback. Both files are signed and started through the shim, so choosing between them does not affect Secure Boot. This choice does not apply to GRUB, which uses a different loader. The iPXE variant can be selected globally, for an individual machine, and by MAC prefix.
+`ipxe.efi` uses iPXE network card drivers. `snponly.efi` uses the firmware driver. If a machine cannot open the menu, try the other driver on its machine page and check the result in **Activity**. See [setting the driver for a machine, group, or network](control-installation.md#uefi-network-driver).
 
 ## How to check what the server serves
 

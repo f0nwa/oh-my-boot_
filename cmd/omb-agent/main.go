@@ -14,6 +14,7 @@ import (
 
 	"omb/internal/agent"
 	"omb/internal/boot"
+	"omb/internal/peercred"
 	"omb/internal/ueficausb"
 )
 
@@ -76,7 +77,10 @@ func main() {
 		ProfileRoot:   "/srv/omb/tftp/windows-profiles",
 		BootImageRoot: windows.BootImageRoot,
 		WIMRoot:       "/srv/omb/tftp/windows-driver-wims",
-		ConfigRoot:    "/srv/omb/tftp/windows-driver-configs",
+		ConfigRoot:    agent.DefaultDriverConfigsRoot,
+	}
+	if err := agent.MigrateDriverConfigsRoot(agent.LegacyDriverConfigsRoot, driverManager.ConfigRoot); err != nil {
+		log.Printf("migrate windows driver configs: %v", err)
 	}
 	applier.WinPE = &agent.WinPEWaitUpdater{
 		CustomTemplatePath:    agent.CustomWinPETemplatePath,
@@ -87,11 +91,16 @@ func main() {
 		DriverLock:            driverManager.WithLock,
 	}
 	ubuntu := &agent.UbuntuISOManager{SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs"}, LocalRoot: agent.LocalISORoot, AssetRoot: "/srv/omb/tftp", ScriptPath: *ubuntuSourceScript, RegistryRoot: boot.DefaultUbuntuRegistryRoot, LegacyConfigPath: "/etc/omb/boot.env", Runner: agent.ExecDriverCommandRunner{}}
+	allowedUIDs, err := peercred.ResolveAllowedUIDs("root", "omb-control")
+	if err != nil {
+		log.Fatal(err)
+	}
 	listener, err := agent.ListenUnix(*socket)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer listener.Close()
+	listener = peercred.RestrictListener(listener, allowedUIDs...)
 	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Windows: windows, ConfigPath: *recoveryConfig}
 	smbSessions := agent.NewSMBWatcher("/var/lib/omb-agent/smb-sessions.json")
 	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb-agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}
@@ -115,12 +124,16 @@ func main() {
 		Runner:           agent.ExecDriverCommandRunner{},
 	}
 	applier.LocalSMB = localSMB
+	applier.Autoexec = &agent.AutoexecWriter{}
 	applier.NAT = agent.NewSystemNATManager()
 	if err := localSMB.MigrateShareName(context.Background()); err != nil {
 		log.Printf("oh my boot_: migrate Samba WinPE share name: %v", err)
 	}
 	if _, err := applier.MigrateWinPEShare(context.Background()); err != nil {
 		log.Printf("oh my boot_: migrate WinPE scripts share name: %v", err)
+	}
+	if err := applier.ReconcileAutoexec(); err != nil {
+		log.Printf("oh my boot_: reconcile UEFI autoexec.ipxe: %v", err)
 	}
 	if err := applier.ReconcileNAT(context.Background()); err != nil {
 		log.Printf("oh my boot_: reconcile PXE NAT: %v", err)

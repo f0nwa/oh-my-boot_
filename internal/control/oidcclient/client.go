@@ -58,6 +58,7 @@ type LogoutTokenClaims struct {
 	Sub string
 	SID string
 	JTI string
+	IAT int64
 	Exp int64
 }
 
@@ -288,6 +289,12 @@ func (c *Client) ValidateIDToken(idToken string, jwks JWKS, expectedNonce string
 	return claims, nil
 }
 
+const (
+	logoutTokenMaxAge     = 15 * time.Minute
+	logoutTokenFutureSkew = 60 * time.Second
+	logoutTokenMaxExp     = 15 * time.Minute
+)
+
 // ValidateLogoutToken verifies an OIDC Back-Channel Logout JWT.
 func (c *Client) ValidateLogoutToken(logoutToken string, jwks JWKS, now time.Time) (LogoutTokenClaims, error) {
 	raw, err := VerifyJWT(logoutToken, jwks)
@@ -313,6 +320,7 @@ func (c *Client) ValidateLogoutToken(logoutToken string, jwks JWKS, now time.Tim
 		Sub: strClaim(m, "sub"),
 		SID: strClaim(m, "sid"),
 		JTI: strClaim(m, "jti"),
+		IAT: int64Claim(m, "iat"),
 		Exp: int64Claim(m, "exp"),
 	}
 	wantIss := strings.TrimRight(strings.TrimSpace(c.cfg.IssuerURL), "/")
@@ -328,8 +336,23 @@ func (c *Client) ValidateLogoutToken(logoutToken string, jwks JWKS, now time.Tim
 	if claims.SID == "" && claims.Sub == "" {
 		return LogoutTokenClaims{}, errors.New("logout_token missing sid and sub")
 	}
-	if claims.Exp > 0 && claims.Exp <= now.Unix() {
-		return LogoutTokenClaims{}, errors.New("logout_token expired")
+	nowUnix := now.Unix()
+	if claims.IAT <= 0 {
+		return LogoutTokenClaims{}, errors.New("logout_token missing iat")
+	}
+	if nowUnix-claims.IAT > int64(logoutTokenMaxAge.Seconds()) {
+		return LogoutTokenClaims{}, errors.New("logout_token iat too old")
+	}
+	if claims.IAT > nowUnix+int64(logoutTokenFutureSkew.Seconds()) {
+		return LogoutTokenClaims{}, errors.New("logout_token iat in future")
+	}
+	if claims.Exp > 0 {
+		if claims.Exp <= nowUnix {
+			return LogoutTokenClaims{}, errors.New("logout_token expired")
+		}
+		if claims.Exp > nowUnix+int64((logoutTokenMaxExp+logoutTokenFutureSkew).Seconds()) {
+			return LogoutTokenClaims{}, errors.New("logout_token exp too far in future")
+		}
 	}
 	return claims, nil
 }

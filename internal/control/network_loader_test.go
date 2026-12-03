@@ -14,21 +14,26 @@ import (
 )
 
 func TestNetworkPageRendersSettingsAndPreview(t *testing.T) {
-	form := strings.NewReader("default_driver=snp&reuse_firmware_network=true")
+	form := strings.NewReader("default_driver=snp")
 	req := httptest.NewRequest("POST", "/network/preview", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	parsed := networkForm(req)
-	if parsed.DefaultDriver != "snp" || !parsed.ReuseFirmwareNetwork {
-		t.Fatalf("form lost iPXE driver settings: %+v", parsed)
+	if parsed.DefaultDriver != "snp" {
+		t.Fatalf("form lost iPXE driver setting: %+v", parsed)
 	}
 	data := samplePageData(langRU)
 	data.Network.DefaultDriver = "snp"
-	data.Network.ReuseFirmwareNetwork = true
 	page := httptest.NewRecorder()
 	render(page, "network", data)
 	body := page.Body.String()
 	if strings.Contains(body, `name="uefi_loader"`) || strings.Contains(body, "grub-test") {
 		t.Fatalf("page RU should not contain removed GRUB loader selector: %s", body)
+	}
+	if strings.Contains(body, `name="reuse_firmware_network"`) || strings.Contains(body, "net-cond-box") {
+		t.Fatalf("page RU should not contain removed reuse_firmware_network toggle or conditions box: %s", body)
+	}
+	if !strings.Contains(body, "по IP прошивки (autoexec.ipxe), запасной DHCP") {
+		t.Fatalf("page RU scenario card missing autoexec.ipxe description: %s", body)
 	}
 	for _, sec := range []string{"Сеть и DHCP", "Загрузчик iPXE", "WinPE (Windows Setup)", "Точки выдачи (HTTP и TFTP)"} {
 		if !strings.Contains(body, sec) {
@@ -54,6 +59,9 @@ func TestNetworkPageRendersSettingsAndPreview(t *testing.T) {
 	if strings.Contains(previewBody, `name="uefi_loader"`) || strings.Contains(previewBody, "GRUB") {
 		t.Fatalf("preview RU should not contain removed GRUB references: %s", previewBody)
 	}
+	if strings.Contains(previewBody, `name="reuse_firmware_network"`) || strings.Contains(previewBody, "Использовать сетевые настройки прошивки") {
+		t.Fatalf("preview RU should not contain removed reuse_firmware_network row: %s", previewBody)
+	}
 	if !strings.Contains(previewBody, `<div class="form-actions"><button class="btn btn-primary">Применить</button><a class="btn" href="/network">Отмена</a></div>`) {
 		t.Fatalf("preview RU should render Apply and Cancel buttons inside form-actions: %s", previewBody)
 	}
@@ -64,6 +72,9 @@ func TestNetworkPageRendersSettingsAndPreview(t *testing.T) {
 	render(pageEN, "network", dataEN)
 	if strings.Contains(pageEN.Body.String(), "GRUB") {
 		t.Fatalf("page EN should not mention GRUB: %s", pageEN.Body.String())
+	}
+	if !strings.Contains(pageEN.Body.String(), "firmware IP (autoexec.ipxe), DHCP fallback") {
+		t.Fatalf("page EN scenario card missing autoexec.ipxe description: %s", pageEN.Body.String())
 	}
 	if !strings.Contains(pageEN.Body.String(), "Proxy DHCP (PXE only, external DHCP assigns addresses)") ||
 		!strings.Contains(pageEN.Body.String(), "Full DHCP (OMB assigns IP addresses and PXE options)") {
@@ -211,5 +222,21 @@ func TestNetworkScriptAvoidsDynamicInnerHTML(t *testing.T) {
 	body := res.Body.String()
 	if strings.Contains(body, "dynNAT.innerHTML") {
 		t.Fatal("network.js must not assign dynNAT.innerHTML with dynamic interface names")
+	}
+}
+
+func TestNetworkTabsAvoidScrollContainerAndResetTopMargin(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	wantTabs := ".net-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line)}"
+	if !strings.Contains(css, wantTabs) {
+		t.Fatalf("style.css missing %q (overflow-x:auto on .net-tabs creates a vertical scroll container with margin-bottom:-1px)", wantTabs)
+	}
+	wantTab := ".net-tab{position:relative;padding:9px 14px;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;"
+	if !strings.Contains(css, wantTab) {
+		t.Fatalf("style.css missing %q (global button margin-top:12px must be reset on .net-tab)", wantTab)
 	}
 }

@@ -90,7 +90,7 @@ sudo omb-setup
 
 You need a fresh Ubuntu Server 24.04 or 26.04 LTS (`amd64`), an account with SSH, SFTP and `sudo` access, and a separate Ubuntu machine with internet access to download the packages. The installation uses `omb_*.deb` and its system dependencies. The release files named `omb-update-*.tar.gz` are for updating an existing OMB installation.
 
-### 1. Create a directory on the server
+### 1. Create a directory on the server without internet access
 
 Connect over SSH. Replace `operator` and `192.0.2.10` with your username and your server's IP address.
 
@@ -106,31 +106,29 @@ mkdir -p ~/omb-offline && cd ~/omb-offline && pwd
 
 `pwd` prints the destination for the SFTP upload, for example `/home/operator/omb-offline`.
 
-### 2. Download the packages on a machine with internet access
+### 2. Download the packages on a separate Ubuntu machine with internet access
 
-Use a fresh Ubuntu `amd64` machine installed from the same image and with the same set of packages as the target server. Create an empty directory on this machine.
+You can use a temporary VM with internet access for this step. Use Ubuntu `amd64` from the same image and with the same set of packages as the target server. Create a download directory on the machine with internet access.
 
 ```sh
-mkdir -p ~/omb-offline
+mkdir -p ~/omb-packages
 ```
 
 Download one `omb_*_amd64.deb` package and `SHA256SUMS` from the same release into the directory. [GitHub Releases](https://github.com/f0nwa/oh-my-boot_/releases/latest)
 
-Verify the package checksum and download its dependencies.
+Run this block **in the terminal of the Ubuntu machine with internet access**. `apt-get update` connects to the Ubuntu repositories, and `--download-only` downloads the dependencies to the directory without installing them.
 
 ```sh
-cd ~/omb-offline &&
+cd ~/omb-packages &&
 sha256sum --ignore-missing -c SHA256SUMS &&
 sudo apt-get update &&
 sudo apt-get -o Dir::Cache::archives="$PWD" \
   --download-only --no-install-recommends install ./omb_*_amd64.deb
 ```
 
-APT saves the missing dependencies in the same directory.
+### 3. Install OMB on the server without internet access
 
-### 3. Transfer the packages and install OMB
-
-Connect to the same server over SFTP with the same username. Upload **all `.deb` files** to the directory printed by `pwd` in step 1.
+Transfer **all `.deb` files** from `~/omb-packages` on the machine with internet access to `~/omb-offline` on the target server. For the SFTP upload, use the SSH username and full path from step 1.
 
 Return to the SSH session and run the following command.
 

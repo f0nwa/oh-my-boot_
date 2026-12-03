@@ -39,9 +39,9 @@ Services communicate over HTTP via local Unix sockets without exposing extra TCP
 
 All databases connect locally using peer authentication, with no database passwords in environment files:
 
-1. **`omb_control`** (role `omb-control`, 33 tables) — users, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, menu draft and versions, boots, Windows profiles and Ubuntu sources, answer files and manual checks, WinPE drivers, machine inventory and MAC prefix rules, maintenance locks, system events, file server settings, and audit log.
+1. **`omb_control`** (role `omb-control`) — users, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, menu draft and versions, boots, Windows profiles and Ubuntu sources, answer files and manual checks, WinPE drivers, machine inventory and MAC prefix rules, maintenance locks, system events, file server settings, and audit log.
 2. **`omb_images`** (role `omb-images`, 3 tables) — connected storages (`storages`), discovered ISO files (`images`), and background task schedule (`catalog_settings`).
-3. **`omb_boot`** (role `omb-boot`, 1 table) — client network request log (`boot_events`).
+3. **`omb_boot`** (role `omb-boot`) — client boot event log (`boot_events`) and single-use first-boot report tokens (`install_report_tokens`).
 
 ## Command-line utilities
 

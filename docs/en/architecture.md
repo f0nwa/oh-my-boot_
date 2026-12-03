@@ -65,7 +65,7 @@ flowchart LR
 
 - **`omb_control`** — accounts, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, audit log, system events, machines and MAC-prefix rules, boot entries (`installations`), menu draft and published versions, Windows/Ubuntu profiles, answer files and manual checks, WinPE driver packages and configs, maintenance locks (`maintenance_locks`), ISO migrations, and local file server settings.
 - **`omb_images`** — connected storages (`storages`), discovered ISO catalog (`images`), and background task schedules (`catalog_settings`).
-- **`omb_boot`** — HTTP request and PXE client boot event log (`boot_events`).
+- **`omb_boot`** — HTTP request and PXE client boot event log (`boot_events`) and single-use first-boot report tokens (`install_report_tokens`).
 
 Secrets (integration credentials, OIDC secrets, TOTP keys) are stored encrypted in `omb_control` (AES-256-GCM) using `/etc/omb/secrets.key`.
 

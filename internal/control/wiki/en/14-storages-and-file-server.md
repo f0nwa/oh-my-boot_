@@ -23,7 +23,9 @@ All ISO image sources are managed under [System → Storages](/storages). The sa
 On [Library → Images](/images), open the **ISO** tab and click “Upload ISO”. Choose a writable storage and a folder if the folder selector is available. The maximum file size is 32 GiB.
 
 - **From computer.** The browser transfers the file to the server. Minimize the dialog to follow progress at the bottom of the page. Keep the tab open until the transfer finishes. The same applies to standalone `boot.wim` and `install.wim` / `.esd` uploads.
-- **From URL.** Enter an HTTP(S) address, click “Query URL”, and check the suggested filename. If you have a checksum, select its algorithm (SHA-256, SHA-512, or MD5) and enter the value. OMB rejects the file on a mismatch. After you click “Download”, the server fetches the ISO in the background. You can close the tab and return later to track or cancel the job under “URL downloads”. On an isolated network, the OMB server must be able to reach the internal mirror.
+- **From URL.** Enter an HTTP(S) address, click “Query URL,” and check the suggested filename. If you have a checksum, select its algorithm (SHA-256, SHA-512, or MD5) and enter the value. OMB rejects the file on a mismatch. Click “Download” to let the server fetch the ISO in the background. You can close the tab and return later to track or cancel the job under “URL downloads.” On an isolated network, use an internal mirror on another server reachable from OMB. OMB blocks its own addresses as sources for URL downloads.
+
+You can download up to three ISOs from URLs at once, including to the same storage. Use a distinct filename, folder, or storage for each active download. If a download already targets the file you need, check the result of that job. If all three slots are in use, wait for one download to finish before starting another.
 
 ## Storage background tasks
 
@@ -31,7 +33,7 @@ The **“Background tasks”** button in the [Storages](/storages) header opens 
 
 - **Connection recovery:** automatically reconnects dropped SMB/NFS shares on a schedule.
 - **Automatic ISO rescan:** periodically scans directories (1 to 1,440 min interval). Automatically skips macOS metadata files (`._*`, `.DS_Store`) and recycle/trash folders (`#recycle`, `.trash`, hidden `.*` directories).
-- **Image SHA-256 indexing.** OMB calculates missing checksums for ISO, WIM, and ESD files one at a time. You can turn off indexing or cap its read speed (0 MB/s means unlimited). Watch progress above the image table and copy the completed checksum from the image properties.
+- **Image SHA-256 indexing.** OMB calculates missing checksums for ISO, WIM, and ESD files one at a time. You can turn off indexing or cap its read speed (0 MB/s means unlimited). Follow the “SHA-256 indexing” task in “Operations” and copy the completed checksum from the image properties.
 
 If a storage goes offline, [Library → ISO Images](/images) shows an honest outage state, hides unavailable row actions, and `/menu` highlights affected items.
 
@@ -51,6 +53,8 @@ For convenient uploading of large images (Windows, Strelec, Ubuntu) from admin w
 - **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb-images/iso`, blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
 
 Administrators grant per-user permissions (`none` / `ro` / `rw`) on [System → Users](/users). Each permitted user sets their own separate file-access password (12+ characters) in [Account](/account), which also displays ready-to-copy connection addresses for Windows, macOS, and Linux.
+
+SFTP accepts up to 16 concurrent connections. If you reach the limit, close idle sessions or reduce your client’s number of parallel connections. For SFTP uploads, leave at least 512 MiB of free disk space in addition to the size of the file.
 
 ## Maintenance mode and Drain
 

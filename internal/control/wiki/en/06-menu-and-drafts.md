@@ -4,7 +4,7 @@ section: panel
 order: 10
 title: Boot Menu, Drafts, and Publishing
 summary: How the menu draft model works, iPXE screen preview, folders, local disk timeout, and rolling back to previous versions.
-keywords: [menu, draft, publish, rollback, folders, timeout, drag-and-drop, ipxe, uefi, ovmf, local disk, http boot]
+keywords: [menu, draft, publish, rollback, duplicate boot entries, folders, timeout, drag-and-drop, ipxe, uefi, ovmf, local disk, http boot]
 ---
 
 Network clients never see half-finished edits. All changes to the menu structure happen in a draft, and clients switch over atomically when you publish.
@@ -19,10 +19,18 @@ Whenever the draft differs from the published version, an amber bar appears at t
 - diff summary: `+N` added, `−N` removed, `~N` modified;
 - actions: “View changes”, “Discard changes”, and “Publish menu”.
 
-When you click “Publish menu”, `omb-control` verifies that all included boots are ready (including a strict check of Ubuntu sources), renders `menu.ipxe`, stores a new immutable record in `menu_versions`, and pushes it to `omb-boot` over the Unix socket.
+Click “Publish menu” and open “Operations” in the header. OMB verifies the version’s dependencies in the background, including the availability of Ubuntu sources, and publishes the menu if the checks pass. If a check fails, open the result in “Operations,” resolve the reported issue, and publish again.
+
+If WinPE is still being built, the draft bar shows the affected entry and what to do below its buttons. Wait for the WinPE build to finish in “Operations,” then click “Publish menu” again.
 
 > [!NOTE]
-> Editing a boot item under [Library → Boots](/installations) does not automatically update the live menu — publish the updated draft to push changes to clients.
+> Editing a boot item under [Library → Boot entries](/installations) does not automatically update the live menu — publish the updated draft to push changes to clients.
+
+## Duplicating a boot entry
+
+Under [Library → Boot entries](/installations), open the row’s `☰` menu and choose “Duplicate.” The boot entry editor also has a “Duplicate” button. A new entry form opens with `(copy)` at the end of the title and settings from the original entry. Review the settings and choose a different ISO if needed.
+
+Click “Create and prepare” to save the copy in the library, or “Create, prepare and add to menu” to add it to the draft as well. Publish the draft after preparation to make the new entry available to network clients.
 
 ## Organizing the menu on `/menu`
 
@@ -51,7 +59,7 @@ To avoid this delay:
 
 Click “Version history” on [Menu](/menu) to open a modal list of all past publications with author, timestamp, and SHA-256 checksum.
 
-Any past version can be restored with “Rollback”. Before rolling back, OMB verifies that all images, profiles, and answer files referenced by that version still exist on the server.
+Click “Restore” for an available version, confirm, and check the result in “Operations.” OMB verifies the selected version’s dependencies in the background. If the checks pass, the restored version replaces the active menu and any unpublished draft. If a check fails, clients continue to receive the current menu.
 
 > [!IMPORTANT]
-> Rolling back a menu version restores the `menu.ipxe` script only — it does not recover deleted ISO files, removed drivers, or disconnected network storages.
+> Rolling back a menu version requires its images, prepared files, and accessible storage. If a dependency is unavailable, check the storage and restore the required files.

@@ -2,7 +2,9 @@
 
 [English version](en/dependencies.md)
 
-`oh my boot_` (OMB) рассчитан на работу в изолированном контуре без доступа к интернету: службы собираются в статические бинарные файлы Go (`CGO_ENABLED=0`), веб-интерфейс не использует внешние CDN и фронтенд-фреймворки, а загрузочные файлы PXE закреплены по версиям и контрольным суммам SHA-256. При сборке подписанного офлайн-релиза список системных `.deb`, загрузочных активов, модулей из `go.mod` и коммит upstream-генератора фиксируются в `repo-manifest.json` (см. [Офлайн-выпуски `.deb`](offline-release.md)).
+`oh my boot_` (OMB) работает без доступа к интернету. Службы собираются в статические бинарные файлы Go (`CGO_ENABLED=0`), а веб-интерфейс загружает стили, скрипты и шрифты с сервера OMB.
+
+Для конкретного выпуска сверяйте состав с его подписанным `repo-manifest.json`. В нём записаны версии и SHA-256 системных `.deb` из комплекта, SHA-256 загрузочных файлов, версия Go и версии модулей из `go.mod`, а также коммит оригинального `unattend-generator`. [Сборка и проверка офлайн-выпуска](offline-release.md)
 
 ## 1. Go и Go-модули
 
@@ -79,9 +81,9 @@
 | Компонент | Версия / коммит | Лицензия | Где в репозитории | Назначение |
 | --- | --- | --- | --- | --- |
 | **cschneegans/unattend-generator** | Коммит `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../internal/unattend/LICENSE-unattend-generator.txt) | Go-порт конструктора `autounattend.xml` и его каталог `resource/` |
-| **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../internal/oui/oui.go), [`LICENSE-oui-data`](../internal/oui/LICENSE-oui-data) | Определение производителя сетевой карты по префиксу MAC |
+| **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../internal/oui/LICENSE-oui-data) | Определение производителя сетевой карты по префиксу MAC |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../internal/control/templates/fonts) | Локальные шрифты веб-интерфейса (встроены в `omb-control`) |
-| **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`testdata/autoinstall/autoinstall-schema-26.04.1.json`](../testdata/autoinstall/README.md), [`SUBIQUITY-LICENSE`](../testdata/autoinstall/SUBIQUITY-LICENSE) | Эталонная JSON Schema Ubuntu Autoinstall для тестов и скрипта проверки |
+| **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../testdata/autoinstall/SUBIQUITY-LICENSE) | Эталонная JSON Schema Ubuntu Autoinstall для тестов и скрипта проверки |
 
 ## 5. Инструменты только для сборки и проверки
 
@@ -90,7 +92,7 @@
 - **`.NET 8 SDK`** — пересборка эталонов конструктора `internal/unattend` скриптом [`scripts/unattend-golden.sh`](../scripts/unattend-golden.sh).
 - **`Docker` и `dpkg-dev`** — сборка и изолированная проверка офлайн-комплектов `.deb` и APT-репозиториев для Ubuntu 24.04 и 26.04.
 - **`Node.js`** — проверка синтаксиса клиентских скриптов (`node --check internal/control/*.js`) и браузерные UI-тесты (`scripts/*.cjs`).
-- **`PowerShell` / `Pester`** — тесты скрипта [`scripts/windows/Enable-MicrosoftUefiCA.ps1`](../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1).
+- **`PowerShell` / `Pester`** — тесты скрипта [`Enable-MicrosoftUefiCA.ps1`](../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Файл тестов](../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Политика обновления зависимостей
 

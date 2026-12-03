@@ -24,11 +24,11 @@ On network boot, UEFI firmware verifies `shim` against its built-in `db` signatu
 > [!NOTE]
 > After migrating to dual-signed `iPXE shim 16.1` (2011 + 2023), the old experimental GRUB route became obsolete and was completely removed from OMB on 2026-11-23.
 
-## Why “Firmware rejected bootloader” happens
+## Why “Firmware rejected the loader” happens
 
 Some corporate laptops (Secured-core PCs and newer Lenovo, Dell, and HP models) ship with only Windows certificates enabled in `db` (`Windows Production PCA 2011` / `Windows UEFI CA 2023`), while the BIOS option for third-party Microsoft UEFI CA bootloaders is disabled.
 
-In that case, the client downloads `ipxe-shim.efi` over TFTP, firmware silently rejects it, and `ipxe.efi` is never requested. If no iPXE request arrives within 30 s after TFTP delivers `shim`, the [Activity](/) page displays the hint **“Firmware rejected bootloader”**.
+OMB shows **Firmware rejected the loader** on [Activity](/) if the client downloaded `ipxe-shim.efi` or `snponly-shim.efi` and did not request the next EFI file within about 30 seconds. Check the client screen. `Access Denied` or `Security Violation` after the shim download points to a firmware signature check.
 
 ## Method 1. Enabling the key in a domain (SCCM / PowerShell)
 
@@ -45,10 +45,12 @@ Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (
 
 ## Method 2. UEFI CA USB stick for non-domain machines
 
-If a laptop is not domain-joined or has no Windows installed yet, open [Library → USB media](/usb):
+If a laptop is not domain-joined or has no Windows installed yet, open [Library → USB media](/usb).
+
+Operators and administrators can build a new archive. Observers can download an archive that has already been built.
 
 1. Select a prepared Windows profile (its WinPE `boot.wim` is used).
-2. Choose the USB bootloader: **PCA 2011** (for most existing hardware) or **UEFI CA 2023** (for newer systems whose `db` only retains the 2023 certificate).
+2. Choose the USB bootloader: **PCA 2011** (for most existing hardware) or **UEFI CA 2023** (if firmware has revoked the PCA 2011 loader).
 3. Download the generated archive `omb-uefica-<profile>-<2011|2023>.zip` (~600 MB) and extract it to the root of a standard FAT32 USB flash drive.
 
-Booting from the USB stick starts a minimal WinPE with a VBScript helper that detects the vendor (Lenovo, Dell, HP), prompts for a BIOS password if required, and enables third-party Microsoft UEFI CA without auto-rebooting (leaving a status screen with exit code `20`/`10`/`2`/`3`/`1`).
+Boot from the USB stick and press Y to confirm. Enter the BIOS password if WinPE asks for it. If the setting changes, the machine reboots after 10 seconds. If the setting was already enabled or an error occurred, WinPE shows the result and offers a manual reboot. Select network boot after restarting.

@@ -96,7 +96,9 @@ Operators and administrators can start scans; observers can view the catalog. Ba
 On “Library → Images → ISO”, click “Upload ISO”. Choose a writable storage and a folder if the folder selector is available. The maximum file size is 32 GiB.
 
 - **From computer.** Select a local file. You can minimize the dialog during the transfer. Keep the tab open until the upload finishes.
-- **From URL.** Enter an HTTP(S) address that the OMB server can reach. “Query URL” suggests a filename. If you have a checksum, select SHA-256, SHA-512, or MD5 and enter the value. The server downloads the file in the background. Track or cancel the job under “URL downloads” above the table.
+- **From URL.** Enter an HTTP(S) address that the OMB server can reach. Use another server for an internal mirror because OMB blocks its own addresses. “Query URL” suggests a filename. If you have a checksum, select SHA-256, SHA-512, or MD5 and enter the value. The server downloads the file in the background. Track or cancel the job under “URL downloads” above the table.
+
+OMB downloads up to three ISOs from URLs at once, including to the same storage. Active downloads must use different filenames, folders, or storages. If a download already targets the file you need, check the result of that job. If all three slots are in use, wait for one download to finish before starting another.
 
 OMB saves the new file's SHA-256 during upload. The upload fails if the target folder already contains a file with the same name. Cancellation removes the temporary file. An administrator can enable sequential SHA-256 indexing for files without checksums and cap the read speed under “Storages” → “Background tasks”.
 

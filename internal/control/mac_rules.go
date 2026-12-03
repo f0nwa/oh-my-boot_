@@ -129,11 +129,89 @@ func parseMacRule(r *http.Request) (MacRule, string) {
 }
 
 func rulesReturn(message, prefix string) string {
-	out := "/machines?message=" + url.QueryEscape(message)
+	out := "/machine-rules?message=" + url.QueryEscape(message)
 	if prefix != "" {
 		out += "#rule-" + prefix
 	}
 	return out
+}
+
+type macRuleList struct {
+	Available bool
+	Rules     []MacRule
+	Query     string
+	Total     int
+	CanEdit   bool
+	CanDelete bool
+	CSRF      string
+}
+
+func (l macRuleList) Filtered() bool {
+	return l.Query != ""
+}
+
+func macRuleMatches(rule MacRule, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	for _, field := range []string{rule.Prefix, rule.Title, rule.Manufacturer, rule.Note} {
+		if field != "" && strings.Contains(strings.ToLower(field), q) {
+			return true
+		}
+	}
+	switch rule.NetworkDriver {
+	case "snp":
+		if strings.Contains("snp snponly", q) || strings.Contains(strings.ToLower("прошивки (snponly)"), q) || strings.Contains(strings.ToLower(translate(langEN, "прошивки (snponly)")), q) {
+			return true
+		}
+	case "ipxe":
+		if strings.Contains("ipxe", q) {
+			return true
+		}
+	}
+	if digits := macDigits(q); len(digits) >= 2 && len(digits)*3 >= len(q)*2 {
+		return strings.Contains(macDigits(rule.Prefix), digits)
+	}
+	return false
+}
+
+// macRulesPage shows the dedicated «Машины → Правила по префиксу MAC» page.
+func (s *Server) macRulesPage(w http.ResponseWriter, r *http.Request) {
+	render(w, "machine_rules", s.macRulesData(r))
+}
+
+func (s *Server) macRulesData(r *http.Request) pageData {
+	data := pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message"), Error: pageError(r), Form: pageForm(r)}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	_, available := s.Store.(MacRuleBook)
+	list := macRuleList{
+		Available: available,
+		Query:     query,
+		CanEdit:   available && Allowed(data.Info.User.Role, "images"),
+		CanDelete: available && Allowed(data.Info.User.Role, "delete"),
+		CSRF:      data.Info.CSRF,
+	}
+	if available {
+		rules := s.macRules(r.Context())
+		if machines, ok := s.refreshedBook(r.Context()); ok {
+			for i := range rules {
+				for _, info := range machines {
+					if strings.HasPrefix(info.MAC, rules[i].Prefix+":") {
+						rules[i].Machines++
+					}
+				}
+			}
+		}
+		list.Total = len(rules)
+		for _, rule := range rules {
+			if macRuleMatches(rule, query) {
+				list.Rules = append(list.Rules, rule)
+			}
+		}
+	}
+	data.MacRuleList = &list
+	return data
 }
 
 // macRuleAdd adds a prefix rule.
@@ -235,10 +313,8 @@ var errMacRuleExists = errors.New("MAC prefix rule already exists")
 func rulesReturnContext(r *http.Request, message, prefix string) string {
 	target, _ := url.Parse(rulesReturn(message, prefix))
 	q := target.Query()
-	for _, key := range []string{"q", "sort"} {
-		if value := r.PostFormValue(key); value != "" {
-			q.Set(key, value)
-		}
+	if value := r.PostFormValue("q"); value != "" {
+		q.Set("q", value)
 	}
 	target.RawQuery = q.Encode()
 	return target.String()

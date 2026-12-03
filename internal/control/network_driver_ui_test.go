@@ -105,7 +105,7 @@ func TestMacRuleNetworkDriver(t *testing.T) {
 		r.NetworkDriver = "snp"
 		book.rules[r.Prefix] = r
 		s := &Server{Store: book}
-		body := libraryGet(t, s, "/machines")
+		body := libraryGet(t, s, "/machine-rules")
 		if !strings.Contains(body, `data-prefix="bc:24:11"`) || !strings.Contains(body, `data-driver="snp"`) {
 			t.Fatal("missing rule edit button with driver")
 		}
@@ -115,11 +115,11 @@ func TestMacRuleNetworkDriver(t *testing.T) {
 			t.Fatal("missing rule form")
 		}
 		checkDriverSelect(t, m[1], "network_driver", "", []string{"", "ipxe", "snp"})
-		res := menuPost(t, s, "/machine-rules/bc:24:11", url.Values{"title": {"rule"}, "network_driver": {"ipxe"}, "q": {"laptop"}, "sort": {"name"}})
+		res := menuPost(t, s, "/machine-rules/bc:24:11", url.Values{"title": {"rule"}, "network_driver": {"ipxe"}, "q": {"laptop"}})
 		if res.Code != 303 || book.rules["bc:24:11"].NetworkDriver != "ipxe" {
 			t.Fatalf("edit=%d %+v", res.Code, book.rules)
 		}
-		if loc := res.Header().Get("Location"); !strings.Contains(loc, "q=laptop") || !strings.Contains(loc, "sort=name") {
+		if loc := res.Header().Get("Location"); !strings.HasPrefix(loc, "/machine-rules?") || !strings.Contains(loc, "q=laptop") {
 			t.Fatalf("lost table context: %s", loc)
 		}
 		res = menuPost(t, s, "/machine-rules", url.Values{"prefix": {"00:1b:21"}, "title": {"new"}, "network_driver": {"snp"}})
@@ -127,7 +127,7 @@ func TestMacRuleNetworkDriver(t *testing.T) {
 			t.Fatalf("add=%d %+v", res.Code, book.rules)
 		}
 		res = menuPost(t, s, "/machine-rules", url.Values{"prefix": {"00:1b:22"}, "form": {"rule"}, "network_driver": {"snp"}})
-		addRE := regexp.MustCompile(`(?s)<form[^>]*action="/machine-rules"[^>]*>(.*?)</form>`)
+		addRE := regexp.MustCompile(`(?s)<form[^>]*method="post"[^>]*action="/machine-rules"[^>]*>(.*?)</form>`)
 		m = addRE.FindStringSubmatch(res.Body.String())
 		if res.Code != 400 || len(m) != 2 {
 			t.Fatalf("error=%d", res.Code)
@@ -143,6 +143,9 @@ func TestNetworkDefaultDriver(t *testing.T) {
 		w := httptest.NewRecorder()
 		render(w, "network", data)
 		checkDriverSelect(t, w.Body.String(), "default_driver", "snp", []string{"ipxe", "snp"})
+		if !strings.Contains(w.Body.String(), `href="/machine-rules"`) {
+			t.Fatalf("lang=%s: /network missing link to /machine-rules", lang)
+		}
 		w = httptest.NewRecorder()
 		render(w, "network_preview", data)
 		if !strings.Contains(w.Body.String(), `name="default_driver" value="snp"`) {

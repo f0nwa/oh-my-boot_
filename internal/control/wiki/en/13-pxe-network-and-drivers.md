@@ -29,8 +29,8 @@ Under UEFI, iPXE can drive the network adapter in two ways:
 
 Driver selection works at three levels (the most specific non-empty rule wins):
 
-1. **Individual machine** — configured on `/events/machines/{mac}` or in [System → Machines](/machines).
-2. **MAC prefix rule (OUI, 3–5 bytes)** — configured in [System → Machines](/machines) for an entire hardware line or dock family (when multiple prefixes match, the longest prefix wins).
+1. **Individual machine** — configured on `/events/machines/{mac}` or in [Machines → Machine list](/machines).
+2. **MAC prefix rule (OUI, 3–5 bytes)** — configured in [Machines → MAC prefix rules](/machine-rules) for an entire hardware line or dock family (when multiple prefixes match, the longest prefix wins).
 3. **Global default driver** — configured under [System → Network](/network).
 
 > [!NOTE]

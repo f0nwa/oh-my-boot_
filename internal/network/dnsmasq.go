@@ -89,6 +89,8 @@ func renderUEFIDriverOffers(b *strings.Builder, c Config, bootFile string) {
 func firmwareNetworkScript(bootURL string) string {
 	// autoboot runs netboot/ifconf directly; it does not re-enter the
 	// startup scriptlet. It therefore provides the ordinary DHCP fallback
-	// without retrying this scriptlet recursively.
-	return "chain " + bootURL + " || autoboot"
+	// without retrying this scriptlet recursively. When menu.ipxe exits
+	// intentionally to the local disk (UEFI exit 1), omb_local=1 skips
+	// autoboot so iPXE returns control to UEFI firmware immediately.
+	return "chain " + bootURL + " && exit 0 || iseq ${omb_local} 1 && exit 1 || autoboot"
 }

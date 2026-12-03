@@ -882,6 +882,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 .account-lang-row{display:flex;gap:8px;align-items:center;min-width:0}
 .account-lang-row select{flex:1;min-width:0;max-width:none;min-height:32px;padding-top:4px;padding-bottom:4px}
 .account-lang-row .btn{margin-top:0;min-height:32px;flex:none}
+.account-lang-row .btn:disabled{opacity:.45;cursor:default;pointer-events:none}
 .user-dialog h2+.hint{margin:0 0 12px}
 .user-dialog .notice{margin:0 0 12px;padding:8px 10px;font-size:12px}
 .pw-wrap{position:relative;display:block;width:100%;max-width:min(520px,100%)}

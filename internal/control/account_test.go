@@ -72,6 +72,7 @@ func TestAccountPageShowsProfileLanguageAndPasswordForm(t *testing.T) {
 		`id="account-password-dialog"`, `class="user-dialog"`,
 		"viewer", "Observer", "View state, catalog and logs only",
 		`action="/settings/language"`, `name="return" value="/account"`, `<option value="en" selected>`,
+		`<button type="submit" class="btn" disabled>Save</button>`,
 		`action="/account/password"`, `name="current_password"`, `data-password-generator`,
 		`data-password-confirm="#account-confirm-password"`, `name="confirm_password"`, `id="account-confirm-password"`,
 		`src="/assets/password.js"`, `src="/assets/account.js"`,

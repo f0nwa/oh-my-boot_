@@ -2,7 +2,9 @@
 
 [Русская версия и подробное руководство](../offline-release.md).
 
-OMB is distributed and upgraded via a single self-contained signed local APT repository (`apt-repo`). Each release bundles the `omb_<version>_amd64.deb` package, all pinned transitive Ubuntu `.deb` dependencies, the `Packages.gz` index, `repo-manifest.json`, and an OpenSSL signature `repo-manifest.sig`.
+To install the release `.deb` on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide with SFTP package transfer](installation.md#method-3-offline-installation-from-deb-packages).
+
+A complete signed local APT repository (`apt-repo`) for a fresh installation contains `omb_<version>_amd64.deb`, the target Ubuntu release's system `.deb` dependencies, the `Packages.gz` index, `repo-manifest.json`, and an OpenSSL signature `repo-manifest.sig`. The `omb-update-*.tar.gz` archives from GitHub Releases assume the server already has its system dependencies installed.
 
 Delta `tar.gz` archives and `from_commit` pinning are not used: any installed OMB version can be upgraded directly to any newer version, including multi-release jumps.
 

@@ -200,12 +200,19 @@ func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 		`class="machine-name-accent">test-vm-17</a>`,
 		`<span class="chip">UEFI</span>`,
 		`<span class="chip">BIOS</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/machines missing visual accent %q", want)
+		}
+	}
+	rulesBody := libraryGet(t, s, "/machine-rules")
+	for _, want := range []string{
 		`<td class="mono rule-prefix">bc:24:11</td>`,
 		`<span class="chip">прошивки (snponly)</span>`,
 		`class="mono rule-count">2</a>`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("/machines missing visual accent %q", want)
+		if !strings.Contains(rulesBody, want) {
+			t.Errorf("/machine-rules missing visual accent %q", want)
 		}
 	}
 }

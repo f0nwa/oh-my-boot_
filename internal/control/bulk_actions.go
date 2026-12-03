@@ -715,6 +715,6 @@ func (s *Server) macRulesDeleteBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось удалить правила", http.StatusServiceUnavailable)
 		return
 	}
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machines", "q", "sort", "rule")
+	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machine-rules", "q")
 	redirectWithNotice(w, r, target, message)
 }

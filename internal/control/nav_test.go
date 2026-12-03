@@ -67,7 +67,7 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 	for _, group := range groups {
 		titles = append(titles, group.Title)
 	}
-	if strings.Join(titles, ",") != "Активность,Меню,Библиотека,Журнал,Система" {
+	if strings.Join(titles, ",") != "Активность,Машины,Меню,Библиотека,Журнал,Система" {
 		t.Fatalf("sections=%v", titles)
 	}
 	tabs := subnav(groups)
@@ -87,8 +87,46 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 	}
 	observer := navigation("observer", "/account")
 	system := observer[len(observer)-1]
-	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 5 || system.Items[1].Path != "/machines" || !system.Active {
+	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 4 || system.Items[1].Path != "/storages" || !system.Active {
 		t.Fatalf("observer system section=%+v", system)
+	}
+	// Machines top-level section with subnav tabs and machine card highlighting.
+	for _, tc := range []struct {
+		path       string
+		wantGroup  string
+		wantSub    string
+		wantSubLen int
+	}{
+		{"/machines", "Машины", "/machines", 2},
+		{"/machine-rules", "Машины", "/machine-rules", 2},
+		{"/events/machines/bc:24:11:04:2a:ed", "Машины", "/machines", 2},
+		{"/events", "Журнал", "", 0},
+	} {
+		nav := navigation("admin", tc.path)
+		var activeGroups []string
+		for _, g := range nav {
+			if g.Active {
+				activeGroups = append(activeGroups, g.Title)
+			}
+		}
+		if len(activeGroups) != 1 || activeGroups[0] != tc.wantGroup {
+			t.Fatalf("path %s: activeGroups=%v want [%s]", tc.path, activeGroups, tc.wantGroup)
+		}
+		sub := subnav(nav)
+		if len(sub) != tc.wantSubLen {
+			t.Fatalf("path %s: subnav len=%d want %d (%+v)", tc.path, len(sub), tc.wantSubLen, sub)
+		}
+		if tc.wantSub != "" {
+			var activeSubs []string
+			for _, item := range sub {
+				if item.Active {
+					activeSubs = append(activeSubs, item.Path)
+				}
+			}
+			if len(activeSubs) != 1 || activeSubs[0] != tc.wantSub {
+				t.Fatalf("path %s: activeSubs=%v want [%s]", tc.path, activeSubs, tc.wantSub)
+			}
+		}
 	}
 }
 

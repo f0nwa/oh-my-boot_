@@ -312,6 +312,7 @@ type pageData struct {
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
 	MachineList           *machineList
+	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
 	Info                  requestContext
 	CSRF                  string

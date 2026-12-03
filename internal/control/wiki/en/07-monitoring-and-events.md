@@ -21,7 +21,7 @@ The [Activity](/) page refreshes automatically, provides “Now”, “Last 24 h
 
 ## Machine inventory (`/machines` and `/events/machines/{mac}`)
 
-[System → Machines](/machines) stores known workstations (`machines` table) and 3–5 byte MAC prefix rules (`mac_prefix_rules`).
+[Machines](/machines) stores known workstations (`machines` table) under [Machine list](/machines) and 3–5 byte MAC prefix rules (`mac_prefix_rules`) under [MAC prefix rules](/machine-rules).
 
 - Each machine can be given a readable name, a note, and an individual UEFI network driver (`ipxe.efi` or `snponly.efi`).
 - Bulk CSV import (with a change preview) and full CSV export (`/machines.csv`) are supported.

@@ -1635,7 +1635,7 @@ var englishMessages = map[string]string{
 	"Состав":                        "Contents",
 	"Выбирали":                      "Chosen",
 	"драйверы":                      "drivers",
-	"ответы":                        "answers",
+	"скрипт":                        "script",
 	"не выбирали":                   "not chosen yet",
 	"выборов: %d · %s":              "choices: %d · %s",
 	"Фильтр загрузок":               "Installation filter",

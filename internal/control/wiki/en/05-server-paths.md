@@ -35,7 +35,7 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 | Port & protocol | Service | Who needs access |
 | --- | --- | --- |
-| TCP `8443` | `omb-control` | Management network — admin and operator web panel (HTTPS) |
+| TCP `443` / `8443` (configurable) | `omb-control` | Management network — admin and operator web panel (HTTPS); configurable in **System → Services** or `/etc/omb/control.env` |
 | TCP `8080` | `omb-boot` | PXE boot network — serves `menu.ipxe`, assets, `boot.wim`, Ubuntu ISOs, and Autoinstall |
 | UDP `67` | `omb-dnsmasq` | PXE boot network — DHCP server (Full DHCP mode) |
 | UDP `4011` | `omb-dnsmasq` | PXE boot network — Proxy DHCP |

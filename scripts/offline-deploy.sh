@@ -349,14 +349,33 @@ sql() { runuser -u postgres -- psql -Xqw -v ON_ERROR_STOP=1 "$@"; }
 
 boot_menu() { curl --noproxy '*' -fsS --max-time 4 http://127.0.0.1:8080/boot/menu.ipxe; }
 
+control_listen_addr() {
+    local fallback="${1}:8443"
+    local env_file="/etc/omb/control.env"
+    if [[ -r "$env_file" ]]; then
+        local raw
+        raw=$(awk -F= '/^[[:space:]]*OMB_CONTROL_LISTEN[[:space:]]*=/{sub(/^[^=]*=/, ""); gsub(/^[[:space:]"'"'"']+|[[:space:]"'"'"']+$/, ""); print; exit}' "$env_file" 2>/dev/null || true)
+        if [[ -n "$raw" ]]; then
+            if [[ "$raw" == *:* ]]; then
+                printf '%s\n' "$raw"
+            else
+                printf '%s:8443\n' "$raw"
+            fi
+            return 0
+        fi
+    fi
+    printf '%s\n' "$fallback"
+}
+
 health() {
-    local try ok
+    local try ok listen_addr
+    listen_addr=$(control_listen_addr "$address")
     for try in {1..20}; do
         ok=true
         if [[ -z ${scope_services:-} ]] || has_service control; then
             if ! systemctl is-active --quiet omb-control.service ||
                 ! curl --noproxy '*' -fsS --max-time 3 --cacert /var/lib/omb-control/control.crt \
-                    -o /dev/null "https://$address:8443/login" 2>/dev/null; then
+                    -o /dev/null "https://$listen_addr/login" 2>/dev/null; then
                 ok=false
             fi
         fi

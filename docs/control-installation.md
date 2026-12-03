@@ -265,6 +265,22 @@ OMB позволяет загружать и скачивать образы ISO
 
 Agent автоматически определяет установленный NTP-бэкенд (`chrony` через `/etc/chrony/sources.d/omb.sources` либо `systemd-timesyncd` через `/etc/systemd/timesyncd.conf.d/omb.conf`). Для записи управляемого drop-in в `omb-agent.service` должны присутствовать пути `-/etc/chrony/sources.d -/etc/systemd/timesyncd.conf.d` в `ReadWritePaths`. Все изменения фиксируются в журнале аудита как событие `system.time`.
 
+## Порт веб-интерфейса и смена IP управления
+
+Веб-панель `omb-control` слушает адрес и порт из `OMB_CONTROL_LISTEN` в `/etc/omb/control.env`. Юнит `omb-control.service` включает `AmbientCapabilities=CAP_NET_BIND_SERVICE`, поэтому порт `443` работает напрямую без дополнительных drop-in файлов. При первичной установке `omb-setup` по умолчанию предлагает `443` (либо `8443`, если `443` занят; также доступен флаг `--web-port`).
+
+### Смена порта HTTPS
+
+- **Через веб-интерфейс (администратор):** откройте **Система → Службы → Веб-панель (HTTPS) → Изменить…**, выберите `443`, `8443` или свободный порт `1024–65535` (кроме `8080`, `445`, `2022`, `5432`) и нажмите «Применить и перезапустить». `omb-agent` проверит свободность порта, обновит `/etc/omb/control.env`, перезапустит `omb-control.service` и проверит `/login` в течение 15 с; при сбое прежний порт вернётся автоматически. Изменение фиксируется в аудите как `system.web_port`.
+- **Через конфигурационный файл:** измените порт в `OMB_CONTROL_LISTEN=<IP>:<ПОРТ>` в `/etc/omb/control.env`, откройте TCP-порт в фаерволе (если включён) и выполните `sudo systemctl restart omb-control.service`. Скрипты обновлений и CLI `omb` автоматически читают актуальный порт из `OMB_CONTROL_LISTEN`.
+- При использовании Keycloak (OIDC) после смены порта обновите «Публичный HTTPS-адрес OMB» в **Система → Интеграции** и Redirect URI `/auth/oidc/callback` в Keycloak.
+
+### Смена IP-адреса управления
+
+1. Измените IP-адрес в `OMB_CONTROL_LISTEN=<НОВЫЙ_IP>:<ПОРТ>` в `/etc/omb/control.env` и в `OMB_UPDATE_MANAGEMENT_IP=<НОВЫЙ_IP>` в `/etc/omb/update.env`.
+2. Обновите TLS-сертификат `/var/lib/omb-control/control.crt` и ключ `/var/lib/omb-control/control.key`, чтобы новый IP (или DNS-имя) присутствовал в SAN сертификата.
+3. Перезапустите службу: `sudo systemctl restart omb-control.service`. При использовании локального SMB/SFTP или Keycloak обновите их настройки под новый адрес.
+
 ## Диагностика и откат
 
 Команды выполняются под root:

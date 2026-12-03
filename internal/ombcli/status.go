@@ -145,12 +145,13 @@ func (a *App) Status(ctx context.Context) error {
 	a.printKV(a.t("Канал:", "Channel:"), chVal)
 	a.printKV(a.t("Режим установки:", "Install mode:"), report.InstallMode)
 
+	_, webPort := a.controlListenHostPort()
 	var fwVal string
 	if report.UFWActive {
-		fwVal = a.amber(a.t(
-			"UFW активен (проверьте правила: 8443/tcp, 8080/tcp, 67/69/4011/udp, 445/tcp)",
-			"UFW active (check rules: 8443/tcp, 8080/tcp, 67/69/4011/udp, 445/tcp)",
-		))
+		fwVal = a.amber(fmt.Sprintf(a.t(
+			"UFW активен (проверьте правила: %s/tcp, 8080/tcp, 67/69/4011/udp, 445/tcp)",
+			"UFW active (check rules: %s/tcp, 8080/tcp, 67/69/4011/udp, 445/tcp)",
+		), webPort))
 	} else {
 		fwVal = a.dim(a.t(
 			"UFW выключен (порты открыты)",

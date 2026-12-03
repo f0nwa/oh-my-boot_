@@ -449,3 +449,148 @@
   window.setInterval(refresh, 2500);
   refresh();
 })();
+
+(function () {
+  var dlg = document.getElementById("web-port-dialog");
+  if (!dlg) return;
+  var form = document.getElementById("web-port-form");
+  var stepForm = document.getElementById("web-port-step-form");
+  var stepWait = document.getElementById("web-port-step-wait");
+  var input = document.getElementById("web-port-input");
+  var preview = document.getElementById("web-port-preview");
+  var errBox = document.getElementById("web-port-error");
+  var submitBtn = document.getElementById("web-port-submit");
+  var waitBadge = document.getElementById("web-port-wait-badge");
+  var waitURL = document.getElementById("web-port-wait-url");
+  var waitGo = document.getElementById("web-port-wait-go");
+  if (!form || !input || !submitBtn) return;
+
+  var currentPort = parseInt(form.getAttribute("data-current-port") || "0", 10);
+  var host = form.getAttribute("data-host") || window.location.hostname;
+  var reserved = { 8080: true, 445: true, 2022: true, 5432: true };
+  var presets = dlg.querySelectorAll("[data-port-preset]");
+  var probeTimer = null;
+
+  function isValidPort(p) {
+    if (!Number.isInteger(p) || reserved[p]) return false;
+    return p === 443 || (p >= 1024 && p <= 65535);
+  }
+
+  function formatURL(p) {
+    return p === 443 ? "https://" + host : "https://" + host + ":" + p;
+  }
+
+  function syncUI() {
+    var val = parseInt(input.value, 10);
+    var ok = isValidPort(val);
+    if (preview) {
+      preview.textContent = ok ? formatURL(val) : (form.getAttribute("data-msg-invalid") || "");
+    }
+    submitBtn.disabled = !ok || val === currentPort;
+    presets.forEach(function (btn) {
+      var kind = btn.getAttribute("data-port-preset");
+      var active = (kind === "443" && val === 443) ||
+        (kind === "8443" && val === 8443) ||
+        (kind === "custom" && val !== 443 && val !== 8443);
+      btn.classList.toggle("is-selected", active);
+    });
+  }
+
+  function stopProbe() {
+    if (probeTimer) {
+      window.clearInterval(probeTimer);
+      probeTimer = null;
+    }
+  }
+
+  function openDialog() {
+    stopProbe();
+    if (stepForm) stepForm.hidden = false;
+    if (stepWait) stepWait.hidden = true;
+    if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+    input.value = String(currentPort);
+    syncUI();
+    dlg.showModal();
+  }
+
+  document.querySelectorAll("[data-web-port-open]").forEach(function (btn) {
+    btn.addEventListener("click", openDialog);
+  });
+
+  dlg.querySelectorAll("[data-web-port-cancel]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      stopProbe();
+      dlg.close();
+    });
+  });
+
+  presets.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var kind = btn.getAttribute("data-port-preset");
+      if (kind === "custom") {
+        var cur = parseInt(input.value, 10);
+        if (cur === 443 || cur === 8443) input.value = "9443";
+        input.focus();
+        input.select();
+      } else {
+        input.value = kind;
+      }
+      if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+      syncUI();
+    });
+  });
+
+  input.addEventListener("input", function () {
+    if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+    syncUI();
+  });
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (submitBtn.disabled) return;
+    submitBtn.disabled = true;
+    if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+
+    var body = new URLSearchParams(new FormData(form));
+    fetch(form.getAttribute("action") || "/system/web-port", {
+      method: "POST",
+      headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      credentials: "same-origin"
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          throw new Error(data.error || form.getAttribute("data-msg-network") || "HTTP " + resp.status);
+        }
+        return data;
+      });
+    }).then(function (data) {
+      var targetURL = data.url || formatURL(parseInt(input.value, 10));
+      var targetPort = data.port || parseInt(input.value, 10);
+      if (stepForm) stepForm.hidden = true;
+      if (stepWait) stepWait.hidden = false;
+      if (waitBadge) waitBadge.textContent = ":" + targetPort;
+      if (waitURL) waitURL.textContent = targetURL;
+      if (waitGo) waitGo.setAttribute("href", targetURL + "/system");
+
+      var attempts = 0;
+      probeTimer = window.setInterval(function () {
+        attempts++;
+        if (attempts > 18) {
+          stopProbe();
+          return;
+        }
+        fetch(targetURL + "/login", { mode: "no-cors", cache: "no-store" }).then(function () {
+          stopProbe();
+          window.location.href = targetURL + "/system";
+        }).catch(function () {});
+      }, 1500);
+    }).catch(function (err) {
+      if (errBox) {
+        errBox.textContent = err && err.message ? err.message : (form.getAttribute("data-msg-network") || "");
+        errBox.hidden = false;
+      }
+      syncUI();
+    });
+  });
+})();

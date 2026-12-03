@@ -305,7 +305,7 @@ func TestExecuteDeferredPXE(t *testing.T) {
 	// Verify generated files.
 	assertFileContains(t, filepath.Join(root, "srv/omb/tftp/windows/wimboot"), "fake-wimboot")
 	assertFileContains(t, filepath.Join(root, "etc/omb/boot.env"), "OMB_BOOT_BASE_URL=http://192.0.2.10:8080")
-	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_LISTEN=192.0.2.10:8443")
+	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_LISTEN=192.0.2.10:443")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_INTERFACES=ens19")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_BOOT_BASE_URL=http://192.0.2.10:8080")
 	assertFileContains(t, filepath.Join(root, "etc/omb/images.env"), `OMB_IMAGES_DATABASE_URL="host=/var/run/postgresql dbname=omb_images user=omb-images"`)

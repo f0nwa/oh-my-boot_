@@ -332,6 +332,7 @@ type pageData struct {
 	TOTPThisBrowser       bool
 	SystemTime            *systemTimeView
 	SystemTimeError       string
+	WebPort               *webPortView
 	SystemUpdateEnabled   bool
 	NowTime               time.Time
 	BootStatus            string

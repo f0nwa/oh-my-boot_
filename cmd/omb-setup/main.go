@@ -27,7 +27,8 @@ func run(args []string) int {
 
 	var (
 		lang               = fs.String("lang", "", "UI and initial admin language (ru or en)")
-		managementIP       = fs.String("management-ip", "", "IPv4 address for the HTTPS control panel (:8443)")
+		managementIP       = fs.String("management-ip", "", "IPv4 address for the HTTPS control panel")
+		webPort            = fs.Int("web-port", setup.DefaultWebPort, "TCP port for the HTTPS control panel (443 or 1024-65535)")
 		pxeInterface       = fs.String("pxe-interface", "", "Network interface for PXE boot (or none)")
 		dhcpMode           = fs.String("dhcp-mode", "", "DHCP mode: proxy, full, or skip")
 		dhcpStart          = fs.String("dhcp-start", "", "Start IPv4 address for full DHCP pool")
@@ -79,6 +80,7 @@ func run(args []string) int {
 	preset := setup.Options{
 		Lang:         *lang,
 		ManagementIP: *managementIP,
+		WebPort:      *webPort,
 		PXEInterface: *pxeInterface,
 		DHCPMode:     *dhcpMode,
 		DHCPStart:    *dhcpStart,
@@ -154,7 +156,7 @@ func run(args []string) int {
 
 	ui.ReadyBanner(opts)
 	if active, _ := setup.DetectUFWActive(ctx, installer.Runner); active {
-		ui.UFWWarning()
+		ui.UFWWarning(opts.WebPort)
 	}
 	return 0
 }

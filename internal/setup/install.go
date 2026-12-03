@@ -45,6 +45,7 @@ var (
 type Options struct {
 	Lang              string
 	ManagementIP      string
+	WebPort           int
 	PXEInterface      string
 	PXEServerIP       string
 	PXESubnet         string
@@ -207,11 +208,11 @@ func (in *Installer) chown(path, userName, groupName string) error {
 	return os.Chown(in.resolve(path), uid, gid)
 }
 
-func (in *Installer) checkPorts(checkPXE bool) error {
+func (in *Installer) checkPorts(webPort int, checkPXE bool) error {
 	if in.PortCheck != nil {
 		return in.PortCheck(checkPXE)
 	}
-	return CheckPortConflicts(checkPXE)
+	return CheckPortConflicts(webPort, checkPXE)
 }
 
 func (in *Installer) progress(step, msg string) {
@@ -270,8 +271,12 @@ func (in *Installer) Preflight() error {
 		}
 	}
 
-	if err := in.checkPorts(false); err != nil {
-		return err
+	if in.PortCheck != nil {
+		if err := in.PortCheck(false); err != nil {
+			return err
+		}
+	} else if err := CheckTCPPortFree(":8080"); err != nil {
+		return fmt.Errorf("port conflict on TCP 8080: %w", err)
 	}
 
 	return nil
@@ -290,6 +295,10 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	mgmtAddr, err := netip.ParseAddr(opts.ManagementIP)
 	if err != nil || !mgmtAddr.Is4() {
 		return fmt.Errorf("invalid management IPv4 address: %q", opts.ManagementIP)
+	}
+	webPort := EffectiveWebPort(opts.WebPort)
+	if err := ValidateWebPort(webPort); err != nil {
+		return err
 	}
 	if utf8.RuneCountInString(opts.AdminPassword) < 12 {
 		return fmt.Errorf("admin password must be at least 12 characters")
@@ -322,7 +331,11 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		if err != nil {
 			return fmt.Errorf("encode PXE network config: %w", err)
 		}
-		if err := in.checkPorts(true); err != nil {
+		if err := in.checkPorts(webPort, true); err != nil {
+			return err
+		}
+	} else {
+		if err := in.checkPorts(webPort, false); err != nil {
 			return err
 		}
 	}
@@ -490,8 +503,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 			}
 		}
 	}
-	controlEnv := fmt.Sprintf("OMB_CONTROL_LISTEN=%s:8443\nOMB_CONTROL_INTERFACES=%s\nOMB_CONTROL_BOOT_BASE_URL=%s\nOMB_CONTROL_DATABASE_URL=%q\n",
-		opts.ManagementIP, allowedIfaces, bootURL, controlDSN)
+	controlEnv := fmt.Sprintf("OMB_CONTROL_LISTEN=%s:%d\nOMB_CONTROL_INTERFACES=%s\nOMB_CONTROL_BOOT_BASE_URL=%s\nOMB_CONTROL_DATABASE_URL=%q\n",
+		opts.ManagementIP, webPort, allowedIfaces, bootURL, controlDSN)
 	if err := writeFileAtomic(in.resolve("/etc/omb/control.env"), []byte(controlEnv), 0o600); err != nil {
 		return fmt.Errorf("write control.env: %w", err)
 	}
@@ -630,7 +643,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service", "omb-update.socket"); err != nil {
 		return fmt.Errorf("enable and start OMB services: %w", err)
 	}
-	if err := in.checkHealth(ctx, opts.ManagementIP, bootURL); err != nil {
+	if err := in.checkHealth(ctx, opts.ManagementIP, webPort, bootURL); err != nil {
 		return fmt.Errorf("service health check failed: %w", err)
 	}
 
@@ -723,7 +736,7 @@ func (in *Installer) seedSchemaMigrations(ctx context.Context, manifestPath stri
 	return nil
 }
 
-func (in *Installer) checkHealth(ctx context.Context, managementIP, bootURL string) error {
+func (in *Installer) checkHealth(ctx context.Context, managementIP string, webPort int, bootURL string) error {
 	if in.HealthCheck != nil {
 		return in.HealthCheck(ctx, managementIP, bootURL)
 	}
@@ -761,7 +774,7 @@ func (in *Installer) checkHealth(ctx context.Context, managementIP, bootURL stri
 
 	var lastErr error
 	for attempt := 0; attempt < 20; attempt++ {
-		if err := in.probeOnce(ctx, httpsClient, httpClient, unixClient, managementIP, bootURL); err == nil {
+		if err := in.probeOnce(ctx, httpsClient, httpClient, unixClient, managementIP, webPort, bootURL); err == nil {
 			return nil
 		} else {
 			lastErr = err
@@ -779,7 +792,9 @@ func (in *Installer) probeOnce(
 	ctx context.Context,
 	httpsClient, httpClient *http.Client,
 	unixClient func(string) *http.Client,
-	managementIP, bootURL string,
+	managementIP string,
+	webPort int,
+	bootURL string,
 ) error {
 	for _, svc := range []string{"omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service"} {
 		if _, err := in.run(ctx, "systemctl", "is-active", "--quiet", svc); err != nil {
@@ -787,7 +802,7 @@ func (in *Installer) probeOnce(
 		}
 	}
 
-	if err := checkHTTPStatus(ctx, httpsClient, fmt.Sprintf("https://%s:8443/login", managementIP), ""); err != nil {
+	if err := checkHTTPStatus(ctx, httpsClient, fmt.Sprintf("https://%s:%d/login", managementIP, webPort), ""); err != nil {
 		return fmt.Errorf("omb-control health: %w", err)
 	}
 	if err := checkHTTPStatus(ctx, unixClient("/run/omb-images/images.sock"), "http://localhost/catalog", ""); err != nil {

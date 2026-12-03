@@ -265,6 +265,22 @@ OMB allows uploading and downloading ISO images directly to and from local stora
 
 Agent auto-detects the host NTP backend (`chrony` via `/etc/chrony/sources.d/omb.sources` or `systemd-timesyncd` via `/etc/systemd/timesyncd.conf.d/omb.conf`). `omb-agent.service` requires `-/etc/chrony/sources.d -/etc/systemd/timesyncd.conf.d` in `ReadWritePaths`. Every update is recorded in the audit log as `system.time`.
 
+## Web panel port and changing the management IP
+
+`omb-control` listens on the address and port configured in `OMB_CONTROL_LISTEN` inside `/etc/omb/control.env`. `omb-control.service` grants `AmbientCapabilities=CAP_NET_BIND_SERVICE`, so port `443` works directly without extra systemd drop-ins. On fresh installations, `omb-setup` defaults to `443` (falling back to `8443` if `443` is busy; `--web-port` is also supported).
+
+### Changing the HTTPS port
+
+- **From the web panel (admin):** open **System → Services → Web panel (HTTPS) → Change…**, choose `443`, `8443`, or a free port `1024–65535` (excluding `8080`, `445`, `2022`, `5432`), and click **Apply and restart**. `omb-agent` verifies the port is free, updates `/etc/omb/control.env`, restarts `omb-control.service`, and probes `/login` for 15 s; on failure, it automatically restores the previous port. The change is logged as `system.web_port`.
+- **Via configuration file:** edit `OMB_CONTROL_LISTEN=<IP>:<PORT>` in `/etc/omb/control.env`, allow the TCP port in your firewall if enabled, and run `sudo systemctl restart omb-control.service`. Update scripts and the `omb` CLI read the active port from `OMB_CONTROL_LISTEN` automatically.
+- If Keycloak (OIDC) is enabled, update the OMB public HTTPS URL under **System → Integrations** and the `/auth/oidc/callback` Redirect URI in Keycloak.
+
+### Changing the management IP address
+
+1. Update `OMB_CONTROL_LISTEN=<NEW_IP>:<PORT>` in `/etc/omb/control.env` and `OMB_UPDATE_MANAGEMENT_IP=<NEW_IP>` in `/etc/omb/update.env`.
+2. Regenerate or replace `/var/lib/omb-control/control.crt` and `/var/lib/omb-control/control.key` so the new IP (or DNS name) is included in the certificate SAN.
+3. Run `sudo systemctl restart omb-control.service`. If local SMB/SFTP or Keycloak is enabled, update their settings for the new address as well.
+
 ## Diagnostics and rollback
 
 Run as root:

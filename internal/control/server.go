@@ -211,6 +211,7 @@ type Server struct {
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
+	ControlPort       ControlPortAPI
 	UEFICAUSB         UEFICAUSBAPI
 	LocalSMB          LocalSMBAPI
 	SFTPServer        *LocalSFTPServer
@@ -450,6 +451,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /storages", s.protect("view", s.storagesPage))
 	mux.HandleFunc("GET /system", s.protect("view", s.systemPage))
 	mux.HandleFunc("POST /system/time", s.protect("network", withPageErrors(s.systemPage, s.systemTimeUpdate)))
+	mux.HandleFunc("POST /system/web-port", s.protect("network", s.systemWebPortUpdate))
 	mux.HandleFunc("GET /api/system/metrics", s.protect("view", s.systemMetricsAPI))
 	mux.HandleFunc("GET /api/system/update", s.protect("admin", s.systemUpdateStatus))
 	mux.HandleFunc(updateUploadRoute, s.protect("admin", s.systemUpdateUpload))
@@ -1347,6 +1349,7 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.loadSystemTime(r.Context(), &data)
+	s.loadWebPort(&data)
 	if data.Info.User.Role == "admin" {
 		_, code := s.currentUpdate(r.Context())
 		data.SystemUpdateEnabled = code == http.StatusOK

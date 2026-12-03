@@ -17,7 +17,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var validInterfaceNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+var (
+	validInterfaceNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+	wizardCheckTCPPort   = CheckTCPPortFree
+)
 
 // ReadPasswordTTY reads a line from a TTY file descriptor with terminal echo disabled
 // and always restores the original termios settings before returning.
@@ -162,8 +165,8 @@ func RunWizard(
 	ui.Lang = opts.Lang
 	ui.OK(ui.t("Язык", "Language"), ui.t("Русский", "English"), "")
 
-	// Step 1: Management IP (Web panel HTTPS :8443)
-	ui.StepTitle(1, 5, ui.t("Адрес веб-панели управления (HTTPS :8443)", "Web control panel address (HTTPS :8443)"))
+	// Step 1: Management IP and HTTPS port
+	ui.StepTitle(1, 5, ui.t("Адрес и порт веб-панели управления (HTTPS)", "Web control panel address and port (HTTPS)"))
 	var mgmtAddr netip.Addr
 	var mgmtIface string
 
@@ -221,7 +224,46 @@ func RunWizard(
 		}
 	}
 	opts.ManagementIP = mgmtAddr.String()
-	ui.OK(ui.t("Веб-панель", "Web panel"), "https://"+opts.ManagementIP+":8443", mgmtIface)
+
+	defaultPort := EffectiveWebPort(preset.WebPort)
+	if defaultPort == 443 {
+		if err := wizardCheckTCPPort(fmt.Sprintf("%s:443", opts.ManagementIP)); errors.Is(err, syscall.EADDRINUSE) {
+			ui.Warn(ui.t(
+				"Порт TCP 443 уже занят другим процессом — по умолчанию предложен 8443.",
+				"TCP port 443 is already in use — defaulting to 8443.",
+			))
+			defaultPort = 8443
+		}
+	}
+	for {
+		ui.Prompt(ui.t("Порт HTTPS (443 или 1024–65535)", "HTTPS port (443 or 1024–65535)"), strconv.Itoa(defaultPort))
+		ans, err := readLine()
+		if err != nil {
+			return Options{}, false, err
+		}
+		if ans == "" {
+			ans = strconv.Itoa(defaultPort)
+		}
+		p, err := strconv.Atoi(ans)
+		if err != nil {
+			ui.Error(ui.t("Введите номер TCP-порта (например, 443 или 8443).", "Enter a TCP port number (for example, 443 or 8443)."))
+			continue
+		}
+		if err := ValidateWebPort(p); err != nil {
+			ui.Error(ui.t(
+				"Допустим порт 443 или свободный порт 1024–65535 (кроме 8080, 445, 2022, 5432).",
+				"Allowed ports: 443 or 1024–65535 (excluding 8080, 445, 2022, 5432).",
+			))
+			continue
+		}
+		if err := wizardCheckTCPPort(fmt.Sprintf("%s:%d", opts.ManagementIP, p)); errors.Is(err, syscall.EADDRINUSE) {
+			ui.Error(fmt.Sprintf(ui.t("Порт TCP %d уже занят на этом сервере. Выберите другой.", "TCP port %d is already in use on this server. Choose another."), p))
+			continue
+		}
+		opts.WebPort = p
+		break
+	}
+	ui.OK(ui.t("Веб-панель", "Web panel"), FormatWebURL(opts.ManagementIP, opts.WebPort), mgmtIface)
 
 	// Step 2: Admin password
 	ui.StepTitle(2, 5, ui.t("Пароль первого администратора (admin)", "First administrator password (admin)"))
@@ -453,6 +495,10 @@ func ResolveNonInteractive(opts Options, ifaces []NetIface, passwordStdin io.Rea
 	mgmtAddr, err := netip.ParseAddr(opts.ManagementIP)
 	if err != nil || !mgmtAddr.Is4() {
 		return Options{}, fmt.Errorf("invalid --management-ip %q: must be an IPv4 address", opts.ManagementIP)
+	}
+	opts.WebPort = EffectiveWebPort(opts.WebPort)
+	if err := ValidateWebPort(opts.WebPort); err != nil {
+		return Options{}, fmt.Errorf("invalid --web-port: %w", err)
 	}
 
 	if readPasswordStdin {

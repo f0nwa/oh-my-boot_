@@ -815,15 +815,27 @@ func (a *App) configureWebUpdate(ctx context.Context) {
 	}
 }
 
-func (a *App) checkUpdateHealth(ctx context.Context) error {
-	mgmtIP := "127.0.0.1"
+func (a *App) controlListenHostPort() (host, port string) {
+	host, port = "127.0.0.1", "8443"
 	if envMap, err := ParseEnvFile(a.resolve(DefaultControlEnvPath)); err == nil {
 		if listen := strings.TrimSpace(envMap["OMB_CONTROL_LISTEN"]); listen != "" {
-			if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
-				mgmtIP = host
+			if h, p, err := net.SplitHostPort(listen); err == nil {
+				if h != "" {
+					host = h
+				}
+				if p != "" {
+					port = p
+				}
+			} else {
+				host = listen
 			}
 		}
 	}
+	return host, port
+}
+
+func (a *App) checkUpdateHealth(ctx context.Context) error {
+	mgmtIP, mgmtPort := a.controlListenHostPort()
 
 	if a.HealthCheck != nil {
 		return a.HealthCheck(ctx, mgmtIP)
@@ -850,9 +862,10 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 		Transport: &http.Transport{Proxy: nil},
 	}
 
+	loginURL := fmt.Sprintf("https://%s/login", net.JoinHostPort(mgmtIP, mgmtPort))
 	var lastErr error
 	for attempt := 0; attempt < 20; attempt++ {
-		err1 := checkHTTPHealth(ctx, httpsClient, fmt.Sprintf("https://%s:8443/login", mgmtIP), "")
+		err1 := checkHTTPHealth(ctx, httpsClient, loginURL, "")
 		err2 := checkHTTPHealth(ctx, httpClient, "http://127.0.0.1:8080/boot/menu.ipxe", "#!ipxe")
 		if err1 == nil && err2 == nil {
 			return nil

@@ -189,13 +189,32 @@ func TestExecuteChecksPXEPortsBeforeChanges(t *testing.T) {
 func TestUIUFWWarning(t *testing.T) {
 	var ruBuf bytes.Buffer
 	NewUI(&ruBuf, "ru", false, "0.2.1").UFWWarning()
-	if !strings.Contains(ruBuf.String(), "UFW активен") || !strings.Contains(ruBuf.String(), "8443/tcp") || !strings.Contains(ruBuf.String(), "67,69,4011/udp") {
+	if !strings.Contains(ruBuf.String(), "UFW активен") || !strings.Contains(ruBuf.String(), "443/tcp") || !strings.Contains(ruBuf.String(), "67,69,4011/udp") {
 		t.Errorf("unexpected RU UFW warning: %q", ruBuf.String())
 	}
 
 	var enBuf bytes.Buffer
-	NewUI(&enBuf, "en", false, "0.2.1").UFWWarning()
+	NewUI(&enBuf, "en", false, "0.2.1").UFWWarning(8443)
 	if !strings.Contains(enBuf.String(), "UFW is active") || !strings.Contains(enBuf.String(), "8443/tcp") || !strings.Contains(enBuf.String(), "67,69,4011/udp") {
 		t.Errorf("unexpected EN UFW warning: %q", enBuf.String())
+	}
+}
+
+func TestValidateWebPortAndFormatWebURL(t *testing.T) {
+	for _, okPort := range []int{443, 1024, 8443, 9443, 65535} {
+		if err := ValidateWebPort(okPort); err != nil {
+			t.Errorf("ValidateWebPort(%d) unexpected error: %v", okPort, err)
+		}
+	}
+	for _, badPort := range []int{0, 80, 444, 445, 1023, 2022, 5432, 8080, 65536} {
+		if err := ValidateWebPort(badPort); err == nil {
+			t.Errorf("ValidateWebPort(%d) expected error, got nil", badPort)
+		}
+	}
+	if got := FormatWebURL("192.0.2.10", 443); got != "https://192.0.2.10" {
+		t.Errorf("FormatWebURL(443) = %q, want https://192.0.2.10", got)
+	}
+	if got := FormatWebURL("192.0.2.10", 8443); got != "https://192.0.2.10:8443" {
+		t.Errorf("FormatWebURL(8443) = %q, want https://192.0.2.10:8443", got)
 	}
 }

@@ -1068,3 +1068,25 @@ func (c *AgentClient) SetLocalSMBPassword(ctx context.Context, req agent.LocalSM
 	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
 	return localCall(ctx, client, http.MethodPost, "/local-smb/password", body, nil)
 }
+
+func (c *AgentClient) ControlPort(ctx context.Context) (agent.ControlPortState, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 10 * time.Second}
+	var state agent.ControlPortState
+	err := localCall(ctx, client, http.MethodGet, "/control-port", nil, &state)
+	return state, err
+}
+
+func (c *AgentClient) SetControlPort(ctx context.Context, port int) (agent.ControlPortApplyResult, error) {
+	body, err := json.Marshal(agent.ControlPortRequest{Port: port})
+	if err != nil {
+		return agent.ControlPortApplyResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
+	var res agent.ControlPortApplyResult
+	err = localCall(ctx, client, http.MethodPut, "/control-port", body, &res)
+	return res, err
+}

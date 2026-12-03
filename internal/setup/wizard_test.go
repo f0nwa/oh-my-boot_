@@ -46,7 +46,7 @@ func mockSecrets(values ...string) func() (string, error) {
 }
 
 func TestWizardInteractive2NICRussian(t *testing.T) {
-	in := strings.NewReader("1\n1\n1\n2\n\n\ny\n")
+	in := strings.NewReader("1\n1\n\n1\n2\n\n\ny\n")
 	var out bytes.Buffer
 
 	opts, confirmed, err := RunWizard(
@@ -108,8 +108,8 @@ func TestWizardInteractive2NICRussian(t *testing.T) {
 }
 
 func TestWizardInteractive1NICEnglish(t *testing.T) {
-	// 2 (English), 1 (ens18 mgmt), 1 (ens18 PXE), "" (default [1] Proxy DHCP), y (confirm)
-	in := strings.NewReader("2\n1\n1\n\ny\n")
+	// 2 (English), 1 (ens18 mgmt), "" (default 443), 1 (ens18 PXE), "" (default [1] Proxy DHCP), y (confirm)
+	in := strings.NewReader("2\n1\n\n1\n\ny\n")
 	var out bytes.Buffer
 
 	opts, confirmed, err := RunWizard(
@@ -150,7 +150,7 @@ func TestWizardInteractive1NICEnglish(t *testing.T) {
 
 func TestWizardInteractiveDeferredPXE(t *testing.T) {
 	// 2 (English), 1 (ens18 mgmt), 3 (Configure later in web panel), y (confirm)
-	in := strings.NewReader("2\n1\n3\ny\n")
+	in := strings.NewReader("2\n1\n\n3\ny\n")
 	var out bytes.Buffer
 
 	opts, confirmed, err := RunWizard(
@@ -186,7 +186,7 @@ func TestWizardInteractiveDeferredPXE(t *testing.T) {
 
 func TestWizardRepromptsOnShortOrMismatchedPassword(t *testing.T) {
 	// 2 (English), 1 (ens18 mgmt), 1 (ens18 PXE), 1 (Proxy DHCP), y (confirm)
-	in := strings.NewReader("2\n1\n1\n1\ny\n")
+	in := strings.NewReader("2\n1\n\n1\n1\ny\n")
 	var out bytes.Buffer
 
 	// Sequence:
@@ -229,7 +229,7 @@ func TestColorEnabledHonorsNoColorAndNonTTY(t *testing.T) {
 }
 
 func TestWizardNoColorOmitsANSI(t *testing.T) {
-	in := strings.NewReader("1\n1\n1\n2\n\n\ny\n")
+	in := strings.NewReader("1\n1\n\n1\n2\n\n\ny\n")
 	var out bytes.Buffer
 
 	_, confirmed, err := RunWizard(
@@ -424,7 +424,7 @@ func TestWizardPolishVersionUnassignedIPAndSingleNICWarning(t *testing.T) {
 	// Step 3: 1 (ens18)
 	// Step 4: 1 (Proxy DHCP) - verify 1-NIC Full DHCP conflict warning is printed
 	// Step 5: y (confirm)
-	in := strings.NewReader("2\n10.99.99.99\n192.0.2.10\n1\n1\ny\n")
+	in := strings.NewReader("2\n10.99.99.99\n192.0.2.10\n\n1\n1\ny\n")
 	var out bytes.Buffer
 
 	opts, confirmed, err := RunWizard(

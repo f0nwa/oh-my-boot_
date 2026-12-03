@@ -845,3 +845,48 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 	mux.Handle("/", next)
 	return mux
 }
+
+// HandlerWithControlPort exposes GET/PUT /control-port over the agent socket.
+func HandlerWithControlPort(next http.Handler, manager *ControlPortManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /control-port", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "control port management unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		state, err := manager.State()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(state)
+	})
+	mux.HandleFunc("PUT /control-port", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "control port management unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req ControlPortRequest
+		if !decodeAgentRequest(w, r, &req, 4<<10) {
+			return
+		}
+		res, err := manager.Apply(req.Port)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidControlPort), errors.Is(err, ErrControlPortUnchanged):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrControlPortInUse), errors.Is(err, ErrControlPortBusy):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(res)
+	})
+	mux.Handle("/", next)
+	return mux
+}

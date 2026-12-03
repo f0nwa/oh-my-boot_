@@ -113,6 +113,7 @@ func main() {
 		BootDrivers:       agentClient,
 		SMB:               agentClient,
 		NFS:               agentClient,
+		LocalMounts:       agentClient,
 		WindowsISO:        agentClient,
 		UbuntuISO:         agentClient,
 		WindowsAnswers:    agentClient,

@@ -461,6 +461,20 @@ func (c *ImagesClient) DeleteNFS(ctx context.Context, id int64) error {
 	return localCall(ctx, c.http, "DELETE", "/nfs-storages/"+strconv.FormatInt(id, 10), nil, nil)
 }
 
+func (c *ImagesClient) CreateLocalDir(ctx context.Context, input images.LocalDirStorageInput) (images.Storage, error) {
+	body, err := json.Marshal(input)
+	if err != nil {
+		return images.Storage{}, err
+	}
+	var storage images.Storage
+	err = localCall(ctx, c.http, "POST", "/local-dir-storages", body, &storage)
+	return storage, err
+}
+
+func (c *ImagesClient) DeleteLocalDir(ctx context.Context, id int64) error {
+	return localCall(ctx, c.http, "DELETE", "/local-dir-storages/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
 func (c *ImagesClient) RenameStorage(ctx context.Context, id int64, name string) error {
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
@@ -627,6 +641,32 @@ func (c *AgentClient) RemoveNFS(ctx context.Context, key string) error {
 		return err
 	}
 	return localCall(ctx, c.http, "POST", "/nfs/remove", body, nil)
+}
+
+func (c *AgentClient) LocalDisks(ctx context.Context) (agent.LocalDisksResponse, error) {
+	var resp agent.LocalDisksResponse
+	err := localCall(ctx, c.http, "GET", "/local-disks", nil, &resp)
+	return resp, err
+}
+
+func (c *AgentClient) MountLocalDir(ctx context.Context, req agent.LocalMountRequest) (agent.LocalMountResult, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return agent.LocalMountResult{}, err
+	}
+	var res agent.LocalMountResult
+	err = localCall(ctx, c.http, "POST", "/local-mounts/mount", body, &res)
+	return res, err
+}
+
+func (c *AgentClient) RemoveLocalDir(ctx context.Context, key string) error {
+	body, err := json.Marshal(map[string]string{
+		"key": key,
+	})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, "POST", "/local-mounts/remove", body, nil)
 }
 
 func localCall(ctx context.Context, client *http.Client, method, path string, body []byte, out any) error {

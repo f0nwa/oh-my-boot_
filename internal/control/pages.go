@@ -15,6 +15,7 @@ import (
 	"omb/internal/agent"
 	"omb/internal/boot"
 	"omb/internal/images"
+	"omb/internal/localstorage"
 	"omb/internal/network"
 )
 
@@ -71,7 +72,7 @@ func (r imageRow) BulkDeleteBlockedReason() string {
 	if r.DeleteBlockedReason != "" {
 		return r.DeleteBlockedReason
 	}
-	if r.Image.Present && r.StorageKind == "nfs" && !r.StorageUploads {
+	if r.Image.Present && (r.StorageKind == "nfs" || r.StorageKind == "local_dir") && !r.StorageUploads {
 		return "Хранилище доступно только для чтения"
 	}
 	return ""
@@ -321,6 +322,7 @@ type pageData struct {
 	Error                 string
 	PasswordPolicy        PasswordPolicy
 	FileServer            fileServerView
+	DataRoot              *localstorage.DataRootState
 	Integrations          IntegrationsView
 	LDAPEnabled           bool
 	KeycloakEnabled       bool
@@ -439,6 +441,8 @@ func storageKindDisplay(kind, nfsVersion string) string {
 		}
 	case "smb":
 		return "SMB"
+	case "local_dir":
+		return "Локальная папка"
 	case "mounted":
 		return "Смонтированный каталог"
 	default:

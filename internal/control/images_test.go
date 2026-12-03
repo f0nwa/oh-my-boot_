@@ -58,7 +58,11 @@ func (f *fakeImagesAPI) UpdateNFSVersion(context.Context, int64, string) error {
 func (f *fakeImagesAPI) SetNFSUploads(context.Context, int64, bool) error      { return f.err }
 func (f *fakeImagesAPI) MarkNFSError(context.Context, int64) error             { return f.err }
 func (f *fakeImagesAPI) MarkNFSScanError(context.Context, int64) error         { return f.err }
-func (f *fakeImagesAPI) DeleteNFS(context.Context, int64) error                { return f.err }
+func (f *fakeImagesAPI) DeleteNFS(context.Context, int64) error { return f.err }
+func (f *fakeImagesAPI) CreateLocalDir(context.Context, images.LocalDirStorageInput) (images.Storage, error) {
+	return images.Storage{}, f.err
+}
+func (f *fakeImagesAPI) DeleteLocalDir(context.Context, int64) error { return f.err }
 func (f *fakeImagesAPI) RenameStorage(_ context.Context, id int64, name string) error {
 	if f.err != nil {
 		return f.err

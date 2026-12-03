@@ -65,12 +65,16 @@ func (s *Server) enqueueStorageConnection(w http.ResponseWriter, r *http.Request
 	center := s.ops()
 	actor := requestInfo(r).User
 	title, message := "Подключение SMB-хранилища", "Подключение SMB запущено в фоне"
+	perm := kind
 	if kind == "nfs" {
 		title, message = "Подключение NFS-хранилища", "Подключение NFS запущено в фоне"
+	} else if kind == "local_dir" {
+		title, message = "Подключение локальной папки", "Подключение локальной папки запущено в фоне"
+		perm = "admin"
 	}
 	id, duplicate, err := center.runner.Enqueue(TaskRequest{
 		Lane: "storage", DedupKey: dedup, Kind: "storage_connect", Category: "storages",
-		Title: title, Object: name, Author: actor.Username, Permission: kind, Cancelable: true,
+		Title: title, Object: name, Author: actor.Username, Permission: perm, Cancelable: true,
 		EventLink: "/storages",
 		Run: func(ctx context.Context, progress *TaskProgress) (TaskResult, error) {
 			result, err := run(ctx, progress)

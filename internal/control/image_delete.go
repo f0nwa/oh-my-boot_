@@ -187,12 +187,12 @@ func (s *Server) deleteSingleImageItem(ctx context.Context, actorID int64, dctx 
 	}
 	key := imageAuthorKey(storageID, imagePath)
 	image, imageFound := dctx.imagesByKey[key]
-	if !storageFound || !imageFound || (storage.Kind != "local" && storage.Kind != "mounted" && storage.Kind != "smb" && storage.Kind != "nfs") {
+	if !storageFound || !imageFound || (storage.Kind != "local" && storage.Kind != "mounted" && storage.Kind != "local_dir" && storage.Kind != "smb" && storage.Kind != "nfs") {
 		return "", false, http.StatusNotFound, "ISO не найден"
 	}
 	storageName = storage.Name
 	imagePresent = image.Present
-	if storage.Kind == "nfs" && !storage.Uploads && imagePresent {
+	if (storage.Kind == "nfs" || storage.Kind == "local_dir") && !storage.Uploads && imagePresent {
 		return storageName, imagePresent, http.StatusForbidden, "Хранилище доступно только для чтения"
 	}
 	if uses := dctx.downloads[key]; len(uses) > 0 {

@@ -106,6 +106,8 @@ type ImagesAPI interface {
 	MarkNFSError(context.Context, int64) error
 	MarkNFSScanError(context.Context, int64) error
 	DeleteNFS(context.Context, int64) error
+	CreateLocalDir(context.Context, images.LocalDirStorageInput) (images.Storage, error)
+	DeleteLocalDir(context.Context, int64) error
 	RenameStorage(context.Context, int64, string) error
 	DeleteImage(context.Context, int64, string) error
 	CatalogSettings(context.Context) (images.CatalogSettings, error)
@@ -128,6 +130,12 @@ type NFSMountAPI interface {
 	EnableNFSUpload(ctx context.Context, key, server, exportPath, version string) error
 	CheckNFSUpload(ctx context.Context, key string) (bool, error)
 	RemoveNFS(ctx context.Context, key string) error
+}
+
+type LocalMountAPI interface {
+	LocalDisks(ctx context.Context) (agent.LocalDisksResponse, error)
+	MountLocalDir(ctx context.Context, req agent.LocalMountRequest) (agent.LocalMountResult, error)
+	RemoveLocalDir(ctx context.Context, key string) error
 }
 
 type WindowsISOAPI interface {
@@ -199,6 +207,7 @@ type Server struct {
 	Images            ImagesAPI
 	SMB               SMBMountAPI
 	NFS               NFSMountAPI
+	LocalMounts       LocalMountAPI
 	WindowsISO        WindowsISOAPI
 	WindowsWIM        WindowsWIMAPI
 	UbuntuISO         UbuntuISOAPI
@@ -232,6 +241,7 @@ type Server struct {
 	draftMu           sync.Mutex
 	smbMu             sync.Mutex
 	nfsMu             sync.Mutex
+	localDirMu        sync.Mutex
 	migrationMu       sync.Mutex
 	bookCache         machineBookCache
 	machineImports    *machineImportStash
@@ -522,6 +532,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /images/nfs", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSCreate)))
 	mux.HandleFunc("POST /images/nfs/{id}/retry", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRetry)))
 	mux.HandleFunc("POST /images/nfs/{id}/remove", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRemove)))
+	mux.HandleFunc("GET /api/storages/local-disks", s.protect("admin", s.apiLocalDisks))
+	mux.HandleFunc("POST /images/local-dir", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirCreate)))
+	mux.HandleFunc("POST /images/local-dir/{id}/remove", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirRemove)))
 	mux.HandleFunc("POST /images/storages/{id}/rename", s.protect("smb", withPageErrors(s.storagesPage, s.storageRename)))
 	mux.HandleFunc("POST /images/file-server", s.protect("admin", withPageErrors(s.storagesPage, s.fileServerSettingsSave)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -998,6 +1011,11 @@ func (s *Server) storagesPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.FileServer = s.localFileServerState(r.Context(), r.Host)
+	if s.LocalMounts != nil {
+		if resp, err := s.LocalMounts.LocalDisks(r.Context()); err == nil && resp.DataRoot != nil && resp.DataRoot.DataDir != "" {
+			data.DataRoot = resp.DataRoot
+		}
+	}
 	render(w, "storages", data)
 }
 

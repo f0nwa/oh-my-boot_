@@ -118,4 +118,18 @@ System time and time zone are configured in the **“Server time”** card on [S
 - **Bad menu edit:** open [Menu](/menu) → “Version history” → “Rollback”.
 - **PXE network config error:** `omb-agent` validates `dnsmasq.conf` via `dnsmasq --test` and automatically rolls back on failure.
 - **Failure after a package update:** run `sudo bash scripts/offline-deploy.sh rollback MANAGEMENT_IP` — the script restores the previous `.deb`, channel, and consistent DB dumps from `/var/backups/omb/`.
+
+## Clean uninstallation
+
+To cleanly remove OMB from a server (systemd services, PostgreSQL databases/roles, system accounts, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, restoring `/etc/samba/smb.conf` from `smb.conf.distribution`, and purging the package):
+
+```bash
+# Preview the uninstall plan without making changes
+sudo omb uninstall --dry-run
+
+# Interactive uninstall (prompts to type uninstall)
+sudo omb uninstall
+```
+
+Any external `--data-dir`, local folders attached under `/storages`, and custom Samba configs in `/etc/samba/omb-custom.d/*.conf` are **preserved** (unmounted only, never deleted). Running `sudo apt purge omb` directly executes the same safe cleanup via `prerm`/`postrm`.
 - **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.

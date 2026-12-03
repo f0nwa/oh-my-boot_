@@ -627,6 +627,15 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := writeFileAtomic(etcSMB, safeSMB, 0o644); err != nil {
 		return fmt.Errorf("write /etc/samba/smb.conf: %w", err)
 	}
+	if err := in.ensureDir("/etc/samba/omb-custom.d", 0o755, "", ""); err != nil {
+		return err
+	}
+	customReadme := "# Custom Samba shares for oh my boot_ (OMB)\n" +
+		"# Drop *.conf files here (e.g. 10-win.conf). Sections [global], [ombwinpe], [iso] and nested include are forbidden.\n" +
+		"# Apply changes without restarting OMB: sudo omb samba-reload\n"
+	if err := writeFileAtomic(in.resolve("/etc/samba/omb-custom.d/README.txt"), []byte(customReadme), 0o644); err != nil {
+		return fmt.Errorf("write /etc/samba/omb-custom.d/README.txt: %w", err)
+	}
 	if _, err := in.run(ctx, "systemctl", "disable", "--now", "smbd", "nmbd"); err != nil {
 		return fmt.Errorf("disable smbd/nmbd: %w", err)
 	}

@@ -814,6 +814,20 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	mux.HandleFunc("POST /local-smb/reload", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "local SMB unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		res, err := manager.Reload(r.Context())
+		if err != nil {
+			http.Error(w, "local SMB reload failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	})
+
 	mux.HandleFunc("POST /local-smb/password", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			http.Error(w, "local SMB unavailable", http.StatusServiceUnavailable)

@@ -104,7 +104,15 @@ type LocalSMBManager struct {
 	NetworkStatePath string
 	StatePath        string
 	LocalISORoot     string
+	CustomConfDir    string
+	ControlEnvPath   string
 	Runner           CommandRunner
+}
+
+// LocalSMBReloadResult summarizes custom include files applied by Reload.
+type LocalSMBReloadResult struct {
+	Included []string `json:"included"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func (m *LocalSMBManager) runner() CommandRunner {
@@ -174,6 +182,130 @@ func (m *LocalSMBManager) localISORoot() string {
 		return m.LocalISORoot
 	}
 	return "/var/lib/omb-images/iso"
+}
+
+func (m *LocalSMBManager) customConfDir() string {
+	if m.CustomConfDir != "" {
+		return m.CustomConfDir
+	}
+	return "/etc/samba/omb-custom.d"
+}
+
+func (m *LocalSMBManager) controlEnvPath() string {
+	if m.ControlEnvPath != "" {
+		return m.ControlEnvPath
+	}
+	return DefaultControlEnvPath
+}
+
+func (m *LocalSMBManager) readManagementIP() string {
+	raw, err := os.ReadFile(m.controlEnvPath())
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "OMB_CONTROL_LISTEN=") {
+			continue
+		}
+		val := strings.Trim(strings.TrimPrefix(line, "OMB_CONTROL_LISTEN="), `"' `)
+		host, _, err := net.SplitHostPort(val)
+		if err == nil && net.ParseIP(host) != nil {
+			return host
+		}
+	}
+	return ""
+}
+
+func validateCustomSMBFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file")
+	}
+	if info.Size() > 256<<10 {
+		return fmt.Errorf("file exceeds 256 KiB limit")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			switch sec {
+			case "global", "ombwinpe", "ombisos", "iso":
+				return fmt.Errorf("forbidden section [%s]", sec)
+			}
+			continue
+		}
+		if eq := strings.IndexByte(line, '='); eq > 0 {
+			key := strings.ToLower(strings.TrimSpace(line[:eq]))
+			if key == "include" {
+				return fmt.Errorf("nested include directive is not allowed")
+			}
+		}
+	}
+	return nil
+}
+
+func (m *LocalSMBManager) discoverCustomSMBIncludes(ctx context.Context, baseConf string) (included []string, warnings []string) {
+	dir := m.customConfDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(strings.ToLower(name), ".conf") {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	runner := m.runner()
+	for _, name := range names {
+		fullPath := filepath.Join(dir, name)
+		if err := validateCustomSMBFile(fullPath); err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		probeConf := baseConf + "\ninclude = " + fullPath + "\n"
+		tmp, err := os.CreateTemp("", "omb-smb-custom-*.conf")
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		tmpPath := tmp.Name()
+		_, wErr := tmp.WriteString(probeConf)
+		cErr := tmp.Close()
+		if wErr != nil || cErr != nil {
+			_ = os.Remove(tmpPath)
+			warnings = append(warnings, fmt.Sprintf("%s: write probe failed", name))
+			continue
+		}
+		out, testErr := runner.Run(ctx, "", "testparm", "-s", tmpPath)
+		_ = os.Remove(tmpPath)
+		if testErr != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg != "" {
+				warnings = append(warnings, fmt.Sprintf("%s: testparm failed: %s", name, msg))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("%s: testparm failed: %v", name, testErr))
+			}
+			continue
+		}
+		included = append(included, fullPath)
+	}
+	return included, warnings
 }
 
 func (m *LocalSMBManager) readNetworkConfig() (iface, hostsAllow string, allowAny bool) {
@@ -248,7 +380,16 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	stateSnap := captureLocalSMBSnapshot(m.statePath(), 0o644)
 
 	if !cfg.Enabled {
-		conf := renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny)
+		baseConf := renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny, "", nil)
+		customIncludes, _ := m.discoverCustomSMBIncludes(ctx, baseConf)
+		mgmtIP := ""
+		if len(customIncludes) > 0 {
+			mgmtIP = cfg.ListenIP
+			if mgmtIP == "" {
+				mgmtIP = m.readManagementIP()
+			}
+		}
+		conf := renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny, mgmtIP, customIncludes)
 		if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
 			restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 			return err
@@ -259,6 +400,13 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		}
 
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
+		if len(customIncludes) > 0 {
+			if err := m.enableAndReloadSMBD(ctx); err != nil {
+				restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
+				return err
+			}
+			return nil
+		}
 		_, activeErr := runner.Run(ctx, "", "systemctl", "is-active", "smbd")
 		if out, err := runner.Run(ctx, "", "systemctl", "try-restart", "smbd"); err != nil {
 			if activeErr == nil {
@@ -305,7 +453,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		return fmt.Errorf("write samba-usermap.conf: %w", err)
 	}
 
-	conf := renderEnabledSMBConf(renderSMBOptions{
+	baseEnabled := renderEnabledSMBConf(renderSMBOptions{
 		pxeIface:    pxeIface,
 		pxeSubnet:   pxeSubnet,
 		allowAny:    allowAny,
@@ -314,6 +462,18 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		isoRoot:     m.localISORoot(),
 		readOnlyAll: cfg.ReadOnlyAll,
 		users:       users,
+	})
+	customIncludes, _ := m.discoverCustomSMBIncludes(ctx, baseEnabled)
+	conf := renderEnabledSMBConf(renderSMBOptions{
+		pxeIface:       pxeIface,
+		pxeSubnet:      pxeSubnet,
+		allowAny:       allowAny,
+		listenIP:       cfg.ListenIP,
+		userMapPath:    m.userMapPath(),
+		isoRoot:        m.localISORoot(),
+		readOnlyAll:    cfg.ReadOnlyAll,
+		users:          users,
+		customIncludes: customIncludes,
 	})
 
 	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
@@ -338,22 +498,30 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 }
 
 func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
+	_, err := m.Reload(ctx)
+	return err
+}
+
+// Reload re-renders smb.conf incorporating any valid *.conf files from
+// /etc/samba/omb-custom.d, reloads smbd, and reports included files and warnings.
+func (m *LocalSMBManager) Reload(ctx context.Context) (LocalSMBReloadResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	cfg, err := m.loadState()
 	if err != nil {
-		return err
+		return LocalSMBReloadResult{}, err
 	}
 	pxeIface, pxeSubnet, allowAny := m.readNetworkConfig()
 
 	var conf string
+	var customIncludes, warnings []string
 	if cfg.Enabled {
 		users := append([]LocalSMBUser(nil), cfg.Users...)
 		sort.Slice(users, func(i, j int) bool {
 			return users[i].ID < users[j].ID
 		})
-		conf = renderEnabledSMBConf(renderSMBOptions{
+		baseConf := renderEnabledSMBConf(renderSMBOptions{
 			pxeIface:    pxeIface,
 			pxeSubnet:   pxeSubnet,
 			allowAny:    allowAny,
@@ -363,14 +531,41 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 			readOnlyAll: cfg.ReadOnlyAll,
 			users:       users,
 		})
+		customIncludes, warnings = m.discoverCustomSMBIncludes(ctx, baseConf)
+		conf = renderEnabledSMBConf(renderSMBOptions{
+			pxeIface:       pxeIface,
+			pxeSubnet:      pxeSubnet,
+			allowAny:       allowAny,
+			listenIP:       cfg.ListenIP,
+			userMapPath:    m.userMapPath(),
+			isoRoot:        m.localISORoot(),
+			readOnlyAll:    cfg.ReadOnlyAll,
+			users:          users,
+			customIncludes: customIncludes,
+		})
 	} else {
-		conf = renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny)
+		baseConf := renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny, "", nil)
+		customIncludes, warnings = m.discoverCustomSMBIncludes(ctx, baseConf)
+		mgmtIP := ""
+		if len(customIncludes) > 0 {
+			mgmtIP = cfg.ListenIP
+			if mgmtIP == "" {
+				mgmtIP = m.readManagementIP()
+			}
+		}
+		conf = renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny, mgmtIP, customIncludes)
 	}
 
 	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
-		return err
+		return LocalSMBReloadResult{Included: customIncludes, Warnings: warnings}, err
 	}
-	return m.enableAndReloadSMBD(ctx)
+	if err := m.enableAndReloadSMBD(ctx); err != nil {
+		return LocalSMBReloadResult{Included: customIncludes, Warnings: warnings}, err
+	}
+	if customIncludes == nil {
+		customIncludes = []string{}
+	}
+	return LocalSMBReloadResult{Included: customIncludes, Warnings: warnings}, nil
 }
 
 // MigrateShareName rewrites a legacy [ombisos] section header in smb.conf to
@@ -529,10 +724,12 @@ func (m *LocalSMBManager) SetPassword(ctx context.Context, req LocalSMBPasswordR
 }
 
 func formatSMBInterfaces(parts ...string) string {
+	seen := map[string]bool{"lo": true}
 	out := []string{"lo"}
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
-		if p != "" {
+		if p != "" && !seen[p] {
+			seen[p] = true
 			out = append(out, p)
 		}
 	}
@@ -550,17 +747,33 @@ func formatSMBHostsAllow(pxeSubnet string, allowAny bool) (string, bool) {
 	return "127.0.0.1 " + pxeSubnet, true
 }
 
-func renderDisabledSMBConf(pxeIface, pxeSubnet string, allowAny bool) string {
+func appendCustomSMBIncludes(b *strings.Builder, includes []string) {
+	if len(includes) == 0 {
+		return
+	}
+	b.WriteString("\n# Custom shares from /etc/samba/omb-custom.d\n")
+	for _, p := range includes {
+		fmt.Fprintf(b, "include = %s\n", p)
+	}
+}
+
+func renderDisabledSMBConf(pxeIface, pxeSubnet string, allowAny bool, mgmtIP string, customIncludes []string) string {
 	var b strings.Builder
 	b.WriteString("[global]\n")
 	b.WriteString("   server role = standalone server\n")
 	b.WriteString("   workgroup = WORKGROUP\n")
 	b.WriteString("   security = user\n")
 	b.WriteString("   map to guest = Never\n")
-	fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(pxeIface))
+	if len(customIncludes) > 0 && mgmtIP != "" {
+		fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(pxeIface, mgmtIP))
+	} else {
+		fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(pxeIface))
+	}
 	b.WriteString("   bind interfaces only = yes\n")
-	if hostsAllow, ok := formatSMBHostsAllow(pxeSubnet, allowAny); ok {
-		fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
+	if len(customIncludes) == 0 {
+		if hostsAllow, ok := formatSMBHostsAllow(pxeSubnet, allowAny); ok {
+			fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
+		}
 	}
 	b.WriteString("   smb ports = 445\n")
 	b.WriteString("   server min protocol = SMB2_02\n")
@@ -581,18 +794,20 @@ func renderDisabledSMBConf(pxeIface, pxeSubnet string, allowAny bool) string {
 	if hostsAllow, ok := formatSMBHostsAllow(pxeSubnet, allowAny); ok {
 		fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
 	}
+	appendCustomSMBIncludes(&b, customIncludes)
 	return b.String()
 }
 
 type renderSMBOptions struct {
-	pxeIface    string
-	pxeSubnet   string
-	allowAny    bool
-	listenIP    string
-	userMapPath string
-	isoRoot     string
-	readOnlyAll bool
-	users       []LocalSMBUser
+	pxeIface       string
+	pxeSubnet      string
+	allowAny       bool
+	listenIP       string
+	userMapPath    string
+	isoRoot        string
+	readOnlyAll    bool
+	users          []LocalSMBUser
+	customIncludes []string
 }
 
 func renderEnabledSMBConf(opts renderSMBOptions) string {
@@ -681,6 +896,7 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 	b.WriteString("   force directory mode = 2770\n")
 	b.WriteString("   veto files = /._*/.DS_Store/Thumbs.db/desktop.ini/\n")
 	b.WriteString("   delete veto files = yes\n")
+	appendCustomSMBIncludes(&b, opts.customIncludes)
 
 	return b.String()
 }

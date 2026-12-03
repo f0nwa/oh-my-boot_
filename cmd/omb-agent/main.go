@@ -127,11 +127,14 @@ func main() {
 			UEFICAUSB:            usbBuilder.CacheRoot,
 		},
 	}
+	_ = os.MkdirAll("/etc/samba/omb-custom.d", 0o755)
 	localSMB := &agent.LocalSMBManager{
 		SMBConfPath:      "/etc/samba/smb.conf",
 		UserMapPath:      "/etc/omb/samba-usermap.conf",
 		NetworkStatePath: *state,
 		LocalISORoot:     filepath.Join(agent.LocalISORoot, "iso"),
+		CustomConfDir:    "/etc/samba/omb-custom.d",
+		ControlEnvPath:   agent.DefaultControlEnvPath,
 		Runner:           agent.ExecDriverCommandRunner{},
 	}
 	applier.LocalSMB = localSMB

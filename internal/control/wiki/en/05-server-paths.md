@@ -54,3 +54,11 @@ When the system disk is small, OMB's heavy directories (`iso`, `tftp`, `drivers`
 - **During initial setup:** `omb-setup` automatically offers detected non-root mounted partitions (or pass `--data-dir /data/omb`).
 - **On an existing server or OVA/QCOW2:** run `sudo omb relocate-data /data/omb`. The command checks free space, stops OMB services, copies and verifies the data, enables bind-mount units with `RequiresMountsFor=`, and rolls back on failure. Previous data is kept until `sudo omb relocate-data --cleanup-old`; check status with `omb relocate-data --status`.
 - **Additional local folders:** on **Library → Storages** (`/storages`), choose **Connect storage ▾ → Local folder** to attach any mounted host directory (bind-mounted under `/mnt/omb-local/<key>` without restarting services, with automatic `ro`/`rw` detection). Removing the storage never deletes the underlying host files.
+
+## Custom Samba shares (`/etc/samba/omb-custom.d/`)
+
+`/etc/samba/smb.conf` is managed by `omb-agent`. To add custom Samba shares that persist across updates and network changes:
+
+- Place a `*.conf` file in `/etc/samba/omb-custom.d/` (for example, `10-win.conf`) and apply it with `sudo omb samba-reload`.
+- `[global]`, `[ombwinpe]`, `[iso]` sections and nested `include` directives are disallowed in custom files so the internal `[ombwinpe]` PXE share stays isolated to the PXE subnet.
+- When custom files are present, `omb-agent` automatically listens on the management IP as well, validates each file with `testparm -s`, and skips invalid files with warnings without breaking `smbd`.

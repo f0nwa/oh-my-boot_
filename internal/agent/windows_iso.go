@@ -19,6 +19,7 @@ import (
 
 const (
 	ISOStrelecMode           = "strelec"
+	ISOCustomWinPEMode       = "custom_winpe"
 	CustomWinPETemplatePath  = "/etc/omb/windows-profiles/omb-setup.cmd.in"
 	DefaultWinPETemplatePath = "/usr/share/omb/windows-profiles/omb-setup.cmd.in"
 )
@@ -161,6 +162,8 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 	var bootWIMInfo WindowsWIMInfo
 	if req.BootMode == ISOStrelecMode {
 		err = prepareStrelecISOAssets(ctx, target, runtime.AssetRoot, req.ID, runtime.Template, runtime.Password, runtime.WIMCommands)
+	} else if req.BootMode == ISOCustomWinPEMode {
+		bootWIMInfo, err = prepareCustomWinPEISOAssets(ctx, target, runtime.AssetRoot, req.ID, runtime.WIMCommands)
 	} else {
 		installFile, err = prepareWindowsISOAssets(target, runtime.AssetRoot, req.ID, runtime.Template, runtime.Winpeshl, runtime.Password)
 		if err == nil {
@@ -195,7 +198,7 @@ const LocalISORoot = "/var/lib/omb-images"
 // must be one mount directly under one of allowedRoots, or localRoot or a
 // directory inside it.
 func resolveWindowsISOSourceRoots(allowedRoots []string, req WindowsISORequest, localRoot ...string) (string, error) {
-	if req.BootMode != "" && req.BootMode != ISOStrelecMode {
+	if req.BootMode != "" && req.BootMode != ISOStrelecMode && req.BootMode != ISOCustomWinPEMode {
 		return "", fmt.Errorf("invalid Windows ISO source")
 	}
 	return resolveWindowsSourceFile(allowedRoots, req.ID, req.Size, req.Modified, req.StorageRoot, req.RelativePath, []string{".iso"}, localRoot...)

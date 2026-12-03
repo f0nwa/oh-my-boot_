@@ -120,6 +120,14 @@ func (m *WindowsISOManager) inspectAndCheckProfile(ctx context.Context, target, 
 	if err := m.checkWindowsISOAssets(id, mode); err != nil {
 		return WindowsISOResult{}, err
 	}
+	if mode == ISOCustomWinPEMode {
+		bootWIMInfo, bootErr := inspectWindowsWIMInfo(ctx, m.WIMCommands, filepath.Join(m.AssetRoot, id, "boot.wim"))
+		if bootErr != nil {
+			log.Printf("custom-winpe-iso %s: boot.wim info check unavailable (%v); continuing with boot_wim_info.known=false", id, bootErr)
+			bootWIMInfo = WindowsWIMInfo{}
+		}
+		return WindowsISOResult{InstallFile: "", BootWIMInfo: bootWIMInfo}, nil
+	}
 	if mode != "" {
 		return WindowsISOResult{InstallFile: installFile}, nil
 	}

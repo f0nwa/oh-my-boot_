@@ -3031,4 +3031,13 @@ var englishMessages = map[string]string{
 	"Название хранилища слишком длинное":                                                                     "Storage name is too long",
 	"Не удалось зарегистрировать хранилище (возможно, название уже занято)":                                   "Failed to register storage (the name may already be in use)",
 	"Не удалось отключить локальную папку. Повторите удаление.":                                              "Failed to unmount local folder. Please retry removal.",
+	"Свой WinPE (boot.wim)":                                                                                  "Custom WinPE (boot.wim)",
+	"WinPE · как есть":                                                                                       "WinPE · as-is",
+	"Загрузка среды WinPE как есть — собственный startnet.cmd / winpeshl.ini не изменяется":                  "Boots WinPE as-is — its own startnet.cmd / winpeshl.ini stays untouched",
+	"OMB передаст выбранный boot.wim в wimboot без подмены winpeshl.ini и без запуска omb-setup.cmd.":        "OMB passes the selected boot.wim to wimboot without replacing winpeshl.ini or running omb-setup.cmd.",
+	"Автозапуск":                                                                                             "Startup",
+	"штатный (без подмены)":                                                                                  "built-in (untouched)",
+	"Свой WinPE загружается как есть и не использует скрипты установки или драйверы":                         "Custom WinPE boots as-is and does not use installation scripts or drivers",
+	"Свой WinPE загружается как есть и не использует скрипты установки, install.wim или драйверы":            "Custom WinPE boots as-is and does not use installation scripts, install.wim, or drivers",
+	"Образ boot.wim должен совпадать с выбранным источником WinPE":                                           "boot.wim must match the selected WinPE source",
 }

@@ -86,6 +86,8 @@ func inspectionLabel(kind string) (label, problem, arch string) {
 		return "Windows", "", "x64"
 	case "strelec":
 		return "WinPE Strelec", "", "x64"
+	case "custom_winpe":
+		return "WinPE · как есть", "", "x64"
 	case "ubuntu":
 		return "Ubuntu", "", "x64"
 	case "unsupported":

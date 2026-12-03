@@ -57,6 +57,16 @@ func TestWIMStoreSchemaConstraintsAndMigration(t *testing.T) {
 			t.Fatalf("apply migration pass %d: %v", i+1, err)
 		}
 	}
+	// Restore 0011_custom_winpe constraints after re-applying legacy 0002 migration.
+	mig0011, err := os.ReadFile(filepath.Join("..", "..", "deploy", "sql", "migrations", "omb_control", "0011_custom_winpe.sql"))
+	if err != nil {
+		t.Fatalf("read 0011 migration: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := store.Pool.Exec(ctx, string(mig0011)); err != nil {
+			t.Fatalf("apply 0011 migration pass %d: %v", i+1, err)
+		}
+	}
 
 	boots, err := store.ListWindowsBootImages(ctx)
 	if err != nil {

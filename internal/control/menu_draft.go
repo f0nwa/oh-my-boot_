@@ -81,7 +81,7 @@ func unknownMenuItemError(key string) error {
 }
 
 func profileBootable(p WindowsProfile) bool {
-	return p.State == "ready" && ((p.BootMode == agent.ISOStrelecMode && p.InstallFile == "") || (p.BootMode == "" && (p.InstallFile == "install.wim" || p.InstallFile == "install.esd")))
+	return p.State == "ready" && (((p.BootMode == agent.ISOStrelecMode || p.BootMode == agent.ISOCustomWinPEMode) && p.InstallFile == "") || (p.BootMode == "" && (p.InstallFile == "install.wim" || p.InstallFile == "install.esd")))
 }
 
 func windowsMenuProfile(installation Installation, profileID int64, base string, profiles []WindowsProfile, answers []WindowsAnswerVariant, configs []DriverConfig) (menuProfile, string, error) {
@@ -387,6 +387,45 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 						entry.bootImageISOID = bootImg.WindowsProfileID
 						entry.bootImageSHA256 = bootImg.SHA256
 					}
+				}
+			case BootProfileCustomWinPEISO:
+				var isoProfile WindowsProfile
+				for _, iso := range profiles {
+					if iso.ID == profile.WindowsProfileID {
+						isoProfile = iso
+					}
+				}
+				if isoProfile.ID == 0 {
+					return menuProfile{}, "", unknownMenuItemError(key)
+				}
+				if isoProfile.BootMode != agent.ISOCustomWinPEMode {
+					return menuProfile{}, "", fmt.Errorf("ISO boot mode differs from the selected source")
+				}
+				if !profileBootable(isoProfile) {
+					return menuProfile{}, "", fmt.Errorf("custom WinPE ISO profile %d is not ready", isoProfile.ID)
+				}
+				entry = menuProfile{
+					id:           key,
+					kind:         BootProfileCustomWinPEISO,
+					title:        installation.Title,
+					windowsISOID: isoProfile.ID,
+				}
+			case BootProfileCustomWinPEWIM:
+				bootImgID := profile.BootImageID
+				if bootImgID <= 0 {
+					bootImgID = installation.BootImageID
+				}
+				bootImg, ok := findWindowsBootImage(sources.BootImages, bootImgID)
+				if !ok || bootImg.State != "ready" {
+					return menuProfile{}, "", fmt.Errorf("Windows boot image %d is not ready", bootImgID)
+				}
+				entry = menuProfile{
+					id:              key,
+					kind:            BootProfileCustomWinPEWIM,
+					title:           installation.Title,
+					bootImageID:     bootImg.ID,
+					bootImageSource: bootImg.SourceKind,
+					bootImageSHA256: bootImg.SHA256,
 				}
 			case BootProfileWindowsWIM:
 				bootImg, ok := findWindowsBootImage(sources.BootImages, installation.BootImageID)

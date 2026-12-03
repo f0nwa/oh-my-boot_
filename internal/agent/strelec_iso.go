@@ -82,16 +82,23 @@ func inspectMountedISO(root, mode string) (string, error) {
 	case ISOStrelecMode:
 		_, err := inspectMountedStrelecISO(root)
 		return "", err
+	case ISOCustomWinPEMode:
+		_, err := inspectMountedCustomWinPEISO(root)
+		return "", err
 	default:
 		return "", fmt.Errorf("unsupported ISO boot mode")
 	}
 }
 
 func isoAssetFiles(mode string) []string {
-	if mode == ISOStrelecMode {
+	switch mode {
+	case ISOStrelecMode:
 		return []string{"boot.wim", "pecmdmain.ini", "omb-setup.cmd", "bootmgr", "bootx64.efi", "BCD", "boot.sdi"}
+	case ISOCustomWinPEMode:
+		return []string{"boot.wim"}
+	default:
+		return []string{"boot.wim", "winpeshl.ini", "omb-setup.cmd"}
 	}
-	return []string{"boot.wim", "winpeshl.ini", "omb-setup.cmd"}
 }
 
 func prepareStrelecISOAssets(ctx context.Context, root, assetRoot string, id int64, template []byte, password string, commands DriverCommandRunner) error {

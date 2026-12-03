@@ -466,9 +466,12 @@ func (s *Server) imagesLibraryData(r *http.Request) pageData {
 			sameProfileFile := p.State == "ready" && p.Size == image.Size && p.Modified.Truncate(time.Microsecond).Equal(image.Modified.Truncate(time.Microsecond))
 			if sameProfileFile {
 				if row.Kind == "Не проверен" {
-					if p.BootMode == agent.ISOStrelecMode {
+					switch p.BootMode {
+					case agent.ISOStrelecMode:
 						row.Kind = "WinPE Strelec"
-					} else {
+					case agent.ISOCustomWinPEMode:
+						row.Kind = "WinPE · как есть"
+					default:
 						row.Kind = "Windows"
 					}
 					row.Arch = "x64"

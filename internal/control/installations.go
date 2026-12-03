@@ -166,6 +166,22 @@ func installationRows(profiles []WindowsProfile, answers []WindowsAnswerVariant,
 						row.SourcePath, row.StorageID = profile.UbuntuPath, profile.UbuntuStorageID
 					}
 				}
+				if profile.Kind == BootProfileCustomWinPEWIM {
+					if bootImg, ok := findWindowsBootImage(source.BootImages, profile.BootImageID); ok {
+						row.Image = bootImg.Title
+						row.SourcePath, row.StorageID = bootImg.Path, bootImg.StorageID
+						switch bootImg.State {
+						case "pending":
+							row.Status = "needs_prepare"
+						case "preparing":
+							row.Status = "preparing"
+						case "error":
+							row.Status, row.Error = "error", bootImg.Error
+						case "unavailable":
+							row.Status, row.Error = "unavailable", bootImg.Error
+						}
+					}
+				}
 				if profile.Kind == BootProfileWindowsWIM {
 					if instImg, ok := findWindowsInstallImage(source.InstallImages, profile.InstallImageID); ok {
 						row.Image = instImg.Title

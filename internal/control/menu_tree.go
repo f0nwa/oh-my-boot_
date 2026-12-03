@@ -464,6 +464,18 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			installationID = id
 		}
 	}
+	if profile.kind == BootProfileCustomWinPEISO || profile.kind == BootProfileCustomWinPEWIM {
+		wim := base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/boot.wim"
+		if profile.kind == BootProfileCustomWinPEWIM {
+			wim = base + "/assets/windows-boot-images/" + fmt.Sprintf("%d", profile.bootImageID) + "/boot.wim"
+		}
+		out.WriteString(":" + profile.id + "\n" + choiceReport +
+			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
+			"initrd " + wim + " boot.wim || goto " + profile.id + "_failed\n" +
+			"boot || goto " + profile.id + "_failed\n" +
+			":" + profile.id + "_failed\necho Custom WinPE boot failed\nsleep 5\ngoto local\n")
+		return
+	}
 	if profile.kind == BootProfileWinPEISO {
 		prefix := base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/"
 		startup, wim := prefix+"omb-setup.cmd", prefix+"boot.wim"

@@ -149,10 +149,17 @@ func (s *Server) installationMaintenanceLocked(ctx context.Context, inst Install
 			continue
 		}
 		switch bp.Kind {
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if wp, ok := wpByID[bp.WindowsProfileID]; ok {
 				_, _, locked := lookup.ImageLock(wp.StorageID, wp.Path)
 				return locked
+			}
+		case BootProfileCustomWinPEWIM:
+			if wimStore != nil && bp.BootImageID > 0 {
+				if bootImg, err := wimStore.GetWindowsBootImage(ctx, bp.BootImageID); err == nil && bootImg.SourceKind == WIMSourceKindFile && bootImg.StorageID > 0 {
+					_, _, locked := lookup.ImageLock(bootImg.StorageID, bootImg.Path)
+					return locked
+				}
 			}
 		case BootProfileWindowsWIM:
 			if wimStore != nil && bp.InstallImageID > 0 {
@@ -252,9 +259,13 @@ func (s *Server) SyncMaintenance(ctx context.Context) error {
 		}
 		blocked := false
 		switch bp.Kind {
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if wp, ok := wpByID[bp.WindowsProfileID]; ok {
 				_, _, blocked = lookup.ImageLock(wp.StorageID, wp.Path)
+			}
+		case BootProfileCustomWinPEWIM:
+			if img, ok := bootImgByID[bp.BootImageID]; ok && img.SourceKind == WIMSourceKindFile && img.StorageID > 0 {
+				_, _, blocked = lookup.ImageLock(img.StorageID, img.Path)
 			}
 		case BootProfileWindowsWIM:
 			if img, ok := installImgByID[bp.InstallImageID]; ok && img.StorageID > 0 {

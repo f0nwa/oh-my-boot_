@@ -177,7 +177,13 @@ func (s Store) UpsertFileBootImage(ctx context.Context, src WindowsBootImageSour
 		t := src.Modified.UTC()
 		modified = &t
 	}
-	row := s.Pool.QueryRow(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return WindowsBootImage{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	img, err := scanWindowsBootImage(tx.QueryRow(ctx, `
 		INSERT INTO windows_boot_images (source_kind, storage_id, path, storage_root, size_bytes, modified_at, title, state, last_error)
 		VALUES ('file', $1, $2, $3, $4, $5, $6, 'pending', '')
 		ON CONFLICT (storage_id, path) WHERE source_kind = 'file' DO UPDATE SET
@@ -189,8 +195,29 @@ func (s Store) UpsertFileBootImage(ctx context.Context, src WindowsBootImageSour
 			last_error = ''
 		RETURNING id,source_kind,COALESCE(windows_profile_id,0),COALESCE(storage_id,0),path,storage_root,size_bytes,modified_at,title,sha256,has_setup_exe,wim_info,state,last_error,created_at`,
 		src.StorageID, src.Path, src.StorageRoot, src.Size, modified, title,
-	)
-	return scanWindowsBootImage(row)
+	))
+	if err != nil {
+		return WindowsBootImage{}, err
+	}
+
+	var bootProfileID int64
+	err = tx.QueryRow(ctx, `SELECT boot_profile_id FROM windows_custom_winpe_boot_profiles WHERE boot_image_id=$1`, img.ID).Scan(&bootProfileID)
+	if err == pgx.ErrNoRows {
+		if err := createCustomWinPEBootProfile(ctx, tx, img); err != nil {
+			return WindowsBootImage{}, err
+		}
+	} else if err != nil {
+		return WindowsBootImage{}, err
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE boot_profiles SET title=$2 WHERE id=$1`, bootProfileID, img.Title); err != nil {
+			return WindowsBootImage{}, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return WindowsBootImage{}, err
+	}
+	return img, nil
 }
 
 func (s Store) SetISOBootImageWIMInfo(ctx context.Context, windowsProfileID int64, wimInfo agent.WindowsWIMInfo) error {
@@ -246,25 +273,46 @@ func (s Store) SetBootImageTitle(ctx context.Context, id int64, title string) er
 	if title == "" {
 		return fmt.Errorf("boot image title is empty")
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE windows_boot_images SET title=$2 WHERE id=$1`, id, title)
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx, `UPDATE windows_boot_images SET title=$2 WHERE id=$1`, id, title)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	return nil
+	if _, err := tx.Exec(ctx,
+		`UPDATE boot_profiles b SET title=$2 FROM windows_custom_winpe_boot_profiles w WHERE b.id=w.boot_profile_id AND w.boot_image_id=$1`,
+		id, title,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s Store) DeleteWindowsBootImage(ctx context.Context, id int64) error {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM windows_boot_images WHERE id=$1`, id)
+	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+	defer tx.Rollback(ctx)
+
+	var existing int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM windows_boot_images WHERE id=$1 FOR UPDATE`, id).Scan(&existing); err != nil {
+		return err
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `DELETE FROM boot_profiles b USING windows_custom_winpe_boot_profiles w WHERE b.id=w.boot_profile_id AND w.boot_image_id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM windows_boot_images WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s Store) ListWindowsInstallImages(ctx context.Context) ([]WindowsInstallImage, error) {

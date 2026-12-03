@@ -25,7 +25,7 @@ func applyCatalogStorageStatesToChoices(choices []bootProfileChoice, windows []W
 		switch choices[i].Kind {
 		case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
 			storageID = choices[i].UbuntuStorageID
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID = w.StorageID
 			}
@@ -65,7 +65,7 @@ func applyMaintenanceLocksToChoices(choices []bootProfileChoice, windows []Windo
 		switch choices[i].Kind {
 		case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
 			storageID, imgPath = choices[i].UbuntuStorageID, choices[i].UbuntuPath
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID, imgPath = w.StorageID, w.Path
 			}
@@ -84,7 +84,7 @@ func applyMaintenanceLocksToChoices(choices []bootProfileChoice, windows []Windo
 }
 
 func (c bootProfileChoice) Selectable() bool {
-	return c.State == "ready" || isISOBootKind(c.Kind) && (c.State == "pending" || c.State == "error") || c.Kind == BootProfileUbuntuISO && (c.State == "verified" || c.State == "error")
+	return c.State == "ready" || isISOBootKind(c.Kind) && (c.State == "pending" || c.State == "error") || c.Kind == BootProfileCustomWinPEWIM && (c.State == "pending" || c.State == "error") || c.Kind == BootProfileUbuntuISO && (c.State == "verified" || c.State == "error")
 }
 
 func (s *Server) downloadSourceChoices(ctx context.Context, shared []BootProfile, windows []WindowsProfile, discover bool) ([]bootProfileChoice, error) {
@@ -146,6 +146,8 @@ func (s *Server) downloadSourceChoices(ctx context.Context, shared []BootProfile
 				choice.Kind, choice.DefaultTitle, choice.State, choice.Error, choice.InspectStorageID = BootProfileWindowsISO, "Windows x64", "pending", "", 0
 			case "strelec":
 				choice.Kind, choice.DefaultTitle, choice.State, choice.Error, choice.InspectStorageID = BootProfileWinPEISO, "Strelec x64", "pending", "", 0
+			case "custom_winpe":
+				choice.Kind, choice.DefaultTitle, choice.State, choice.Error, choice.InspectStorageID = BootProfileCustomWinPEISO, "WinPE x64", "pending", "", 0
 			case "unsupported":
 				choice.State, choice.Error = "unsupported", "Поддерживаемая структура ISO не найдена"
 			}
@@ -226,13 +228,17 @@ func (s *Server) resolveDownloadSource(r *http.Request, sources InstallationMenu
 			return BootProfile{}, WindowsProfile{}, nil, fmt.Errorf("Не удалось прочитать результаты проверки ISO")
 		}
 		record, ok := currentImageInspection(catalog, records, sid, parts[2])
-		if !ok || (record.Kind != "windows" && record.Kind != "strelec") {
+		if !ok || (record.Kind != "windows" && record.Kind != "strelec" && record.Kind != "custom_winpe") {
 			return BootProfile{}, WindowsProfile{}, nil, fmt.Errorf("Сначала проверьте ISO")
 		}
 		kind, title := BootProfileWindowsISO, "Windows x64"
-		if record.Kind == "strelec" {
+		switch record.Kind {
+		case "strelec":
 			kind, title = BootProfileWinPEISO, "Strelec x64"
 			selected.BootMode = agent.ISOStrelecMode
+		case "custom_winpe":
+			kind, title = BootProfileCustomWinPEISO, "WinPE x64"
+			selected.BootMode = agent.ISOCustomWinPEMode
 		}
 		selected.Title = title
 		return BootProfile{Kind: kind, Title: title}, WindowsProfile{}, &selected, nil

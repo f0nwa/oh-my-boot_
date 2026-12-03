@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS menu_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS menu_versions_one_active_idx ON menu_versions (active) WHERE active;
 
 CREATE TABLE IF NOT EXISTS windows_profiles (
- boot_mode TEXT NOT NULL DEFAULT '' CHECK (boot_mode IN ('','strelec')),
+ boot_mode TEXT NOT NULL DEFAULT '' CHECK (boot_mode IN ('','strelec','custom_winpe')),
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  storage_id BIGINT NOT NULL CHECK (storage_id > 0),
  path TEXT NOT NULL,
@@ -169,7 +169,7 @@ CREATE INDEX IF NOT EXISTS winpe_driver_configs_profile_idx ON winpe_driver_conf
 
 CREATE TABLE IF NOT EXISTS boot_profiles (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','ubuntu_builtin','ubuntu_iso','windows_wim')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim')),
  title TEXT NOT NULL CHECK (btrim(title) <> '')
 );
 CREATE UNIQUE INDEX IF NOT EXISTS boot_profiles_one_ubuntu_idx ON boot_profiles (kind) WHERE kind='ubuntu_builtin';
@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS image_inspections (
  storage_root TEXT NOT NULL,
  size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
  modified_at TIMESTAMPTZ NOT NULL,
- kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','ubuntu','unsupported','error')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','unsupported','error')),
  version TEXT NOT NULL DEFAULT '',
  arch TEXT NOT NULL DEFAULT '',
  summary TEXT NOT NULL DEFAULT '',
@@ -533,11 +533,16 @@ CREATE TABLE IF NOT EXISTS windows_install_images (
 
 ALTER TABLE boot_profiles DROP CONSTRAINT IF EXISTS boot_profiles_kind_check;
 ALTER TABLE boot_profiles ADD CONSTRAINT boot_profiles_kind_check
-	CHECK (kind IN ('windows_iso', 'winpe_iso', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim'));
+	CHECK (kind IN ('windows_iso', 'winpe_iso', 'custom_winpe_iso', 'custom_winpe_wim', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim'));
 
 CREATE TABLE IF NOT EXISTS windows_install_boot_profiles (
 	boot_profile_id BIGINT PRIMARY KEY REFERENCES boot_profiles(id) ON DELETE CASCADE,
 	install_image_id BIGINT NOT NULL UNIQUE REFERENCES windows_install_images(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS windows_custom_winpe_boot_profiles (
+	boot_profile_id BIGINT PRIMARY KEY REFERENCES boot_profiles(id) ON DELETE CASCADE,
+	boot_image_id BIGINT NOT NULL UNIQUE REFERENCES windows_boot_images(id) ON DELETE RESTRICT
 );
 
 ALTER TABLE windows_installation_options

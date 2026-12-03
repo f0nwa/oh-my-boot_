@@ -333,6 +333,9 @@
   }
 
   var wimPanel = document.getElementById("windows-wim-components");
+  var customWinPEPanel = document.getElementById("custom-winpe-panel");
+  var customWinPESlot = document.getElementById("custom-winpe-slot");
+  var customWinPERadiosWrap = document.getElementById("custom-winpe-profile-radios");
   var bootInput = document.getElementById("boot-image-input");
   var instInput = document.getElementById("install-image-input");
   var isoSection = document.getElementById("iso-source-section");
@@ -341,8 +344,12 @@
   var installCatalog = wimPanel ? parseJSON(wimPanel.dataset.installImages, []) : [];
   var isEditPage = !!(wimPanel && wimPanel.dataset.editMode === "1");
   var initialCheckedProfile = checked("boot_profile_id");
-  var sourceMode = (initialCheckedProfile && initialCheckedProfile.dataset.kind === "windows_wim") ? "wim" : "iso";
-  var lastISORadioValue = (initialCheckedProfile && initialCheckedProfile.dataset.kind !== "windows_wim") ? initialCheckedProfile.value : "";
+  var sourceMode = (initialCheckedProfile && initialCheckedProfile.dataset.kind === "windows_wim")
+    ? "wim"
+    : (initialCheckedProfile && initialCheckedProfile.dataset.kind === "custom_winpe_wim")
+      ? "custom_winpe"
+      : "iso";
+  var lastISORadioValue = (initialCheckedProfile && initialCheckedProfile.dataset.kind !== "windows_wim" && initialCheckedProfile.dataset.kind !== "custom_winpe_wim") ? initialCheckedProfile.value : "";
 
   function el(tag, cls, txt) {
     var node = document.createElement(tag);
@@ -428,6 +435,19 @@
     return null;
   }
 
+  function selectCustomWinPEProfileForBoot(bootID) {
+    if (!customWinPERadiosWrap) return null;
+    var target = String(bootID || "");
+    var radios = Array.from(customWinPERadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]'));
+    var match = radios.find(function (r) { return !r.disabled && r.dataset.bootImage === target; });
+    if (!match) match = radios.find(function (r) { return !r.disabled; });
+    if (match) {
+      match.checked = true;
+      return match;
+    }
+    return null;
+  }
+
   function renderSlotCard(container, opts) {
     if (!container) return;
     container.textContent = "";
@@ -491,7 +511,7 @@
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
     if (isoSection) {
-      isoSection.hidden = sourceMode === "wim";
+      isoSection.hidden = sourceMode !== "iso";
     }
     var isoRadios = isoSection ? isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]') : [];
     isoRadios.forEach(function (r) {
@@ -501,17 +521,27 @@
 
   function setSourceMode(nextMode) {
     if (isEditPage || nextMode === sourceMode) return;
+    var cur = checked("boot_profile_id");
+    if (cur && cur.dataset.kind !== "windows_wim" && cur.dataset.kind !== "custom_winpe_wim") {
+      lastISORadioValue = cur.value;
+    }
+    if (isoSection) {
+      isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
+        r.checked = false;
+      });
+    }
+    if (wimRadiosWrap) {
+      wimRadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
+        r.checked = false;
+      });
+    }
+    if (customWinPERadiosWrap) {
+      customWinPERadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
+        r.checked = false;
+      });
+    }
     if (nextMode === "wim") {
-      var cur = checked("boot_profile_id");
-      if (cur && cur.dataset.kind !== "windows_wim") {
-        lastISORadioValue = cur.value;
-      }
       sourceMode = "wim";
-      if (isoSection) {
-        isoSection.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
-          r.checked = false;
-        });
-      }
       var pickedInst = findInstallByID(instInput ? instInput.value : "0") || installCatalog[0] || null;
       if (pickedInst) {
         if (instInput) instInput.value = String(pickedInst.id);
@@ -523,13 +553,22 @@
         var firstGood = bootCatalog.find(function (b) { return b.has_setup_exe; }) || bootCatalog[0] || null;
         bootInput.value = firstGood ? String(firstGood.id) : "0";
       }
+    } else if (nextMode === "custom_winpe") {
+      sourceMode = "custom_winpe";
+      if (instInput) instInput.value = "0";
+      var fileBoots = bootCatalog.filter(function (b) { return b.source_kind === "file"; });
+      var pickedBoot = findBootByID(bootInput ? bootInput.value : "0");
+      if (!pickedBoot || pickedBoot.source_kind !== "file") {
+        pickedBoot = fileBoots[0] || null;
+      }
+      if (pickedBoot) {
+        if (bootInput) bootInput.value = String(pickedBoot.id);
+        selectCustomWinPEProfileForBoot(pickedBoot.id);
+      } else if (bootInput) {
+        bootInput.value = "0";
+      }
     } else {
       sourceMode = "iso";
-      if (wimRadiosWrap) {
-        wimRadiosWrap.querySelectorAll('input[type="radio"][name="boot_profile_id"]:checked').forEach(function (r) {
-          r.checked = false;
-        });
-      }
       if (isoSection) {
         var targetRadio = null;
         if (lastISORadioValue) {
@@ -549,6 +588,49 @@
     }
     titleEdited = false;
     update();
+  }
+
+  function syncCustomWinPESelector(isCustomWim, profile) {
+    if (customWinPEPanel) {
+      customWinPEPanel.hidden = !isCustomWim;
+      customWinPEPanel.disabled = !isCustomWim;
+    }
+    if (!isCustomWim || !customWinPESlot) return null;
+    var bootID = (profile && profile.dataset.bootImage) ? profile.dataset.bootImage : (bootInput ? bootInput.value : "0");
+    var bootItem = findBootByID(bootID);
+    if (bootItem && bootInput) {
+      bootInput.value = String(bootItem.id);
+    }
+    if (bootItem) {
+      var specs = [];
+      var ab = formatArchBuild(bootItem.arch, bootItem.build);
+      if (ab) specs.push({ text: ab, cls: "chip-mono" });
+      specs.push({ text: en ? "As-is" : "Как есть", cls: "chip-ok" });
+      renderSlotCard(customWinPESlot, {
+        kind: "custom_boot",
+        label: en ? "WinPE environment · boot.wim" : "Среда WinPE · boot.wim",
+        originBadge: en ? "Standalone file" : "Отдельный файл",
+        originClass: "chip-file",
+        title: bootItem.title,
+        pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
+        specs: specs,
+        canPick: !isEditPage,
+        pickLabel: en ? "Change…" : "Выбрать другой…",
+        fixedNote: isEditPage ? (en ? "Fixed for this entry" : "Закреплён за загрузкой") : ""
+      });
+    } else {
+      renderSlotCard(customWinPESlot, {
+        kind: "custom_boot",
+        label: en ? "WinPE environment · boot.wim" : "Среда WinPE · boot.wim",
+        originBadge: en ? "Not selected" : "Не выбран",
+        originClass: "chip-warn",
+        title: en ? "No standalone boot.wim uploaded" : "Нет загруженных отдельных boot.wim",
+        isEmpty: true,
+        emptyLinkHref: "/images?tab=boot",
+        emptyLinkLabel: en ? "Upload boot.wim" : "Загрузить boot.wim"
+      });
+    }
+    return bootItem;
   }
 
   function syncWIMComponentSelectors(windows, isBareWim, profile) {
@@ -808,7 +890,10 @@
 
     if (pickerFilters) {
       pickerFilters.textContent = "";
-      var defs = pickerState.kind === "boot"
+      pickerFilters.hidden = pickerState.kind === "custom_boot";
+      var defs = pickerState.kind === "custom_boot"
+        ? []
+        : pickerState.kind === "boot"
         ? [
             ["all", en ? "All" : "Все"],
             ["file", en ? "Standalone files" : "Отдельные файлы"],
@@ -870,7 +955,7 @@
       pickerList.appendChild(label);
     }
 
-    if (!isBare && !q && pickerState.filter === "all") {
+    if (!isBare && pickerState.kind !== "custom_boot" && !q && pickerState.filter === "all") {
       var isoName = (isoMeta && isoMeta.title) ? (" (" + isoMeta.title + ")") : "";
       var defChips = [{ text: en ? "Default" : "По умолчанию", cls: "chip-iso" }];
       if (isoMeta) {
@@ -886,7 +971,25 @@
       });
     }
 
-    if (pickerState.kind === "boot") {
+    if (pickerState.kind === "custom_boot") {
+      bootCatalog.forEach(function (b) {
+        if (b.source_kind !== "file") return;
+        var hay = (b.title + " " + b.path + " " + b.storage_name + " " + b.build + " " + b.arch).toLowerCase();
+        if (q && hay.indexOf(q) === -1) return;
+        var chips = [{ text: en ? "Standalone file" : "Отдельный файл", cls: "chip-file" }];
+        var ab = formatArchBuild(b.arch, b.build);
+        if (ab) chips.push({ text: ab, cls: "chip-mono" });
+        chips.push({ text: en ? "WinPE · as-is" : "WinPE · как есть", cls: "chip-ok" });
+        addOptionCard({
+          value: String(b.id),
+          selected: pickerState.selected === String(b.id),
+          disabled: false,
+          title: b.title,
+          chips: chips,
+          meta: formatPathStorage(b.path, b.storage_name, b.size_text)
+        });
+      });
+    } else if (pickerState.kind === "boot") {
       bootCatalog.forEach(function (b) {
         if (!isBare && b.source_kind === "iso" && currentWPID > 0 && b.windows_profile_id === currentWPID) {
           return;
@@ -944,9 +1047,9 @@
     if (!pickerDialog) return;
     pickerState.kind = kind;
     pickerState.filter = "all";
-    pickerState.selected = kind === "boot" ? (bootInput ? bootInput.value : "0") : (instInput ? instInput.value : "0");
+    pickerState.selected = (kind === "boot" || kind === "custom_boot") ? (bootInput ? bootInput.value : "0") : (instInput ? instInput.value : "0");
     if (pickerSearch) pickerSearch.value = "";
-    text("wim-picker-title", kind === "boot"
+    text("wim-picker-title", (kind === "boot" || kind === "custom_boot")
       ? (en ? "Select boot environment (boot.wim)" : "Выбор среды загрузки (boot.wim)")
       : (en ? "Select install image (install.wim / .esd)" : "Выбор образа установки (install.wim / .esd)"));
     renderPickerDialog();
@@ -956,7 +1059,13 @@
 
   function applyPickerSelection() {
     if (!pickerDialog) return;
-    if (pickerState.kind === "boot") {
+    if (pickerState.kind === "custom_boot") {
+      if (bootInput) bootInput.value = pickerState.selected || "0";
+      if (pickerState.selected && pickerState.selected !== "0") {
+        selectCustomWinPEProfileForBoot(pickerState.selected);
+        titleEdited = false;
+      }
+    } else if (pickerState.kind === "boot") {
       if (bootInput) bootInput.value = pickerState.selected || "0";
     } else {
       if (instInput) instInput.value = pickerState.selected || "0";
@@ -1131,9 +1240,11 @@
     var profile = checked("boot_profile_id");
     var kind = profile ? profile.dataset.kind : "";
     var isBareWim = sourceMode === "wim" || kind === "windows_wim";
-    var windows = kind === "windows_iso" || isBareWim;
-    var winpe = windows || kind === "winpe_iso";
-    var isUbuntu = !isBareWim && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
+    var isCustomWim = sourceMode === "custom_winpe" || kind === "custom_winpe_wim";
+    var isCustomWinPE = isCustomWim || kind === "custom_winpe_iso";
+    var windows = !isCustomWinPE && (kind === "windows_iso" || isBareWim);
+    var winpe = !isCustomWinPE && (windows || kind === "winpe_iso");
+    var isUbuntu = !isBareWim && !isCustomWinPE && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
 
     ["windows-drivers", "windows-answers"].forEach(function (id) {
       var group = document.getElementById(id);
@@ -1152,17 +1263,34 @@
       var el = document.getElementById(id);
       if (el) el.hidden = !winpe;
     });
-    ["summary-boot-label", "summary-boot-wim", "summary-install-label", "summary-install-wim", "summary-setup-label", "summary-setup-cmd"].forEach(function (id) {
+    ["summary-custom-mode-label", "summary-custom-mode", "summary-custom-autostart-label", "summary-custom-autostart"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !isCustomWinPE;
+    });
+    ["summary-boot-label", "summary-boot-wim"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !(windows || isCustomWinPE);
+    });
+    ["summary-install-label", "summary-install-wim", "summary-setup-label", "summary-setup-cmd"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.hidden = !windows;
     });
 
+    var customBootItem = syncCustomWinPESelector(isCustomWim, profile);
     var wimSel = syncWIMComponentSelectors(windows, isBareWim, profile);
     var pairCompat = evaluateWIMPairCompat(windows, isBareWim, profile, wimSel.bootItem, wimSel.instItem, wimSel.activeWIM);
     var blockedByUnconfirmedWarning = updateWindowsCompatibility(windows, profile, wimSel.activeWIM, pairCompat.warnings);
-    var blockedByWIMCompat = pairCompat.status === "incompatible";
+    var blockedByWIMCompat = pairCompat.status === "incompatible" || (isCustomWim && !customBootItem);
 
-    if (windows) {
+    if (isCustomWinPE) {
+      var customBootLabel = "—";
+      if (isCustomWim && customBootItem) {
+        customBootLabel = customBootItem.path || customBootItem.title;
+      } else if (kind === "custom_winpe_iso" && profile) {
+        customBootLabel = (profile.dataset.isoTitle || profile.dataset.title || "ISO") + " → sources/boot.wim";
+      }
+      text("summary-boot-wim", customBootLabel);
+    } else if (windows) {
       var isoLabel = en ? "From selected ISO" : "Из выбранного ISO";
       var bootSum = isoLabel;
       if (wimSel.bootItem) {
@@ -1194,7 +1322,7 @@
 
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
-      var isServiceWinPE = kind === "winpe_iso";
+      var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE;
       aiStep.hidden = isServiceWinPE;
       aiStep.disabled = isServiceWinPE;
       text("after-install-step-no", windows ? "5" : isUbuntu ? "4" : "3");

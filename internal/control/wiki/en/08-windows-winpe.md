@@ -91,3 +91,12 @@ If the counter reaches the final attempt (`45/45`) and prints `OMB: installation
 - **WinPE gets no IP or cannot reach the share:** `boot.wim` lacks the NIC driver for that hardware model. Upload the INF driver under [Library → Drivers](/drivers) and attach it to the boot (see [WinPE Drivers and Strelec Service Image](/wiki/drivers-and-strelec)).
 - **Windows Setup does not see the NVMe/RAID disk:** add the storage controller driver (such as Intel VMD / RST or VirtIO SCSI) to the same WinPE driver configuration.
 - **The `ombwinpe` share is unreachable after a NAS outage:** check the source storage status under [System → Storages](/storages) — if the ISO lives on an external SMB/NFS share that dropped, reconnect the storage.
+
+## Custom WinPE (as-is)
+
+If you already maintain a custom WinPE image with your own startup scripts (`startnet.cmd`, PowerShell wrappers such as `bootstrap.ps1`, a custom `winpeshl.ini`, and embedded drivers), OMB can boot it over PXE without replacing `winpeshl.ini` or injecting `omb-setup.cmd`:
+
+- **From a standalone `boot.wim`:** upload `boot.wim` on the **boot.wim** tab under [Library → Images](/images) (`setup.exe` is not required), then choose **Custom WinPE (boot.wim)** on [New boot](/installations/new).
+- **From a WinPE ISO (for example, Windows ADK `MakeWinPEMedia /ISO`):** upload the ISO on the **ISO** tab and inspect it — an ISO containing `sources/boot.wim` without `sources/install.wim` is detected as **WinPE · as-is** and appears under **From ISO image**.
+
+In both cases, `menu.ipxe` passes only `wimboot` and `boot.wim`, so WinPE executes its own `startnet.cmd` / `winpeshl.ini`. If your custom WinPE needs extra Samba shares on the OMB server, configure them under `/etc/samba/omb-custom.d/*.conf` and run `sudo omb samba-reload` (see [Server files and paths](/wiki/server-paths)).

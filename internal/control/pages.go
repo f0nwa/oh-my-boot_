@@ -535,6 +535,7 @@ func parsePages(lang string) *template.Template {
 		"bootChoicesForPage":     filterBootChoicesForPage,
 		"isoBootChoices":         filterISOBootChoices,
 		"wimBootChoices":         filterWIMBootChoices,
+		"customWinPEBootChoices": filterCustomWinPEBootChoices,
 		"selectedBootOption":     findSelectedBootWIMOption,
 		"selectedInstallOption":  findSelectedInstallWIMOption,
 		"stepMoreCount": func(total, limit int) int {

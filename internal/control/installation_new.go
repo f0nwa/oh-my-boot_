@@ -153,7 +153,7 @@ type installWIMOption struct {
 func filterISOBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {
-		if c.Kind != BootProfileWindowsWIM {
+		if c.Kind != BootProfileWindowsWIM && c.Kind != BootProfileCustomWinPEWIM {
 			out = append(out, c)
 		}
 	}
@@ -164,6 +164,16 @@ func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {
 		if c.Kind == BootProfileWindowsWIM {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func filterCustomWinPEBootChoices(choices []bootProfileChoice) []bootProfileChoice {
+	out := make([]bootProfileChoice, 0, len(choices))
+	for _, c := range choices {
+		if c.Kind == BootProfileCustomWinPEWIM {
 			out = append(out, c)
 		}
 	}
@@ -291,11 +301,18 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 	var ubuntuProblem error
 	ubuntuChecked := false
 	var installByID map[int64]WindowsInstallImage
+	var bootByID map[int64]WindowsBootImage
 	if wimStore, ok := s.windowsWIMStore(); ok {
 		if list, err := wimStore.ListWindowsInstallImages(ctx); err == nil {
 			installByID = make(map[int64]WindowsInstallImage, len(list))
 			for _, img := range list {
 				installByID[img.ID] = img
+			}
+		}
+		if list, err := wimStore.ListWindowsBootImages(ctx); err == nil {
+			bootByID = make(map[int64]WindowsBootImage, len(list))
+			for _, img := range list {
+				bootByID[img.ID] = img
 			}
 		}
 	}
@@ -327,7 +344,7 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 			if ubuntuProblem != nil {
 				choice.State, choice.Error = "unavailable", ubuntuProblem.Error()
 			}
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			for _, source := range windows {
 				if source.ID == profile.WindowsProfileID {
 					choice.State, choice.Error, choice.Path, choice.WIMInfo = source.State, source.Error, source.Path, source.WIMInfo
@@ -337,6 +354,13 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 							choice.Error = "Профиль загрузки недоступен"
 						}
 					}
+				}
+			}
+		case BootProfileCustomWinPEWIM:
+			if img, ok := bootByID[profile.BootImageID]; ok {
+				choice.State, choice.Error, choice.Path, choice.WIMInfo = img.State, img.Error, img.Path, img.WIMInfo
+				if img.Title != "" {
+					choice.Title = img.Title
 				}
 			}
 		case BootProfileWindowsWIM:
@@ -754,6 +778,14 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Сервисная WinPE не использует параметры установщика Windows", http.StatusBadRequest)
 		return
 	}
+	if shared.Kind == BootProfileCustomWinPEISO && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("autoinstall_id") != "" && r.FormValue("autoinstall_id") != "0") || (r.FormValue("boot_image_id") != "" && r.FormValue("boot_image_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
+		http.Error(w, "Свой WinPE загружается как есть и не использует скрипты установки или драйверы", http.StatusBadRequest)
+		return
+	}
+	if shared.Kind == BootProfileCustomWinPEWIM && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("autoinstall_id") != "" && r.FormValue("autoinstall_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
+		http.Error(w, "Свой WinPE загружается как есть и не использует скрипты установки, install.wim или драйверы", http.StatusBadRequest)
+		return
+	}
 	if (shared.Kind == BootProfileUbuntuBuiltin || shared.Kind == BootProfileUbuntuISO) && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("boot_image_id") != "" && r.FormValue("boot_image_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
 		http.Error(w, "Ubuntu не поддерживает компоненты Windows", http.StatusBadRequest)
 		return
@@ -770,6 +802,15 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		installImageID, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || installImageID <= 0 {
 			http.Error(w, "Неверный образ install.wim", http.StatusBadRequest)
+			return
+		}
+	}
+	if shared.Kind == BootProfileCustomWinPEWIM {
+		if bootImageID == 0 {
+			bootImageID = shared.BootImageID
+		}
+		if bootImageID != shared.BootImageID {
+			http.Error(w, "Образ boot.wim должен совпадать с выбранным источником WinPE", http.StatusBadRequest)
 			return
 		}
 	}
@@ -812,7 +853,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			pairBoot = enrichISOBootImageWIMInfo(selectedBootImg, profiles)
-			checkPair = true
+			checkPair = shared.Kind != BootProfileCustomWinPEWIM
 		} else if installImageID > 0 && shared.Kind == BootProfileWindowsISO {
 			pairBoot = WindowsBootImage{
 				SourceKind:       WIMSourceKindISO,

@@ -7,7 +7,7 @@ summary: How the signed local APT repository, stable and dev channels, routine u
 keywords: [update, offline, deb, apt, rollback, channels, stable, dev, recovery, ntp, time, omb]
 ---
 
-OMB is designed for servers with no internet access. Every release ships as a self-contained signed local APT repository containing the `omb` package, system dependencies, and cumulative SQL migrations, verified before installation and capable of automatic rollback on any failure.
+For a fresh Ubuntu Server 24.04 or 26.04 installation (`amd64`), download `omb-install-*-ubuntu24.04-amd64.tar.gz` or `omb-install-*-ubuntu26.04-amd64.tar.gz` from the release assets. Pick the archive that matches the server's Ubuntu version. The archive includes the system packages and an installer that opens the `omb-setup` wizard. [Step-by-step offline installation](https://github.com/f0nwa/oh-my-boot_/blob/main/docs/en/installation.md#method-3-offline-installation-from-a-ready-to-use-archive)
 
 ## Release channels: `stable` and `dev`
 
@@ -20,11 +20,11 @@ The server's current channel is stored in `/var/lib/omb-deployment/CHANNEL`, whi
 
 ## Self-contained APT repository and `current.deb`
 
-On the build host, `scripts/offline-deb.py build` produces a self-contained `apt-repo` directory:
+To build your own offline bundle, create a signed local APT repository (`apt-repo`) with the system packages for the target Ubuntu release. [Building and verifying the repository](https://github.com/f0nwa/oh-my-boot_/blob/main/docs/en/offline-release.md#building-and-verifying-apt-repo)
 
 - a single `omb_<version>_amd64.deb` package (binaries in `/usr/bin/`, systemd units in `/usr/lib/systemd/system/`, helpers in `/usr/lib/omb/`, bootstrap schemas in `/usr/share/omb/bootstrap/`, cumulative migrations `/usr/share/omb/migrations/manifest.json`, and the embedded Wiki);
 - a local `Packages.gz` index and all transitive system `.deb` dependencies for the target Ubuntu release;
-- `repo-manifest.json` (format `2`) with checksums of all artifacts, system packages, boot assets (`iPXE`, `shim`, `wimboot`), `go.mod` modules, and the pinned `unattend` generator upstream;
+- `repo-manifest.json` (format `2`) with digests of the packages, index, and boot assets (`iPXE`, `shim`, `wimboot`), Go and module versions from `go.mod`, and the upstream `unattend-generator` commit;
 - cryptographic signature `repo-manifest.sig` (OpenSSL SHA-256).
 
 On the server itself, `/var/lib/omb-deployment/current.deb` retains a copy of the currently installed `omb` package (alongside `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`). Because of this, routine updates do not need the previous install archive or manual version/hash arguments — only the new `apt-repo` and public key.
@@ -76,7 +76,7 @@ What `offline-deploy.sh update` does:
 
 ## Offline dashboard updates
 
-On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open **System → OMB release** and click **Upload update…**. Choose a signed `.tar.gz` release archive for your Ubuntu version and click **Upload and verify**. **Install** appears after signature and compatibility checks. Installation continues if you close the tab. The release card shows progress and errors. If it reports **OMB recovery required**, run the `rollback` command above.
+On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open **System → OMB release** and click **Upload update…**. Choose the `omb-update-*.tar.gz` archive for the server's Ubuntu version and click **Upload and verify**. **Install** appears after signature and compatibility checks. Installation continues if you close the tab. The release card shows progress and errors. If it reports **OMB recovery required**, run the `rollback` command above.
 
 ## Console administration and online updates (`omb`)
 

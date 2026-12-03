@@ -6,7 +6,7 @@ To install from a ready-to-use archive on fresh Ubuntu 24.04 or 26.04, follow th
 
 A complete signed local APT repository (`apt-repo`) for a fresh installation contains `omb_<version>_amd64.deb`, the target Ubuntu release's system `.deb` dependencies, the `Packages.gz` index, `repo-manifest.json`, and an OpenSSL signature `repo-manifest.sig`. The `omb-update-*.tar.gz` archives from GitHub Releases assume the server already has its system dependencies installed.
 
-The release workflow builds separate `omb-install-<version>-ubuntu24.04-amd64.tar.gz` and `omb-install-<version>-ubuntu26.04-amd64.tar.gz` archives. It collects system packages from the corresponding Ubuntu repositories and checks in a container without network access that APT can obtain every required package from the finished repository. The archive includes `apt-repo`, the public key and the installer scripts.
+For a signed release, the workflow builds separate `omb-install-<version>-ubuntu24.04-amd64.tar.gz` and `omb-install-<version>-ubuntu26.04-amd64.tar.gz` archives. It collects system packages from the corresponding Ubuntu repositories and checks in a container without network access that APT can obtain every required package from the finished repository. The archive includes `apt-repo`, the public key and the installer scripts.
 
 Delta `tar.gz` archives and `from_commit` pinning are not used: any installed OMB version can be upgraded directly to any newer version, including multi-release jumps.
 
@@ -15,7 +15,7 @@ Delta `tar.gz` archives and `from_commit` pinning are not used: any installed OM
 Prepare the compiled binaries from a committed Git revision as described in [the offline installation guide](../offline-installation.md) and stage a payload directory containing:
 
 - `bin/` — eleven amd64 ELF binaries (`omb`, `omb-agent`, `omb-agentctl`, `omb-boot`, `omb-control`, `omb-controlctl`, `omb-images`, `omb-imagesctl`, `omb-setup`, `omb-update`, `omb-winiso-prepare`);
-- `deploy/systemd/` — six systemd units (`omb-agent.service`, `omb-boot.service`, `omb-control.service`, `omb-dnsmasq.service`, `omb-images.service`, `omb-update.service`, `omb-update.socket`, `omb-winiso@.service`);
+- `deploy/systemd/` — eight systemd units (`omb-agent.service`, `omb-boot.service`, `omb-control.service`, `omb-dnsmasq.service`, `omb-images.service`, `omb-update.service`, `omb-update.socket`, `omb-winiso@.service`);
 - `deploy/boot-assets/windows-profiles/` — WinPE profile templates (`omb-setup.cmd.in`, `winpeshl.ini`, and any additional templates);
 - `assets/` — pinned boot assets (`ipxeboot.tar.gz`, `ipxe-shimx64.efi`, `wimboot`);
 - `scripts/prepare-ubuntu-source.sh`, `scripts/fetch-ipxe.sh`, `scripts/offline-deploy.sh`, `scripts/offline-install-lib.sh`, `scripts/offline-deb.py`, `deploy/samba/smb.conf`;
@@ -23,11 +23,11 @@ Prepare the compiled binaries from a committed Git revision as described in [the
 - `deploy/sql/migrations/{omb_boot,omb_images,omb_control}/NNNN_name.sql` — cumulative SQL migrations;
 - `debs/` — local system `.deb` dependencies and `Packages.gz` with versions and SHA-256 digests.
 
-On the release host, build and sign the repository using an OpenSSL private key (never copied to target servers; distribute the public key separately):
+On the release host, build and sign the repository using an OpenSSL private key. Distribute the public key to the target servers. The example uses Ubuntu 24.04. For Ubuntu 26.04, change `--target-ubuntu` and use system packages from 26.04.
 
 ```sh
 python3 scripts/offline-deb.py build <payload-dir> <apt-repo> \
-  --version 0.2.0 --channel stable \
+  --version 0.2.0 --channel stable --target-ubuntu 24.04 \
   --commit COMMIT_SHA \
   --license LICENSE --sign-key signing-private.pem \
   [--go-mod go.mod] [--unattend-upstream internal/unattend/UPSTREAM.md]
@@ -37,7 +37,7 @@ python3 scripts/offline-deb.py build <payload-dir> <apt-repo> \
 
 - `omb_<version>_amd64.deb` (binaries under `/usr/bin/`, units under `/usr/lib/systemd/system/`, helpers under `/usr/lib/omb/`, bootstrap SQL under `/usr/share/omb/bootstrap/`, cumulative migrations and `/usr/share/omb/migrations/manifest.json`, and `/usr/share/omb/release.json` containing `channel`, `commit`, `display_version`, `package`, `source_repo`, `version`; `source_repo` is the GitHub `OWNER/REPO` set by `offline-deb.py build --source-repo`, defaulting to `$OMB_SOURCE_REPO`, `$GITHUB_REPOSITORY` or `f0nwa/oh-my-boot_`; the web UI builds its GitHub links from it and `omb update` uses it as the releases repository);
 - a combined `Packages.gz` index covering `omb` and all system dependencies;
-- `repo-manifest.json` (`format: 2`, target `ubuntu 26.04 amd64`, package metadata, `Packages.gz` and system `.deb` digests, boot asset digests, Go version and modules from `go.mod`, and the pinned `internal/unattend/UPSTREAM.md` commit) signed into `repo-manifest.sig`.
+- `repo-manifest.json` (format `2`) and its signature, `repo-manifest.sig`. The manifest records the target Ubuntu version (`24.04` or `26.04`) and `amd64` architecture, the package metadata, SHA-256 digests of `Packages.gz`, system `.deb` packages and boot assets, Go and module versions from `go.mod`, and the commit pinned in `internal/unattend/UPSTREAM.md`.
 
 Verify the repository signature and every file checksum without modifying the host:
 

@@ -2,13 +2,13 @@
 
 [Русская версия](../offline-installation.md)
 
-To install from a ready-to-use archive on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide](installation.md#method-3-offline-installation-from-a-ready-to-use-archive).
+To install from a ready-to-use archive on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide](installation.md#method-3-offline-installation-from-a-ready-to-use-archive). If you are building your own packaged release, follow the [signed APT repository guide](offline-release.md).
 
 The regular guides assume the server can reach the internet: packages come from `apt`, Go modules are downloaded during the build, and iPXE and wimboot are fetched from GitHub. This guide explains how to build a kit with everything needed on a machine that has internet access, move it to an isolated server, and install there without any outside connections.
 
 It covers only the replacements for steps that download something. Service configuration (`boot.env`, `control.env`, DHCP, storage, Samba) stays the same as in the [Boot installation](../installation.md), the [Control guide](control-installation.md) and the [Images guide](images-installation.md).
 
-> This procedure has not yet been tested on a server fully cut off from the internet. Record the result here after the first such installation.
+> The manual installation from binaries described below has yet to be tested on a server without internet access.
 
 ## What a regular installation downloads
 
@@ -236,7 +236,7 @@ From here the setup is the same as usual:
   ```
 - [Images guide](images-installation.md): `images.env`, storage, Windows profiles, the `deploy/boot-assets/windows-profiles/` templates in `/usr/share/omb/windows-profiles`, the `omb-iso` Samba user.
 
-`omb-agent.service` runs with `ProtectSystem=strict` and will not start if any path in its `ReadWritePaths` is missing. Before the first start, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-iso/profiles`, `/srv/omb/tftp/windows-profiles`, `/srv/omb/tftp/windows-answers`, `/srv/omb/tftp/windows-driver-wims` and `/srv/omb/tftp/windows-driver-configs` must exist. Owners and modes are given in the Images guide and in the drivers section of the Control guide.
+`omb-agent.service` runs with `ProtectSystem=strict`. Before starting it for the first time, create the required directories in `ReadWritePaths` whose entries have no `-` prefix. WinPE driver configuration files are stored in `/var/lib/omb/windows-driver-configs`. [`omb-agent.service` unit](../../deploy/systemd/omb-agent.service)
 
 For Ubuntu ISO preparation, also install `scripts/prepare-ubuntu-source.sh` and create the directories described in the [Boot installation guide](../installation.md). Python 3 must be available on the server, and the source registry directory must be owned by root.
 

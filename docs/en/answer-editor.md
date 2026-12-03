@@ -24,6 +24,8 @@ The **“Disk and setup”** section controls how the `windowsPE` pass behaves �
 - **“Wipe and partition the disk automatically”** — the editor strips the standard graphical installer components from `windowsPE` and runs a generated `X:\pe.cmd` script inside a `cmd.exe` console window: it picks the disk (by number, by size and type, or interactively), partitions it (`diskpart.exe`), applies the image (`dism.exe /Apply-Image`), makes the system partition bootable (`bcdboot.exe`), copies `unattend.xml` to `W:\Windows\Panther\unattend.xml`, and restarts (`wpeutil.exe reboot`). `pe.cmd` looks for the image as `<drive>:\sources\install.wim`, so for network installs the Windows image boot script (`omb-answer-setup.cmd`) maps the profile folder once more as `I:` and copies the selected script (`omb-answer.xml`) to `X:\autounattend.xml`. Windows profiles prepared previously can be updated by preparing the profile again.
 - **“Custom pe.cmd script”** — the same flow using your own `pe.cmd` script.
 
+During a network installation with automatic GPT partitioning, `Warning: bcdedit skipped.` means WinPE could not set Windows Boot Manager for the next boot. After this warning, `pe.cmd` continues the installation.
+
 ### “Edition and key” section and the activation key
 
 - The four top options in **“Edition and key”** (“Ask in Windows Setup”, “Edition with generic setup key”, “Custom product key”, “Key from firmware”) apply **only** when **“Windows Setup”** is selected under “Disk and setup”. In `pe.cmd` modes, the edition or image index is chosen under “What to install from the image” (for `dism.exe`), while the top block of “Edition and key” is ignored and not persisted on save.
@@ -59,13 +61,13 @@ Details: [internal/unattend/UPSTREAM.md](../../internal/unattend/UPSTREAM.md) (i
 
 ## Shared answer-file lists
 
-Library → Installation scripts has two tables: **Windows** and **Ubuntu**. Both have the same ten columns: name, designed for, added by, created, target disk / action, usage, state, checks by image, SHA-256 and actions.
+Library → Installation scripts has tables for Windows and Ubuntu. **Created** shows the date, time, and account that created or uploaded the script. **Changed** shows when and by whom the content, name, or description was last edited. A dash means no edit is recorded. Click the Changed heading to sort by edit date, or search for a username to find scripts they edited. The Windows and Ubuntu editors and the uploaded YAML viewer also show this information.
 
-“Added by” identifies the OMB account that created or uploaded the file, not necessarily the author of an external XML. Missing history is shown as “Unknown”. Creation dates include the time zone. “Designed for” shows extracted Windows script target chips (architecture, edition/index, language, partitioning, Win11 bypasses, key) or “Ubuntu Desktop” for Ubuntu; scripts are not hard-bound to a single ISO. When selecting a script in New boot (unified Installation script step starting with “No script — default”, capped at 5 items with search enabled when > 5 items), OMB runs three-layer compatibility checks against the selected Windows image: hard blocking mismatches (architecture, WIM index/edition), confirmable warnings (Win11 bypasses on Windows 10, language mismatch, MBR partitioning), and per-image manual verification status.
+**Designed for** shows Windows script settings from the XML (architecture, edition or index, language, partitioning, Windows 11 bypasses, and key) or **Ubuntu Desktop**. When you create a boot entry, OMB blocks architecture, edition, or index mismatches based on `install.wim` metadata, asks you to confirm compatibility warnings, and shows the manual check result for the selected image.
 
 “Ready” means the file has been saved and prepared for use in OMB. It does not confirm a successful OS installation. The state tooltip describes the checks performed; the SHA-256 tooltip contains the complete digest.
 
-Usage shows saved downloads with links and a separate count of published menu entries. Published entries retain their published component bindings when a saved download changes. Unavailable reference data is shown as unknown usage rather than zero.
+**Used in** shows links to saved boot entries and a separate count of published menu items. Each published item counts toward the script used when it was published, even if the boot entry has changed. If OMB cannot read usage data, it shows that usage is unknown.
 
 Windows disk descriptions come from unchanged editor settings or conservative XML analysis. Arbitrary commands are shown as script-defined actions with an unknown target. Finding no automatic partitioning does not guarantee data preservation. Ubuntu shows manual selection, installer-selected disk or an exact serial number. Row actions are grouped in the menu on the right and respect the account's role.
 
@@ -93,8 +95,11 @@ A dry run — the script on the current commit — changes no golden file or res
 
 ## Manual installation checks
 
-The Checks by image column in both answer-file tables records operators' test results per image (up to three recent entries inline plus a button for remaining history). Ready still describes technical file preparation. New files and copies start without a check.
+1. After installation, open the script row’s **Actions** menu (☰) and choose **Record result…**. Select **Installation succeeded** or **Installation failed**. For a Windows script, select the image you tested or leave **Not selected (general check)**. Fill in **Machine or model** and **Comment** if needed, then select **Record result**. OMB saves the author and date automatically.
+2. To see the entries, select **History** or **more N** in the **Checks by image** column. Use **Show more** to load earlier entries.
+3. To correct an entry, open its **Actions** menu (☰), choose **Edit**, make the changes, and select **Save changes**. The entry shows when it was changed alongside the original author and creation date.
+4. To remove an entry, choose **Delete** from its menu and confirm. OMB refreshes the table when you close the dialog. If you delete an image’s latest check, the table shows the previous one, if available.
 
-After testing a scenario, open its hamburger menu → Record result…. For Windows scripts, optionally select the tested Windows image (or leave “Not selected (general check)”), choose Installation succeeded or Installation failed, optionally enter the machine/model and a comment, then save. The server records the author and date. The latest entry per image determines the current status for that image; History retains previous entries and loads longer histories in batches. Changed content requires a new check. The observation applies to this answer file and the described test conditions.
+Administrators can edit or delete any entry. Operators can edit or delete their own entries. Observers can open the history. Changes to check history take effect without republishing the menu.
 
-Operators and administrators record results; observers can read history. Recording does not start an installation or require menu publication. Read failures are shown as unavailable information, not an untested file. Failed submissions keep the entered fields in the dialog.
+New scripts and copies show **Not checked**. If the script content changes, earlier checks are marked **For earlier content**. Test the new version and record a new result.

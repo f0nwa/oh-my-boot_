@@ -2,7 +2,9 @@
 
 [Русская версия](../dependencies.md)
 
-`oh my boot_` (OMB) is designed to run in air-gapped environments with no internet access: services are compiled into static Go binaries (`CGO_ENABLED=0`), the web UI uses no external CDNs or frontend frameworks, and PXE boot assets are pinned by version and SHA-256 checksum. When building a signed offline release, the list of Ubuntu `.deb` packages, boot assets, `go.mod` modules, and the pinned `unattend-generator` upstream commit are recorded in `repo-manifest.json` (see [Offline `.deb` releases](offline-release.md)).
+`oh my boot_` (OMB) runs without internet access. Services are compiled into static Go binaries (`CGO_ENABLED=0`), and the web UI loads its styles, scripts, and fonts from the OMB server.
+
+To check what a specific release contains, look at its signed `repo-manifest.json`. It records the versions and SHA-256 digests of the bundled system `.deb` packages, boot asset digests, the Go and module versions from `go.mod`, and the upstream `unattend-generator` commit. [Building and verifying an offline release](offline-release.md)
 
 ## 1. Go and Go Modules
 
@@ -79,9 +81,9 @@ Optional external components outside the default path:
 | Component | Version / Commit | License | Repository Path | Purpose |
 | --- | --- | --- | --- | --- |
 | **cschneegans/unattend-generator** | Commit `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../../internal/unattend/LICENSE-unattend-generator.txt) | Go port of the `autounattend.xml` generator and its `resource/` directory |
-| **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../../internal/oui/oui.go), [`LICENSE-oui-data`](../../internal/oui/LICENSE-oui-data) | NIC vendor lookup by MAC address prefix |
+| **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../../internal/oui/LICENSE-oui-data) | NIC vendor lookup by MAC address prefix |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../../internal/control/templates/fonts) | Local web UI fonts (embedded in `omb-control`) |
-| **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`testdata/autoinstall/autoinstall-schema-26.04.1.json`](../../testdata/autoinstall/README.md), [`SUBIQUITY-LICENSE`](../../testdata/autoinstall/SUBIQUITY-LICENSE) | Reference Ubuntu Autoinstall JSON Schema for tests and validation scripts |
+| **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../../testdata/autoinstall/SUBIQUITY-LICENSE) | Reference Ubuntu Autoinstall JSON Schema for tests and validation scripts |
 
 ## 5. Build and Verification Tools Only
 
@@ -90,7 +92,7 @@ These tools are used only on developer machines or in CI and are **not required*
 - **`.NET 8 SDK`** — regenerating `internal/unattend` golden fixtures via [`scripts/unattend-golden.sh`](../../scripts/unattend-golden.sh).
 - **`Docker` and `dpkg-dev`** — building and verifying air-gapped `.deb` bundles and local APT repositories for Ubuntu 24.04 and 26.04.
 - **`Node.js`** — syntax checking client scripts (`node --check internal/control/*.js`) and running browser UI scripts (`scripts/*.cjs`).
-- **`PowerShell` / `Pester`** — testing [`scripts/windows/Enable-MicrosoftUefiCA.ps1`](../../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1).
+- **`PowerShell` / `Pester`** — testing [`Enable-MicrosoftUefiCA.ps1`](../../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Test file](../../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Dependency Update Policy
 

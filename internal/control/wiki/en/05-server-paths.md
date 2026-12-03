@@ -22,7 +22,8 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | `/var/lib/omb-dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries | `omb-agent` |
 | `/var/lib/omb-images/iso/` | Local ISO storage (also the root for SMB `[iso]` share and SFTP) | `omb-images`, `omb-control`, `smbd` |
 | `/var/lib/omb-deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` | `offline-deploy.sh` |
-| `/srv/omb/tftp/` | TFTP and HTTP asset root: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (SHA-256 deduplicated), `windows-driver-configs/`, `ubuntu-sources/` | `omb-agent` |
+| `/srv/omb/tftp/` | TFTP and HTTP asset root: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (SHA-256 deduplicated), `ubuntu-sources/` | `omb-agent` |
+| `/var/lib/omb/windows-driver-configs/` | WinPE configurations for Windows and Strelec. `omb-boot` serves `omb-setup.cmd` scripts over HTTP on the PXE subnet | `omb-agent` |
 | `/mnt/omb-smb/<key>`, `/mnt/omb-nfs/<key>` | Read-only mount points for network storages (`*-upload/<key>` for write access) | `omb-agent` |
 | `/mnt/omb-iso/profiles/<id>` | Loopback mounts of Windows and Strelec ISOs (`mount -o loop,ro`) | `omb-winiso@` |
 | `/var/backups/omb/` | Pre-update backups (binaries, configs, DB dumps) | `offline-deploy.sh` |

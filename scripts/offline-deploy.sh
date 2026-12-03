@@ -690,7 +690,7 @@ detect_update_target() (
     source "$os_release" || fail 'Cannot read host OS release.'
     if [[ -z "$architecture" ]]; then architecture=$(dpkg --print-architecture); fi
     [[ ${ID:-} == ubuntu && ( ${VERSION_ID:-} == 24.04 || ${VERSION_ID:-} == 26.04 ) && "$architecture" == amd64 ]] ||
-        fail 'OMB package updates require Ubuntu 24.04 or 26.04 amd64.'
+        fail 'OMB packages require Ubuntu 24.04 or 26.04 amd64.'
     printf '%s\n' "$VERSION_ID"
 )
 

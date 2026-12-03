@@ -2,7 +2,7 @@
 
 [Русская версия](../offline-installation.md)
 
-To install the release `.deb` on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide with SFTP package transfer](installation.md#method-3-offline-installation-from-deb-packages).
+To install from a ready-to-use archive on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide](installation.md#method-3-offline-installation-from-a-ready-to-use-archive).
 
 The regular guides assume the server can reach the internet: packages come from `apt`, Go modules are downloaded during the build, and iPXE and wimboot are fetched from GitHub. This guide explains how to build a kit with everything needed on a machine that has internet access, move it to an isolated server, and install there without any outside connections.
 

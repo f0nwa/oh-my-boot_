@@ -305,6 +305,83 @@ class OfflineDebTestCase(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_pack_install_requires_and_includes_system_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload, license_file = self.make_payload(root)
+            build_args = (
+                "--version", "0.2.0", "--channel", "stable", "--commit", COMMIT_SHA,
+                "--license", str(license_file), "--sign-key", str(self.private_key),
+                "--target-ubuntu", "24.04",
+            )
+            update_repo = root / "update-repo"
+            built = self.run_cli("build", str(payload), str(update_repo), *build_args)
+            self.assertEqual(built.returncode, 0, built.stderr)
+
+            archive = root / "omb-install.tar.gz"
+            key_args = ("--public-key", str(self.public_key))
+            rejected = self.run_cli("pack-install", str(update_repo), str(archive), *key_args)
+            self.assertIn("missing installation dependencies", rejected.stderr)
+            self.assertFalse(archive.exists())
+
+            debs = payload / "debs"
+            records = [gzip.decompress((debs / "Packages.gz").read_bytes()).decode().strip()]
+            for package in (
+                "ca-certificates", "cifs-utils", "curl", "dnsmasq-base", "nfs-common",
+                "openssl", "postgresql", "python3", "samba", "wimtools",
+            ):
+                filename = f"{package}_1.0_amd64.deb"
+                data = package.encode()
+                (debs / filename).write_bytes(data)
+                records.append(
+                    f"Package: {package}\nVersion: 1.0\nArchitecture: amd64\n"
+                    f"Filename: ./{filename}\nSize: {len(data)}\nSHA256: {sha256_bytes(data)}"
+                )
+            (debs / "Packages.gz").write_bytes(gzip.compress("\n\n".join(records).encode()))
+            install_repo = root / "install-repo"
+            built = self.run_cli("build", str(payload), str(install_repo), *build_args)
+            self.assertEqual(built.returncode, 0, built.stderr)
+
+            mixed_key = root / "mixed.pem"
+            mixed_key.write_bytes(self.public_key.read_bytes() + self.private_key.read_bytes())
+            rejected = self.run_cli("pack-install", str(install_repo), str(archive), "--public-key", str(mixed_key))
+            self.assertIn("refusing to embed private key", rejected.stderr)
+            self.assertFalse(archive.exists())
+
+            packed = self.run_cli("pack-install", str(install_repo), str(archive), *key_args)
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            bundle = root / "omb-install"
+            (bundle / "scripts").mkdir(parents=True)
+            with tarfile.open(archive, "r:gz") as contents:
+                prefix = "omb-install/"
+                self.assertEqual(set(contents.getnames()), {
+                    prefix + "install.sh", prefix + "omb-release-public.pem",
+                    prefix + "scripts/offline-deploy.sh", prefix + "scripts/offline-install-lib.sh",
+                    prefix + "scripts/offline-deb.py",
+                    *(prefix + "apt-repo/" + path.name for path in install_repo.iterdir()),
+                })
+                self.assertEqual(
+                    contents.extractfile(prefix + "omb-release-public.pem").read(), self.public_key.read_bytes(),
+                )
+                self.assertEqual(
+                    contents.extractfile(prefix + "apt-repo/postgresql_1.0_amd64.deb").read(), b"postgresql",
+                )
+                self.assertEqual(
+                    json.load(contents.extractfile(prefix + "apt-repo/repo-manifest.json"))["target"]["version_id"],
+                    "24.04",
+                )
+                self.assertTrue(contents.getmember(prefix + "install.sh").mode & stat.S_IXUSR)
+                (bundle / "install.sh").write_bytes(contents.extractfile(prefix + "install.sh").read())
+
+            (bundle / "scripts/offline-deploy.sh").write_text('printf "%s\\n" "$@"\n')
+            invoked = subprocess.run(
+                ["bash", str(bundle / "install.sh")], cwd=root,
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(invoked.stdout.splitlines(), [
+                "install", str(bundle / "apt-repo"), str(bundle / "omb-release-public.pem"),
+            ])
+
     def test_build_and_verify_repo_empty_migrations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

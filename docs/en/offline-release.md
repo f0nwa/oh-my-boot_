@@ -1,10 +1,12 @@
-# Self-contained offline OMB release for Ubuntu 26.04 amd64
+# Self-contained offline OMB release for Ubuntu 24.04 and 26.04 amd64
 
 [Русская версия и подробное руководство](../offline-release.md).
 
-To install the release `.deb` on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide with SFTP package transfer](installation.md#method-3-offline-installation-from-deb-packages).
+To install from a ready-to-use archive on fresh Ubuntu 24.04 or 26.04, follow the [step-by-step guide](installation.md#method-3-offline-installation-from-a-ready-to-use-archive).
 
 A complete signed local APT repository (`apt-repo`) for a fresh installation contains `omb_<version>_amd64.deb`, the target Ubuntu release's system `.deb` dependencies, the `Packages.gz` index, `repo-manifest.json`, and an OpenSSL signature `repo-manifest.sig`. The `omb-update-*.tar.gz` archives from GitHub Releases assume the server already has its system dependencies installed.
+
+The release workflow builds separate `omb-install-<version>-ubuntu24.04-amd64.tar.gz` and `omb-install-<version>-ubuntu26.04-amd64.tar.gz` archives. It collects system packages from the corresponding Ubuntu repositories and checks in a container without network access that APT can obtain every required package from the finished repository. The archive includes `apt-repo`, the public key and the installer scripts.
 
 Delta `tar.gz` archives and `from_commit` pinning are not used: any installed OMB version can be upgraded directly to any newer version, including multi-release jumps.
 
@@ -94,7 +96,7 @@ Dashboard updates upgrade the OMB package within the installed channel. The upda
 Copy `scripts/offline-deploy.sh`, `scripts/offline-install-lib.sh`, and `scripts/offline-deb.py` together into the same directory on the target Ubuntu host alongside `<apt-repo>` and `<public-key>`:
 
 ```sh
-# 1. Fresh installation on a clean Ubuntu 26.04 amd64 host (interactive omb-setup wizard)
+# 1. Fresh installation on Ubuntu 24.04 or 26.04 amd64 (interactive omb-setup wizard)
 sudo bash scripts/offline-deploy.sh install <apt-repo> <public-key>
 
 #    Positional form without interactive network selection (prompts for initial admin password)
@@ -110,7 +112,7 @@ sudo bash scripts/offline-deploy.sh rollback <management-ip>
 ### Fresh installation (`install`)
 
 - Requires a clean machine with no existing `/etc/omb`, `/srv/omb/tftp`, `/var/lib/omb-deployment`, or `omb-control`.
-- Verifies `<apt-repo>`, installs system `.deb`s and `omb` offline via `unshare --net` APT (refusing if any already-installed system package would be upgraded), and in the short form (`install <apt-repo> <public-key>`) launches the interactive `omb-setup --install-mode offline` wizard; in the positional form it creates `omb-boot`, `omb-control`, `omb-images`, `omb-iso` accounts and PostgreSQL databases, loads `/usr/share/omb/bootstrap/` schemas, and seeds `schema_migrations` from `/usr/share/omb/migrations/manifest.json`.
+- Verifies `<apt-repo>` and installs `omb` and its dependencies with APT in an isolated network namespace (`unshare --net`). APT can upgrade required system dependencies from the local repository and stops if installation would remove an existing package. The short form (`install <apt-repo> <public-key>`) starts the interactive `omb-setup --install-mode offline` wizard. The positional form uses the supplied IP and PXE settings.
 - Extracts pinned boot assets, generates `/etc/omb/secrets.key` and `/var/lib/omb-control/control.{crt,key}`, and saves `/var/lib/omb-deployment/{current.deb,PACKAGE,PACKAGE_SHA256,CHANNEL,COMMIT}`.
 - When a PXE interface and DHCP mode (`proxy` or `full`) are selected in `omb-setup`, `omb-dnsmasq` and Samba (`smbd` and `/etc/samba/smb.conf`) are configured and started automatically. If PXE setup is deferred (or the positional form is used), DHCP and Samba stay disabled until PXE settings are applied in the web panel (**System → Network**), where `omb-agent` automatically syncs `omb-dnsmasq` and `/etc/samba/smb.conf` (`none` uses the reserved `omb-pxe-off` placeholder). See the [installation guide](installation.md) for the full `omb-setup` walkthrough.
 

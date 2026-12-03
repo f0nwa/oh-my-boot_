@@ -12,6 +12,7 @@ import (
 	"omb/internal/network"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -783,42 +784,140 @@ VALUES ($1,now(),now(),$2,$3,$4,$5,true,now()) ON CONFLICT (mac) DO NOTHING`, it
 	return tx.Commit(ctx)
 }
 
-// MacRules returns the MAC prefix rules.
+// MacRules returns the MAC prefix rules with all of their prefixes.
 func (s Store) MacRules(ctx context.Context) ([]MacRule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT prefix,title,manufacturer,note,network_driver FROM mac_prefix_rules ORDER BY prefix`)
+	rows, err := s.Pool.Query(ctx, `SELECT id,title,manufacturer,note,network_driver FROM mac_prefix_rules ORDER BY title,id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []MacRule
+	indexByID := make(map[int64]int)
 	for rows.Next() {
 		var r MacRule
-		if err := rows.Scan(&r.Prefix, &r.Title, &r.Manufacturer, &r.Note, &r.NetworkDriver); err != nil {
+		if err := rows.Scan(&r.ID, &r.Title, &r.Manufacturer, &r.Note, &r.NetworkDriver); err != nil {
 			return nil, err
 		}
+		indexByID[r.ID] = len(out)
 		out = append(out, r)
 	}
-	return out, rows.Err()
-}
-
-// AddMacRule adds a rule; false when the prefix already has one.
-func (s Store) AddMacRule(ctx context.Context, r MacRule) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO mac_prefix_rules (prefix,title,manufacturer,note,network_driver) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (prefix) DO NOTHING`, r.Prefix, r.Title, r.Manufacturer, r.Note, r.NetworkDriver)
-	if err != nil {
-		return false, err
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return tag.RowsAffected() == 1, nil
+	if len(out) == 0 {
+		return out, nil
+	}
+	prows, err := s.Pool.Query(ctx, `SELECT rule_id,prefix FROM mac_prefix_rule_prefixes ORDER BY prefix`)
+	if err != nil {
+		return nil, err
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var ruleID int64
+		var prefix string
+		if err := prows.Scan(&ruleID, &prefix); err != nil {
+			return nil, err
+		}
+		if idx, ok := indexByID[ruleID]; ok {
+			out[idx].Prefixes = append(out[idx].Prefixes, prefix)
+			if out[idx].Prefix == "" {
+				out[idx].Prefix = prefix
+			}
+		}
+	}
+	return out, prows.Err()
 }
 
-// EditMacRule changes a rule's title, maker and note.
-func (s Store) EditMacRule(ctx context.Context, r MacRule) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE mac_prefix_rules SET title=$2,manufacturer=$3,note=$4,network_driver=$5,updated_at=now() WHERE prefix=$1`, r.Prefix, r.Title, r.Manufacturer, r.Note, r.NetworkDriver)
+func checkMacRulePrefixConflict(ctx context.Context, tx pgx.Tx, prefixes []string, excludeRuleID int64) error {
+	var conflictPrefix, conflictTitle string
+	err := tx.QueryRow(ctx, `SELECT p.prefix, r.title
+FROM mac_prefix_rule_prefixes p
+JOIN mac_prefix_rules r ON r.id = p.rule_id
+WHERE p.prefix = ANY($1) AND p.rule_id <> $2
+ORDER BY p.prefix
+LIMIT 1`, prefixes, excludeRuleID).Scan(&conflictPrefix, &conflictTitle)
+	if err == nil {
+		return &errMacRulePrefixConflict{Prefix: conflictPrefix, Title: conflictTitle}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	return err
 }
 
-// DeleteMacRule removes a rule.
-func (s Store) DeleteMacRule(ctx context.Context, prefix string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM mac_prefix_rules WHERE prefix=$1`, prefix)
+func mapPrefixUniqueViolation(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return &errMacRulePrefixConflict{}
+	}
+	return err
+}
+
+// AddMacRule adds a rule with one or more prefixes; returns errMacRulePrefixConflict
+// if any prefix already belongs to another rule.
+func (s Store) AddMacRule(ctx context.Context, r MacRule) (int64, error) {
+	prefixes := r.NormalizedPrefixes()
+	if len(prefixes) == 0 {
+		return 0, fmt.Errorf("mac rule has no prefixes")
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkMacRulePrefixConflict(ctx, tx, prefixes, 0); err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO mac_prefix_rules (title,manufacturer,note,network_driver) VALUES ($1,$2,$3,$4) RETURNING id`, r.Title, r.Manufacturer, r.Note, r.NetworkDriver).Scan(&id); err != nil {
+		return 0, err
+	}
+	for _, p := range prefixes {
+		if _, err := tx.Exec(ctx, `INSERT INTO mac_prefix_rule_prefixes (prefix,rule_id) VALUES ($1,$2)`, p, id); err != nil {
+			return 0, mapPrefixUniqueViolation(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// EditMacRule replaces a rule's fields and prefixes atomically.
+func (s Store) EditMacRule(ctx context.Context, r MacRule) error {
+	prefixes := r.NormalizedPrefixes()
+	if len(prefixes) == 0 {
+		return fmt.Errorf("mac rule has no prefixes")
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkMacRulePrefixConflict(ctx, tx, prefixes, r.ID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mac_prefix_rules SET title=$2,manufacturer=$3,note=$4,network_driver=$5,updated_at=now() WHERE id=$1`, r.ID, r.Title, r.Manufacturer, r.Note, r.NetworkDriver)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errMacRuleNotFound
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mac_prefix_rule_prefixes WHERE rule_id=$1`, r.ID); err != nil {
+		return err
+	}
+	for _, p := range prefixes {
+		if _, err := tx.Exec(ctx, `INSERT INTO mac_prefix_rule_prefixes (prefix,rule_id) VALUES ($1,$2)`, p, r.ID); err != nil {
+			return mapPrefixUniqueViolation(err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteMacRule removes a rule and its prefixes (via ON DELETE CASCADE).
+func (s Store) DeleteMacRule(ctx context.Context, id int64) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM mac_prefix_rules WHERE id=$1`, id)
 	return err
 }
 
@@ -851,7 +950,7 @@ ON CONFLICT (mac) DO UPDATE SET dhcp_ignored=$2,updated_at=now()`, mac, ignored)
 
 // BootDriverRules reads one consistent snapshot of all explicit selections.
 func (s Store) BootDriverRules(ctx context.Context) ([]network.BootDriverRule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END FROM machines WHERE dhcp_ignored OR network_driver<>'' UNION ALL SELECT prefix,network_driver FROM mac_prefix_rules WHERE network_driver<>''`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END FROM machines WHERE dhcp_ignored OR network_driver<>'' UNION ALL SELECT p.prefix, r.network_driver FROM mac_prefix_rule_prefixes p JOIN mac_prefix_rules r ON r.id = p.rule_id WHERE r.network_driver<>''`)
 	if err != nil {
 		return nil, err
 	}

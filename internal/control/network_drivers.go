@@ -18,14 +18,19 @@ func effectiveNetworkDriver(info MachineInfo, rules macRules, defaultDriver stri
 		return EffectiveNetworkDriver{Driver: info.NetworkDriver, Source: "machine"}
 	}
 	var best *MacRule
+	var bestPrefix string
 	for i := range rules {
 		rule := &rules[i]
-		if rule.NetworkDriver != "" && strings.HasPrefix(info.MAC, rule.Prefix+":") && (best == nil || len(rule.Prefix) > len(best.Prefix)) {
+		if rule.NetworkDriver == "" {
+			continue
+		}
+		if matched, ok := rule.MatchesMAC(info.MAC); ok && len(matched) > len(bestPrefix) {
 			best = rule
+			bestPrefix = matched
 		}
 	}
 	if best != nil {
-		return EffectiveNetworkDriver{Driver: best.NetworkDriver, Source: "prefix", Prefix: best.Prefix}
+		return EffectiveNetworkDriver{Driver: best.NetworkDriver, Source: "prefix", Prefix: bestPrefix}
 	}
 	if defaultDriver == "" {
 		defaultDriver = "ipxe"

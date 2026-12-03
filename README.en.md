@@ -130,11 +130,7 @@ sudo apt install ./omb_<version>_amd64.deb
 sudo omb-setup
 ```
 
-**3. Offline air-gapped install (from a signed `apt-repo`):**
-
-```sh
-sudo bash scripts/offline-deploy.sh install <apt-repo> <public-key>
-```
+**3. Offline installation on fresh Ubuntu 24.04 or 26.04 LTS.** Download the packages, transfer them over SFTP and run the setup wizard. [Step-by-step instructions](docs/en/installation.md#method-3-offline-installation-from-deb-packages)
 
 **4. Ready-to-boot VM for Proxmox VE / ESXi (`.qcow2.xz` and `.ova`, Ubuntu 24.04 LTS):**
 

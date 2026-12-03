@@ -7,8 +7,7 @@ This is the unified guide for a fresh, container-free installation of OMB on Ubu
 ## Server requirements
 
 - **OS and architecture:**
-  - **Ubuntu 26.04 LTS amd64** — primary target OS (required for offline releases, recommended for online installs).
-  - **Ubuntu 24.04 LTS amd64** — supported for online installation (other versions can be overridden in `install.sh` with `--force-os`).
+  - **Ubuntu 24.04 or 26.04 LTS, amd64** — for online and offline `.deb` installations. The `install.sh` script accepts `--force-os` for other versions.
 - **Hardware resources:**
   - **Minimum** *(ISOs stored on external SMB/NFS)*: 2 vCPU (`x86_64`), 2 GB RAM, 20 GB disk, 1 GbE.
   - **Recommended** *(local ISO storage and concurrent installs)*: 4+ vCPU (faster `boot.wim` driver builds), 4–8 GB RAM (PostgreSQL + Linux page cache), 60–100+ GB SSD.
@@ -87,27 +86,72 @@ sudo omb-setup
 
 `apt install` pulls in the required system dependencies (`postgresql`, `dnsmasq-base`, `samba`, `cifs-utils`, `nfs-common`, `wimtools`, etc.), and `omb-setup` initializes databases, keys, certificates, and services.
 
-## Method 3: Offline air-gapped install
+## Method 3: Offline installation from `.deb` packages
 
-For isolated servers without internet access, use a signed local APT repository (`apt-repo`) built as described in the [offline release guide](offline-release.md).
+You need a fresh Ubuntu Server 24.04 or 26.04 LTS (`amd64`), an account with SSH, SFTP and `sudo` access, and a separate Ubuntu machine with internet access to download the packages. The installation uses `omb_*.deb` and its system dependencies. The release files named `omb-update-*.tar.gz` are for updating an existing OMB installation.
 
-Copy `<apt-repo>`, the release public key `<public-key>`, and the three deployment files (`scripts/offline-deploy.sh`, `scripts/offline-install-lib.sh`, `scripts/offline-deb.py`) into the same directory on the target Ubuntu 26.04 amd64 server.
+### 1. Create a directory on the server
 
-**Interactive install (recommended):**
-
-```sh
-sudo bash scripts/offline-deploy.sh install <apt-repo> <public-key>
-```
-
-The script verifies the repository signature and checksums, installs system `.deb` packages and `omb` via `apt-get` inside an isolated network namespace (`unshare --net`), and hands off to the interactive `omb-setup --install-mode offline` wizard.
-
-**Positional non-interactive form:**
+Connect over SSH. Replace `operator` and `192.0.2.10` with your username and your server's IP address.
 
 ```sh
-sudo bash scripts/offline-deploy.sh install <apt-repo> <public-key> <management-ip> [pxe-interface|none]
+ssh operator@192.0.2.10
 ```
 
-In this form, DHCP and Samba stay disabled until you configure the PXE network in the web panel. Passing `none` or omitting the fourth positional argument sets `OMB_CONTROL_INTERFACES=omb-pxe-off` in `/etc/omb/control.env` (so enabling PXE later requires updating `OMB_CONTROL_INTERFACES` in `/etc/omb/control.env` and restarting `omb-control`). By contrast, interactive `offline-deploy.sh install <apt-repo> <public-key>` automatically populates `OMB_CONTROL_INTERFACES` with detected interfaces for web-only PXE setup.
+Create the installation directory in the SSH session and print its full path.
+
+```sh
+mkdir -p ~/omb-offline && cd ~/omb-offline && pwd
+```
+
+`pwd` prints the destination for the SFTP upload, for example `/home/operator/omb-offline`.
+
+### 2. Download the packages on a machine with internet access
+
+Use a fresh Ubuntu `amd64` machine installed from the same image and with the same set of packages as the target server. Create an empty directory on this machine.
+
+```sh
+mkdir -p ~/omb-offline
+```
+
+Download one `omb_*_amd64.deb` package and `SHA256SUMS` from the same release into the directory. [GitHub Releases](https://github.com/f0nwa/oh-my-boot_/releases/latest)
+
+Verify the package checksum and download its dependencies.
+
+```sh
+cd ~/omb-offline &&
+sha256sum --ignore-missing -c SHA256SUMS &&
+sudo apt-get update &&
+sudo apt-get -o Dir::Cache::archives="$PWD" \
+  --download-only --no-install-recommends install ./omb_*_amd64.deb
+```
+
+APT saves the missing dependencies in the same directory.
+
+### 3. Transfer the packages and install OMB
+
+Connect to the same server over SFTP with the same username. Upload **all `.deb` files** to the directory printed by `pwd` in step 1.
+
+Return to the SSH session and run the following command.
+
+```sh
+cd ~/omb-offline &&
+sudo apt-get -o Dir::Etc::sourcelist=/dev/null \
+  -o Dir::Etc::sourceparts=- \
+  --no-install-recommends --no-remove install ./*.deb
+```
+
+This command uses local packages. If APT reports `unmet dependencies`, check that you uploaded every `.deb` and collected the packages for the same Ubuntu release. Then retry with the full set of packages.
+
+### 4. Run the setup wizard and sign in
+
+```sh
+sudo omb-setup --install-mode offline
+```
+
+Choose the language and the web panel's IPv4 address, set the `admin` password (at least 12 characters), and confirm the installation. You can choose to configure PXE later in the web panel. When the wizard finishes, open `https://SERVER-IP:8443` with the IP address you selected and sign in as `admin`.
+
+To install from a signed local APT repository, see the [`apt-repo` deployment instructions](offline-release.md#deployment-updates-and-rollback-offline-deploysh).
 
 ## Method 4: Ready-to-boot VM for Proxmox VE / ESXi (`.qcow2.xz` and `.ova`)
 

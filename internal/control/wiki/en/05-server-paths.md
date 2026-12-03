@@ -45,4 +45,12 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 ## `omb-agent.service` sandboxing
 
-`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-iso/profiles`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
+`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-local`, `/mnt/omb-iso/profiles`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
+
+## Moving data to another disk and local folders
+
+When the system disk is small, OMB's heavy directories (`iso`, `tftp`, `drivers`, `uefica-usb`) can be placed on a separate mounted disk (for example, `/data/omb`) via managed systemd bind-mount units:
+
+- **During initial setup:** `omb-setup` automatically offers detected non-root mounted partitions (or pass `--data-dir /data/omb`).
+- **On an existing server or OVA/QCOW2:** run `sudo omb relocate-data /data/omb`. The command checks free space, stops OMB services, copies and verifies the data, enables bind-mount units with `RequiresMountsFor=`, and rolls back on failure. Previous data is kept until `sudo omb relocate-data --cleanup-old`; check status with `omb relocate-data --status`.
+- **Additional local folders:** on **Library → Storages** (`/storages`), choose **Connect storage ▾ → Local folder** to attach any mounted host directory (bind-mounted under `/mnt/omb-local/<key>` without restarting services, with automatic `ro`/`rw` detection). Removing the storage never deletes the underlying host files.

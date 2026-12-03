@@ -515,7 +515,7 @@ func (l machineList) ExportLink() string {
 		v.Set("q", l.Query)
 	}
 	if l.RuleFilter != nil {
-		v.Set("rule", l.RuleFilter.Prefix)
+		v.Set("rule", l.RuleFilter.FilterValue())
 	}
 	if len(v) == 0 {
 		return "/machines.csv"

@@ -67,8 +67,8 @@
     if (ruleAddBtn && ruleCreateDialog && typeof ruleCreateDialog.showModal === 'function') {
       ev.preventDefault();
       ruleCreateDialog.showModal();
-      var prefixInput = ruleCreateDialog.querySelector('input[name="prefix"]');
-      if (prefixInput) prefixInput.focus();
+      var titleField = ruleCreateDialog.querySelector('input[name="title"]') || ruleCreateDialog.querySelector('textarea[name="prefixes"]');
+      if (titleField) titleField.focus();
       return;
     }
 
@@ -133,27 +133,28 @@
     var ruleEditBtn = ev.target.closest('[data-rule-edit-btn]');
     if (ruleEditBtn && ruleEditDialog && typeof ruleEditDialog.showModal === 'function') {
       ev.preventDefault();
-      var prefix = ruleEditBtn.getAttribute('data-prefix') || '';
+      var ruleId = ruleEditBtn.getAttribute('data-id') || '';
+      var prefixes = ruleEditBtn.getAttribute('data-prefixes') || '';
       var title = ruleEditBtn.getAttribute('data-title') || '';
       var ruleMaker = ruleEditBtn.getAttribute('data-maker') || '';
       var driver = ruleEditBtn.getAttribute('data-driver') || '';
       var ruleNote = ruleEditBtn.getAttribute('data-note') || '';
 
-      var prefixEl = document.getElementById('edit-rule-prefix');
-      if (prefixEl) prefixEl.textContent = prefix;
-
       var ruleEditForm = document.getElementById('rule-edit-form');
       if (ruleEditForm) {
-        ruleEditForm.action = '/machine-rules/' + prefix;
+        ruleEditForm.action = '/machine-rules/' + ruleId;
       }
 
       var ruleDeleteForm = document.getElementById('rule-delete-form');
       if (ruleDeleteForm) {
-        ruleDeleteForm.action = '/machine-rules/' + prefix + '/delete';
+        ruleDeleteForm.action = '/machine-rules/' + ruleId + '/delete';
       }
 
       var titleInput = document.getElementById('edit-rule-title');
       if (titleInput) titleInput.value = title;
+
+      var prefixesInput = document.getElementById('edit-rule-prefixes');
+      if (prefixesInput) prefixesInput.value = prefixes;
 
       var ruleMakerInput = document.getElementById('edit-rule-maker');
       if (ruleMakerInput) ruleMakerInput.value = ruleMaker;

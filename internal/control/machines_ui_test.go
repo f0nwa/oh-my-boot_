@@ -154,9 +154,9 @@ func TestMachineEditSaveButtonInitiallyDisabled(t *testing.T) {
 
 func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 	store := newRulesBook("admin")
-	r := store.rules["bc:24:11"]
+	r := store.rules[1]
 	r.NetworkDriver = "snp"
-	store.rules["bc:24:11"] = r
+	store.rules[1] = r
 	s := &Server{Store: store}
 
 	body := libraryGet(t, s, "/machines")
@@ -207,7 +207,7 @@ func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 	}
 	rulesBody := libraryGet(t, s, "/machine-rules")
 	for _, want := range []string{
-		`<td class="mono rule-prefix">bc:24:11</td>`,
+		`<span class="mono prefix-chip">bc:24:11</span>`,
 		`<span class="chip">прошивки (snponly)</span>`,
 		`class="mono rule-count">2</a>`,
 	} {

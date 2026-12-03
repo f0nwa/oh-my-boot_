@@ -44,9 +44,9 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 					book.machines[mac] = m
 				}
 				if source == "prefix" {
-					r := book.rules["bc:24:11"]
+					r := book.rules[1]
 					r.NetworkDriver = "snp"
-					book.rules[r.Prefix] = r
+					book.rules[r.ID] = r
 				}
 				client := ueficaAgentClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/config" {
@@ -101,12 +101,12 @@ func TestMacRuleNetworkDriver(t *testing.T) {
 	for _, lang := range []string{"ru", "en"} {
 		book := newRulesBook("operator")
 		book.user.Language = lang
-		r := book.rules["bc:24:11"]
+		r := book.rules[1]
 		r.NetworkDriver = "snp"
-		book.rules[r.Prefix] = r
+		book.rules[r.ID] = r
 		s := &Server{Store: book}
 		body := libraryGet(t, s, "/machine-rules")
-		if !strings.Contains(body, `data-prefix="bc:24:11"`) || !strings.Contains(body, `data-driver="snp"`) {
+		if !strings.Contains(body, `data-id="1"`) || !strings.Contains(body, `data-prefixes="bc:24:11"`) || !strings.Contains(body, `data-driver="snp"`) {
 			t.Fatal("missing rule edit button with driver")
 		}
 		formRE := regexp.MustCompile(`(?s)<form[^>]*id="rule-edit-form"[^>]*>(.*?)</form>`)
@@ -115,18 +115,18 @@ func TestMacRuleNetworkDriver(t *testing.T) {
 			t.Fatal("missing rule form")
 		}
 		checkDriverSelect(t, m[1], "network_driver", "", []string{"", "ipxe", "snp"})
-		res := menuPost(t, s, "/machine-rules/bc:24:11", url.Values{"title": {"rule"}, "network_driver": {"ipxe"}, "q": {"laptop"}})
-		if res.Code != 303 || book.rules["bc:24:11"].NetworkDriver != "ipxe" {
+		res := menuPost(t, s, "/machine-rules/1", url.Values{"prefixes": {"bc:24:11"}, "title": {"rule"}, "network_driver": {"ipxe"}, "q": {"laptop"}})
+		if res.Code != 303 || book.rules[1].NetworkDriver != "ipxe" {
 			t.Fatalf("edit=%d %+v", res.Code, book.rules)
 		}
 		if loc := res.Header().Get("Location"); !strings.HasPrefix(loc, "/machine-rules?") || !strings.Contains(loc, "q=laptop") {
 			t.Fatalf("lost table context: %s", loc)
 		}
-		res = menuPost(t, s, "/machine-rules", url.Values{"prefix": {"00:1b:21"}, "title": {"new"}, "network_driver": {"snp"}})
-		if res.Code != 303 || book.rules["00:1b:21"].NetworkDriver != "snp" {
+		res = menuPost(t, s, "/machine-rules", url.Values{"prefixes": {"00:1b:21"}, "title": {"new"}, "network_driver": {"snp"}})
+		if res.Code != 303 || book.rules[3].NetworkDriver != "snp" {
 			t.Fatalf("add=%d %+v", res.Code, book.rules)
 		}
-		res = menuPost(t, s, "/machine-rules", url.Values{"prefix": {"00:1b:22"}, "form": {"rule"}, "network_driver": {"snp"}})
+		res = menuPost(t, s, "/machine-rules", url.Values{"prefixes": {"00:1b:22"}, "form": {"rule"}, "network_driver": {"snp"}})
 		addRE := regexp.MustCompile(`(?s)<form[^>]*method="post"[^>]*action="/machine-rules"[^>]*>(.*?)</form>`)
 		m = addRE.FindStringSubmatch(res.Body.String())
 		if res.Code != 400 || len(m) != 2 {

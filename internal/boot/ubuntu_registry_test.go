@@ -151,6 +151,7 @@ func TestUbuntuRegistryServesOnlyVerifiedSourceAndAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publisher.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	h, err := NewDynamicHandlerWithISO(assetsRoot, publisher, nil, "")
 	if err != nil {
 		t.Fatal(err)

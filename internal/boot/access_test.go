@@ -119,3 +119,18 @@ func TestHTTPHandlerUsesDynamicAccessPolicyAndControlAPI(t *testing.T) {
 		t.Fatalf("GET /access = %+v", got)
 	}
 }
+
+func TestAccessPolicyDefaultsToLoopbackWithoutConfig(t *testing.T) {
+	m := NewAccessPolicyManager(filepath.Join(t.TempDir(), "access.json"), "")
+	if !m.Allows("127.0.0.1:12345") {
+		t.Fatal("default access policy should allow 127.0.0.1")
+	}
+	for _, remote := range []string{"10.30.0.10:12345", "10.30.0.100:12345", "192.168.10.50:12345"} {
+		if m.Allows(remote) {
+			t.Fatalf("default access policy must not allow %s before PXE is configured", remote)
+		}
+	}
+	if p := m.Current(); p.Mode != AccessModeSubnets || len(p.Subnets) != 1 || p.Subnets[0] != "127.0.0.1/32" {
+		t.Fatalf("default policy = %+v, want 127.0.0.1/32", p)
+	}
+}

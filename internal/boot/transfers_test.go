@@ -142,10 +142,7 @@ func TestTransferCancelEndpointAbortsInFlightTransfer(t *testing.T) {
 
 func TestHelloRecordsMachineDetails(t *testing.T) {
 	var events []Event
-	h, err := NewHandler(t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 	req := httptest.NewRequest(http.MethodGet, "/boot/hello?mac=bc:24:11:52:02:37&manufacturer=Dell%20Inc.&product=OptiPlex%207090&serial=7XK2JQ3&uuid=4c4c4544-0058&platform=efi&evil=1", nil)
 	req.RemoteAddr = "10.30.0.10:1234"
 	res := httptest.NewRecorder()
@@ -163,10 +160,7 @@ func TestHelloRecordsMachineDetails(t *testing.T) {
 // "Standard PC (Q35 + ICH9, 2009)".
 func TestHelloKeepsPlusSigns(t *testing.T) {
 	var events []Event
-	h, err := NewHandler(t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 	req := httptest.NewRequest(http.MethodGet, "/boot/hello?manufacturer=QEMU&product=Standard%20PC%20%28Q35%20+%20ICH9%2C%202009%29&platform=efi", nil)
 	req.RemoteAddr = "10.30.0.10:1234"
 	h.ServeHTTP(httptest.NewRecorder(), req)

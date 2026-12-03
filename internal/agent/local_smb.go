@@ -176,34 +176,27 @@ func (m *LocalSMBManager) localISORoot() string {
 	return "/var/lib/omb-images/iso"
 }
 
-func (m *LocalSMBManager) readNetworkConfig() (iface, hostsAllow string) {
-	iface = "ens19"
-	hostsAllow = "10.30.0.0/24"
-
+func (m *LocalSMBManager) readNetworkConfig() (iface, hostsAllow string, allowAny bool) {
 	data, err := os.ReadFile(m.networkStatePath())
 	if err != nil {
-		return iface, hostsAllow
+		return "", "", false
 	}
 	var cfg network.Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return iface, hostsAllow
+		return "", "", false
 	}
-	if cfg.Interface != "" {
-		iface = cfg.Interface
-	}
+	iface = strings.TrimSpace(cfg.Interface)
 	switch cfg.EffectiveClientAccess() {
 	case network.ClientAccessAny:
-		hostsAllow = ""
+		return iface, "", true
 	case network.ClientAccessSubnets:
 		if allowed := cfg.EffectiveAllowedSubnets(); len(allowed) > 0 {
 			hostsAllow = strings.Join(allowed, " ")
 		}
 	default:
-		if cfg.Subnet != "" {
-			hostsAllow = cfg.Subnet
-		}
+		hostsAllow = strings.TrimSpace(cfg.Subnet)
 	}
-	return iface, hostsAllow
+	return iface, hostsAllow, false
 }
 
 type localSMBFileSnapshot struct {
@@ -247,7 +240,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	pxeIface, pxeSubnet := m.readNetworkConfig()
+	pxeIface, pxeSubnet, allowAny := m.readNetworkConfig()
 	runner := m.runner()
 
 	smbSnap := captureLocalSMBSnapshot(m.smbConfPath(), 0o644)
@@ -255,7 +248,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	stateSnap := captureLocalSMBSnapshot(m.statePath(), 0o644)
 
 	if !cfg.Enabled {
-		conf := renderDisabledSMBConf(pxeIface, pxeSubnet)
+		conf := renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny)
 		if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
 			restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
 			return err
@@ -315,6 +308,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	conf := renderEnabledSMBConf(renderSMBOptions{
 		pxeIface:    pxeIface,
 		pxeSubnet:   pxeSubnet,
+		allowAny:    allowAny,
 		listenIP:    cfg.ListenIP,
 		userMapPath: m.userMapPath(),
 		isoRoot:     m.localISORoot(),
@@ -351,7 +345,7 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pxeIface, pxeSubnet := m.readNetworkConfig()
+	pxeIface, pxeSubnet, allowAny := m.readNetworkConfig()
 
 	var conf string
 	if cfg.Enabled {
@@ -362,6 +356,7 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 		conf = renderEnabledSMBConf(renderSMBOptions{
 			pxeIface:    pxeIface,
 			pxeSubnet:   pxeSubnet,
+			allowAny:    allowAny,
 			listenIP:    cfg.ListenIP,
 			userMapPath: m.userMapPath(),
 			isoRoot:     m.localISORoot(),
@@ -369,7 +364,7 @@ func (m *LocalSMBManager) SyncPXENetwork(ctx context.Context) error {
 			users:       users,
 		})
 	} else {
-		conf = renderDisabledSMBConf(pxeIface, pxeSubnet)
+		conf = renderDisabledSMBConf(pxeIface, pxeSubnet, allowAny)
 	}
 
 	if err := m.writeValidatedSMBConf(ctx, conf); err != nil {
@@ -533,17 +528,39 @@ func (m *LocalSMBManager) SetPassword(ctx context.Context, req LocalSMBPasswordR
 	return nil
 }
 
-func renderDisabledSMBConf(pxeIface, pxeSubnet string) string {
+func formatSMBInterfaces(parts ...string) string {
+	out := []string{"lo"}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func formatSMBHostsAllow(pxeSubnet string, allowAny bool) (string, bool) {
+	if allowAny {
+		return "", false
+	}
+	pxeSubnet = strings.TrimSpace(pxeSubnet)
+	if pxeSubnet == "" {
+		return "127.0.0.1", true
+	}
+	return "127.0.0.1 " + pxeSubnet, true
+}
+
+func renderDisabledSMBConf(pxeIface, pxeSubnet string, allowAny bool) string {
 	var b strings.Builder
 	b.WriteString("[global]\n")
 	b.WriteString("   server role = standalone server\n")
 	b.WriteString("   workgroup = WORKGROUP\n")
 	b.WriteString("   security = user\n")
 	b.WriteString("   map to guest = Never\n")
-	fmt.Fprintf(&b, "   interfaces = lo %s\n", pxeIface)
+	fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(pxeIface))
 	b.WriteString("   bind interfaces only = yes\n")
-	if pxeSubnet != "" {
-		fmt.Fprintf(&b, "   hosts allow = 127.0.0.1 %s\n", pxeSubnet)
+	if hostsAllow, ok := formatSMBHostsAllow(pxeSubnet, allowAny); ok {
+		fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
 	}
 	b.WriteString("   smb ports = 445\n")
 	b.WriteString("   server min protocol = SMB2_02\n")
@@ -561,8 +578,8 @@ func renderDisabledSMBConf(pxeIface, pxeSubnet string) string {
 	b.WriteString("   read only = yes\n")
 	b.WriteString("   guest ok = no\n")
 	b.WriteString("   valid users = omb-iso\n")
-	if pxeSubnet != "" {
-		fmt.Fprintf(&b, "   hosts allow = 127.0.0.1 %s\n", pxeSubnet)
+	if hostsAllow, ok := formatSMBHostsAllow(pxeSubnet, allowAny); ok {
+		fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
 	}
 	return b.String()
 }
@@ -570,6 +587,7 @@ func renderDisabledSMBConf(pxeIface, pxeSubnet string) string {
 type renderSMBOptions struct {
 	pxeIface    string
 	pxeSubnet   string
+	allowAny    bool
 	listenIP    string
 	userMapPath string
 	isoRoot     string
@@ -586,10 +604,10 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 	b.WriteString("   map to guest = Never\n")
 
 	if opts.listenIP != "" {
-		fmt.Fprintf(&b, "   interfaces = lo %s %s\n", opts.pxeIface, opts.listenIP)
+		fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(opts.pxeIface, opts.listenIP))
 		b.WriteString("   bind interfaces only = yes\n")
 	} else {
-		fmt.Fprintf(&b, "   interfaces = lo %s\n", opts.pxeIface)
+		fmt.Fprintf(&b, "   interfaces = %s\n", formatSMBInterfaces(opts.pxeIface))
 		b.WriteString("   bind interfaces only = no\n")
 	}
 
@@ -610,8 +628,8 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 	b.WriteString("   read only = yes\n")
 	b.WriteString("   guest ok = no\n")
 	b.WriteString("   valid users = omb-iso\n")
-	if opts.pxeSubnet != "" {
-		fmt.Fprintf(&b, "   hosts allow = 127.0.0.1 %s\n", opts.pxeSubnet)
+	if hostsAllow, ok := formatSMBHostsAllow(opts.pxeSubnet, opts.allowAny); ok {
+		fmt.Fprintf(&b, "   hosts allow = %s\n", hostsAllow)
 	}
 	b.WriteString("\n")
 	b.WriteString("[iso]\n")

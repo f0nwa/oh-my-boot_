@@ -89,6 +89,7 @@ func autoinstallMenuFixture(t *testing.T) (*Server, *autoinstallMenuStore, *auto
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.publisher.SetAccess(boot.NewAccessPolicyManager("", "10.30.0.0/24"))
 	h.public, err = boot.NewDynamicHandler(h.root, h.publisher, nil)
 	if err != nil {
 		t.Fatal(err)

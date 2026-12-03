@@ -228,6 +228,7 @@ func TestUbuntuISOManagerPreparesOnlyValidatedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publisher.SetAccess(boot.NewAccessPolicyManager("", "10.30.0.0/24"))
 	bootHandler, err := boot.NewDynamicHandlerWithISO(runner.assetRoot, publisher, nil, "")
 	if err != nil {
 		t.Fatal(err)

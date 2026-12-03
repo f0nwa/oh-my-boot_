@@ -49,6 +49,7 @@ func defaultRecoveryConfig() RecoveryConfig {
 type StorageRecovery struct {
 	SMB        *SMBManager
 	NFS        *NFSManager
+	Local      *LocalMountManager
 	Windows    *WindowsISOManager
 	ConfigPath string
 
@@ -156,6 +157,13 @@ func (r *StorageRecovery) RunOnce(ctx context.Context) RecoveryStatus {
 			}
 		}
 		done, err := r.NFS.RecoverMounts(ctx)
+		actions = append(actions, done...)
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+	if r.Local != nil {
+		done, err := r.Local.RecoverMounts(ctx)
 		actions = append(actions, done...)
 		if err != nil {
 			problems = append(problems, err)

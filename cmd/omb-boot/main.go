@@ -19,6 +19,7 @@ import (
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	assets := flag.String("assets", "./assets", "boot asset directory")
+	driverConfigs := flag.String("driver-configs", boot.DefaultDriverConfigsRoot, "isolated WinPE driver configs directory")
 	snapshot := flag.String("snapshot", "./menu.ipxe", "published menu snapshot")
 	baseURL := flag.String("base-url", "", "client-visible HTTP base URL")
 	controlSocket := flag.String("control-socket", "/run/omb-boot/control.sock", "local control socket")
@@ -50,13 +51,15 @@ func main() {
 		reader = boot.PostgresStore{Pool: pool}
 		journal.Store = boot.PostgresStore{Pool: pool}
 		publisher.SetLocalBootStore(boot.PostgresStore{Pool: pool})
+		publisher.SetInstallReportTokenStore(boot.PostgresStore{Pool: pool})
 	} else {
 		publisher.SetLocalBootStore(boot.NewMemoryLocalBootStore())
+		publisher.SetInstallReportTokenStore(boot.NewMemoryInstallReportTokenStore())
 	}
 	recorder := boot.NewRecorder(store, log.Default())
 	transfers := boot.NewTransfers()
 	ubuntuRegistry := boot.NewUbuntuRegistry(os.Getenv("OMB_BOOT_UBUNTU_REGISTRY"), *assets)
-	handler, err := boot.NewDynamicHandlerWithTransfers(*assets, publisher, recorder.Record, os.Getenv("OMB_BOOT_UBUNTU_ISO"), transfers, ubuntuRegistry)
+	handler, err := boot.NewDynamicHandlerWithDriverConfigs(*assets, *driverConfigs, publisher, recorder.Record, os.Getenv("OMB_BOOT_UBUNTU_ISO"), transfers, ubuntuRegistry)
 	if err != nil {
 		log.Fatal(err)
 	}

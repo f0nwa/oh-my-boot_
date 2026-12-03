@@ -221,3 +221,49 @@ func TestInspectZIPRejectsSpoofedLargeINF(t *testing.T) {
 		t.Fatalf("InspectZIP with spoofed large INF = %v, want 'INF is too large' or zip.ErrFormat", err)
 	}
 }
+
+func TestInspectZIPRejectsExcessiveTotalINFMemory(t *testing.T) {
+	// 5 stored .inf files of 3.5 MiB each (each < 4 MiB, total 17.5 MiB > 16 MiB).
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	chunk := bytes.Repeat([]byte(";comment\n"), (3584<<10)/9)
+	for i := 0; i < 5; i++ {
+		w, err := zw.CreateHeader(&zip.FileHeader{
+			Name:   "drv" + string(rune('a'+i)) + ".inf",
+			Method: zip.Store,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := InspectZIP(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err == nil || !strings.Contains(err.Error(), "INF total size exceeds limit") {
+		t.Fatalf("InspectZIP total INF limit = %v, want 'INF total size exceeds limit'", err)
+	}
+}
+
+func TestInspectZIPRejectsHighCompressionRatio(t *testing.T) {
+	// 2 MiB of zeros deflated compresses to ~2 KiB (> 100x ratio).
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "bomb.sys", Method: zip.Deflate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectZIP(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err == nil || !strings.Contains(err.Error(), "compression ratio exceeds limit") {
+		t.Fatalf("InspectZIP high compression ratio = %v, want 'compression ratio exceeds limit'", err)
+	}
+}

@@ -2,29 +2,35 @@
 slug: monitoring-and-events
 section: panel
 order: 20
-title: Now Screen, Machines, and Logs
-summary: Tracking live boots, dropping stale SMB/HTTP sessions, DHCP flood protection, machine inventory, system events, and ⌘K search.
-keywords: [now, monitoring, machines, log, events, dhcp, smb, sessions, search, badges]
+title: Activity Screen, Machines, and Logs
+summary: Tracking live boots, period filters, dropping stale SMB/HTTP sessions, DHCP flood protection, machine inventory, system events, and ⌘K search.
+keywords: [activity, now, monitoring, machines, log, events, dhcp, smb, sessions, search, badges]
 ---
 
-OMB separates live operational visibility (“what is happening right now”) from historical records (“what happened over the past days”).
+OMB separates live operational visibility (“what is happening right now and over the past week”) from the full historical log.
 
-## The “Now” home page (`/`)
+## The “Activity” home page (`/`)
 
-The [Now](/) page refreshes automatically and shows:
+The [Activity](/) page refreshes automatically, provides “Now”, “Last 24 hours”, “Last 7 days”, and “Failed” filters (falling back automatically from “Now” to “Last 24 hours” and then “Last 7 days” when empty), and shows:
 
 - **Active client activity:** which machines just requested DHCP, downloaded a bootloader, opened the menu, or picked an installation.
-- **Secure Boot diagnostics:** if a client downloads `ipxe-shim.efi` but does not request `ipxe.efi` within 30 s, OMB flags the row with “Firmware rejected bootloader”.
+- **Secure Boot diagnostics:** if a client downloads shim but does not request the next EFI file within about 30 seconds, OMB shows “Firmware rejected the loader”. Check the client screen to confirm the cause. See [Secure Boot](/wiki/secure-boot).
 - **Active SMB and HTTP transfers.** See which machines are reading images from `[ombwinpe]` or downloading Ubuntu ISOs. An operator or administrator can force-close a stuck SMB session or cancel an HTTP transfer from the `☰` row menu. Once the installation image has been copied and WinPE has closed the file, the panel stops counting the SMB session as active even if the connection remains open.
 - **DHCP flood protection:** if a faulty NIC floods the server with requests, the DHCP event buffer caps entries at 50 per MAC, and the machine page lets you enable blocking (`<mac>,ignore` in `/var/lib/omb-dhcp/hosts`, applied via `SIGHUP` without restarting `dnsmasq`).
-- **Maintenance alerts:** when maintenance mode is active on a storage or image, a warning banner appears on Now.
+- **Maintenance alerts:** when maintenance mode is active on a storage or image, a warning banner appears on Activity.
+
+### Confirming the first OS boot
+
+On [Activity](/), find the machine and look for **✓ OS booted**. This appears when OMB receives a report from the installed OS. File copying and rebooting are earlier stages. DHCP requests from an already installed OS do not start a new network boot attempt.
+
+If confirmation is missing, verify that the installation used Windows XML or Ubuntu Autoinstall, that reporting is enabled under [System → Network](/network) → **After installation**, and that the installed OS can reach the OMB HTTP address. Reporting is enabled by default.
 
 ## Machine inventory (`/machines` and `/events/machines/{mac}`)
 
-[System → Machines](/machines) stores known workstations (`machines` table) and 3–5 byte MAC prefix rules (`mac_prefix_rules`).
+[Machines](/machines) stores known workstations (`machines` table) under [Machine list](/machines) and 3–5 byte MAC prefix rules (`mac_prefix_rules`) under [MAC prefix rules](/machine-rules).
 
 - Each machine can be given a readable name, a note, and an individual UEFI network driver (`ipxe.efi` or `snponly.efi`).
-- Bulk CSV import (with a change preview) and full CSV export (`/machines.csv`) are supported.
+- In the machine list, choose **Import CSV**, review the changes, and click **Apply**. The preview expires after 30 minutes. Upload the file again if it expires. You can also export the full list as CSV.
 - An individual machine card (`/events/machines/{mac}`) displays SMBIOS manufacturer/model, the effective driver rule, and a targeted history of its HTTP and DHCP events.
 
 ## Logs (`/events`) — four tabs
@@ -37,6 +43,10 @@ The [Now](/) page refreshes automatically and shows:
 | **System events** | System incidents (`system_events`): unavailable services, storage mount failures, auth errors. Tracked as **Active** or **✓ Resolved** (`resolved_at`) |
 
 Auto-cleanup retention and manual log clearing are grouped under “Log settings” in the `/events` header. Manual clearing affects the three network tabs only (“Machines”, “HTTP requests”, “DHCP and TFTP”); resolved system events are cleared separately via their dedicated button.
+
+## Background operations
+
+Open **Operations** in the top bar after publishing the menu, applying network settings, or preparing an image. History shows the completion date and time in the server's time zone alongside the duration. Older records without a completion timestamp omit it.
 
 ## Navigation badges, live refresh, and `⌘K` search
 

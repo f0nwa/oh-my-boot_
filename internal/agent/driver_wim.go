@@ -127,7 +127,7 @@ func (m *DriverManager) PrepareConfig(ctx context.Context, req DriverBuildReques
 	if err := os.MkdirAll(m.WIMRoot, 0755); err != nil {
 		return DriverBuildResult{}, err
 	}
-	if err := os.MkdirAll(m.ConfigRoot, 0755); err != nil {
+	if err := os.MkdirAll(m.ConfigRoot, 0750); err != nil {
 		return DriverBuildResult{}, err
 	}
 	wimHash, err := m.ensureDriverWIM(ctx, source, sourceSize, key, req.PackageINFs)
@@ -432,6 +432,136 @@ func (m *DriverManager) readCachedDriverWIM(root string) (string, error) {
 	return actual, nil
 }
 
+// DefaultDriverConfigsRoot stores rendered WinPE driver startup scripts outside
+// /srv/omb/tftp so dnsmasq TFTP cannot serve credentials bypassing omb-boot HTTP
+// subnet access policy.
+const DefaultDriverConfigsRoot = "/var/lib/omb/windows-driver-configs"
+
+// LegacyDriverConfigsRoot is the pre-hardening path inside /srv/omb/tftp.
+const LegacyDriverConfigsRoot = "/srv/omb/tftp/windows-driver-configs"
+
+// MigrateDriverConfigsRoot moves existing numeric driver config directories from
+// oldRoot (/srv/omb/tftp/windows-driver-configs) to newRoot (/var/lib/omb/windows-driver-configs)
+// with restricted permissions (0750 dirs, 0640 files) and removes the legacy directory
+// once empty. It is safe to call on every startup.
+func MigrateDriverConfigsRoot(oldRoot, newRoot string) error {
+	if newRoot == "" {
+		return nil
+	}
+	if err := os.MkdirAll(newRoot, 0750); err != nil {
+		return err
+	}
+	_ = os.Chmod(newRoot, 0750)
+	if oldRoot == "" || filepath.Clean(oldRoot) == filepath.Clean(newRoot) {
+		return nil
+	}
+	info, err := os.Lstat(oldRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil
+	}
+	entries, err := os.ReadDir(oldRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isNumericDirName(name) {
+			continue
+		}
+		srcDir := filepath.Join(oldRoot, name)
+		srcInfo, lerr := os.Lstat(srcDir)
+		if lerr != nil || srcInfo.Mode()&os.ModeSymlink != 0 || !srcInfo.IsDir() {
+			continue
+		}
+		dstDir := filepath.Join(newRoot, name)
+		if _, derr := os.Lstat(dstDir); derr == nil {
+			// Already migrated; remove stale copy from TFTP root.
+			_ = os.RemoveAll(srcDir)
+			continue
+		}
+		if rerr := os.Rename(srcDir, dstDir); rerr != nil {
+			if cerr := copyPlainDir(srcDir, dstDir, 0750, 0640); cerr != nil {
+				return fmt.Errorf("migrate driver config %s: %w", name, cerr)
+			}
+			_ = os.RemoveAll(srcDir)
+		}
+		_ = tightenDirPerms(dstDir, 0750, 0640)
+	}
+	_ = os.Remove(oldRoot)
+	return nil
+}
+
+func isNumericDirName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func copyPlainDir(srcDir, dstDir string, dirMode, fileMode os.FileMode) error {
+	stage := dstDir + ".migrate-tmp"
+	_ = os.RemoveAll(stage)
+	if err := os.MkdirAll(stage, dirMode); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	for _, e := range entries {
+		srcPath := filepath.Join(srcDir, e.Name())
+		fi, err := os.Lstat(srcPath)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			_ = os.RemoveAll(stage)
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(stage, e.Name()), data, fileMode); err != nil {
+			_ = os.RemoveAll(stage)
+			return err
+		}
+	}
+	if err := os.Chmod(stage, dirMode); err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	if err := os.Rename(stage, dstDir); err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	return nil
+}
+
+func tightenDirPerms(dir string, dirMode, fileMode os.FileMode) error {
+	_ = os.Chmod(dir, dirMode)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			_ = os.Chmod(p, fileMode)
+		}
+	}
+	return nil
+}
+
 func (m *DriverManager) publishDriverConfig(req DriverBuildRequest, result DriverBuildResult, script []byte) error {
 	final := filepath.Join(m.ConfigRoot, strconv.FormatInt(req.ConfigID, 10))
 	if _, err := os.Lstat(final); err == nil {
@@ -463,13 +593,13 @@ func (m *DriverManager) publishDriverConfig(req DriverBuildRequest, result Drive
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(stage, "build.json"), manifest, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(stage, "build.json"), manifest, 0640); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(stage, "omb-setup.cmd"), script, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(stage, "omb-setup.cmd"), script, 0640); err != nil {
 		return err
 	}
-	if err := os.Chmod(stage, 0755); err != nil {
+	if err := os.Chmod(stage, 0750); err != nil {
 		return err
 	}
 	return os.Rename(stage, final)

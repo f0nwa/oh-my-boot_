@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"omb/internal/images"
+	"omb/internal/update"
 )
 
 func operationsRequest(s *Server, method, path, token string, csrf bool) *httptest.ResponseRecorder {
@@ -164,6 +165,47 @@ func TestOperationCenterRedactsUpdateDetails(t *testing.T) {
 				t.Errorf("%s snapshot exposes unexpected details: %s", role, data)
 			}
 		}
+	}
+}
+
+func TestOperationCenterShowsRecordedUpdateFinishTime(t *testing.T) {
+	SetServerTimezone("Europe/Moscow")
+	t.Cleanup(func() { SetServerTimezone("") })
+	finished := time.Date(2026, 12, 1, 21, 54, 0, 0, time.UTC)
+	now := finished.Add(2 * time.Minute)
+
+	for _, tc := range []struct {
+		name, status, want string
+	}{
+		{"recorded", `{"state":"installed","id":"update-id","finished_at":"2026-12-01T21:54:00Z"}`, "2026-12-02 00:54"},
+		{"legacy", `{"state":"installed","id":"update-id"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var status update.Status
+			if err := json.Unmarshal([]byte(tc.status), &status); err != nil {
+				t.Fatal(err)
+			}
+			var external operationExternalState
+			external.setUpdate(status, now)
+			items := external.operations(now)
+			if len(items) != 1 || items[0].State != "done" {
+				t.Fatalf("update history = %+v", items)
+			}
+			op := items[0].forViewer("admin", langRU, now)
+			if op.FinishedAtDisplay != tc.want {
+				t.Errorf("displayed finish = %q, want %q", op.FinishedAtDisplay, tc.want)
+			}
+			if tc.want != "" && (op.FinishedAt == nil || !op.FinishedAt.Equal(finished)) {
+				t.Errorf("finish = %v, want %v", op.FinishedAt, finished)
+			}
+			if op.StartedAt != nil {
+				t.Errorf("first seen as done, started_at = %v", op.StartedAt)
+			}
+			external.setUpdate(status, now.Add(operationHistoryTTL))
+			if items := external.operations(now.Add(operationHistoryTTL)); len(items) != 0 {
+				t.Errorf("expired history = %+v", items)
+			}
+		})
 	}
 }
 

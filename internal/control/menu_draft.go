@@ -69,7 +69,7 @@ func (d MenuDraft) localTimer() int {
 // menuLook is the design buildMenuTreeWithProfiles draws; the script names
 // it in a comment line. A new value makes every published menu show a "new
 // look" change until it is published again.
-const menuLook = "pult-6"
+const menuLook = "pult-7"
 
 const menuLookMarker = "# omb:look "
 
@@ -146,7 +146,7 @@ func windowsMenuProfileWithWIM(installation Installation, profileID int64, base 
 			}
 			parent, ok := byID[config.ProfileID]
 			if !ok || !profileBootable(parent) || config.State != "ready" || len(config.PackageINFs) == 0 || !validAnswerHash(config.Build.WIMKey) || !validAnswerHash(config.Build.WIMSHA256) || !validAnswerHash(config.Build.ScriptSHA256) {
-				return menuProfile{}, "", fmt.Errorf("WinPE driver configuration %d is not ready", config.ID)
+				return menuProfile{}, "", driverConfigReadinessError(installation, config)
 			}
 			answerHash := ""
 			hint := driverSummary(config)
@@ -204,6 +204,22 @@ func findWindowsInstallImage(list []WindowsInstallImage, id int64) (WindowsInsta
 	return WindowsInstallImage{}, false
 }
 
+type menuWinPEPreparing struct {
+	configID int64
+	title    string
+}
+
+func (e menuWinPEPreparing) Error() string {
+	return fmt.Sprintf("WinPE driver configuration %d is not ready", e.configID)
+}
+
+func driverConfigReadinessError(installation Installation, config DriverConfig) error {
+	if config.State == "pending" || config.State == "preparing" {
+		return menuWinPEPreparing{configID: config.ID, title: installation.Title}
+	}
+	return fmt.Errorf("WinPE driver configuration %d is not ready", config.ID)
+}
+
 func windowsWIMMenuProfile(installation Installation, base string, bootImg WindowsBootImage, installImg WindowsInstallImage, answers []WindowsAnswerVariant, configs []DriverConfig) (menuProfile, error) {
 	key := menuDraftItemKey(MenuDraftItem{InstallationID: installation.ID})
 	entry := menuProfile{
@@ -224,7 +240,7 @@ func windowsWIMMenuProfile(installation Installation, base string, bootImg Windo
 				continue
 			}
 			if config.State != "ready" || len(config.PackageINFs) == 0 || !validAnswerHash(config.Build.WIMKey) || !validAnswerHash(config.Build.WIMSHA256) || !validAnswerHash(config.Build.ScriptSHA256) {
-				return menuProfile{}, fmt.Errorf("WinPE driver configuration %d is not ready", config.ID)
+				return menuProfile{}, driverConfigReadinessError(installation, config)
 			}
 			answerHash := ""
 			hint := driverSummary(config)

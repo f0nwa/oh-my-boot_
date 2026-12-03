@@ -133,9 +133,13 @@ A reset ends that user's previous sessions. Roles are `admin`, `operator` and `o
 
 Upload source ISO images, answer files and drivers in Library. Select Create boot entry on an image, or open New boot entry under Boot entries. Ubuntu ISOs are checked first; then choose a title, folder and applicable options. The image and selected drivers are prepared automatically. The application creates one internal source record per image and reuses it; there is no separate Create profile step. Strelec starts its native recovery environment and applications from the ISO; Windows Setup options are hidden for this source.
 
-A preparation failure retains the saved entry: its row shows the cause and Retry preparation. Edit changes its title, folder, answer file and drivers while keeping the entry ID. Create another entry to use a different source image. Component changes appear in the draft even when the title stays the same. Published versions retain their own component references, so restoring a version uses its previous components as long as the files are still available.
+A preparation failure retains the saved entry: its row shows the cause and Retry preparation. Edit changes its title, folder, answer file and drivers while keeping the entry ID. To use a different ISO, create a new entry or duplicate an existing one. Component changes appear in the draft even when the title stays the same. Published versions retain their own component references, so restoring a version uses its previous components as long as the files are still available.
 
-After preparation, add the entry to the menu draft separately. Review titles and folders on the Menu page. An item normally inherits the entry name; you can give it a separate name or restore inheritance. Clients do not see the draft before publication. Control validates dependencies, creates a version and sends the matching snapshot to Boot. Saving a draft alone does not change the client menu.
+To create an entry from an existing one, choose **Duplicate** from its row menu or editor. Review the prefilled settings and change the ISO if needed. **Create and prepare** saves the copy to the library. **Create, prepare and add to menu** also adds it to the draft.
+
+If the entry is missing from the menu draft, add it after preparation. Review titles and folders on the Menu page. An item normally inherits the entry name; you can give it a separate name or restore inheritance. Clients do not see the draft before publication. Control validates dependencies, creates a version and sends the matching snapshot to Boot. Saving a draft alone does not change the client menu.
+
+After starting a publication or rollback, check the result in **Operations**. If the draft bar says WinPE is still being prepared, wait for the build to finish and publish again.
 
 Restoring a version through Menu → Versions also checks dependencies. If an ISO, profile or prepared file is unavailable, the current active menu stays in place. Menu restoration does not restore deleted ISOs or NAS data.
 
@@ -149,9 +153,13 @@ Under **Library → ISO images**, the table can be searched by title, file, type
 
 ### After installation
 
-Under **PXE network → After installation**, an administrator can set the **local boot window** to 5–1440 minutes. The default is 60 minutes. The window starts when an installation is selected in the PXE menu. Selecting the installation again restarts the window.
+Under **System → Network → After installation**, an administrator can set the **local boot window** to 5–1440 minutes. The default is 60 minutes. The window starts when an installation is selected in the PXE menu. Selecting the installation again restarts the window.
 
-After the window expires, the next network boot shows the PXE menu. OMB clears the automatic mark and records a `local_boot` event with mode `expired` in the machine log. A mark set manually on the machine page has no time limit. Select **Restore menu** to clear it.
+After the window expires, the next network boot shows the PXE menu. OMB clears the automatic mark and records a `local_boot` event with mode `expired` in the machine log. A mark set manually on the machine page has no time limit and survives another installation selection. Select **Restore menu** to clear it.
+
+**Send automatic report on first OS boot** is enabled by default under **System → Network → After installation**. It applies to new Windows installations with an XML answer file and Ubuntu installations with Autoinstall. Open **Activity** and look for **✓ OS booted** in the machine's row. The machine page shows **OS installed**.
+
+File copying and rebooting are earlier stages. If the confirmation is missing, check that the boot entry uses an answer file, the setting is enabled, and the installed system can reach the OMB HTTP address. OMB accepts the report for four hours after serving the answer file.
 
 ### Updating an existing server
 
@@ -170,6 +178,8 @@ Recovery WinPE attempts every selected INF. A nonzero driver result is recorded 
 Library → Drivers accepts directories containing INF files and their supporting files, or a ZIP with the same structure; uploaded packages can also be downloaded back individually (from the card’s `☰` menu or “Properties and contents”), selectively via checkboxes, or all at once (“Download all ZIP”). A boot entry selects specific INFs when created or edited. Its derived driver WIM is used by that entry; the source ISO remains on storage.
 
 Answer files are under Library → Installation scripts. You can reuse Windows XML with compatible images. OMB checks the selected script against the image's `install.wim` metadata. Publish a choice only after its files have been prepared and checked. Dependencies prevent deletion of images or files that are still used.
+
+Administrators and operators can export driver packages. If the server is already building two archives, wait for an export to finish and try again.
 
 ## Ubuntu Autoinstall
 
@@ -193,19 +203,21 @@ Select a checked script in an Ubuntu boot entry and publish the draft. Republish
 
 ## UEFI network driver
 
-On **PXE network**, an administrator selects the **Default UEFI driver**: iPXE or **firmware (snponly)**. SNP uses the signed `snponly-shim.efi` → `snponly.efi` chain; iPXE uses `ipxe-shim.efi` → `ipxe.efi`. Changing the global default follows the existing network preview and confirmation flow and restarts dnsmasq. A missing value in an older `network.json` means iPXE.
+| What to change | What to do |
+| --- | --- |
+| One machine | Open **Machines → Machine list**, select the machine, and change **Network driver**. Save a new machine to the list first. |
+| A group of machines | Open **Machines → MAC prefix rules** and add a rule. Enter one or more prefixes, one per line or separated by commas. Use the first 3–5 bytes of each address, such as `bc:24:11` and `bc:24:11:52`. |
+| The default | Open **System → Network → Bootloader & WinPE**, change **Default UEFI driver**, and apply the network settings. |
 
-**Use firmware network settings** opens the menu using the IP configuration already obtained by UEFI, without configuring the network again in iPXE. It applies only with full OMB DHCP and the firmware (snponly) driver selected for the client, including machine and prefix overrides. If loading the menu fails, iPXE performs ordinary DHCP configuration and attempts normal network boot. This can help with repeated PXE boot failures after leaving Windows Setup. The setting defaults to off; its JSON field is `reuse_firmware_network`. It passes through network preview and confirmation and survives Agent restart. ProxyDHCP and GRUB retain the preference without applying it. BIOS and clients using the native iPXE driver do not use it. The menu URL must fit the DHCP suboption; use percent encoding for spaces and special URL characters.
+Administrators and operators can change machine settings and rules. Observers can see the driver and its source. Ordinary machine edits and CSV imports preserve the driver.
 
-A saved machine and each MAC-prefix rule offer **inherit**, **iPXE** and **firmware (snponly)**. Prefixes contain the first 3–5 MAC bytes. Administrators and operators can change the selection; observers can see the effective driver and its source. Save a new machine's name/model or add it to the list before selecting its driver. Ordinary edits and CSV import preserve the driver.
+OMB applies a machine's explicit choice first, then the longest matching prefix among rules with a driver, then the network default. The first option on the machine page shows the inherited driver. Select it and click **Save** to remove the override.
 
-Priority is an explicit machine choice, then the longest matching prefix with an explicit choice, then the global default. Inherit skips that rule, so an empty longer prefix does not cancel a shorter prefix's choice. Explicit iPXE on a machine overrides prefix SNP and a global SNP default. BIOS receives `undionly.kpxe`.
+iPXE uses `ipxe-shim.efi` → `ipxe.efi`. The firmware driver uses `snponly-shim.efi` → `snponly.efi`. In both cases OMB generates `ipxeboot/x86_64-sb/autoexec.ipxe` in the TFTP directory. The client tries the firmware's network settings first, then falls back to DHCP. If both attempts fail, the client displays a prompt for the iPXE shell and reboots after 10 seconds. BIOS uses `undionly.kpxe`.
 
-Individual changes are stored in PostgreSQL. Control sends a complete snapshot; Agent atomically replaces `/var/lib/omb-dhcp/hosts` (file mode `0644`, directory mode `0755`) and signals dnsmasq with SIGHUP without restarting DHCP/TFTP. Saving an unchanged choice also triggers a reread. Applying the network configuration preserves the hosts file. Agent's `-hosts-path` flag allows a different hosts file path for testing.
+Machine and prefix rules take effect without restarting dnsmasq. If the panel reports **Setting saved but not applied: Agent is unavailable**, recover Agent and save the driver again on the machine page or restart Control. After a change, check the loader and menu steps on **Activity**.
 
-When Agent is unavailable, the page reports **Setting saved but not applied: Agent is unavailable**, and the audit result is `apply_error`. The database keeps the setting. The next individual rule change or Control startup retries the complete snapshot; after recovering Agent, save the choice again or restart Control. Restarting Agent alone does not request a snapshot from Control.
-
-For an update, back up binaries, configuration, the Agent unit and the Control database, apply only `deploy/sql/2026-11-02-network-driver-selection.sql`, then update Agent and Control together with the new unit. Use canonical `control.sql` for clean installations. Replace temporary manual MAC rules by regenerating the network configuration. Follow the internal acceptance plan for rollout and real client boot checks. WinPE error `0x80074005` remains a separate issue.
+For package upgrades, see the [OMB update guide](offline-release.md).
 
 ## Storage availability and recovery
 
@@ -276,6 +288,14 @@ Package rollback and backup restoration are described in the [offline release gu
 The server passed file/database restoration, WinPE rebuild, TFTP, SMB/NAS and reboot checks. The user confirmed UEFI Secure Boot loading with XML and drivers. The full client regression pass is deferred until the main development work is finished; see the project documentation.
 
 Past deployment dates, previous rollback commands and rollout checksums are in the repository commit history.
+
+## Local disk fallback on UEFI
+
+After updating to a version with `autoexec.ipxe`, republish the menu if the panel prompts you to apply menu changes.
+
+On UEFI, selecting `Boot local disk`, hitting the menu timeout, or triggering the post-install local-boot gate causes iPXE to exit with `exit 1` and hand control back to the UEFI firmware (`BootOrder`). Messages such as `start_image() returned 0000007F` and `BdsDxe: failed to start ... "UEFI PXEv4": 0000007F` are the expected signal to move to the next boot entry, not an OMB error.
+
+If `UEFI PXEv6` and `HTTP Boot` follow `UEFI PXEv4` in the firmware boot order (as Proxmox OVMF generates by default for `net0`), the firmware cycles through them before booting the local disk. To eliminate the delay, disable `IPv6 PXE` and `HTTP Boot` in BIOS/UEFI (or remove them from the VM's `BootOrder`), or enable “Set disk first in UEFI boot order” under `System → Network → After installation`.
 
 ## External authentication: Active Directory / LDAP and Keycloak (OIDC)
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 type Installer interface {
@@ -83,6 +84,11 @@ func (s *Service) BeginRestart() bool {
 
 // save is called with the mutex held once the service starts serving requests.
 func (s *Service) save(status Status) error {
+	switch status.State {
+	case "installed", "failed", "rolled_back", "rejected":
+		finished := time.Now().UTC()
+		status.FinishedAt = &finished
+	}
 	if err := writeStatus(s.dir, status); err != nil {
 		log.Printf("save update status: %v", err)
 		return err
@@ -106,7 +112,7 @@ func (s *Service) getStatus(w http.ResponseWriter, _ *http.Request) {
 		pending, err := s.installer.Pending()
 		switch {
 		case pending:
-			status.State, status.Reason = "recovery_required", "pending"
+			status.State, status.Reason, status.FinishedAt = "recovery_required", "pending", nil
 		case err == nil && status.State == "recovery_required":
 			status.State, status.Reason = "failed", "installation_failed"
 		}
@@ -123,7 +129,7 @@ func (s *Service) checkPending(w http.ResponseWriter) bool {
 	}
 	if pending {
 		out := s.status
-		out.State, out.Reason = "recovery_required", "pending"
+		out.State, out.Reason, out.FinishedAt = "recovery_required", "pending", nil
 		respond(w, 409, out)
 		return false
 	}
@@ -173,7 +179,7 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request) {
 		next.State, next.Reason, code = "failed", "service_error", 500
 		s.status = next
 	}
-	respond(w, code, next)
+	respond(w, code, s.status)
 }
 
 func (s *Service) install(w http.ResponseWriter, r *http.Request) {

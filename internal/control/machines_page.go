@@ -197,13 +197,13 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 	list.Rules = append([]MacRule(nil), rules...)
 	for i := range list.Rules {
 		for _, info := range book {
-			if strings.HasPrefix(info.MAC, list.Rules[i].Prefix+":") {
+			if _, ok := list.Rules[i].MatchesMAC(info.MAC); ok {
 				list.Rules[i].Machines++
 			}
 		}
 	}
-	if prefix, ok := parseMACPrefix(ruleFilter); ok {
-		list.RuleFilter = macRules(list.Rules).find(prefix)
+	if ruleID, err := strconv.ParseInt(strings.TrimSpace(ruleFilter), 10, 64); err == nil && ruleID > 0 {
+		list.RuleFilter = macRules(list.Rules).findByID(ruleID)
 	}
 	now := time.Now()
 	for _, info := range book {
@@ -227,7 +227,10 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 		if !row.HasModel {
 			list.NoModel++
 		}
-		inRule := list.RuleFilter == nil || strings.HasPrefix(info.MAC, list.RuleFilter.Prefix+":")
+		inRule := list.RuleFilter == nil
+		if !inRule {
+			_, inRule = list.RuleFilter.MatchesMAC(info.MAC)
+		}
 		inBoot := list.BootFilter != "disk" || row.LocalBootDisk
 		if inRule && inBoot && row.matches(list.Query) {
 			list.Rows = append(list.Rows, row)
@@ -266,7 +269,7 @@ func (l machineList) SortLink(column string) string {
 		v.Set("q", l.Query)
 	}
 	if l.RuleFilter != nil {
-		v.Set("rule", l.RuleFilter.Prefix)
+		v.Set("rule", l.RuleFilter.FilterValue())
 	}
 	if l.BootFilter == "disk" {
 		v.Set("boot", "disk")
@@ -287,7 +290,7 @@ func (l machineList) BootFilterLink(bootFilter string) string {
 		v.Set("q", l.Query)
 	}
 	if l.RuleFilter != nil {
-		v.Set("rule", l.RuleFilter.Prefix)
+		v.Set("rule", l.RuleFilter.FilterValue())
 	}
 	if bootFilter == "disk" {
 		v.Set("boot", "disk")

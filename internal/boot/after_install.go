@@ -49,6 +49,7 @@ type AfterInstallPolicy struct {
 	PauseSeconds           int                                      `json:"pause_seconds"`
 	LocalBootWindowMinutes int                                      `json:"local_boot_window_minutes"`
 	ClientUEFIFirst        bool                                     `json:"client_uefi_first"`
+	ReportDisabled         bool                                     `json:"report_disabled,omitempty"`
 	Installations          map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
 }
 
@@ -78,7 +79,9 @@ type LocalBootStore interface {
 	GetLocalBootMark(ctx context.Context, mac string) (LocalBootMark, bool, error)
 	ListLocalBootMarks(ctx context.Context) ([]LocalBootMark, error)
 	SetLocalBootMark(ctx context.Context, mark LocalBootMark) error
+	SetLocalBootChoice(ctx context.Context, mark LocalBootMark) error
 	DeleteLocalBootMark(ctx context.Context, mac string) error
+	DeleteLocalBootChoice(ctx context.Context, mac string) error
 	DeleteLocalBootChoiceIfUnchanged(ctx context.Context, mark LocalBootMark) (bool, error)
 }
 
@@ -93,31 +96,6 @@ func NormalizeMAC(raw string) (string, bool) {
 		return "", false
 	}
 	return s, true
-}
-
-// sanitizeIPXEText restricts arbitrary text to a safe single-line printable
-// ASCII string without iPXE variable expansion markers.
-func sanitizeIPXEText(raw string, maxLen int) string {
-	var b strings.Builder
-	prevSpace := true
-	for _, r := range raw {
-		if r == '\r' || r == '\n' || r == '\t' || r == ' ' {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		if r == '$' || r == '{' || r == '}' || r < 0x20 || r > 0x7e {
-			continue
-		}
-		b.WriteByte(byte(r))
-		prevSpace = false
-		if maxLen > 0 && b.Len() >= maxLen {
-			break
-		}
-	}
-	return strings.TrimSpace(b.String())
 }
 
 func defaultAfterInstallPolicy() AfterInstallPolicy {
@@ -147,6 +125,7 @@ func validateAfterInstallPolicy(p AfterInstallPolicy) (AfterInstallPolicy, error
 		PauseSeconds:           p.PauseSeconds,
 		LocalBootWindowMinutes: p.LocalBootWindowMinutes,
 		ClientUEFIFirst:        p.ClientUEFIFirst,
+		ReportDisabled:         p.ReportDisabled,
 	}
 	switch out.ServerMode {
 	case "":
@@ -404,6 +383,11 @@ func (m *AfterInstallManager) ClientUEFIFirstFor(installationID int64) bool {
 	return m.Current().ClientUEFIFirstFor(installationID)
 }
 
+// InstallReportEnabled reports whether automatic OS first-boot reporting is enabled.
+func (m *AfterInstallManager) InstallReportEnabled() bool {
+	return !m.Current().ReportDisabled
+}
+
 // MemoryLocalBootStore is a thread-safe in-memory LocalBootStore for tests and
 // deployments without PostgreSQL.
 type MemoryLocalBootStore struct {
@@ -455,6 +439,25 @@ func (s *MemoryLocalBootStore) SetLocalBootMark(_ context.Context, mark LocalBoo
 	return nil
 }
 
+func (s *MemoryLocalBootStore) SetLocalBootChoice(_ context.Context, mark LocalBootMark) error {
+	norm, ok := NormalizeMAC(mark.MAC)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mark.MAC)
+	}
+	mark.MAC = norm
+	mark.Source = LocalBootSourceChoice
+	if mark.SetAt.IsZero() {
+		mark.SetAt = time.Now().UTC()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current, found := s.marks[norm]; found && current.Source == LocalBootSourceManual {
+		return nil
+	}
+	s.marks[norm] = mark
+	return nil
+}
+
 func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string) error {
 	norm, ok := NormalizeMAC(mac)
 	if !ok {
@@ -463,6 +466,19 @@ func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.marks, norm)
+	return nil
+}
+
+func (s *MemoryLocalBootStore) DeleteLocalBootChoice(_ context.Context, mac string) error {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return fmt.Errorf("invalid MAC %q", mac)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current, found := s.marks[norm]; found && current.Source != LocalBootSourceManual {
+		delete(s.marks, norm)
+	}
 	return nil
 }
 

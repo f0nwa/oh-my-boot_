@@ -36,6 +36,10 @@ type ubuntuAutoinstallEditorView struct {
 	ISOSelected                                                          int64
 	EditID                                                               int64
 	EditSHA                                                              string
+	CreatedBy                                                            string
+	CreatedAt                                                            time.Time
+	UpdatedBy                                                            string
+	UpdatedAt                                                            time.Time
 	MenuCount                                                            int
 }
 
@@ -128,7 +132,7 @@ func (s *Server) ubuntuAutoinstallPreview(w http.ResponseWriter, r *http.Request
 		if payload, ok := verifyAutoinstallPreview(r.FormValue("preview_token"), requestInfo(r).Token); ok {
 			view.Token = r.FormValue("preview_token")
 			id, digest, sourceErr := s.selectedUbuntuEditorSource(r)
-			if sourceErr == nil && payload.ISOID == id && payload.ISOSHA == digest && matchesAutoinstallPreview(payload, title, autoinstallForm(r)) {
+			if sourceErr == nil && payload.ISOID == id && payload.ISOSHA == digest && matchesAutoinstallPreview(r.Context(), payload, title, autoinstallForm(r)) {
 				data, _ := autoinstall.Render(payload.Values)
 				view.YAML = string(data)
 				view.Values = payload.Values
@@ -213,7 +217,7 @@ func (s *Server) ubuntuAutoinstallPreviewDownload(w http.ResponseWriter, r *http
 func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 	payload, ok := verifyAutoinstallPreview(r.FormValue("preview_token"), requestInfo(r).Token)
 	isoID, isoSHA, sourceErr := s.selectedUbuntuEditorSource(r)
-	if !ok || sourceErr != nil || payload.ISOID != isoID || payload.ISOSHA != isoSHA || !matchesAutoinstallPreview(payload, r.FormValue("title"), autoinstallForm(r)) {
+	if !ok || sourceErr != nil || payload.ISOID != isoID || payload.ISOSHA != isoSHA || !matchesAutoinstallPreview(r.Context(), payload, r.FormValue("title"), autoinstallForm(r)) {
 		s.ubuntuFormError(w, r, r.FormValue("title"), autoinstallForm(r), fmt.Errorf("password: preview expired or fields changed"))
 		return
 	}
@@ -254,6 +258,7 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.update", "ok", strconv.FormatInt(updated.ID, 10))
+		s.InvalidateResourceAuthorsCache()
 		msg := fmt.Sprintf("Скрипт #%d «%s» обновлён", updated.ID, updated.Title)
 		http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)
 		return
@@ -314,6 +319,7 @@ func (s *Server) ubuntuAutoinstallFile(w http.ResponseWriter, r *http.Request) {
 				CanSave:     token != "",
 				EditID:      file.ID,
 				EditSHA:     file.SHA256,
+				CreatedAt:   file.CreatedAt,
 			})
 			return
 		}

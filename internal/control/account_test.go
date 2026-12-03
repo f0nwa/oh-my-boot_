@@ -26,18 +26,18 @@ func (s *accountStore) SetUserLanguage(_ context.Context, _ int64, language stri
 	return nil
 }
 
-func (s *accountStore) ChangeOwnPassword(_ context.Context, id int64, token, current, next string) error {
+func (s *accountStore) ChangeOwnPassword(_ context.Context, id int64, token, current, next string) (string, error) {
 	if s.wrongCurrent {
-		return errWrongPassword
+		return "", errWrongPassword
 	}
 	if len([]rune(next)) < 12 {
-		return errShortPassword
+		return "", errShortPassword
 	}
 	if current == next {
-		return errSamePassword
+		return "", errSamePassword
 	}
 	s.changed.id, s.changed.token, s.changed.current, s.changed.newPwd = id, token, current, next
-	return nil
+	return "rotated-session-token", nil
 }
 
 func (s *accountStore) Audit(_ context.Context, _ int64, action, result, detail string) error {

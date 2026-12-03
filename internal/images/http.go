@@ -42,6 +42,8 @@ type Server struct {
 	mu            sync.Mutex
 	active        map[int64]bool
 	uploads       map[int64]bool
+	uploadPaths   map[string]bool
+	uploadCounts  map[int64]int
 	uploadRoot    func(string) string
 	nfsUploadRoot func(string) string
 	mountIdentity func(string) (string, bool)
@@ -55,6 +57,8 @@ func NewServer(repo APIRepository) *Server {
 		migrations:    NewMigrationEngine(repo),
 		active:        map[int64]bool{},
 		uploads:       map[int64]bool{},
+		uploadPaths:   map[string]bool{},
+		uploadCounts:  map[int64]int{},
 		uploadRoot:    smbstorage.UploadRoot,
 		nfsUploadRoot: nfsstorage.UploadRoot,
 		mountIdentity: MountIdentity,
@@ -69,7 +73,7 @@ func NewServer(repo APIRepository) *Server {
 
 func (s *Server) isStorageBusy(storageID int64) bool {
 	s.mu.Lock()
-	busy := s.uploads[storageID]
+	busy := s.uploads[storageID] || s.uploadCounts[storageID] > 0
 	s.mu.Unlock()
 	if busy {
 		return true

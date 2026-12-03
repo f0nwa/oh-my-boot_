@@ -84,8 +84,12 @@ func TestUpdateServiceInstallAndRestart(t *testing.T) {
 	if svc.BeginRestart() {
 		t.Fatal("updater can restart during installation")
 	}
+	completedAfter := time.Now()
 	close(unblock)
-	awaitState(t, svc, "installed")
+	completed := awaitState(t, svc, "installed")
+	if completed.FinishedAt == nil || completed.FinishedAt.Before(completedAfter) || completed.FinishedAt.After(time.Now()) {
+		t.Fatalf("installed finish time = %v", completed.FinishedAt)
+	}
 	if !svc.BeginRestart() {
 		t.Fatal("updater cannot restart after installation")
 	}
@@ -94,7 +98,7 @@ func TestUpdateServiceInstallAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := awaitState(t, restarted, "installed"); got.ID != ready.ID {
+	if got := awaitState(t, restarted, "installed"); got.ID != ready.ID || got.FinishedAt == nil || !completed.FinishedAt.Equal(*got.FinishedAt) {
 		t.Fatal(got)
 	}
 }
@@ -134,7 +138,7 @@ func TestUpdateServiceFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := updateRequest(t, svc, "POST", "/upload", archive, 422)
-		if got.State != "rejected" || got.Reason != "verification_failed" {
+		if got.State != "rejected" || got.Reason != "verification_failed" || got.FinishedAt == nil {
 			t.Fatal(got)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "stage")); !os.IsNotExist(err) {

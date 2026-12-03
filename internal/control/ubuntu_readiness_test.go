@@ -74,8 +74,9 @@ func TestUbuntuReadinessBlocksPublishAndRestoreForEachMissingResource(t *testing
 					t.Fatal(err)
 				}
 				res := menuPost(t, s, "/menu/"+action, url.Values{"id": {"9"}})
-				if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), missing) {
-					t.Fatalf("status=%d, expected 409 with missing resource %s", res.Code, missing)
+				op := latestMenuOperation(t, s)
+				if res.Code != http.StatusSeeOther || op.State != "error" || !strings.Contains(op.Error, missing) {
+					t.Fatalf("status=%d op=%+v, expected background error with missing resource %s", res.Code, op, missing)
 				}
 				current, err := s.Boot.CurrentMenu(context.Background())
 				if err != nil {

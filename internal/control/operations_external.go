@@ -399,6 +399,7 @@ func migrationOperation(job *images.MigrationJob, now time.Time) (Operation, boo
 		op.FinishedAt = operationTime(job.UpdatedAt)
 		if op.FinishedAt == nil {
 			op.FinishedAt = operationTime(now)
+			op.finishedAtEstimated = true
 		}
 	}
 	return op, true
@@ -433,7 +434,11 @@ func (e *operationExternalState) finishScan(op Operation, storage images.Storage
 	op.State, op.Percent = "done", 100
 	if storage.State != "ready" {
 		op.State, op.Percent, op.Error = "error", -1, storage.Error
+	} else if storage.LastScanAt != nil && !storage.LastScanAt.IsZero() {
+		e.finish(op, *storage.LastScanAt)
+		return
 	}
+	op.finishedAtEstimated = true
 	e.finish(op, now)
 }
 
@@ -453,6 +458,7 @@ func (e *operationExternalState) setHashIndex(status images.HashIndexStatus, now
 			if status.State == "disabled" {
 				e.hashIndex.State, e.hashIndex.Percent = "canceled", -1
 			}
+			e.hashIndex.finishedAtEstimated = true
 			e.finish(e.hashIndex, now)
 			e.hashIndex = Operation{}
 		}
@@ -510,15 +516,25 @@ func (e *operationExternalState) setUpdate(status update.Status, now time.Time) 
 		}
 		op = Operation{
 			ID: id, Kind: "system_update", Category: "system", Title: "Обновление сервера OMB", Percent: -1,
-			StartedAt: operationTime(now), redactForNonAdmin: true,
-			Actions: []OperationAction{{Kind: "link", Label: "Система", Href: "/system"}},
+			redactForNonAdmin: true,
+			Actions:           []OperationAction{{Kind: "link", Label: "Система", Href: "/system"}},
 		}
 	}
-	op.State, op.Stage, op.StageLabel, op.Detail, op.Error = state, status.State, status.Phase, status.Release.Target, status.Reason
-	if operationRank(op) < 2 || status.State == "recovery_required" {
-		op.FinishedAt = nil
-	} else if op.FinishedAt == nil {
-		op.FinishedAt = operationTime(now)
+	op.State, op.Stage, op.StageLabel, op.Error = state, status.State, status.Phase, status.Reason
+	op.Object, op.Detail = "", status.Release.Target
+	if operationRank(op) == 2 {
+		op.Object, op.Detail = op.Detail, ""
+	}
+	if state == "running" && op.StartedAt == nil {
+		op.StartedAt = operationTime(now)
+	}
+	switch {
+	case operationRank(op) < 2 || status.State == "recovery_required":
+		op.FinishedAt, op.finishedAtEstimated = nil, false
+	case status.FinishedAt != nil && !status.FinishedAt.IsZero():
+		op.FinishedAt, op.finishedAtEstimated = operationTime(*status.FinishedAt), false
+	case op.FinishedAt == nil || !op.finishedAtEstimated:
+		op.FinishedAt, op.finishedAtEstimated = operationTime(now), true
 	}
 	e.update = op
 }

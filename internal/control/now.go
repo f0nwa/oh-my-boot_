@@ -38,14 +38,14 @@ type nowAlert struct {
 	State, Title, Detail, Link string
 }
 
-// nowView is everything the «Сейчас» page shows.
+// nowView is everything the «Активность» page shows.
 type nowView struct {
-	Services     []nowService
-	Machines     []nowMachine
-	Booting, Day int
-	Failed       int
+	Services           []nowService
+	Machines           []nowMachine
+	Booting, Day, Week int
+	Failed             int
 	// Show is the machine filter: now (booting right now), day (the last
-	// 24 hours) or failed (failed in the last 24 hours).
+	// 24 hours), week (the last 7 days) or failed (failed in the last 7 days).
 	Show string
 	// More counts machines the filter matched beyond the page's limit; Last
 	// is the latest machine seen, for the empty "now" view.
@@ -90,7 +90,7 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		done = 6
 	case "stuck", "winpe_left", "copy_broken", "ubuntu_failed":
 		done, failed = 6, 6
-	case "copied", "ubuntu_done":
+	case "copied", "ubuntu_done", "install_complete":
 		done = 7
 	}
 	// A boot file still on its way: the choice is made but not yet loaded.
@@ -142,7 +142,10 @@ func machineTrail(row machineRow, live bool) []trailStep {
 		steps[5].File, steps[5].Sub = fileName(row.Download.Path), ""
 		steps[5].Bytes, steps[5].Total = row.Download.Bytes, row.Download.Size
 	}
-	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась", "ubuntu_done": "Ubuntu установлена, перезагрузка", "ubuntu_failed": "ошибка установки"}[row.Stage]
+	steps[6].Sub = map[string]string{"winpe": "WinPE подключился", "copy": "копирует Windows", "copied": "скопировано, перезагрузка", "stuck": "застрял в WinPE", "winpe_left": "отключился", "copy_broken": "связь прервалась", "ubuntu_done": "Ubuntu установлена, перезагрузка", "ubuntu_failed": "ошибка установки", "install_complete": "✓ ОС запущена"}[row.Stage]
+	if row.Stage == "copied" || row.Stage == "ubuntu_done" {
+		steps[6].State = "wait"
+	}
 	if row.Stage == "ubuntu_install" {
 		steps[6].Sub = ubuntuPhaseTrailLabel(row.UbuntuPhase)
 	}
@@ -282,9 +285,11 @@ func (s *Server) nowPage(w http.ResponseWriter, r *http.Request) {
 	}
 	detectDHCPFlood(rows, dhcp, now)
 	describeMachines(rows, s.machineBook(r.Context(), rows, httpEvents), s.macRules(r.Context()))
-	view.Show = r.URL.Query().Get("show")
-	if view.Show != "day" && view.Show != "failed" {
-		view.Show = "now"
+	switch show := r.URL.Query().Get("show"); show {
+	case "now", "day", "week", "failed":
+		view.Show = show
+	default:
+		view.Show = ""
 	}
 	fillNowMachines(view, rows, now)
 	view.Alerts = append(nowSessionAlerts(rows), nowAlerts(data)...)
@@ -368,14 +373,21 @@ func nowSessionAlerts(rows []machineRow) []nowAlert {
 	return alerts
 }
 
-// fillNowMachines counts the machines of the last 24 hours and lists those
-// view.Show asks for: booting now, all of the day, or failed.
+// fillNowMachines counts the machines of the last 7 days and lists those
+// view.Show asks for: booting now, last 24 hours, last 7 days, or failed in the
+// last 7 days. When view.Show is empty, it falls back from now → day → week → now.
 func fillNowMachines(view *nowView, rows []machineRow, now time.Time) {
+	type candidate struct {
+		machine nowMachine
+		day     bool
+	}
+	candidates := make([]candidate, 0, len(rows))
 	for _, row := range rows {
 		hasActive := row.ActiveSMB != nil || row.ActiveHTTP != nil
 		ubuntuLive := row.Stage == "ubuntu_install" && now.Sub(row.LastSeen) <= ubuntuInstallLiveWindow
 		live := !row.DHCPIgnored && (now.Sub(row.LastSeen) <= liveWindow || hasActive || ubuntuLive)
 		day := now.Sub(row.LastSeen) <= 24*time.Hour || hasActive
+		week := now.Sub(row.LastSeen) <= 7*24*time.Hour || hasActive
 		stale := (row.ActiveSMB != nil && row.ActiveSMB.Stale) || (row.ActiveHTTP != nil && row.ActiveHTTP.Stale)
 		bad := row.Stage == "loader_failed" || row.Stage == "loader_rejected" || row.Stage == "files_failed" || row.Stage == "stuck" || row.Stage == "copy_broken" || row.Stage == "ubuntu_failed" || stale || (row.DHCPFlood && !row.DHCPIgnored)
 		machine := nowMachine{machineRow: row, Trail: machineTrail(row, live), When: ago(now, row.LastSeen), Live: live, Bad: bad}
@@ -383,24 +395,53 @@ func fillNowMachines(view *nowView, rows []machineRow, now time.Time) {
 			last := machine
 			view.Last = &last
 		}
-		if !day {
+		if !week {
 			// Older machines live in the Journal, not here.
 			continue
 		}
-		view.Day++
+		view.Week++
+		if day {
+			view.Day++
+		}
 		if live {
 			view.Booting++
 		}
 		if machine.Bad {
 			view.Failed++
 		}
+		candidates = append(candidates, candidate{machine: machine, day: day})
+	}
+	if view.Show == "" {
 		switch {
-		case view.Show == "now" && !live, view.Show == "failed" && !machine.Bad:
-			continue
-		case len(view.Machines) >= nowMachineLimit:
-			view.More++
+		case view.Booting > 0:
+			view.Show = "now"
+		case view.Day > 0:
+			view.Show = "day"
+		case view.Week > 0:
+			view.Show = "week"
 		default:
-			view.Machines = append(view.Machines, machine)
+			view.Show = "now"
+		}
+	}
+	for _, c := range candidates {
+		switch view.Show {
+		case "now":
+			if !c.machine.Live {
+				continue
+			}
+		case "day":
+			if !c.day {
+				continue
+			}
+		case "failed":
+			if !c.machine.Bad {
+				continue
+			}
+		}
+		if len(view.Machines) >= nowMachineLimit {
+			view.More++
+		} else {
+			view.Machines = append(view.Machines, c.machine)
 		}
 	}
 }

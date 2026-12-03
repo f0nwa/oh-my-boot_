@@ -181,6 +181,7 @@ sudo omb reset-2fa [user]               # сброс 2FA (TOTP) пользова
 | **Сценарий Windows 11 WinPE** | [docs/windows11-winpe-pxe.md](docs/windows11-winpe-pxe.md) | [docs/en/windows11-winpe-pxe.md](docs/en/windows11-winpe-pxe.md) |
 | **Офлайн-выпуски `.deb`, обновления и откат** | [docs/offline-release.md](docs/offline-release.md) | [docs/en/offline-release.md](docs/en/offline-release.md) |
 | **Комплект для первичной офлайн-установки** | [docs/offline-installation.md](docs/offline-installation.md) | [docs/en/offline-installation.md](docs/en/offline-installation.md) |
+| **Зависимости и сторонние компоненты** | [docs/dependencies.md](docs/dependencies.md) | [docs/en/dependencies.md](docs/en/dependencies.md) |
 | **План архитектуры и приёмки** | — | [docs/en/omb-design.md](docs/en/omb-design.md) |
 | **Брендбук: знак, логотипы и правила использования** | [docs/brand/README.md](docs/brand/README.md) | — |
 

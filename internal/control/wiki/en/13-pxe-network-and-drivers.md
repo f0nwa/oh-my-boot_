@@ -7,7 +7,7 @@ summary: Full DHCP vs Proxy DHCP modes, choosing between ipxe.efi and snponly.ef
 keywords: [network, dhcp, proxy dhcp, dnsmasq, snponly, ipxe.efi, mac, oui, sighup, tftp]
 ---
 
-All PXE network parameters are configured under [System → Network](/network). The form is organized into four sections inside a single card, with a sticky **“Network boot scenario”** panel on the right showing in real time which file clients will receive and which options are active.
+Go to [System → Network](/network). The **Network boot scenario** panel on the right shows which loader the client will receive with the current settings.
 
 ## DHCP modes
 
@@ -18,6 +18,8 @@ All PXE network parameters are configured under [System → Network](/network). 
 
 Before applying changes, OMB opens a confirmation preview at `/network/preview`, highlighting modified rows with an amber marker and a “changed” badge. On apply, `omb-agent` validates the new config with `dnsmasq --test` and rolls back on any error.
 
+Under **Access & endpoints**, keep `/srv/omb/tftp` as the TFTP directory unless your configuration requires a subdirectory. OMB accepts this path and its subdirectories.
+
 ## Choosing the UEFI network driver: `ipxe.efi` vs `snponly.efi`
 
 Under UEFI, iPXE can drive the network adapter in two ways:
@@ -27,23 +29,23 @@ Under UEFI, iPXE can drive the network adapter in two ways:
 
 ### Driver rule precedence
 
-Driver selection works at three levels (the most specific non-empty rule wins):
+| What to change | Where to configure it |
+| --- | --- |
+| One machine | Open [Machines → Machine list](/machines), select the machine, and find **Network driver** on its page. Add or save the machine first if it is missing from the list. |
+| A group of machines | Open [Machines → MAC prefix rules](/machine-rules) → **Add a rule**. Enter one or more prefixes, one per line or separated by commas. Use the first 3–5 bytes of each MAC address, for example `bc:24:11` or `bc:24:11:52`, and select a driver. |
+| The default for all machines | Open [System → Network](/network) → **Bootloader & WinPE** and change **Default UEFI driver**. Review and apply the configuration. |
 
-1. **Individual machine** — configured on `/events/machines/{mac}` or in [System → Machines](/machines).
-2. **MAC prefix rule (OUI, 3–5 bytes)** — configured in [System → Machines](/machines) for an entire hardware line or dock family (when multiple prefixes match, the longest prefix wins).
-3. **Global default driver** — configured under [System → Network](/network).
+OMB checks the machine's explicit choice first, then the longest matching prefix among rules with a driver, then the network default. A rule set to **inherit** skips driver selection. The first option on the machine page shows the inherited driver. Select it and click **Save** to remove the override.
 
-> [!NOTE]
-> Per-machine and MAC-prefix rules are written to `/var/lib/omb-dhcp/hosts` and applied by sending `SIGHUP` to `omb-dnsmasq` — without restarting the service or dropping active DHCP/TFTP sessions.
+The **Network driver** row shows the effective driver and its source. When a rule supplies the driver, its name opens the rule. OMB reports a conflict if two rules use the same prefix. In the rule editor, **Save** becomes available when a field changes.
 
-## “Reuse firmware network settings” option
+## Opening the UEFI menu without a second DHCP (`autoexec.ipxe`)
 
-The `reuse_firmware_network` checkbox under **iPXE bootloader** enables DHCP sub-option `175.81`: iPXE reuses the IP address already obtained by UEFI firmware during stage 1 instead of running a second DHCP cycle. This speeds up booting and helps Dell laptops after a warm reboot from Windows Setup.
+A UEFI client first tries to open the menu using the IP settings obtained by the firmware. OMB generates `ipxeboot/x86_64-sb/autoexec.ipxe` for both DHCP modes and both UEFI drivers.
 
-The option takes effect only when both conditions are met (verified live in the “Network boot scenario” panel):
+If the first request fails, iPXE falls back to DHCP (`autoboot`). If the menu is still unreachable, a prompt appears. Press any key within 10 seconds to open the iPXE shell. After the timeout, the client reboots. An intentional exit to the local disk returns control directly to the firmware.
 
-1. **Full DHCP OMB** mode is enabled.
-2. The client uses the **firmware (`snponly`)** driver.
+**How to check.** Boot a machine over PXE and open [Activity](/). **iPXE reused firmware network settings** means the client requested `autoexec.ipxe`. The next menu step confirms that the menu opened. If it did not open, check the message on the client and the menu URL under **Access & endpoints**.
 
 ## Network ports and firewall
 

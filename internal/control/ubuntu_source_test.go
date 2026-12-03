@@ -116,8 +116,8 @@ func TestUbuntuSourceMissingOnPublicationPreservesMenu(t *testing.T) {
 	before, hash := h.publisher.Current()
 	source.available = false
 	res := menuPost(t, s, "/menu/publish", url.Values{})
-	if res.Code < 400 {
-		t.Fatal("published missing source")
+	if op := latestMenuOperation(t, s); res.Code != http.StatusSeeOther || op.State != "error" {
+		t.Fatalf("published missing source: status=%d op=%+v", res.Code, op)
 	}
 	after, afterHash := h.publisher.Current()
 	if string(after) != string(before) || afterHash != hash {

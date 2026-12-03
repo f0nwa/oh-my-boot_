@@ -7,7 +7,7 @@ summary: End-to-end journey of a client machine from the first DHCP packet to st
 keywords: [pipeline, pxe, ipxe, dhcp, tftp, wimboot, casper, strelec, boot]
 ---
 
-Understanding the boot stages helps pinpoint failures quickly: simply check the [Now](/) screen to see which step the client reached.
+Understanding the boot stages helps pinpoint failures quickly: simply check the [Activity](/) screen to see which step the client reached.
 
 ## Stage 1. DHCP and TFTP bootloader delivery
 
@@ -22,7 +22,9 @@ Understanding the boot stages helps pinpoint failures quickly: simply check the 
 
 ## Stage 2. Loading the iPXE menu
 
-Once iPXE starts, it contacts `omb-boot` over HTTP (`:8080`):
+On UEFI, iPXE fetches `autoexec.ipxe` over TFTP and tries to open the menu using the firmware network settings. If that fails, it retries with DHCP. See [PXE network and UEFI driver settings](/wiki/pxe-network-and-drivers) for how to check those steps.
+
+Next, iPXE contacts `omb-boot` over HTTP (`:8080`):
 
 - sends `/boot/hello` with MAC address, platform (`pcbios` or `efi`), manufacturer, model, and serial number (when exposed by SMBIOS);
 - downloads the published `/boot/menu.ipxe` script.

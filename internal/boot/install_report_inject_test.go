@@ -1,0 +1,116 @@
+package boot
+
+import (
+	"encoding/base64"
+	"html"
+	"regexp"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
+	baseXML := []byte(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" />
+  </settings>
+</unattend>`)
+
+	withUEFI := injectWindowsUEFIBootFirst(baseXML)
+	withBoth := injectWindowsInstallReport(withUEFI, "10.30.0.10:8080", "tok_test_12345678901234567890123456789012")
+	if !xmlIsWellFormed(withBoth) {
+		t.Fatalf("resulting XML is not well-formed:\n%s", string(withBoth))
+	}
+	s := string(withBoth)
+	if !strings.Contains(s, "bcdedit /set {fwbootmgr}") {
+		t.Fatal("lost UEFI boot order command")
+	}
+	if !strings.Contains(s, "OMB first-boot install report (1/3)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>3</Order>") || !strings.Contains(s, "<Order>4</Order>") {
+		t.Fatalf("expected Orders 2..4 report commands, got:\n%s", s)
+	}
+	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
+	if len(matches) != 3 {
+		t.Fatalf("expected 3 injected Path elements, got %d:\n%s", len(matches), s)
+	}
+	var paths []string
+	for _, m := range matches {
+		p := html.UnescapeString(m[1])
+		if len(p) >= maxWindowsRunSyncPathLen {
+			t.Fatalf("RunSynchronousCommand Path length = %d, must be < %d:\n%s", len(p), maxWindowsRunSyncPathLen, p)
+		}
+		paths = append(paths, p)
+	}
+	joined := strings.Join(paths, "\n")
+	for _, want := range []string{
+		"foreach($i in 1..18){",
+		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=",
+		"schtasks /Delete /TN OMBReport /F",
+		"schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("injected commands missing %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "|%{") {
+		t.Fatalf("must not use ForEach-Object pipeline with break (skips cleanup):\n%s", joined)
+	}
+
+	// Longest IPv4:port + real generated token must still stay under 259 chars.
+	rawTok, _, err := GenerateInstallReportToken()
+	if err != nil {
+		t.Fatalf("GenerateInstallReportToken: %v", err)
+	}
+	withMaxHost := injectWindowsInstallReport(baseXML, "255.255.255.255:65535", rawTok)
+	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
+	if len(maxMatches) != 3 {
+		t.Fatalf("expected 3 injected commands for max-length host+token, got %d", len(maxMatches))
+	}
+	for _, m := range maxMatches {
+		p := html.UnescapeString(m[1])
+		if len(p) >= maxWindowsRunSyncPathLen {
+			t.Fatalf("max-length Path = %d, must be < %d:\n%s", len(p), maxWindowsRunSyncPathLen, p)
+		}
+	}
+
+	// Malformed XML is returned untouched.
+	bad := []byte("<unattend><broken>")
+	if string(injectWindowsInstallReport(bad, "10.30.0.10:8080", "tok")) != string(bad) {
+		t.Fatal("expected malformed XML to stay untouched")
+	}
+}
+
+func TestInjectUbuntuInstallReportAddsSystemdUnit(t *testing.T) {
+	baseYAML := []byte("#cloud-config\nautoinstall:\n  version: 1\n  late-commands:\n    - echo hi\n")
+	out := injectUbuntuInstallReport(baseYAML, "10.30.0.10:8080", "tok_ubu_12345678901234567890123456789012")
+	var parsed map[string]any
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("invalid yaml output: %v\n%s", err, string(out))
+	}
+	s := string(out)
+	if !strings.Contains(s, "omb-install-report.service") || !strings.Contains(s, "systemctl enable omb-install-report.service") {
+		t.Fatalf("missing systemd setup command:\n%s", s)
+	}
+	// Verify script content decodes cleanly and includes curl + python3 fallback + cleanup.
+	m := regexp.MustCompile(`printf "%s" "([A-Za-z0-9+/=]+)" \| base64 -d > /target/usr/local/sbin/omb-install-report.sh`).FindStringSubmatch(s)
+	if len(m) != 2 {
+		t.Fatalf("missing base64 script in late-commands:\n%s", s)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatalf("decode script: %v", err)
+	}
+	sh := string(decoded)
+	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "curl", "python3", "systemctl disable omb-install-report.service"} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("ubuntu script missing %q:\n%s", want, sh)
+		}
+	}
+
+	// Malformed YAML stays untouched.
+	bad := []byte(":::broken:::[")
+	if string(injectUbuntuInstallReport(bad, "10.30.0.10:8080", "tok")) != string(bad) {
+		t.Fatal("expected invalid YAML to stay untouched")
+	}
+}

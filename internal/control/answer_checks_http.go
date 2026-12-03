@@ -66,6 +66,10 @@ func (s *Server) answerCheckHistory(w http.ResponseWriter, r *http.Request) {
 		checks = checks[:20]
 		next = checks[len(checks)-1].ID
 	}
+	user := requestInfo(r).User
+	for i := range checks {
+		checks[i].CanManage = canManageAnswerCheck(user, checks[i])
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(struct {
 		Title     string        `json:"title"`
@@ -73,7 +77,94 @@ func (s *Server) answerCheckHistory(w http.ResponseWriter, r *http.Request) {
 		CanRecord bool          `json:"can_record"`
 		Checks    []AnswerCheck `json:"checks"`
 		Next      int64         `json:"next"`
-	}{title, digest, ready && Allowed(requestInfo(r).User.Role, "images"), checks, next})
+	}{title, digest, ready && Allowed(user.Role, "images"), checks, next})
+}
+
+func answerCheckIDParam(r *http.Request) (int64, error) {
+	checkID, err := strconv.ParseInt(r.PathValue("check_id"), 10, 64)
+	if err != nil || checkID <= 0 {
+		return 0, fmt.Errorf("invalid check id")
+	}
+	return checkID, nil
+}
+
+func (s *Server) answerCheckEdit(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	kind, id, err := answerCheckTarget(r)
+	checkID, checkErr := answerCheckIDParam(r)
+	if err != nil || checkErr != nil {
+		http.Error(w, "Неверный файл ответов", 400)
+		return
+	}
+	var windowsProfileID int64
+	if raw := r.FormValue("windows_profile_id"); raw != "" {
+		windowsProfileID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || windowsProfileID < 0 {
+			http.Error(w, "Неверный профиль Windows", 400)
+			return
+		}
+	}
+	c := normalizedAnswerCheck(AnswerCheck{
+		ID:               checkID,
+		Kind:             kind,
+		AnswerID:         id,
+		WindowsProfileID: windowsProfileID,
+		Result:           r.FormValue("result"),
+		Machine:          r.FormValue("machine"),
+		Comment:          r.FormValue("comment"),
+	})
+	if !validAnswerCheckEdit(c) {
+		http.Error(w, "Проверьте результат и длину полей: машина — до 200, комментарий — до 2000 символов.", 400)
+		return
+	}
+	user := requestInfo(r).User
+	updated, err := s.Store.UpdateAnswerCheck(r.Context(), c, user)
+	if errors.Is(err, errAnswerCheckForbidden) {
+		http.Error(w, "Недостаточно прав для изменения этой записи", 403)
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "Запись проверки не найдена", 404)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Не удалось сохранить изменения записи проверки", 503)
+		return
+	}
+	_ = s.Store.Audit(r.Context(), user.ID, "answer-check.update", "ok", fmt.Sprintf("kind=%s id=%d check_id=%d result=%s", kind, id, checkID, updated.Result))
+	updated.CanManage = canManageAnswerCheck(user, updated)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(struct {
+		OK    bool        `json:"ok"`
+		Check AnswerCheck `json:"check"`
+	}{true, updated})
+}
+
+func (s *Server) answerCheckDelete(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	kind, id, err := answerCheckTarget(r)
+	checkID, checkErr := answerCheckIDParam(r)
+	if err != nil || checkErr != nil {
+		http.Error(w, "Неверный файл ответов", 400)
+		return
+	}
+	user := requestInfo(r).User
+	deleted, err := s.Store.DeleteAnswerCheck(r.Context(), kind, id, checkID, user)
+	if errors.Is(err, errAnswerCheckForbidden) {
+		http.Error(w, "Недостаточно прав для удаления этой записи", 403)
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "Запись проверки не найдена", 404)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Не удалось удалить запись проверки", 503)
+		return
+	}
+	_ = s.Store.Audit(r.Context(), user.ID, "answer-check.delete", "ok", fmt.Sprintf("kind=%s id=%d check_id=%d author=%s result=%s", kind, id, checkID, deleted.Author, deleted.Result))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
 func (s *Server) answerCheckRecord(w http.ResponseWriter, r *http.Request) {

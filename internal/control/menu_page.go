@@ -441,12 +441,13 @@ func verifyMenuAutoinstallReferences(script string, entries []menuProfile) error
 			if !ok {
 				continue
 			}
-			u, err := url.Parse(seed)
+			canonicalSeed := strings.TrimSuffix(seed, "mac/${netX/mac:hexraw}/")
+			u, err := url.Parse(canonicalSeed)
 			if err != nil {
 				return fmt.Errorf("Ubuntu Autoinstall snapshot references are invalid")
 			}
 			base, err := validatedBootURL(u.Scheme + "://" + u.Host)
-			if err != nil || seed != base+u.Path || !expected[u.Path] {
+			if err != nil || canonicalSeed != base+u.Path || !expected[u.Path] {
 				return fmt.Errorf("Ubuntu Autoinstall snapshot references are invalid or changed")
 			}
 			delete(expected, u.Path)
@@ -509,6 +510,7 @@ func (s *Server) stageMenuAutoinstalls(ctx context.Context, entries []menuProfil
 }
 
 const errMenuPublishing = draftError("Дождитесь завершения публикации меню")
+const menuWinPEPreparingMessage = "WinPE для «%s» ещё готовится. Дождитесь окончания сборки и повторите публикацию."
 
 // lockIdleMenuDraft serializes acceptance of a menu task with draft mutations.
 func (s *Server) lockIdleMenuDraft() bool {
@@ -583,16 +585,8 @@ func (s *Server) enqueueMenuPublication(ctx context.Context, actor User, restore
 		}
 	}
 
-	s.menuMu.Lock()
-	defer s.menuMu.Unlock()
 	if s.Boot == nil {
 		return "", http.StatusServiceUnavailable, errors.New("Boot недоступен")
-	}
-	if _, err := s.Boot.CurrentMenu(ctx); err != nil {
-		return "", http.StatusServiceUnavailable, errors.New("Не удалось получить текущее меню")
-	}
-	if err := s.verifyMenuVersion(ctx, version); err != nil {
-		return "", http.StatusConflict, fmt.Errorf("Загрузка недоступна: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", http.StatusServiceUnavailable, errors.New("Не удалось поставить задачу меню в очередь")
@@ -629,6 +623,10 @@ func (s *Server) menuPublicationFromDraft(ctx context.Context) (MenuVersion, Men
 	}
 	script, err := BuildMenuFromDraft(draft, s.BootBaseURL, profiles, answers, configs, sources)
 	if err != nil {
+		var preparing menuWinPEPreparing
+		if errors.As(err, &preparing) {
+			return MenuVersion{}, MenuDraft{}, http.StatusBadRequest, fmt.Errorf(menuWinPEPreparingMessage, preparing.title)
+		}
 		return MenuVersion{}, MenuDraft{}, http.StatusBadRequest, fmt.Errorf("Меню не собрано: %w", err)
 	}
 	published := MenuVersion{Title: productMenuTitle, Label: draft.Label, Message: draft.Message, Script: string(script), NoDiagnostics: draft.NoDiagnostics, LocalTimeout: draft.LocalTimeout, NoLocalTimer: draft.NoLocalTimer, DefaultInstallationID: draft.DefaultInstallationID, Look: menuLook, Items: make([]MenuVersionItem, 0, len(draft.Items))}
@@ -655,7 +653,7 @@ func (s *Server) runMenuPublication(ctx context.Context, actorID int64, version 
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
 	progress.SetStage("validate", "Проверка версии меню")
-	if _, err := s.checkMenuVersion(ctx, version); err != nil {
+	if err := s.verifyMenuVersion(ctx, version); err != nil {
 		return fmt.Errorf("Загрузка недоступна: %w", err)
 	}
 	_, err := s.publishMenuSnapshot(ctx, actorID, version, &draft, action, progress)

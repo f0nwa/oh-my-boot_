@@ -14,14 +14,16 @@ Access control is managed across [System → Users](/users), [System → Integra
 - Usernames are validated against `^[A-Za-z0-9_.-]{3,32}$`; passwords must be at least 12 characters long (the built-in password generator uses simple special characters `!@#$%^&*-_+=`).
 - The **“Security policy”** dialog on `/users` configures maximum password age (`max_age_days`, `0–3650`) and warning period (`warn_days`, `0–90`). Individual users can be set via the `☰` menu to “Follow global policy”, “Never expires”, or “Custom age”.
 - On first login, after an administrator password reset, or upon expiration, the session is restricted and redirects to the isolated `/change-password` page until a new password is set.
+- When you change your password in [Account](/account), OMB keeps you signed in to the current browser, ends other sessions, and revokes trust for all browsers.
 
 ## Two-factor authentication (2FA / TOTP)
 
-Local accounts support RFC 6238 TOTP 2FA (SHA-1, 6 digits, 30 s step, ±1 window, replay protection, and a rate limit of 5 attempts per 5 min):
+Local accounts support 2FA with six-digit codes from an authenticator app. If OMB blocks verification after several wrong codes, wait five minutes and try again.
 
 - **2FA policy** (under “Security policy” on `/users`): `Off` (`off`), `Required for administrators` (`admins`), or `Required for all` (`all`). When required, users are routed to the isolated `/setup-2fa` wizard on sign-in.
 - **Setup in `/account`:** built-in QR code (SVG with issuer `oh my boot_`) and **8 single-use recovery codes** formatted as `XXXX-XXXX` (stored only as SHA-256 hashes).
-- **Trusted browsers:** on `/login/2fa`, users can check “Trust this browser” to receive a hardened `omb_2fa_trust` cookie (`HttpOnly; Secure; SameSite=Lax`) valid for 365 days with sliding renewal. Subsequent logins from that browser skip the 2FA step. The trusted browser count and an instant revoke button are available in [Account](/account); disabling or resetting 2FA automatically revokes all trusted browsers.
+- **Recovery codes.** In [Account](/account), click “Regenerate codes…” and enter your current password and either an authenticator code or an unused recovery code. Save the new set. Previous codes stop working.
+- **Trusted browsers.** At sign-in, select “Trust this browser” to skip 2FA in that browser for 90 days from confirmation. To require a code in every browser again, use “Reset trusted browsers” in [Account](/account). Disabling or resetting 2FA also revokes trust.
 
 ## External sign-in: Active Directory (LDAP) and Keycloak (OIDC)
 
@@ -40,7 +42,7 @@ Configured by an administrator under [System → Integrations](/integrations). I
 ### External session security
 
 - **Hybrid permission checks:** 30 s cache for read-only requests (`GET`) and a mandatory live check against AD/Keycloak with no cache on every mutating action (`POST`). If a user is disabled in the directory or removed from a group, write access is revoked immediately.
-- **Local SMB/SFTP for external users:** a background check runs every 15 min and revokes file server access if an external account is disabled or loses its role.
+- **Local SMB/SFTP for external users.** OMB checks the account with AD or Keycloak at every new SFTP sign-in. SFTP sign-in fails while the identity provider is unavailable. OMB revokes SMB/SFTP access when you disable the integration or when a check finds a disabled account or a lost role. The background check runs every 15 minutes. To restore revoked access, an administrator must grant access again and set a file-access password.
 - **Last local administrator protection:** password and 2FA policies apply to local accounts only, and the last active local `admin` cannot be deleted or disabled — emergency panel access remains available even during a directory outage.
 
 ## Emergency CLI recovery (`omb` and `omb-controlctl`)

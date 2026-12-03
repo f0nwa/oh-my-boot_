@@ -9,28 +9,40 @@ import (
 	"time"
 )
 
+// ResourceEdit records the actor and timestamp of the most recent edit to a
+// library resource as reconstructed from audit_events.
+type ResourceEdit struct {
+	Actor string
+	At    time.Time
+}
+
 // ResourceAuthors resolves the original actor recorded when a library resource
-// was created or uploaded. The first successful event owns a content-addressed
-// resource, even when the same file is uploaded again later.
+// was created or uploaded, plus the most recent editor and timestamp for
+// editable installation scripts. The first successful event owns a
+// content-addressed resource, even when the same file is uploaded again later.
 type ResourceAuthors struct {
-	Installations   map[int64]string
-	Answers         map[int64]string
-	UbuntuAnswers   map[int64]string
-	Images          map[string]string
-	ImageUploadedAt map[string]time.Time
-	Drivers         map[string]string
-	DriverConfigs   map[int64]string
+	Installations      map[int64]string
+	Answers            map[int64]string
+	AnswerEdited       map[int64]ResourceEdit
+	UbuntuAnswers      map[int64]string
+	UbuntuAnswerEdited map[int64]ResourceEdit
+	Images             map[string]string
+	ImageUploadedAt    map[string]time.Time
+	Drivers            map[string]string
+	DriverConfigs      map[int64]string
 }
 
 func (a ResourceAuthors) clone() ResourceAuthors {
 	out := ResourceAuthors{
-		Installations:   make(map[int64]string, len(a.Installations)),
-		Answers:         make(map[int64]string, len(a.Answers)),
-		UbuntuAnswers:   make(map[int64]string, len(a.UbuntuAnswers)),
-		Images:          make(map[string]string, len(a.Images)),
-		ImageUploadedAt: make(map[string]time.Time, len(a.ImageUploadedAt)),
-		Drivers:         make(map[string]string, len(a.Drivers)),
-		DriverConfigs:   make(map[int64]string, len(a.DriverConfigs)),
+		Installations:      make(map[int64]string, len(a.Installations)),
+		Answers:            make(map[int64]string, len(a.Answers)),
+		AnswerEdited:       make(map[int64]ResourceEdit, len(a.AnswerEdited)),
+		UbuntuAnswers:      make(map[int64]string, len(a.UbuntuAnswers)),
+		UbuntuAnswerEdited: make(map[int64]ResourceEdit, len(a.UbuntuAnswerEdited)),
+		Images:             make(map[string]string, len(a.Images)),
+		ImageUploadedAt:    make(map[string]time.Time, len(a.ImageUploadedAt)),
+		Drivers:            make(map[string]string, len(a.Drivers)),
+		DriverConfigs:      make(map[int64]string, len(a.DriverConfigs)),
 	}
 	for k, v := range a.Installations {
 		out.Installations[k] = v
@@ -38,8 +50,14 @@ func (a ResourceAuthors) clone() ResourceAuthors {
 	for k, v := range a.Answers {
 		out.Answers[k] = v
 	}
+	for k, v := range a.AnswerEdited {
+		out.AnswerEdited[k] = v
+	}
 	for k, v := range a.UbuntuAnswers {
 		out.UbuntuAnswers[k] = v
+	}
+	for k, v := range a.UbuntuAnswerEdited {
+		out.UbuntuAnswerEdited[k] = v
 	}
 	for k, v := range a.Images {
 		out.Images[k] = v
@@ -132,17 +150,124 @@ func imageAuthorKey(storageID int64, path string) string {
 	return fmt.Sprintf("%d:%s", storageID, path)
 }
 
+func parseAuditResourceID(detail string) (int64, bool) {
+	if id, err := strconv.ParseInt(strings.TrimSpace(detail), 10, 64); err == nil && id > 0 {
+		return id, true
+	}
+	for _, field := range strings.Fields(detail) {
+		if strings.HasPrefix(field, "id=") {
+			id, err := strconv.ParseInt(strings.TrimPrefix(field, "id="), 10, 64)
+			if err == nil && id > 0 {
+				return id, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func applyResourceAuthorEvent(authors *ResourceAuthors, action, detail, actor string, at time.Time) {
+	switch action {
+	case "windows-answer.update", "windows-answer.metadata":
+		if id, ok := parseAuditResourceID(detail); ok {
+			if authors.AnswerEdited == nil {
+				authors.AnswerEdited = map[int64]ResourceEdit{}
+			}
+			authors.AnswerEdited[id] = ResourceEdit{Actor: actor, At: at}
+		}
+		return
+	case "ubuntu-autoinstall.update", "ubuntu-autoinstall.metadata":
+		if id, ok := parseAuditResourceID(detail); ok {
+			if authors.UbuntuAnswerEdited == nil {
+				authors.UbuntuAnswerEdited = map[int64]ResourceEdit{}
+			}
+			authors.UbuntuAnswerEdited[id] = ResourceEdit{Actor: actor, At: at}
+		}
+		return
+	}
+	if actor == "" && action != "iso.upload" && action != "iso.download_url" && action != "iso.migrate" {
+		return
+	}
+	switch action {
+	case "installation.create":
+		id, err := strconv.ParseInt(strings.TrimPrefix(detail, "install_"), 10, 64)
+		if err == nil && id > 0 {
+			authors.Installations[id] = actor
+		}
+	case "windows-answer.create":
+		if id, ok := parseAuditResourceID(detail); ok {
+			authors.Answers[id] = actor
+		}
+	case "ubuntu-autoinstall.create", "ubuntu-autoinstall.upload":
+		id, err := strconv.ParseInt(detail, 10, 64)
+		if err == nil && id > 0 && authors.UbuntuAnswers[id] == "" {
+			authors.UbuntuAnswers[id] = actor
+		}
+	case "iso.upload", "iso.download_url":
+		firstSpace := strings.IndexByte(detail, ' ')
+		lastSpace := strings.LastIndexByte(detail, ' ')
+		if firstSpace <= 0 || lastSpace <= firstSpace {
+			return
+		}
+		storageID, err := strconv.ParseInt(detail[:firstSpace], 10, 64)
+		if err == nil && storageID > 0 {
+			path := detail[firstSpace+1 : lastSpace]
+			key := imageAuthorKey(storageID, path)
+			if _, exists := authors.ImageUploadedAt[key]; !exists {
+				authors.ImageUploadedAt[key] = at
+			}
+			if authors.Images[key] == "" {
+				authors.Images[key] = actor
+			}
+		}
+	case "iso.migrate":
+		fields := strings.Fields(detail)
+		if len(fields) >= 3 {
+			srcID, err1 := strconv.ParseInt(fields[0], 10, 64)
+			dstID, err2 := strconv.ParseInt(fields[1], 10, 64)
+			if err1 == nil && err2 == nil && srcID > 0 && dstID > 0 {
+				p := strings.Join(fields[2:], " ")
+				oldKey := imageAuthorKey(srcID, p)
+				newKey := imageAuthorKey(dstID, p)
+				if origTime, ok := authors.ImageUploadedAt[oldKey]; ok {
+					authors.ImageUploadedAt[newKey] = origTime
+				} else {
+					authors.ImageUploadedAt[newKey] = at
+				}
+				if origAuthor, ok := authors.Images[oldKey]; ok {
+					authors.Images[newKey] = origAuthor
+				} else if actor != "" {
+					authors.Images[newKey] = actor
+				}
+			}
+		}
+	case "driver.import":
+		fields := strings.Fields(detail)
+		if len(fields) == 0 || strings.Contains(fields[0], "=") || len(fields) > 1 && fields[1] == "existing" {
+			return
+		}
+		if authors.Drivers[fields[0]] == "" {
+			authors.Drivers[fields[0]] = actor
+		}
+	case "driver-config.create":
+		if id, ok := parseAuditResourceID(detail); ok && authors.DriverConfigs[id] == "" {
+			authors.DriverConfigs[id] = actor
+		}
+	}
+}
+
 func (s Store) ResourceAuthors(ctx context.Context) (ResourceAuthors, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT a.action,a.detail,COALESCE(u.username,''),a.occurred_at
 		FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id
-		WHERE a.result='ok' AND a.action IN ('installation.create','windows-answer.create','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','iso.upload','iso.download_url','iso.migrate','driver.import','driver-config.create')
+		WHERE a.result='ok' AND a.action IN ('installation.create','windows-answer.create','windows-answer.update','windows-answer.metadata','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','ubuntu-autoinstall.update','ubuntu-autoinstall.metadata','iso.upload','iso.download_url','iso.migrate','driver.import','driver-config.create')
 		ORDER BY a.id`)
 	if err != nil {
 		return ResourceAuthors{}, err
 	}
 	defer rows.Close()
 	authors := ResourceAuthors{
-		Installations: map[int64]string{}, Answers: map[int64]string{}, UbuntuAnswers: map[int64]string{},
+		Installations: map[int64]string{}, Answers: map[int64]string{}, AnswerEdited: map[int64]ResourceEdit{},
+		UbuntuAnswers: map[int64]string{}, UbuntuAnswerEdited: map[int64]ResourceEdit{},
 		Images: map[string]string{}, Drivers: map[string]string{}, DriverConfigs: map[int64]string{},
 		ImageUploadedAt: map[string]time.Time{},
 	}
@@ -152,87 +277,7 @@ func (s Store) ResourceAuthors(ctx context.Context) (ResourceAuthors, error) {
 		if err := rows.Scan(&action, &detail, &actor, &at); err != nil {
 			return ResourceAuthors{}, err
 		}
-		if actor == "" && action != "iso.upload" && action != "iso.download_url" && action != "iso.migrate" {
-			continue
-		}
-		switch action {
-		case "installation.create":
-			id, err := strconv.ParseInt(strings.TrimPrefix(detail, "install_"), 10, 64)
-			if err == nil && id > 0 {
-				authors.Installations[id] = actor
-			}
-		case "windows-answer.create":
-			for _, field := range strings.Fields(detail) {
-				if strings.HasPrefix(field, "id=") {
-					id, err := strconv.ParseInt(strings.TrimPrefix(field, "id="), 10, 64)
-					if err == nil && id > 0 {
-						authors.Answers[id] = actor
-					}
-					break
-				}
-			}
-		case "ubuntu-autoinstall.create", "ubuntu-autoinstall.upload":
-			id, err := strconv.ParseInt(detail, 10, 64)
-			if err == nil && id > 0 && authors.UbuntuAnswers[id] == "" {
-				authors.UbuntuAnswers[id] = actor
-			}
-		case "iso.upload", "iso.download_url":
-			firstSpace := strings.IndexByte(detail, ' ')
-			lastSpace := strings.LastIndexByte(detail, ' ')
-			if firstSpace <= 0 || lastSpace <= firstSpace {
-				continue
-			}
-			storageID, err := strconv.ParseInt(detail[:firstSpace], 10, 64)
-			if err == nil && storageID > 0 {
-				path := detail[firstSpace+1 : lastSpace]
-				key := imageAuthorKey(storageID, path)
-				if _, exists := authors.ImageUploadedAt[key]; !exists {
-					authors.ImageUploadedAt[key] = at
-				}
-				if authors.Images[key] == "" {
-					authors.Images[key] = actor
-				}
-			}
-		case "iso.migrate":
-			fields := strings.Fields(detail)
-			if len(fields) >= 3 {
-				srcID, err1 := strconv.ParseInt(fields[0], 10, 64)
-				dstID, err2 := strconv.ParseInt(fields[1], 10, 64)
-				if err1 == nil && err2 == nil && srcID > 0 && dstID > 0 {
-					p := strings.Join(fields[2:], " ")
-					oldKey := imageAuthorKey(srcID, p)
-					newKey := imageAuthorKey(dstID, p)
-					if origTime, ok := authors.ImageUploadedAt[oldKey]; ok {
-						authors.ImageUploadedAt[newKey] = origTime
-					} else {
-						authors.ImageUploadedAt[newKey] = at
-					}
-					if origAuthor, ok := authors.Images[oldKey]; ok {
-						authors.Images[newKey] = origAuthor
-					} else if actor != "" {
-						authors.Images[newKey] = actor
-					}
-				}
-			}
-		case "driver.import":
-			fields := strings.Fields(detail)
-			if len(fields) == 0 || strings.Contains(fields[0], "=") || len(fields) > 1 && fields[1] == "existing" {
-				continue
-			}
-			if authors.Drivers[fields[0]] == "" {
-				authors.Drivers[fields[0]] = actor
-			}
-		case "driver-config.create":
-			for _, field := range strings.Fields(detail) {
-				if strings.HasPrefix(field, "id=") {
-					id, err := strconv.ParseInt(strings.TrimPrefix(field, "id="), 10, 64)
-					if err == nil && id > 0 && authors.DriverConfigs[id] == "" {
-						authors.DriverConfigs[id] = actor
-					}
-					break
-				}
-			}
-		}
+		applyResourceAuthorEvent(&authors, action, detail, actor, at)
 	}
 	return authors, rows.Err()
 }

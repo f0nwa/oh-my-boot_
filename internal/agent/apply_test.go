@@ -362,3 +362,28 @@ func TestApplyAfterInstallChangeSkipsDnsmasqRestart(t *testing.T) {
 		t.Fatalf("changing only the window: restarts=%d applied=%t window=%d", runner.restarts, applied, cur.EffectiveAfterInstallLocalBootWindow())
 	}
 }
+
+func TestApplierRejectsUnsafeTFTPRoot(t *testing.T) {
+	dir := t.TempDir()
+	runner := &fakeRunner{}
+	applier, err := NewApplier(filepath.Join(dir, "dnsmasq.conf"), filepath.Join(dir, "network.json"), filepath.Join(dir, "dhcp", "hosts"), runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, badRoot := range []string{"/", "/etc", "/srv/omb/tftp/../etc", "/srv/omb/tftp-evil"} {
+		cfg := agentConfig()
+		cfg.TFTPRoot = badRoot
+		if err := applier.Apply(context.Background(), cfg); err == nil {
+			t.Fatalf("expected Apply to reject TFTPRoot %q", badRoot)
+		}
+	}
+	if runner.restarts != 0 {
+		t.Fatalf("expected 0 restarts after rejected applies, got %d", runner.restarts)
+	}
+	// Subdirectory under /srv/omb/tftp is accepted.
+	okCfg := agentConfig()
+	okCfg.TFTPRoot = "/srv/omb/tftp/custom"
+	if err := applier.Apply(context.Background(), okCfg); err != nil {
+		t.Fatalf("expected Apply to accept subdirectory under /srv/omb/tftp, got %v", err)
+	}
+}

@@ -4,7 +4,7 @@
 
 Полный подписанный локальный APT-репозиторий (`apt-repo`) для первичной установки содержит пакет `omb_<версия>_amd64.deb`, системные `.deb`-зависимости целевой Ubuntu, индекс `Packages.gz`, манифест `repo-manifest.json` и подпись `repo-manifest.sig` (OpenSSL). Архивы `omb-update-*.tar.gz` из GitHub Releases рассчитаны на сервер с уже установленными системными зависимостями.
 
-Сборка релиза создаёт отдельные архивы `omb-install-<версия>-ubuntu24.04-amd64.tar.gz` и `omb-install-<версия>-ubuntu26.04-amd64.tar.gz`. Она берёт системные пакеты из репозитория соответствующей Ubuntu и проверяет через APT в контейнере без сети, что все нужные пакеты доступны из собранного репозитория. Архив включает `apt-repo`, открытый ключ и сценарии установки.
+Сборка подписанного выпуска создаёт отдельные архивы `omb-install-<версия>-ubuntu24.04-amd64.tar.gz` и `omb-install-<версия>-ubuntu26.04-amd64.tar.gz`. Она берёт системные пакеты из репозитория соответствующей Ubuntu и проверяет через APT в контейнере без сети, что все нужные пакеты доступны из собранного репозитория. Архив включает `apt-repo`, открытый ключ и сценарии установки.
 
 Промежуточные дельта-архивы и привязка к исходному коммиту (`from_commit`) не используются: обновлять можно с любой установленной версии сразу на целевую версию, включая переход через несколько промежуточных выпусков.
 
@@ -21,11 +21,11 @@
 - `deploy/sql/migrations/{omb_boot,omb_images,omb_control}/NNNN_name.sql` — кумулятивные SQL-миграции;
 - `debs/` — локальные системные `.deb`-пакеты и индекс `Packages.gz` с версиями и SHA-256.
 
-На машине выпуска подпишите репозиторий приватным ключом OpenSSL (приватный ключ не переносится на целевые серверы, администратору отдельно передаётся публичный ключ):
+На машине выпуска подпишите репозиторий приватным ключом OpenSSL (приватный ключ не переносится на целевые серверы, администратору отдельно передаётся публичный ключ). Пример рассчитан на Ubuntu 24.04. Для Ubuntu 26.04 замените версию в `--target-ubuntu` и возьмите системные пакеты для 26.04.
 
 ```sh
 python3 scripts/offline-deb.py build <payload-dir> <apt-repo> \
-  --version 0.2.0 --channel stable \
+  --version 0.2.0 --channel stable --target-ubuntu 24.04 \
   --commit e19d1f7b0a2624677593fa572654992dc30724cc \
   --license LICENSE --sign-key signing-private.pem \
   [--go-mod go.mod] [--unattend-upstream internal/unattend/UPSTREAM.md]
@@ -35,7 +35,7 @@ python3 scripts/offline-deb.py build <payload-dir> <apt-repo> \
 
 - пакет `omb_<версия>_amd64.deb` (бинарники в `/usr/bin/`, юниты в `/usr/lib/systemd/system/`, помощники в `/usr/lib/omb/`, начальные схемы в `/usr/share/omb/bootstrap/`, миграции и `/usr/share/omb/migrations/manifest.json`, метаданные `/usr/share/omb/release.json` с полями `channel`, `commit`, `display_version`, `package`, `source_repo`, `version`; `source_repo` — репозиторий GitHub `OWNER/REPO`, задаётся `offline-deb.py build --source-repo`, по умолчанию `$OMB_SOURCE_REPO`, `$GITHUB_REPOSITORY` или `f0nwa/oh-my-boot_`; из него веб-интерфейс строит ссылки на GitHub, а `omb update` — адрес выпусков);
 - объединённый индекс `Packages.gz` с пакетом `omb` и системными зависимостями;
-- `repo-manifest.json` (формат `2`, целевая ОС `ubuntu 26.04 amd64`, метаданные пакета, контрольные суммы `Packages.gz`, системных `.deb`, загрузочных файлов, модулей из `go.mod` и закреплённого коммита `internal/unattend/UPSTREAM.md`) и подпись `repo-manifest.sig`.
+- `repo-manifest.json` (формат `2`) и его подпись `repo-manifest.sig`. В манифесте указаны целевая версия Ubuntu (`24.04` или `26.04`) и архитектура `amd64`, метаданные пакета, SHA-256 индекса `Packages.gz`, системных `.deb` и загрузочных файлов, версия Go и версии модулей из `go.mod`, а также коммит из `internal/unattend/UPSTREAM.md`.
 
 Проверить подпись и целостность всех файлов репозитория без изменения системы:
 

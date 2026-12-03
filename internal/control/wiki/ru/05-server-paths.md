@@ -22,7 +22,8 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | `/var/lib/omb-dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` | `omb-agent` |
 | `/var/lib/omb-images/iso/` | Локальное хранилище образов ISO (также корень шары SMB `[iso]` и SFTP) | `omb-images`, `omb-control`, `smbd` |
 | `/var/lib/omb-deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` | `offline-deploy.sh` |
-| `/srv/omb/tftp/` | Корень TFTP и HTTP-ассетов: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (дедупликация по SHA-256), `windows-driver-configs/`, `ubuntu-sources/` | `omb-agent` |
+| `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (дедупликация по SHA-256), `ubuntu-sources/` | `omb-agent` |
+| `/var/lib/omb/windows-driver-configs/` | Конфигурации WinPE для Windows и Strelec. Скрипты `omb-setup.cmd` выдаёт `omb-boot` по HTTP в PXE-подсети | `omb-agent` |
 | `/mnt/omb-smb/<ключ>`, `/mnt/omb-nfs/<ключ>` | Точки монтирования сетевых хранилищ для чтения (`*-upload/<ключ>` для записи) | `omb-agent` |
 | `/mnt/omb-iso/profiles/<id>` | Loopback-монтирования ISO Windows и Strelec (`mount -o loop,ro`) | `omb-winiso@` |
 | `/var/backups/omb/` | Резервные копии перед офлайн-обновлениями (бинарники, конфиги, дампы БД) | `offline-deploy.sh` |

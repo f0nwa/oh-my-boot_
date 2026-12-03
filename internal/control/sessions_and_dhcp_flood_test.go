@@ -228,7 +228,7 @@ func TestCopiedSMBSessionIsNeverStaleOrLiveAfterCopy(t *testing.T) {
 	}
 
 	trail := machineTrail(row, false)
-	if trail[6].State != "done" || trail[6].Sub != "скопировано, перезагрузка" || trail[6].Bytes != copyBytes {
+	if trail[6].State != "wait" || trail[6].Sub != "скопировано, перезагрузка" || trail[6].Bytes != copyBytes {
 		t.Fatalf("unexpected install trail step: %+v", trail[6])
 	}
 

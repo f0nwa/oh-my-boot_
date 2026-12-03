@@ -50,7 +50,7 @@ func TestMachinesPageListsTheBook(t *testing.T) {
 	s := &Server{Store: machinesFixture()}
 	page := libraryGet(t, s, "/machines")
 	for _, want := range []string{
-		"<h1>Машины</h1>",
+		"<h1>Список машин</h1>",
 		"test-vm-17", "SN-VM17", "10.30.0.17",
 		"HP EliteBook 840 G8", "5CG1234XYZ",
 		"Intel Corporate", // NIC vendor of 00:1b:21 when the model is unknown
@@ -134,7 +134,7 @@ func TestMachinesPageInEnglish(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	page := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(page, "<h1>Machines</h1>") {
+	if rec.Code != http.StatusOK || !strings.Contains(page, "<h1>Machine list</h1>") {
 		t.Fatalf("code=%d %s", rec.Code, page)
 	}
 	// The note is the machine's data, not interface text.

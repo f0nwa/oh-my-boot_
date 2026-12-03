@@ -5,8 +5,8 @@
 {{if eq $.Info.User.Role "admin"}}<td class="col-check"><input type="checkbox" data-bulk-select-row data-bulk-group="answers-ubuntu" data-bulk-value="ubuntu:{{.ID}}" data-bulk-label="{{.Title}}" aria-label="{{.Title}}"{{if not $.AnswerFileUsage.DownloadsKnown}} disabled title="{{t "Не удалось проверить использование"}}"{{else if $uses.Downloads}} disabled title="{{t "Скрипт используется загрузками"}}"{{end}}></td>{{end}}
 <td><a class="answer-name" href="/ubuntu-autoinstall/{{.ID}}">{{.Title}}</a>{{if .Description}}<div class="answer-desc" title="{{.Description}}">{{.Description}}</div>{{end}}</td>
 <td class="answer-target-cell"><div class="chips">{{if .IsUploaded}}<span class="chip chip-accent">Ubuntu · YAML</span>{{else}}<span class="chip">Ubuntu Desktop</span>{{end}}</div></td>
-<td>{{template "answer_file_author" .Author}}</td>
-<td>{{template "answer_file_created" .CreatedAt}}</td>
+<td class="answer-time-cell">{{template "answer_file_stamp" (dict "Actor" .Author "At" .CreatedAt "EmptyDash" false)}}</td>
+<td class="answer-time-cell">{{template "answer_file_stamp" (dict "Actor" .UpdatedBy "At" .UpdatedAt "EmptyDash" true)}}</td>
 <td>{{template "answer_file_disk" .DiskSummary}}</td>
 <td>{{template "answer_file_usage" (dict "Use" $uses "DownloadsKnown" $.AnswerFileUsage.DownloadsKnown "MenuKnown" $.AnswerFileUsage.MenuKnown "Role" $.Info.User.Role)}}</td>
 <td>{{template "answer_file_state" (dict "State" .State "Error" "")}}</td>

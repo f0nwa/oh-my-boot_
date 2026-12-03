@@ -312,6 +312,7 @@ type pageData struct {
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
 	MachineList           *machineList
+	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
 	Info                  requestContext
 	CSRF                  string
@@ -361,6 +362,7 @@ type pageData struct {
 	SelectedBootKind      string
 	EditInstallationID    int64
 	EditInstallation      *installationEditorActions
+	DuplicateFrom         *installationDuplicateSource
 	Form                  url.Values
 	Query                 string
 	Tab                   string

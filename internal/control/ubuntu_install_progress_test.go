@@ -45,8 +45,8 @@ func TestUbuntuInstallProgressFullTimelineAndLongGap(t *testing.T) {
 	}
 
 	trail := machineTrail(rows[0], false)
-	if len(trail) != 7 || trail[6].State != "done" {
-		t.Fatalf("trail[6] = %+v, want done", trail[6])
+	if len(trail) != 7 || trail[6].State != "wait" {
+		t.Fatalf("trail[6] = %+v, want wait", trail[6])
 	}
 
 	sessions := machineSessionsWith(mac, httpEvents, dhcp, installLog{}, names, now)

@@ -151,7 +151,7 @@ func TestUbuntuAutoinstallMixedMenuStagesSelectedFilesBeforePublish(t *testing.T
 	for i, id := range []int64{71, 73} {
 		block := installationScript(t, string(script), id)
 		t.Logf("automated Ubuntu installation %d:\n%s", id, block)
-		seed := s.BootBaseURL + seedPath(id, store.files[i])
+		seed := s.BootBaseURL + seedPath(id, store.files[i]) + "mac/${netX/mac:hexraw}/"
 		want := fmt.Sprintf("kernel %s/assets/ubuntu/vmlinuz initrd=initrd boot=casper ip=dhcp iso-url=%s/images/ubuntu-desktop.iso autoinstall ds=nocloud-net;s=%s --- || goto install_%d_failed\n", s.BootBaseURL, s.BootBaseURL, seed, id)
 		if !strings.Contains(block, want) {
 			t.Errorf("wrong kernel argument for %d:\n%s", id, block)
@@ -171,7 +171,7 @@ func TestUbuntuAutoinstallMixedMenuStagesSelectedFilesBeforePublish(t *testing.T
 	if !reflect.DeepEqual(store.fetched, []int64{11, 12}) {
 		t.Errorf("fetched unselected files: %v", store.fetched)
 	}
-	wantCalls := []string{"GET /menu", "PUT /autoinstall/71/" + store.files[0].SHA256, "GET /autoinstall/71/" + store.files[0].SHA256, "PUT /autoinstall/73/" + store.files[1].SHA256, "GET /autoinstall/73/" + store.files[1].SHA256, "GET /menu", "POST /publish"}
+	wantCalls := []string{"PUT /autoinstall/71/" + store.files[0].SHA256, "GET /autoinstall/71/" + store.files[0].SHA256, "PUT /autoinstall/73/" + store.files[1].SHA256, "GET /autoinstall/73/" + store.files[1].SHA256, "GET /menu", "POST /publish"}
 	if !reflect.DeepEqual(h.calls, wantCalls) {
 		t.Errorf("preflight ordering=%v want=%v", h.calls, wantCalls)
 	}
@@ -252,14 +252,18 @@ func TestUbuntuAutoinstallPreflightFailuresPreserveMenuVersionAndDraft(t *testin
 				}
 				res := menuPost(t, s, "/menu/"+action, url.Values{"id": {"9"}})
 				current, _ := h.publisher.Current()
-				if failure == "database" {
-					status := currentMenuOperations(t, s)
-					if res.Code != http.StatusSeeOther || len(status.Items) != 1 || status.Items[0].State != "error" ||
-						!strings.Contains(status.Items[0].Error, "старое меню восстановлено") {
-						t.Fatalf("database failure did not reach the background result: HTTP %d, status %+v", res.Code, status)
+				if action == "publish" && failure == "missing library" {
+					if res.Code != http.StatusBadRequest {
+						t.Fatalf("missing library during draft build returned %d, want 400", res.Code)
 					}
-				} else if res.Code < 400 {
-					t.Fatalf("preflight failure %s returned %d", failure, res.Code)
+				} else {
+					status := currentMenuOperations(t, s)
+					if res.Code != http.StatusSeeOther || len(status.Items) != 1 || status.Items[0].State != "error" {
+						t.Fatalf("failure %s did not reach background error: HTTP %d, status %+v", failure, res.Code, status)
+					}
+					if failure == "database" && !strings.Contains(status.Items[0].Error, "старое меню восстановлено") {
+						t.Fatalf("database failure missing rollback detail: %+v", status.Items[0])
+					}
 				}
 				if string(current) != string(beforeScript) || !reflect.DeepEqual(store.versions, beforeVersions) || !reflect.DeepEqual(*store.draft, beforeDraft) {
 					t.Fatalf("failure=%s status=%d calls=%v changed menu/version/draft", failure, res.Code, h.calls)
@@ -324,8 +328,8 @@ func TestUbuntuAutoinstallRestoreRetainsOldSeedAndRejectsCorruption(t *testing.T
 	beforeDraft := *store.draft
 	res = menuPost(t, s, "/menu/rollback", url.Values{"id": {fmt.Sprint(old.ID)}})
 	after, _ := h.publisher.Current()
-	if res.Code < 400 || string(after) != string(current) || !reflect.DeepEqual(store.versions, beforeVersions) || !reflect.DeepEqual(*store.draft, beforeDraft) {
-		t.Fatalf("corrupt seed restoration=%d", res.Code)
+	if op := latestMenuOperation(t, s); res.Code != http.StatusSeeOther || op.State != "error" || string(after) != string(current) || !reflect.DeepEqual(store.versions, beforeVersions) || !reflect.DeepEqual(*store.draft, beforeDraft) {
+		t.Fatalf("corrupt seed restoration=%d op=%+v", res.Code, op)
 	}
 }
 
@@ -362,7 +366,7 @@ func TestUbuntuAutoinstallUploadedYAMLPublishesAndRejectsInvalid(t *testing.T) {
 	store.files[len(store.files)-1].UserData = bad
 	store.files[len(store.files)-1].SHA256 = badDigest
 	res = menuPost(t, s, "/menu/publish", url.Values{})
-	if res.Code < 400 {
-		t.Fatalf("expected invalid uploaded YAML to fail publish, got %d", res.Code)
+	if op := latestMenuOperation(t, s); res.Code != http.StatusSeeOther || op.State != "error" {
+		t.Fatalf("expected invalid uploaded YAML to fail publish in background, got %d op=%+v", res.Code, op)
 	}
 }

@@ -16,15 +16,17 @@ Under [Library → Drivers](/drivers), two upload methods are supported:
 - **Driver folder** — pick a local directory on your workstation; the browser uploads the full structure with `.inf`, `.sys`, and `.cat` files.
 - **ZIP archive** — upload a vendor driver pack (Dell WinPE Driver Pack, Lenovo, VirtIO, and others).
 
-You can give the package a name and description when uploading it. Click its name in the catalog or choose “Properties and contents” from the card’s `☰` menu to view the `.inf` files, edit the name or description, or download the package. You can search these fields with `⌘K` and in the driver picker when configuring a boot entry.
+You can give the package a name and description when uploading it. Click its name in the catalog or choose “Properties and contents” from the card’s `☰` menu to view the `.inf` files. You can search by name or description with `⌘K` and in the driver picker when configuring a boot entry.
 
-Uploaded driver packages can be exported back as ZIP archives:
+Administrators and operators can edit package properties and download driver packages as ZIP archives:
 
 - **Single package** — choose “Download ZIP” in the card’s `☰` menu or inside “Properties and contents”.
 - **Selected packages** — check the desired package cards and click “Download ZIP” in the bulk bar.
 - **All at once** — click “Download all ZIP” in the `/drivers` page header. Each package is placed into its own clean subfolder inside the archive, ready for `DISM` or re-importing into OMB with the exact same `SHA-256`.
 
-While a folder or ZIP file is uploading, click “Minimize” to follow its progress at the bottom of the page. Keep the tab open until the transfer finishes.
+OMB allows up to two concurrent driver exports. If you see a message about the limit, wait for an export to finish and try again.
+
+While a folder or ZIP file is uploading, click “Minimize” to follow its progress at the bottom of the page. Keep the tab open until the transfer finishes. The limit is 4 MiB per `.inf` file and 16 MiB for all `.inf` files in a package. If the total exceeds the limit, split the drivers you need into separate packages.
 
 > [!NOTE]
 > For WinPE network deployment, two driver classes are usually enough: **Net** (NIC driver so WinPE can connect to `[ombwinpe]`) and **SCSIAdapter / HDC** (storage controller so Windows Setup sees the drive).
@@ -50,4 +52,4 @@ OMB automatically detects Strelec x64 (`SSTR`) service ISOs during ISO inspectio
 4. Share connection and service image mounting steps are recorded in `X:\omb-strelec.log`.
 
 > [!IMPORTANT]
-> Just like for Windows, the `windows-driver-configs/*/omb-setup.cmd` URL for Strelec is served only on the PXE boot network (`200`), and returns `404` from the management network.
+> OMB stores Windows and Strelec configurations in `/var/lib/omb/windows-driver-configs/`. Test HTTP access to `/assets/windows-driver-configs/<ID>/omb-setup.cmd` from the PXE boot subnet. Requests from the management network return `404`.

@@ -125,13 +125,19 @@ CREATE TABLE IF NOT EXISTS machines (
 CREATE INDEX IF NOT EXISTS machines_last_seen_idx ON machines (last_seen DESC);
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS mac_prefix_rules (
-    prefix TEXT PRIMARY KEY CHECK (prefix ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){2,4}$'),
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title TEXT NOT NULL CHECK (title <> ''),
     manufacturer TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     network_driver TEXT NOT NULL DEFAULT '' CHECK (network_driver IN ('', 'ipxe', 'snp')),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS mac_prefix_rule_prefixes (
+    prefix TEXT PRIMARY KEY CHECK (prefix ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){2,4}$'),
+    rule_id BIGINT NOT NULL REFERENCES mac_prefix_rules(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS mac_prefix_rule_prefixes_rule_idx ON mac_prefix_rule_prefixes (rule_id);
 
 CREATE TABLE IF NOT EXISTS winpe_driver_packages (
  sha256 TEXT PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
@@ -318,10 +324,12 @@ CREATE TABLE IF NOT EXISTS answer_installation_checks (
  user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
  author TEXT NOT NULL,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ,
  CHECK (num_nonnulls(windows_answer_id,ubuntu_autoinstall_id) = 1)
 );
 ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL;
 ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS profile_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS answer_checks_windows_idx ON answer_installation_checks (windows_answer_id,id DESC) WHERE windows_answer_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS answer_checks_ubuntu_idx ON answer_installation_checks (ubuntu_autoinstall_id,id DESC) WHERE ubuntu_autoinstall_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS answer_checks_profile_idx ON answer_installation_checks (COALESCE(windows_answer_id,0), COALESCE(ubuntu_autoinstall_id,0), COALESCE(windows_profile_id,0), profile_title, id DESC);

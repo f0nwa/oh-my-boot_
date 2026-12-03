@@ -3,14 +3,34 @@ package images
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
 	"omb/internal/nfsstorage"
 	"omb/internal/smbstorage"
 )
+
+var uploadIdleReadTimeout = 60 * time.Second
+
+type idleDeadlineReader struct {
+	r    io.Reader
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (r *idleDeadlineReader) Read(p []byte) (int, error) {
+	if r.idle > 0 && r.rc != nil {
+		_ = r.rc.SetReadDeadline(time.Now().Add(r.idle))
+	}
+	return r.r.Read(p)
+}
 
 func uploadErrorStatus(err error) int {
 	switch {
@@ -158,20 +178,38 @@ func (s *Server) uploadISO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload mount unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	targetRel := name
+	if cleanFolder := strings.Trim(path.Clean("/"+strings.ReplaceAll(folder, "\\", "/")), "/"); cleanFolder != "" && cleanFolder != "." {
+		targetRel = cleanFolder + "/" + name
+	}
+	uploadKey := fmt.Sprintf("%d:%s", storage.ID, targetRel)
 	s.mu.Lock()
-	if s.uploads[storage.ID] {
+	if s.uploadPaths == nil {
+		s.uploadPaths = map[string]bool{}
+	}
+	if s.uploadCounts == nil {
+		s.uploadCounts = map[int64]int{}
+	}
+	if s.uploadPaths[uploadKey] {
 		s.mu.Unlock()
 		http.Error(w, "upload already running", http.StatusConflict)
 		return
 	}
-	s.uploads[storage.ID] = true
+	s.uploadPaths[uploadKey] = true
+	s.uploadCounts[storage.ID]++
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.uploads, storage.ID)
+		delete(s.uploadPaths, uploadKey)
+		if s.uploadCounts[storage.ID] <= 1 {
+			delete(s.uploadCounts, storage.ID)
+		} else {
+			s.uploadCounts[storage.ID]--
+		}
 		s.mu.Unlock()
 	}()
-	result, err := ReceiveImageWithOptions(r.Context(), uploadRoot, folder, name, expectedKind, r.Body, size, ReceiveOptions{
+	body := &idleDeadlineReader{r: r.Body, rc: http.NewResponseController(w), idle: uploadIdleReadTimeout}
+	result, err := ReceiveImageWithOptions(r.Context(), uploadRoot, folder, name, expectedKind, body, size, ReceiveOptions{
 		ChecksumAlgo:  checksumAlgo,
 		ChecksumValue: checksumValue,
 	})

@@ -684,25 +684,25 @@ func (s *Server) macRulesDeleteBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не выбрано ни одного правила", http.StatusBadRequest)
 		return
 	}
-	seen := make(map[string]bool, len(rawItems))
-	prefixes := make([]string, 0, len(rawItems))
+	seen := make(map[int64]bool, len(rawItems))
+	ids := make([]int64, 0, len(rawItems))
 	for _, raw := range rawItems {
-		p, valid := parseMACPrefix(raw)
-		if !valid || p != strings.ToLower(strings.TrimSpace(raw)) {
-			http.Error(w, "Неверный префикс", http.StatusBadRequest)
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "Неверный идентификатор правила", http.StatusBadRequest)
 			return
 		}
-		if seen[p] {
+		if seen[id] {
 			continue
 		}
-		seen[p] = true
-		prefixes = append(prefixes, p)
+		seen[id] = true
+		ids = append(ids, id)
 	}
 
 	deleted := 0
 	saved, err := s.mutateBootDrivers(r.Context(), func() error {
-		for _, p := range prefixes {
-			if err := book.DeleteMacRule(r.Context(), p); err != nil {
+		for _, id := range ids {
+			if err := book.DeleteMacRule(r.Context(), id); err != nil {
 				return err
 			}
 			deleted++
@@ -715,6 +715,6 @@ func (s *Server) macRulesDeleteBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось удалить правила", http.StatusServiceUnavailable)
 		return
 	}
-	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machines", "q", "sort", "rule")
+	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machine-rules", "q")
 	redirectWithNotice(w, r, target, message)
 }

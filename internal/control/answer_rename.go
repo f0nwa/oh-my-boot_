@@ -108,6 +108,7 @@ func (s *Server) answerMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, auditAction, "ok", fmt.Sprintf("id=%d title=%s", id, title))
+	s.InvalidateResourceAuthorsCache()
 	msg := fmt.Sprintf("Свойства скрипта «%s» сохранены", title)
 	target := safeAnswerMetadataReturnURL(r.FormValue("return_to"))
 	sep := "?"

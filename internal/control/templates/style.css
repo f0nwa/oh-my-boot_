@@ -1278,8 +1278,8 @@ html[data-theme="light"] .chan-pill.is-stable{background:rgba(13,148,104,.10);bo
 .topbar-chan-pill{margin-left:-8px}
 .topbar-chan-pill:hover{filter:brightness(1.1)}
 /* PXE network tabbed sections (Variant 1) */
-.net-tabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line);overflow-x:auto}
-.net-tab{position:relative;padding:9px 14px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--text-2);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;border-radius:0;min-height:0}
+.net-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line)}
+.net-tab{position:relative;padding:9px 14px;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;background:transparent;color:var(--text-2);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;border-radius:0;min-height:0}
 .net-tab:hover{color:var(--text)}
 .net-tab.active{color:var(--text);border-bottom-color:var(--accent)}
 .net-tab:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:4px}

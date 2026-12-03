@@ -277,6 +277,12 @@ The server passed file/database restoration, WinPE rebuild, TFTP, SMB/NAS and re
 
 Past deployment dates, previous rollback commands and rollout checksums are in the repository commit history.
 
+## Local disk fallback on UEFI
+
+On UEFI, selecting `Boot local disk`, hitting the menu timeout, or triggering the post-install local-boot gate causes iPXE to exit with `exit 1` and hand control back to the UEFI firmware (`BootOrder`). Messages such as `start_image() returned 0000007F` and `BdsDxe: failed to start ... "UEFI PXEv4": 0000007F` are the expected signal to move to the next boot entry, not an OMB error.
+
+If `UEFI PXEv6` and `HTTP Boot` follow `UEFI PXEv4` in the firmware boot order (as Proxmox OVMF generates by default for `net0`), the firmware cycles through them before booting the local disk. To eliminate the delay, disable `IPv6 PXE` and `HTTP Boot` in BIOS/UEFI (or remove them from the VM's `BootOrder`), or enable “Set disk first in UEFI boot order” under `PXE network → After install`.
+
 ## External authentication: Active Directory / LDAP and Keycloak (OIDC)
 
 The control dashboard supports two independent external authentication providers configured by an administrator under `System → Integrations`:

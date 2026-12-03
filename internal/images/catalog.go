@@ -20,6 +20,9 @@ type Storage struct {
 	Subpath        string     `json:"subpath,omitempty"`
 	ExportPath     string     `json:"export_path,omitempty"`
 	NFSVersion     string     `json:"nfs_version,omitempty"`
+	HostPath       string     `json:"host_path,omitempty"`
+	MountPoint     string     `json:"mount_point,omitempty"`
+	FSType         string     `json:"fs_type,omitempty"`
 	UploadsEnabled bool       `json:"uploads_enabled,omitempty"`
 	State          string     `json:"state"`
 	Error      string     `json:"error,omitempty"`

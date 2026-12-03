@@ -101,6 +101,20 @@ func (s *Server) storageUploadRoot(storage Storage) (string, int) {
 			return "", http.StatusForbidden
 		}
 		return storage.Root, 0
+	case "local_dir":
+		if storage.State != "ready" {
+			return "", http.StatusConflict
+		}
+		if !storage.UploadsEnabled {
+			return "", http.StatusForbidden
+		}
+		if _, ok := s.mountIdentity(storage.Root); !ok {
+			return "", http.StatusServiceUnavailable
+		}
+		if validateRootPath(storage.Root) != nil || !s.writable(storage.Root) {
+			return "", http.StatusForbidden
+		}
+		return storage.Root, 0
 	}
 	return "", http.StatusNotFound
 }

@@ -43,6 +43,11 @@ func (s *Server) deleteISO(w http.ResponseWriter, r *http.Request) {
 	root := storage.Root
 	switch storage.Kind {
 	case "local", "mounted":
+	case "local_dir":
+		if !storage.UploadsEnabled {
+			http.Error(w, "storage does not allow deletions", http.StatusForbidden)
+			return
+		}
 	case "smb":
 		if smbstorage.Validate(storage.Key, storage.Server, storage.Share, storage.Subpath) != nil {
 			http.Error(w, "storage not found", http.StatusNotFound)

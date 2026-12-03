@@ -76,7 +76,7 @@ func (s *Server) startMigration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) verifyUploadMount(storage Storage, uploadRoot string) bool {
-	if storage.Kind != "smb" && storage.Kind != "nfs" {
+	if storage.Kind != "smb" && storage.Kind != "nfs" && storage.Kind != "local_dir" {
 		return true
 	}
 	_, ok := s.mountIdentity(uploadRoot)

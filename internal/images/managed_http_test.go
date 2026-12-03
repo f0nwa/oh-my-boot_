@@ -59,6 +59,32 @@ func (r *managedHTTPRepository) DeleteNFS(_ context.Context, id int64) error {
 	return nil
 }
 
+func (r *managedHTTPRepository) CreateLocalDir(_ context.Context, input LocalDirStorageInput) (Storage, error) {
+	storage := Storage{
+		ID:             10,
+		Name:           input.Name,
+		Kind:           "local_dir",
+		Root:           input.Root,
+		Key:            input.Key,
+		HostPath:       input.HostPath,
+		MountPoint:     input.MountPoint,
+		FSType:         input.FSType,
+		UploadsEnabled: input.UploadsEnabled,
+		State:          "ready",
+	}
+	r.storages[10] = storage
+	return storage, nil
+}
+
+func (r *managedHTTPRepository) DeleteLocalDir(_ context.Context, id int64) error {
+	st, ok := r.storages[id]
+	if !ok || st.Kind != "local_dir" {
+		return pgx.ErrNoRows
+	}
+	delete(r.storages, id)
+	return nil
+}
+
 func (r *managedHTTPRepository) RenameStorage(_ context.Context, id int64, name string) error {
 	s, ok := r.storages[id]
 	if !ok {

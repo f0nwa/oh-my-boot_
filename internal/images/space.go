@@ -99,6 +99,8 @@ func (s *Server) describeSpace(storages []Storage) {
 				storage.Uploads = storage.UploadsEnabled
 			case "local":
 				storage.Uploads = s.writable != nil && validateRootPath(storage.Root) == nil && s.writable(storage.Root)
+			case "local_dir":
+				storage.Uploads = storage.UploadsEnabled && s.writable != nil && validateRootPath(storage.Root) == nil && s.writable(storage.Root)
 			}
 		}()
 	}

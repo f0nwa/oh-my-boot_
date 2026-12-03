@@ -28,6 +28,8 @@ type APIRepository interface {
 	UpdateNFSConfig(context.Context, int64, string) error
 	SetUploadsEnabled(context.Context, int64, bool) error
 	DeleteNFS(context.Context, int64) error
+	CreateLocalDir(context.Context, LocalDirStorageInput) (Storage, error)
+	DeleteLocalDir(context.Context, int64) error
 	RenameStorage(context.Context, int64, string) error
 	RecordUpload(context.Context, Image) error
 	DeleteImage(context.Context, int64, string) error
@@ -278,6 +280,47 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		if err := s.repo.DeleteNFS(r.Context(), id); err != nil {
+			http.Error(w, "cannot delete storage", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /local-dir-storages", func(w http.ResponseWriter, r *http.Request) {
+		var input LocalDirStorageInput
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "invalid local_dir storage request", http.StatusBadRequest)
+			return
+		}
+		if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid local_dir storage request", http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(input.Name) == "" || utf8.RuneCountInString(strings.TrimSpace(input.Name)) > 120 || input.Key == "" || input.Root == "" || input.HostPath == "" {
+			http.Error(w, "invalid local_dir storage request", http.StatusBadRequest)
+			return
+		}
+		storage, err := s.repo.CreateLocalDir(r.Context(), input)
+		if err != nil {
+			http.Error(w, "cannot register local_dir storage", http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(storage)
+	})
+	mux.HandleFunc("DELETE /local-dir-storages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "invalid storage ID", http.StatusBadRequest)
+			return
+		}
+		if err := s.repo.DeleteLocalDir(r.Context(), id); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				http.Error(w, "storage not found", http.StatusNotFound)
+				return
+			}
 			http.Error(w, "cannot delete storage", http.StatusServiceUnavailable)
 			return
 		}

@@ -44,7 +44,11 @@ func (r *httpRepository) UpdateNFSConfig(_ context.Context, _ int64, _ string) e
 func (r *httpRepository) SetUploadsEnabled(_ context.Context, _ int64, _ bool) error {
 	return nil
 }
-func (r *httpRepository) DeleteNFS(_ context.Context, _ int64) error    { return nil }
+func (r *httpRepository) DeleteNFS(_ context.Context, _ int64) error { return nil }
+func (r *httpRepository) CreateLocalDir(_ context.Context, _ LocalDirStorageInput) (Storage, error) {
+	return Storage{}, nil
+}
+func (r *httpRepository) DeleteLocalDir(_ context.Context, _ int64) error { return nil }
 func (r *httpRepository) RenameStorage(_ context.Context, _ int64, _ string) error {
 	return nil
 }

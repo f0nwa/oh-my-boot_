@@ -224,3 +224,19 @@ func TestNetworkScriptAvoidsDynamicInnerHTML(t *testing.T) {
 		t.Fatal("network.js must not assign dynNAT.innerHTML with dynamic interface names")
 	}
 }
+
+func TestNetworkTabsAvoidScrollContainerAndResetTopMargin(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	wantTabs := ".net-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line)}"
+	if !strings.Contains(css, wantTabs) {
+		t.Fatalf("style.css missing %q (overflow-x:auto on .net-tabs creates a vertical scroll container with margin-bottom:-1px)", wantTabs)
+	}
+	wantTab := ".net-tab{position:relative;padding:9px 14px;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;"
+	if !strings.Contains(css, wantTab) {
+		t.Fatalf("style.css missing %q (global button margin-top:12px must be reset on .net-tab)", wantTab)
+	}
+}

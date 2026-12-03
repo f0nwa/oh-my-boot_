@@ -5,7 +5,6 @@
 
   var selMode = form.querySelector('select[name="mode"]');
   var selDriver = form.querySelector('select[name="default_driver"]');
-  var chkReuse = form.querySelector('input[name="reuse_firmware_network"]');
   var selClientAccess = form.querySelector('select[name="client_access"]');
   var inpServerIP = form.querySelector('input[name="server_ip"]');
   var inpInterface = form.querySelector('input[name="interface"]');
@@ -27,7 +26,7 @@
 
   var dynFile = document.getElementById('dyn-file');
   var dynDriver = document.getElementById('dyn-driver');
-  var dynMenu = document.getElementById('dyn-menu');
+  var dynMode = document.getElementById('dyn-mode');
   var dynAccess = document.getElementById('dyn-access');
   var dynSMB = document.getElementById('dyn-smb');
   var dynGW = document.getElementById('dyn-gw');
@@ -42,9 +41,6 @@
   var inpAIWindow = form.querySelector('input[name="after_install_local_boot_window"]');
   var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
   var chkAIReport = form.querySelector('input[name="after_install_report_enabled"]');
-  var condMode = document.getElementById('dyn-cond-mode');
-  var condDriver = document.getElementById('dyn-cond-driver');
-  var dynSummary = document.getElementById('dyn-summary');
 
   var initialValues = {};
   var fieldTab = {};
@@ -181,7 +177,6 @@
   function update() {
     var isFull = selMode.value === 'full';
     var isSnp = selDriver.value === 'snp';
-    var isReuse = chkReuse.checked;
 
     if (poolRow) {
       poolRow.classList.toggle('net-pool-disabled', !isFull);
@@ -273,22 +268,8 @@
 
     dynFile.textContent = isSnp ? card.dataset.txtSnpFile : card.dataset.txtIpxeFile;
     dynDriver.textContent = isSnp ? card.dataset.txtSnpDriver : card.dataset.txtIpxeDriver;
-    if (isFull && isSnp && isReuse) {
-      dynMenu.textContent = card.dataset.txtFastMenu;
-    } else {
-      dynMenu.textContent = card.dataset.txtStdMenu;
-    }
-
-    setCondition(condMode, isFull);
-    setCondition(condDriver, isSnp);
-
-    var allConditions = isFull && isSnp;
-    if (allConditions && isReuse) {
-      dynSummary.innerHTML = '<span class="dot dot-ok"></span><strong>' + card.dataset.txtActive + '</strong>';
-    } else if (!isReuse) {
-      dynSummary.innerHTML = '<span class="dot dot-muted"></span>' + card.dataset.txtDisabled;
-    } else {
-      dynSummary.innerHTML = '<span class="dot dot-accent"></span>' + card.dataset.txtInactive;
+    if (dynMode) {
+      dynMode.textContent = isFull ? card.dataset.txtModeFull : card.dataset.txtModeProxy;
     }
 
     var checkedAIServer = form.querySelector('input[name="after_install_server_mode"]:checked');
@@ -330,15 +311,6 @@
     }
 
     updateSaveButton();
-  }
-
-  function setCondition(li, ok) {
-    if (!li) return;
-    var dot = li.querySelector('.dot');
-    if (dot) {
-      dot.className = 'dot ' + (ok ? 'dot-ok' : 'dot-muted');
-    }
-    li.style.color = ok ? 'var(--text)' : 'var(--muted)';
   }
 
   form.addEventListener('change', update);

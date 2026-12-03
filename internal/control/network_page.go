@@ -84,7 +84,6 @@ func networkForm(r *http.Request) network.Config {
 		NATInterface: natInterface,
 		BootURL:      r.FormValue("boot_url"), TFTPRoot: r.FormValue("tftp_root"),
 		DefaultDriver:               r.FormValue("default_driver"),
-		ReuseFirmwareNetwork:        r.FormValue("reuse_firmware_network") == "true",
 		WinPETimeoutSeconds:         parseNetworkFormInt(r.FormValue("winpe_timeout"), 1),
 		WinPERetrySeconds:           parseNetworkFormInt(r.FormValue("winpe_retry"), 1),
 		WinPEExitAction:             strings.TrimSpace(r.FormValue("winpe_exit_action")),
@@ -353,7 +352,7 @@ func (s *Server) applyNetworkOperation(ctx context.Context, c network.Config, ac
 	if err != nil {
 		result = "error"
 	}
-	_ = s.Store.Audit(ctx, actorID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s reuse_firmware_network=%t winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_window=%d after_install_client=%t after_install_report=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.ReuseFirmwareNetwork, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.EffectiveAfterInstallLocalBootWindow(), c.AfterInstallClientUEFIFirst, c.EffectiveAfterInstallReportEnabled()))
+	_ = s.Store.Audit(ctx, actorID, "network.apply", result, fmt.Sprintf("mode=%s interface=%s subnet=%s client_access=%s dhcp_gateway=%s dhcp_dns=%s nat_enabled=%t nat_interface=%s winpe_timeout=%d winpe_retry=%d winpe_exit_action=%s after_install_server=%s after_install_pause=%d after_install_window=%d after_install_client=%t after_install_report=%t", c.Mode, c.Interface, c.Subnet, c.EffectiveClientAccess(), c.EffectiveDHCPGateway(), strings.Join(c.DHCPDNS, ","), c.NATEnabled, c.NATInterface, c.EffectiveWinPETimeout(), c.EffectiveWinPERetry(), c.EffectiveWinPEExitAction(), c.EffectiveAfterInstallServerMode(), c.EffectiveAfterInstallPause(), c.EffectiveAfterInstallLocalBootWindow(), c.AfterInstallClientUEFIFirst, c.EffectiveAfterInstallReportEnabled()))
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -400,10 +399,6 @@ func (p pageData) NetworkChangedDefaultDriver() bool {
 	oldSNP := p.OldNetwork.DefaultDriver == "snp"
 	newSNP := p.Network.DefaultDriver == "snp"
 	return oldSNP != newSNP
-}
-
-func (p pageData) NetworkChangedReuseFirmware() bool {
-	return p.OldNetwork.ReuseFirmwareNetwork != p.Network.ReuseFirmwareNetwork
 }
 
 func (p pageData) NetworkChangedWinPETimeout() bool {
@@ -492,9 +487,6 @@ func (p pageData) NetworkChangesCount() int {
 		count++
 	}
 	if p.NetworkChangedDefaultDriver() {
-		count++
-	}
-	if p.NetworkChangedReuseFirmware() {
 		count++
 	}
 	if p.NetworkChangedWinPETimeout() {

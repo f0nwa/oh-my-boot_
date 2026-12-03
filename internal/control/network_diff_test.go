@@ -13,11 +13,10 @@ func sampleNetworkConfig() network.Config {
 		Interface:            "ens19",
 		ServerIP:             "10.30.0.10",
 		Subnet:               "10.30.0.0/24",
-		DHCPStart:            "10.30.0.100",
-		DHCPEnd:              "10.30.0.120",
-		DefaultDriver:        "snp",
-		ReuseFirmwareNetwork: true,
-		WinPETimeoutSeconds:  90,
+		DHCPStart:           "10.30.0.100",
+		DHCPEnd:             "10.30.0.120",
+		DefaultDriver:       "snp",
+		WinPETimeoutSeconds: 90,
 		WinPERetrySeconds:    2,
 		WinPEExitAction:      "cmd",
 		BootURL:              "http://10.30.0.10:8080/boot/menu.ipxe",
@@ -46,9 +45,6 @@ func TestNetworkChangedMethodsWhenIdentical(t *testing.T) {
 	}
 	if data.NetworkChangedDefaultDriver() {
 		t.Errorf("DefaultDriver should not be marked changed")
-	}
-	if data.NetworkChangedReuseFirmware() {
-		t.Errorf("ReuseFirmware should not be marked changed")
 	}
 	if data.NetworkChangedWinPETimeout() {
 		t.Errorf("WinPETimeout should not be marked changed")
@@ -88,7 +84,7 @@ func TestNetworkChangedSingleWinPEExitAction(t *testing.T) {
 	}
 	if data.NetworkChangedMode() || data.NetworkChangedInterface() || data.NetworkChangedServerIP() ||
 		data.NetworkChangedSubnet() || data.NetworkChangedDefaultDriver() ||
-		data.NetworkChangedReuseFirmware() || data.NetworkChangedWinPETimeout() || data.NetworkChangedWinPERetry() ||
+		data.NetworkChangedWinPETimeout() || data.NetworkChangedWinPERetry() ||
 		data.NetworkChangedDHCPPool() || data.NetworkChangedBootURL() || data.NetworkChangedTFTPRoot() {
 		t.Errorf("Other fields must not be marked changed")
 	}

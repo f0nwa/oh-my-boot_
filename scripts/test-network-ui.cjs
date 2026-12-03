@@ -99,15 +99,7 @@ const path = require('node:path');
           await driverSelect.selectOption(origDriver);
           assert.equal(await save.isDisabled(), true, 'reverted default_driver disables save');
 
-          // 5. Checkbox: reuse_firmware_network
-          const reuseCheck = form.locator('input[name="reuse_firmware_network"]');
-          const origReuse = await reuseCheck.isChecked();
-          if (origReuse) await reuseCheck.uncheck(); else await reuseCheck.check();
-          assert.equal(await save.isEnabled(), true, 'toggled reuse_firmware_network enables save');
-          if (origReuse) await reuseCheck.check(); else await reuseCheck.uncheck();
-          assert.equal(await save.isDisabled(), true, 'reverted reuse_firmware_network disables save');
-
-          // 6. Number input: winpe_timeout & min validation
+          // 5. Number input: winpe_timeout & min validation
           const timeoutInput = form.locator('input[name="winpe_timeout"]');
           const origTimeout = await timeoutInput.inputValue();
           await timeoutInput.fill('120');

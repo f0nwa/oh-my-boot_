@@ -187,9 +187,18 @@ func choiceKey(e boot.Event) string {
 // always Secure Boot without the Microsoft UEFI CA in its db.
 const shimRejectAfter = 30 * time.Second
 
+// isAutoexecFile reports whether a TFTP transfer path is the UEFI iPXE startup
+// script (autoexec.ipxe) rather than a stage-1/stage-2 bootloader binary.
+func isAutoexecFile(file string) bool {
+	return strings.EqualFold(path.Base(strings.TrimSpace(file)), "autoexec.ipxe")
+}
+
 // loaderStage tells a UEFI shim from the loader it starts: a shim first, the
 // iPXE it fetches over TFTP second.
 func loaderStage(file string) string {
+	if isAutoexecFile(file) {
+		return "ipxe"
+	}
 	if strings.Contains(strings.ToLower(path.Base(file)), "shim") {
 		return "loader_shim"
 	}
@@ -429,6 +438,8 @@ func (b bootProgress) restartedBy(stage string) bool {
 		return b.ipxe || b.menu || b.choice || b.files || hasInstall || b.localBoot
 	case "loader_shim":
 		return b.chain || b.ipxe || b.menu || b.choice || b.files || hasInstall || b.localBoot
+	case "ipxe":
+		return b.choice || b.files || hasInstall || b.localBoot
 	case "menu":
 		return b.choice || b.files || hasInstall || b.localBoot
 	}
@@ -455,6 +466,8 @@ func (b *bootProgress) add(stage string) {
 		if b.loaderSent && (!b.shim || b.chain) {
 			b.ipxe = true
 		}
+	case "ipxe":
+		b.ipxe = true
 	case "loader":
 		b.loaderSent, b.chain = true, true
 	case "loader_shim":

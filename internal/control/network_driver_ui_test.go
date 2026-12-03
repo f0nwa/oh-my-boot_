@@ -33,19 +33,22 @@ func checkDriverSelect(t *testing.T, body, name, selected string, values []strin
 
 func TestMachinePageNetworkDriver(t *testing.T) {
 	for _, lang := range []string{"ru", "en"} {
-		for _, source := range []string{"machine", "prefix", "global"} {
+		for _, source := range []string{"machine", "machine_over_prefix", "prefix", "global"} {
 			t.Run(lang+"/"+source, func(t *testing.T) {
 				book := newRulesBook("operator")
 				book.user.Language = lang
 				mac := "bc:24:11:04:2a:ed"
-				if source == "machine" {
+				if source == "machine" || source == "machine_over_prefix" {
 					m := book.machines[mac]
 					m.NetworkDriver = "snp"
 					book.machines[mac] = m
 				}
-				if source == "prefix" {
+				if source == "prefix" || source == "machine_over_prefix" {
 					r := book.rules[1]
-					r.NetworkDriver = "snp"
+					r.NetworkDriver = "ipxe"
+					if source == "prefix" {
+						r.NetworkDriver = "snp"
+					}
 					book.rules[r.ID] = r
 				}
 				client := ueficaAgentClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,29 +62,47 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 				s := &Server{Store: book, Agent: client}
 				body := libraryGet(t, s, "/events/machines/"+mac)
 				selected := ""
-				if source == "machine" {
+				if source == "machine" || source == "machine_over_prefix" {
 					selected = "snp"
 				}
 				checkDriverSelect(t, body, "network_driver", selected, []string{"", "ipxe", "snp"})
-				labels := []string{"как у всех", "прошивки (snponly)", "глобальное значение", "машина", "префикс"}
+
+				wantDriver := "прошивки (snponly)"
+				wantDefaultOpt := "По умолчанию из сети"
+				wantRuleOpt := "По правилу"
+				wantGlobal := "общая настройка PXE-сети"
+				wantMachine := "задано для этой машины"
+				wantOverrides := "перекрывает правило"
+				wantPrefix := "из правила"
 				if lang == "en" {
-					labels = []string{"inherit", "firmware (snponly)", "global default", "machine", "prefix"}
+					wantDriver = "firmware (snponly)"
+					wantDefaultOpt = "Network default"
+					wantRuleOpt = "From rule"
+					wantGlobal = "PXE network default"
+					wantMachine = "set for this machine"
+					wantOverrides = "overrides rule"
+					wantPrefix = "from rule"
 				}
-				if !strings.Contains(body, labels[0]) || !strings.Contains(body, labels[1]) {
-					t.Fatal("missing driver labels")
+				if !strings.Contains(body, wantDriver) {
+					t.Fatalf("missing driver label %q", wantDriver)
 				}
-				idx := 2
-				if source == "machine" {
-					idx = 3
-				}
-				if source == "prefix" {
-					idx = 4
-				}
-				if !strings.Contains(body, labels[idx]) {
-					t.Fatalf("missing source %s", labels[idx])
-				}
-				if source == "prefix" && !strings.Contains(body, "bc:24:11") {
-					t.Fatal("missing source prefix")
+				switch source {
+				case "global":
+					if !strings.Contains(body, wantGlobal) || !strings.Contains(body, wantDefaultOpt) {
+						t.Fatalf("global view missing %q or %q", wantGlobal, wantDefaultOpt)
+					}
+				case "prefix":
+					if !strings.Contains(body, wantPrefix) || !strings.Contains(body, wantRuleOpt) || !strings.Contains(body, "bc:24:11") || !strings.Contains(body, `href="/machine-rules#rule-1"`) {
+						t.Fatalf("prefix view missing rule priority indicators")
+					}
+				case "machine":
+					if !strings.Contains(body, wantMachine) || !strings.Contains(body, wantDefaultOpt) {
+						t.Fatalf("machine view missing %q or %q", wantMachine, wantDefaultOpt)
+					}
+				case "machine_over_prefix":
+					if !strings.Contains(body, wantMachine) || !strings.Contains(body, wantOverrides) || !strings.Contains(body, wantRuleOpt) || !strings.Contains(body, "Стенд Proxmox") {
+						t.Fatalf("machine_over_prefix missing override details")
+					}
 				}
 				editRE := regexp.MustCompile(`(?s)<form[^>]*action="/events/machines/` + mac + `/edit"[^>]*>(.*?)</form>`)
 				if m := editRE.FindStringSubmatch(body); len(m) != 2 || strings.Contains(m[1], "network_driver") {
@@ -89,7 +110,7 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 				}
 				book.user.Role = "observer"
 				body = libraryGet(t, s, "/events/machines/"+mac)
-				if strings.Contains(body, `name="network_driver"`) || !strings.Contains(body, labels[1]) {
+				if strings.Contains(body, `name="network_driver"`) || !strings.Contains(body, wantDriver) {
 					t.Fatal("observer driver display/controls")
 				}
 			})

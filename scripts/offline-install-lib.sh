@@ -21,7 +21,6 @@ install_packages() (
     if [[ -n "$repo" ]]; then
         install -m 0644 "$repo"/*.deb "$repo/Packages.gz" "$local_bundle/debs/" || return 1
         printf 'deb [trusted=yes] file:%s/debs ./\n' "$local_bundle" > "$local_bundle/offline.list" || return 1
-        packages=(dnsmasq-base postgresql ca-certificates curl openssl cifs-utils nfs-common samba wimtools python3)
     fi
     if [[ -n "$deb" ]]; then
         install -m 0644 "$deb" "$local_bundle/omb.deb" || return 1
@@ -48,8 +47,6 @@ APT
     if [[ -z "$repo" ]]; then
         awk '/^(Inst|Conf|Remv) / && $2 != "omb" {exit 1}' "$local_bundle/plan" ||
             fail 'The package change would affect other installed packages.'
-    elif grep -Eq '^Inst [^ ]+ \[' "$local_bundle/plan"; then
-        fail 'The selected Ubuntu base would require upgrading an installed package.'
     fi
     if [[ -n "$repo" ]]; then
         (set -C; printf '%s\n' '#!/bin/sh' 'exit 101' > "$policy") || return 1

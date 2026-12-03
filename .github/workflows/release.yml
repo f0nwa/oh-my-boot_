@@ -81,7 +81,7 @@ jobs:
           bash scripts/build-release_test.sh
           bash scripts/install_test.sh
 
-      - name: Build package and signed update archives
+      - name: Build package and signed installation and update archives
         env:
           OMB_RELEASE_SIGNING_KEY: ${{ secrets.OMB_RELEASE_SIGNING_KEY }}
           RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RELEASE_CHANNEL" == stable && -z "$OMB_RELEASE_SIGNING_KEY" ]]; then
-            echo "::error::Set OMB_RELEASE_SIGNING_KEY in the omb-release environment to publish the stable package and both signed update archives."
+            echo "::error::Set OMB_RELEASE_SIGNING_KEY in the omb-release environment to publish the stable package and signed archives."
             exit 1
           fi
           sudo apt-get update
@@ -141,26 +141,71 @@ jobs:
           fi
 
           build_for_ubuntu() {
-            local ubuntu=$1 target="$WORK_DIR/ubuntu$1"
-            local archive_args=()
+            local ubuntu=$1 target=$2
+            shift 2
             (cd "$target/sysdebs" && dpkg-scanpackages -m . | gzip -9n > Packages.gz)
-            if $SIGNED_ARCHIVES; then
-              archive_args=(--update-archive "dist-release/omb-update-${RELEASE_TAG#v}-ubuntu$ubuntu-amd64.tar.gz")
-            fi
             bash scripts/build-release.sh \
               --target-ubuntu "$ubuntu" --version "$DEB_VERSION" --channel "$RELEASE_CHANNEL" \
               --sysdebs-dir "$target/sysdebs" --assets-dir "$WORK_DIR/assets" --sign-key "$KEY" \
               ${PUBLIC_KEY_ARGS[@]+"${PUBLIC_KEY_ARGS[@]}"} \
-              --out "$target/apt-repo" "${archive_args[@]}"
+              --out "$target/apt-repo" "$@"
           }
 
-          build_for_ubuntu 24.04
           DEB="omb_${DEB_VERSION}_amd64.deb"
+          build_installer() {
+            local ubuntu=$1 target="$WORK_DIR/install-ubuntu$1"
+            local package="$WORK_DIR/ubuntu$ubuntu/apt-repo/$DEB"
+            local archive="dist-release/omb-install-${RELEASE_TAG#v}-ubuntu$ubuntu-amd64.tar.gz"
+            mkdir -p "$target/sysdebs"
+            # Resolve the full dependency set independently of packages installed in the build image.
+            docker run --rm --platform linux/amd64 \
+              --volume "$target/sysdebs:/out" --volume "$package:/tmp/omb.deb:ro" \
+              "ubuntu:$ubuntu" bash -euc '
+                apt-get update -qq
+                mkdir /tmp/omb-packages
+                touch /tmp/omb-dpkg-status
+                apt-get -y --download-only --no-install-recommends \
+                  -o Dir::State::status=/tmp/omb-dpkg-status \
+                  -o Dir::Cache::archives=/tmp/omb-packages install /tmp/omb.deb
+                for package in /tmp/omb-packages/*.deb; do
+                  case "${package##*/}" in omb_*.deb) continue ;; esac
+                  install -m 0644 "$package" /out/
+                done
+              '
+
+            build_for_ubuntu "$ubuntu" "$target"
+            cmp "$package" "$target/apt-repo/$DEB"
+            python3 scripts/offline-deb.py pack-install "$target/apt-repo" "$archive" \
+              --public-key dist-release/omb-release-public.pem
+
+            # Make APT resolve and read the complete install solely from the packaged repository.
+            mkdir "$target/check"
+            tar -xzf "$archive" -C "$target/check"
+            docker run --rm --network none --platform linux/amd64 \
+              --volume "$target/check/omb-install/apt-repo:/repo:ro" "ubuntu:$ubuntu" bash -euc '
+                printf "deb [trusted=yes] file:/repo ./\n" > /tmp/omb.list
+                apt_local() {
+                  apt-get -o Dir::Etc::sourcelist=/tmp/omb.list -o Dir::Etc::sourceparts=- "$@"
+                }
+                apt_local update -qq
+                apt_local -y --download-only --no-install-recommends --no-remove install /repo/omb_*.deb
+              '
+          }
+
           if $SIGNED_ARCHIVES; then
-            build_for_ubuntu 26.04
+            for ubuntu in 24.04 26.04; do
+              build_for_ubuntu "$ubuntu" "$WORK_DIR/ubuntu$ubuntu" \
+                --update-archive "dist-release/omb-update-${RELEASE_TAG#v}-ubuntu$ubuntu-amd64.tar.gz"
+              build_installer "$ubuntu"
+            done
             cmp "$WORK_DIR/ubuntu24.04/apt-repo/$DEB" "$WORK_DIR/ubuntu26.04/apt-repo/$DEB"
+          else
+            build_for_ubuntu 24.04 "$WORK_DIR/ubuntu24.04"
           fi
           cp "$WORK_DIR/ubuntu24.04/apt-repo/$DEB" "$WORK_DIR/ubuntu24.04/SHA256SUMS" dist-release/
+          if $SIGNED_ARCHIVES; then
+            (cd dist-release && sha256sum omb-install-*.tar.gz >> SHA256SUMS)
+          fi
           (cd dist-release && sha256sum -c SHA256SUMS)
           if $SIGNED_ARCHIVES; then
             openssl dgst -sha256 -sign "$KEY" -out dist-release/SHA256SUMS.sig dist-release/SHA256SUMS
@@ -187,13 +232,15 @@ jobs:
           SUMS="dist-release/SHA256SUMS"
           ASSETS=("$DEB" "$SUMS")
           for ubuntu in 24.04 26.04; do
-            ARCHIVE="dist-release/omb-update-${TAG#v}-ubuntu$ubuntu-amd64.tar.gz"
-            if [[ -f "$ARCHIVE" ]]; then
-              ASSETS+=("$ARCHIVE")
-            elif [[ "${{ steps.meta.outputs.channel }}" == stable ]]; then
-              echo "::error::Missing required stable update archive: $ARCHIVE"
-              exit 1
-            fi
+            for kind in install update; do
+              ARCHIVE="dist-release/omb-$kind-${TAG#v}-ubuntu$ubuntu-amd64.tar.gz"
+              if [[ -f "$ARCHIVE" ]]; then
+                ASSETS+=("$ARCHIVE")
+              elif [[ "${{ steps.meta.outputs.channel }}" == stable ]]; then
+                echo "::error::Missing required stable $kind archive: $ARCHIVE"
+                exit 1
+              fi
+            done
           done
           PUBKEY="dist-release/omb-release-public.pem"
           if [[ -f "$PUBKEY" ]]; then

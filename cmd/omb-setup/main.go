@@ -36,7 +36,7 @@ func run(args []string) int {
 		adminPasswordStdin = fs.Bool("admin-password-stdin", false, "Read initial admin password from stdin")
 		skipPXE            = fs.Bool("skip-pxe", false, "Skip PXE/DHCP configuration and configure later in web panel")
 		nonInteractive     = fs.Bool("non-interactive", false, "Run without interactive prompts")
-		stateDir           = fs.String("state-dir", "/var/lib/omb-deployment", "Directory for deployment state metadata")
+		stateDir           = fs.String("state-dir", "/var/lib/omb/deployment", "Directory for deployment state metadata")
 		dataDir            = fs.String("data-dir", "", "Optional directory on a mounted disk for OMB heavy data (ISO, TFTP, drivers)")
 		installMode        = fs.String("install-mode", "online", "Installation mode recorded in state dir (online or offline)")
 		channel            = fs.String("channel", "", "Release channel recorded in state dir (stable or dev)")

@@ -192,7 +192,7 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 
 // LocalISORoot holds the local ISO storages of this server; an ISO for a
 // Windows profile comes either from an SMB or NFS storage or from under this root.
-const LocalISORoot = "/var/lib/omb-images"
+const LocalISORoot = "/var/lib/omb/images"
 
 // resolveWindowsISOSourceRoots finds the ISO of a profile request. Its storage
 // must be one mount directly under one of allowedRoots, or localRoot or a

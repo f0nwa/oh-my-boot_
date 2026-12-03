@@ -302,7 +302,7 @@ func TestNonInteractiveFlagValidation(t *testing.T) {
 				DHCPMode:     "full",
 				DHCPStart:    "10.30.0.110",
 				DHCPEnd:      "10.30.0.190",
-				StateDir:     "/var/lib/omb-deployment",
+				StateDir:     "/var/lib/omb/deployment",
 				InstallMode:  "offline",
 			},
 			ifaces,

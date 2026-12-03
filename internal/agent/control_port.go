@@ -18,7 +18,7 @@ import (
 
 const (
 	DefaultControlEnvPath  = "/etc/omb/control.env"
-	DefaultControlCertPath = "/var/lib/omb-control/control.crt"
+	DefaultControlCertPath = "/var/lib/omb/control/control.crt"
 )
 
 var (

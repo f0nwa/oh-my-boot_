@@ -80,7 +80,7 @@ func TestUbuntuRegistryLoadingOneSourceDoesNotBlockAnother(t *testing.T) {
 }
 
 func TestUbuntuRegistryDefaultDoesNotResideUnderBootWritableState(t *testing.T) {
-	if filepath.Dir(DefaultUbuntuRegistryRoot) != "/var/lib" {
+	if filepath.Dir(DefaultUbuntuRegistryRoot) != "/var/lib/omb" || strings.HasPrefix(DefaultUbuntuRegistryRoot, "/var/lib/omb/boot") {
 		t.Fatal("registry parent must not be writable by the Boot service")
 	}
 }

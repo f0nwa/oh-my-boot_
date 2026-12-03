@@ -427,8 +427,10 @@ if [[ "$apply_arg" != none ]]; then
     code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$control_listen/login")
     [[ "$code" == 200 ]] || { echo "HTTPS /login ($control_listen) returned $code" >&2; exit 1; }
     echo "HTTPS_LOGIN: $code ($control_listen)"
-    cur_sha=$(sudo sha256sum /var/lib/omb-deployment/current.deb | awk '{print $1}')
-    pkg_sha=$(sudo cat /var/lib/omb-deployment/PACKAGE_SHA256)
+    state_dir=/var/lib/omb/deployment
+    [ -d "$state_dir" ] || state_dir=/var/lib/omb-deployment
+    cur_sha=$(sudo sha256sum "$state_dir/current.deb" | awk '{print $1}')
+    pkg_sha=$(sudo cat "$state_dir/PACKAGE_SHA256")
     [[ "$cur_sha" == "$pkg_sha" ]] || { echo "current.deb SHA mismatch" >&2; exit 1; }
     echo "CURRENT_DEB: OK ($cur_sha)"
 fi

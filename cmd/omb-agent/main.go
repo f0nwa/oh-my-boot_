@@ -22,9 +22,9 @@ import (
 func main() {
 	socket := flag.String("socket", "/run/omb/agent.sock", "local control socket")
 	config := flag.String("config-path", "/etc/omb/dnsmasq.conf", "managed dnsmasq config")
-	state := flag.String("state-path", "/var/lib/omb-agent/network.json", "last successful network config")
+	state := flag.String("state-path", "/var/lib/omb/agent/network.json", "last successful network config")
 	recoveryConfig := flag.String("storage-recovery-config", "/etc/omb/storage-recovery.json", "storage recovery settings")
-	hosts := flag.String("hosts-path", "/var/lib/omb-dhcp/hosts", "managed dnsmasq DHCP hosts")
+	hosts := flag.String("hosts-path", "/var/lib/omb/dhcp/hosts", "managed dnsmasq DHCP hosts")
 	ubuntuSourceScript := flag.String("ubuntu-source-script", "/usr/local/libexec/omb-prepare-ubuntu-source", "Ubuntu source preparation helper")
 	probeWrite := flag.String("probe-write", "", "probe directory writability and exit")
 	flag.Parse()
@@ -84,7 +84,7 @@ func main() {
 	}
 	nfs.Windows = windows
 	driverManager := &agent.DriverManager{
-		Root:          "/var/lib/omb-agent/drivers",
+		Root:          "/var/lib/omb/agent/drivers",
 		ProfileRoot:   "/srv/omb/tftp/windows-profiles",
 		BootImageRoot: windows.BootImageRoot,
 		WIMRoot:       "/srv/omb/tftp/windows-driver-wims",
@@ -113,8 +113,8 @@ func main() {
 	defer listener.Close()
 	listener = peercred.RestrictListener(listener, allowedUIDs...)
 	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Local: localMounts, Windows: windows, ConfigPath: *recoveryConfig}
-	smbSessions := agent.NewSMBWatcher("/var/lib/omb-agent/smb-sessions.json")
-	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb-agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}
+	smbSessions := agent.NewSMBWatcher("/var/lib/omb/agent/smb-sessions.json")
+	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb/agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}
 	diskUsage := &agent.DiskUsageCollector{
 		Roots: agent.DiskUsageRoots{
 			WindowsProfiles:      windows.AssetRoot,

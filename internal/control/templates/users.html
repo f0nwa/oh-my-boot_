@@ -229,7 +229,7 @@
 
 <dialog id="user-fs-access-dialog" class="user-dialog" aria-labelledby="user-fs-title">
 <div class="user-dialog-head"><h2 id="user-fs-title">{{t "Доступ SMB / SFTP"}}: <span id="user-fs-modal-name" class="mono"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
-<p class="hint">{{t "Индивидуальный доступ к локальному хранилищу образов /var/lib/omb-images/iso. Используется отдельный пароль (в базе и Samba хранятся только необратимые хэши)."}}</p>
+<p class="hint">{{t "Индивидуальный доступ к локальному хранилищу образов /var/lib/omb/images/iso. Используется отдельный пароль (в базе и Samba хранятся только необратимые хэши)."}}</p>
 <form id="user-fs-form" method="post" action="/users/file-access">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <input type="hidden" name="id" id="user-fs-modal-id">

@@ -244,7 +244,7 @@ func TestOfflineUpdatesArticleCLISignatures(t *testing.T) {
 			"--allow-channel-switch",
 			"offline-deploy.sh rollback MANAGEMENT_IP",
 			"schema_migrations",
-			"/var/lib/omb-deployment/current.deb",
+			"/var/lib/omb/deployment/current.deb",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("[%s] offline-updates-and-recovery missing %q", lang, want)

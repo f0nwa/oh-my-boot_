@@ -79,7 +79,7 @@ func TestRenderDnsmasqDriverPriority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(got, "dhcp-hostsfile=/var/lib/omb-dhcp/hosts\n") {
+			if !strings.Contains(got, "dhcp-hostsfile=/var/lib/omb/dhcp/hosts\n") {
 				t.Fatal("missing hostsfile")
 			}
 			defaultFile := "ipxe-shim.efi"

@@ -663,7 +663,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		return fmt.Errorf("post-update health check failed: %w", err)
 	}
 
-	// Atomically update /var/lib/omb-deployment state metadata.
+	// Atomically update /var/lib/omb/deployment state metadata.
 	pkgVersion := targetVersion
 	pkgCommit := ""
 	if meta, err := a.ReadReleaseMeta(); err == nil {
@@ -841,7 +841,7 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 		return a.HealthCheck(ctx, mgmtIP)
 	}
 
-	crtPEM, err := os.ReadFile(a.resolve("/var/lib/omb-control/control.crt"))
+	crtPEM, err := os.ReadFile(a.resolve("/var/lib/omb/control/control.crt"))
 	if err != nil {
 		return fmt.Errorf("read control.crt: %w", err)
 	}

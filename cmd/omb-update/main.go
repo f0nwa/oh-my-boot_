@@ -42,11 +42,11 @@ func main() {
 	}
 	listener = peercred.RestrictListener(listener, allowedUIDs...)
 
-	service, err := update.NewService("/var/lib/omb-update", update.LocalInstaller{
+	service, err := update.NewService("/var/lib/omb/update", update.LocalInstaller{
 		Script:        "/usr/lib/omb/offline-update/offline-deploy.sh",
 		PublicKey:     publicKey,
 		Address:       addr.To4().String(),
-		DeploymentDir: "/var/lib/omb-deployment",
+		DeploymentDir: "/var/lib/omb/deployment",
 	})
 	if err != nil {
 		log.Fatal(err)

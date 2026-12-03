@@ -63,7 +63,7 @@ func TestStatusFormattingAll7Services(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -17,11 +17,11 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | `/usr/lib/systemd/system/omb-*.service` | Юниты systemd служб OMB | Пакет `omb` (`.deb`) |
 | `/usr/share/omb/` | Шаблоны `windows-profiles/` и метаданные выпуска `release.json` | Пакет `omb` (`.deb`) |
 | `/etc/omb/` | Конфигурации служб (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), ключ шифрования `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, учётные данные `smb/` и `nfs/`, шаблон `windows-profiles/omb-setup.cmd.in` | Администратор / `omb-agent` |
-| `/var/lib/omb-control/` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`) | Администратор |
-| `/var/lib/omb-boot/` | Снимок опубликованного меню `menu.ipxe` | `omb-boot` |
-| `/var/lib/omb-dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` | `omb-agent` |
-| `/var/lib/omb-images/iso/` | Локальное хранилище образов ISO (также корень шары SMB `[iso]` и SFTP) | `omb-images`, `omb-control`, `smbd` |
-| `/var/lib/omb-deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` | `offline-deploy.sh` |
+| `/var/lib/omb/control/` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`) | Администратор |
+| `/var/lib/omb/boot/` | Снимок опубликованного меню `menu.ipxe` | `omb-boot` |
+| `/var/lib/omb/dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` | `omb-agent` |
+| `/var/lib/omb/images/iso/` | Локальное хранилище образов ISO (также корень шары SMB `[iso]` и SFTP) | `omb-images`, `omb-control`, `smbd` |
+| `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` | `offline-deploy.sh` |
 | `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (дедупликация по SHA-256), `ubuntu-sources/` | `omb-agent` |
 | `/var/lib/omb/windows-driver-configs/` | Конфигурации WinPE для Windows и Strelec. Скрипты `omb-setup.cmd` выдаёт `omb-boot` по HTTP в PXE-подсети | `omb-agent` |
 | `/mnt/omb-smb/<ключ>`, `/mnt/omb-nfs/<ключ>` | Точки монтирования сетевых хранилищ для чтения (`*-upload/<ключ>` для записи) | `omb-agent` |

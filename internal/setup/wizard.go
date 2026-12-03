@@ -488,7 +488,7 @@ func RunWizard(
 				}
 				sysIdx := len(extra) + 1
 				manualIdx := len(extra) + 2
-				ui.OptionLine(sysIdx, ui.t("Системный диск (стандартные пути /var/lib/omb-images/iso и /srv/omb/tftp)", "System disk (default paths /var/lib/omb-images/iso and /srv/omb/tftp)"), "", false)
+				ui.OptionLine(sysIdx, ui.t("Системный диск (стандартные пути /var/lib/omb/images/iso и /srv/omb/tftp)", "System disk (default paths /var/lib/omb/images/iso and /srv/omb/tftp)"), "", false)
 				ui.OptionLine(manualIdx, ui.t("Указать свой путь вручную", "Enter a custom path manually"), "", false)
 				fmt.Fprintln(out)
 				for {

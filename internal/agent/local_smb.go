@@ -140,14 +140,14 @@ func (m *LocalSMBManager) networkStatePath() string {
 	if m.NetworkStatePath != "" {
 		return m.NetworkStatePath
 	}
-	return "/var/lib/omb-agent/network.json"
+	return "/var/lib/omb/agent/network.json"
 }
 
 func (m *LocalSMBManager) statePath() string {
 	if m.StatePath != "" {
 		return m.StatePath
 	}
-	return "/var/lib/omb-agent/local-smb.json"
+	return "/var/lib/omb/agent/local-smb.json"
 }
 
 func (m *LocalSMBManager) saveState(cfg LocalSMBConfig) error {
@@ -181,7 +181,7 @@ func (m *LocalSMBManager) localISORoot() string {
 	if m.LocalISORoot != "" {
 		return m.LocalISORoot
 	}
-	return "/var/lib/omb-images/iso"
+	return "/var/lib/omb/images/iso"
 }
 
 func (m *LocalSMBManager) customConfDir() string {

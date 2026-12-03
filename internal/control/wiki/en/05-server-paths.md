@@ -17,11 +17,11 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | `/usr/lib/systemd/system/omb-*.service` | OMB systemd unit files | `omb` package (`.deb`) |
 | `/usr/share/omb/` | `windows-profiles/` templates and `release.json` release metadata | `omb` package (`.deb`) |
 | `/etc/omb/` | Service configs (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), encryption key `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, `smb/` and `nfs/` credentials, `windows-profiles/omb-setup.cmd.in` template | Administrator / `omb-agent` |
-| `/var/lib/omb-control/` | Web panel TLS certificate and private key (`control.crt`, `control.key` `0600`) | Administrator |
-| `/var/lib/omb-boot/` | Snapshot of the published `menu.ipxe` | `omb-boot` |
-| `/var/lib/omb-dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries | `omb-agent` |
-| `/var/lib/omb-images/iso/` | Local ISO storage (also the root for SMB `[iso]` share and SFTP) | `omb-images`, `omb-control`, `smbd` |
-| `/var/lib/omb-deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` | `offline-deploy.sh` |
+| `/var/lib/omb/control/` | Web panel TLS certificate and private key (`control.crt`, `control.key` `0600`) | Administrator |
+| `/var/lib/omb/boot/` | Snapshot of the published `menu.ipxe` | `omb-boot` |
+| `/var/lib/omb/dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries | `omb-agent` |
+| `/var/lib/omb/images/iso/` | Local ISO storage (also the root for SMB `[iso]` share and SFTP) | `omb-images`, `omb-control`, `smbd` |
+| `/var/lib/omb/deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` | `offline-deploy.sh` |
 | `/srv/omb/tftp/` | TFTP and HTTP asset root: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (SHA-256 deduplicated), `ubuntu-sources/` | `omb-agent` |
 | `/var/lib/omb/windows-driver-configs/` | WinPE configurations for Windows and Strelec. `omb-boot` serves `omb-setup.cmd` scripts over HTTP on the PXE subnet | `omb-agent` |
 | `/mnt/omb-smb/<key>`, `/mnt/omb-nfs/<key>` | Read-only mount points for network storages (`*-upload/<key>` for write access) | `omb-agent` |

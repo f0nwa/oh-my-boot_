@@ -23,10 +23,10 @@ func (f relocateRunnerFunc) Run(ctx context.Context, spec setup.CmdSpec) ([]byte
 func seedFakeOMBData(t *testing.T, root string) {
 	t.Helper()
 	files := map[string]string{
-		"var/lib/omb-images/iso/win11.iso":         "iso-payload-data",
+		"var/lib/omb/images/iso/win11.iso":         "iso-payload-data",
 		"srv/omb/tftp/windows/wimboot":             "wimboot-bin",
-		"var/lib/omb-agent/drivers/pkg1/net.inf":   "driver-inf",
-		"var/lib/omb-agent/uefica-usb/cache.bin":   "usb-cache",
+		"var/lib/omb/agent/drivers/pkg1/net.inf":   "driver-inf",
+		"var/lib/omb/agent/uefica-usb/cache.bin":   "usb-cache",
 		"etc/omb/control.env":                      "OMB_CONTROL_LISTEN=192.168.10.135:8443\n",
 	}
 	for rel, content := range files {
@@ -38,7 +38,7 @@ func seedFakeOMBData(t *testing.T, root string) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(root, "var/lib/omb-deployment"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "var/lib/omb/deployment"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -53,7 +53,7 @@ func TestRelocateDataSuccessCopiesSwitchesAndRecordsBackup(t *testing.T) {
 	var out bytes.Buffer
 	app := &App{
 		RootDir:  root,
-		StateDir: filepath.Join(root, "var/lib/omb-deployment"),
+		StateDir: filepath.Join(root, "var/lib/omb/deployment"),
 		Lang:     "ru",
 		Out:      &out,
 		ErrOut:   &out,
@@ -129,7 +129,7 @@ func TestRelocateDataRollsBackOnHealthCheckFailure(t *testing.T) {
 	var out bytes.Buffer
 	app := &App{
 		RootDir:  root,
-		StateDir: filepath.Join(root, "var/lib/omb-deployment"),
+		StateDir: filepath.Join(root, "var/lib/omb/deployment"),
 		Lang:     "en",
 		Out:      &out,
 		ErrOut:   &out,
@@ -151,7 +151,7 @@ func TestRelocateDataRollsBackOnHealthCheckFailure(t *testing.T) {
 	}
 
 	// Original data must be restored in place and mount units/state removed.
-	if raw, err := os.ReadFile(filepath.Join(root, "var/lib/omb-images/iso/win11.iso")); err != nil || string(raw) != "iso-payload-data" {
+	if raw, err := os.ReadFile(filepath.Join(root, "var/lib/omb/images/iso/win11.iso")); err != nil || string(raw) != "iso-payload-data" {
 		t.Fatalf("original ISO not restored after rollback: err=%v raw=%q", err, string(raw))
 	}
 	if _, err := os.Stat(filepath.Join(root, "etc/omb/data-root.json")); !os.IsNotExist(err) {
@@ -174,7 +174,7 @@ func TestRelocateDataRejectsNonEmptyOrInsufficientSpaceOrPendingUpdate(t *testin
 	var out bytes.Buffer
 	app := &App{
 		RootDir:  root,
-		StateDir: filepath.Join(root, "var/lib/omb-deployment"),
+		StateDir: filepath.Join(root, "var/lib/omb/deployment"),
 		Out:      &out,
 		ErrOut:   &out,
 		Euid:     func() int { return 0 },
@@ -189,7 +189,7 @@ func TestRelocateDataRejectsNonEmptyOrInsufficientSpaceOrPendingUpdate(t *testin
 	if err := app.RelocateData(context.Background(), RelocateOptions{TargetDir: "/data/fresh", Yes: true}); err == nil {
 		t.Fatal("expected error for insufficient free space")
 	}
-	os.WriteFile(filepath.Join(root, "var/lib/omb-deployment/PENDING"), []byte("1"), 0o600)
+	os.WriteFile(filepath.Join(root, "var/lib/omb/deployment/PENDING"), []byte("1"), 0o600)
 	app.FreeSpace = func(string) (uint64, error) { return 200 << 30, nil }
 	if err := app.RelocateData(context.Background(), RelocateOptions{TargetDir: "/data/fresh", Yes: true}); err == nil {
 		t.Fatal("expected error when PENDING marker exists")

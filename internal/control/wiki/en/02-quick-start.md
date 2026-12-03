@@ -35,7 +35,7 @@ Click **Save**, review the changes, and click **Apply**. Check the result in **O
 
 ## Step 3. Add ISO images
 
-Open [System → Storages](/storages). The local storage `/var/lib/omb-images/iso` is already connected. Connect SMB or NFS network storages if needed, or enable the local file server (SMB `[iso]` / SFTP `:2022`).
+Open [System → Storages](/storages). The local storage `/var/lib/omb/images/iso` is already connected. Connect SMB or NFS network storages if needed, or enable the local file server (SMB `[iso]` / SFTP `:2022`).
 
 On [Library → Images](/images), click “Upload ISO” and add a file from your computer or from a URL. Once the file appears, select “Check ISO” in its `☰` row menu. OMB detects the image type (Windows, Ubuntu, or Strelec) and reads any `install.wim` edition indexes. [Ways to add images](/wiki/storages-and-file-server).
 

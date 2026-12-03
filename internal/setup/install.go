@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	defaultStateDir = "/var/lib/omb-deployment"
+	defaultStateDir = "/var/lib/omb/deployment"
 	bootDSN         = "host=/var/run/postgresql dbname=omb_boot user=omb-boot"
 	controlDSN      = "host=/var/run/postgresql dbname=omb_control user=omb-control"
 	imagesDSN       = "host=/var/run/postgresql dbname=omb_images user=omb-images"
@@ -377,7 +377,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	for _, svc := range []string{"boot", "control", "images"} {
 		account := "omb-" + svc
 		dbName := "omb_" + svc
-		if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/"+account, "--shell", "/usr/sbin/nologin", account); err != nil {
+		if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/omb/"+svc, "--shell", "/usr/sbin/nologin", account); err != nil {
 			return fmt.Errorf("create user %s: %w", account, err)
 		}
 		if _, err := in.run(ctx, "runuser", "-u", "postgres", "--", "psql", "-Xqw", "-v", "ON_ERROR_STOP=1",
@@ -406,7 +406,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	}
 
 	// 4. Create omb-iso system user.
-	if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/omb-iso", "--shell", "/usr/sbin/nologin", "omb-iso"); err != nil {
+	if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "omb-iso"); err != nil {
 		return fmt.Errorf("create user omb-iso: %w", err)
 	}
 
@@ -429,7 +429,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"/mnt/omb-local",
 		"/mnt/omb-iso",
 		"/mnt/omb-iso/profiles",
-		"/var/lib/omb-ubuntu-registry",
+		"/var/lib/omb",
+		"/var/lib/omb/ubuntu-registry",
 	} {
 		if err := in.ensureDir(dir, 0o755, "", ""); err != nil {
 			return err
@@ -482,13 +483,16 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("install wimboot: %w", err)
 	}
 
-	if err := in.ensureDir("/var/lib/omb-images", 0o750, "omb-images", "omb-images"); err != nil {
+	if err := in.ensureDir("/var/lib/omb", 0o755, "root", "root"); err != nil {
 		return err
 	}
-	if err := in.ensureDir("/var/lib/omb-images/iso", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
+	if err := in.ensureDir("/var/lib/omb/images", 0o750, "omb-images", "omb-images"); err != nil {
 		return err
 	}
-	if err := in.ensureDir("/var/lib/omb-control", 0o700, "omb-control", "omb-control"); err != nil {
+	if err := in.ensureDir("/var/lib/omb/images/iso", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
+		return err
+	}
+	if err := in.ensureDir("/var/lib/omb/control", 0o700, "omb-control", "omb-control"); err != nil {
 		return err
 	}
 	if err := in.ensureDir(stateDir, 0o755, "", ""); err != nil {
@@ -546,8 +550,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("write secrets.key: %w", err)
 	}
 
-	keyPath := in.resolve("/var/lib/omb-control/control.key")
-	crtPath := in.resolve("/var/lib/omb-control/control.crt")
+	keyPath := in.resolve("/var/lib/omb/control/control.key")
+	crtPath := in.resolve("/var/lib/omb/control/control.crt")
 	if _, err := in.run(ctx, "openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-nodes", "-days", "90",
 		"-subj", "/CN=omb-control", "-addext", "subjectAltName=IP:"+opts.ManagementIP,
 		"-keyout", keyPath, "-out", crtPath); err != nil {
@@ -556,10 +560,10 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := in.chown("/etc/omb/secrets.key", "omb-control", "omb-control"); err != nil {
 		return err
 	}
-	if err := in.chown("/var/lib/omb-control/control.key", "omb-control", "omb-control"); err != nil {
+	if err := in.chown("/var/lib/omb/control/control.key", "omb-control", "omb-control"); err != nil {
 		return err
 	}
-	if err := in.chown("/var/lib/omb-control/control.crt", "omb-control", "omb-control"); err != nil {
+	if err := in.chown("/var/lib/omb/control/control.crt", "omb-control", "omb-control"); err != nil {
 		return err
 	}
 	if err := os.Chmod(in.resolve("/etc/omb/secrets.key"), 0o600); err != nil {
@@ -644,7 +648,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	in.progress("admin", "Creating local storage and initial administrator")
 	if _, err := in.run(ctx, "runuser", "-u", "omb-images", "--", "env",
 		"OMB_IMAGES_DATABASE_URL="+imagesDSN,
-		"/usr/bin/omb-imagesctl", "add-path", "-name", "Local", "-kind", "local", "-root", "/var/lib/omb-images/iso"); err != nil {
+		"/usr/bin/omb-imagesctl", "add-path", "-name", "Local", "-kind", "local", "-root", "/var/lib/omb/images/iso"); err != nil {
 		return fmt.Errorf("register local ISO storage: %w", err)
 	}
 	if _, err := in.runWithStdin(ctx, []byte(opts.AdminPassword+"\n"), "runuser", "-u", "omb-control", "--", "env",
@@ -839,7 +843,7 @@ func (in *Installer) checkHealth(ctx context.Context, managementIP string, webPo
 		return in.HealthCheck(ctx, managementIP, bootURL)
 	}
 
-	crtPEM, err := os.ReadFile(in.resolve("/var/lib/omb-control/control.crt"))
+	crtPEM, err := os.ReadFile(in.resolve("/var/lib/omb/control/control.crt"))
 	if err != nil {
 		return fmt.Errorf("read control.crt for health check: %w", err)
 	}

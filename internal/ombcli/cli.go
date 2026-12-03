@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	DefaultStateDir        = "/var/lib/omb-deployment"
+	DefaultStateDir        = "/var/lib/omb/deployment"
 	DefaultBackupBaseDir   = "/var/backups/omb"
 	DefaultReleaseJSONPath = "/usr/share/omb/release.json"
 	DefaultControlEnvPath  = "/etc/omb/control.env"

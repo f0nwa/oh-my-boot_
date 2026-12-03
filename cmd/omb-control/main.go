@@ -75,8 +75,8 @@ func main() {
 	bootClient := control.NewBootClient(*bootSocket)
 	var server *control.Server
 	sftpServer := control.NewLocalSFTPServer(
-		"/var/lib/omb-images/iso",
-		"/var/lib/omb-control/sftp_host_ed25519_key",
+		"/var/lib/omb/images/iso",
+		"/var/lib/omb/control/sftp_host_ed25519_key",
 		control.SFTPHooks{
 			Authenticate: func(ctx context.Context, username, password string) (control.User, error) {
 				if server != nil {

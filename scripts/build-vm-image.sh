@@ -246,7 +246,7 @@ cat > "$MNT_DIR/usr/local/sbin/omb-cloudinit-hardening" <<'EOF'
 #!/bin/sh
 set -eu
 
-MARKER="/var/lib/omb-deployment/cloudinit-hardened"
+MARKER="/var/lib/omb/deployment/cloudinit-hardened"
 [ -f "$MARKER" ] && exit 0
 
 CLOUD_PROVISIONED=0
@@ -278,7 +278,7 @@ SSHCFG
     systemctl reload ssh.service 2>/dev/null || systemctl reload sshd.service 2>/dev/null || true
 fi
 
-mkdir -p /var/lib/omb-deployment
+mkdir -p /var/lib/omb/deployment
 touch "$MARKER"
 EOF
 chmod 0755 "$MNT_DIR/usr/local/sbin/omb-cloudinit-hardening"
@@ -287,7 +287,7 @@ cat > "$MNT_DIR/etc/systemd/system/omb-cloudinit-hardening.service" <<'EOF'
 [Unit]
 Description=Lock default omb password and disable SSH password auth when provisioned via Cloud-Init
 After=cloud-final.service
-ConditionPathExists=!/var/lib/omb-deployment/cloudinit-hardened
+ConditionPathExists=!/var/lib/omb/deployment/cloudinit-hardened
 
 [Service]
 Type=oneshot
@@ -303,7 +303,7 @@ chroot "$MNT_DIR" systemctl enable omb-ssh-hostkeys.service omb-fallback-net.ser
 # Add first-boot MOTD banner prompting sudo omb-setup until configured
 cat > "$MNT_DIR/etc/update-motd.d/99-oh-my-boot" <<'EOF'
 #!/bin/sh
-if [ ! -f /var/lib/omb-deployment/INSTALL_MODE ]; then
+if [ ! -f /var/lib/omb/deployment/INSTALL_MODE ]; then
   printf '\n'
   printf '  oh my boot_ is pre-installed on this VM.\n'
   printf '  Run the setup wizard to initialize databases, certificates, and PXE services:\n'

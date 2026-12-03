@@ -39,6 +39,23 @@
     editFormEl.addEventListener('change', syncMachineEditSave);
   }
 
+  var ruleEditForm = document.getElementById('rule-edit-form');
+  var ruleSaveBtn = ruleEditDialog ? ruleEditDialog.querySelector('button[form="rule-edit-form"]') : null;
+  var ruleEditFields = ruleEditForm ? Array.from(ruleEditForm.querySelectorAll('input:not([type="hidden"]), textarea, select')) : [];
+  var ruleEditInitial = null;
+
+  function syncRuleEditSave() {
+    if (!ruleSaveBtn || !ruleEditInitial) return;
+    ruleSaveBtn.disabled = ruleEditFields.every(function (field, index) {
+      return field.value.trim() === ruleEditInitial[index];
+    });
+  }
+
+  if (ruleEditForm) {
+    ruleEditForm.addEventListener('input', syncRuleEditSave);
+    ruleEditForm.addEventListener('change', syncRuleEditSave);
+  }
+
   // Auto-open dialog on validation error from server
   document.querySelectorAll('dialog[data-auto-open="true"]').forEach(function (dlg) {
     if (typeof dlg.showModal === 'function' && !dlg.open) {
@@ -140,7 +157,6 @@
       var driver = ruleEditBtn.getAttribute('data-driver') || '';
       var ruleNote = ruleEditBtn.getAttribute('data-note') || '';
 
-      var ruleEditForm = document.getElementById('rule-edit-form');
       if (ruleEditForm) {
         ruleEditForm.action = '/machine-rules/' + ruleId;
       }
@@ -164,6 +180,11 @@
 
       var ruleNoteInput = document.getElementById('edit-rule-note');
       if (ruleNoteInput) ruleNoteInput.value = ruleNote;
+
+      ruleEditInitial = ruleEditFields.map(function (field) {
+        return field.value.trim();
+      });
+      syncRuleEditSave();
 
       ruleEditDialog.showModal();
       if (titleInput) titleInput.focus();

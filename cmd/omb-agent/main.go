@@ -124,12 +124,16 @@ func main() {
 		Runner:           agent.ExecDriverCommandRunner{},
 	}
 	applier.LocalSMB = localSMB
+	applier.Autoexec = &agent.AutoexecWriter{}
 	applier.NAT = agent.NewSystemNATManager()
 	if err := localSMB.MigrateShareName(context.Background()); err != nil {
 		log.Printf("oh my boot_: migrate Samba WinPE share name: %v", err)
 	}
 	if _, err := applier.MigrateWinPEShare(context.Background()); err != nil {
 		log.Printf("oh my boot_: migrate WinPE scripts share name: %v", err)
+	}
+	if err := applier.ReconcileAutoexec(); err != nil {
+		log.Printf("oh my boot_: reconcile UEFI autoexec.ipxe: %v", err)
 	}
 	if err := applier.ReconcileNAT(context.Background()); err != nil {
 		log.Printf("oh my boot_: reconcile PXE NAT: %v", err)

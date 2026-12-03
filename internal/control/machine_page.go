@@ -252,11 +252,19 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 		step := machineStep{At: e.At, Stage: "DHCP", Text: dhcpKindLabel(e.Kind), Raw: strings.TrimSpace(e.IP + " " + e.Detail), osDHCP: isOS}
 		switch e.Kind {
 		case "tftp-sent":
-			step.Stage, step.Text, step.Raw = "TFTP", "Загрузчик отдан", e.Detail
-			recordFirmware(e.At, firmwareOf(e.Detail))
+			if isAutoexecFile(e.Detail) {
+				step.Stage, step.Text, step.Raw = "iPXE", "iPXE взял настройки сети прошивки", e.Detail
+			} else {
+				step.Stage, step.Text, step.Raw = "TFTP", "Загрузчик отдан", e.Detail
+				recordFirmware(e.At, firmwareOf(e.Detail))
+			}
 		case "tftp-failed":
-			step.Stage, step.Text, step.Raw, step.Failed = "TFTP", "Загрузчик не отдан", e.Detail, true
-			recordFirmware(e.At, firmwareOf(e.Detail))
+			if isAutoexecFile(e.Detail) {
+				step.Stage, step.Text, step.Raw, step.Failed = "iPXE", "Стартовый скрипт iPXE не отдан", e.Detail, true
+			} else {
+				step.Stage, step.Text, step.Raw, step.Failed = "TFTP", "Загрузчик не отдан", e.Detail, true
+				recordFirmware(e.At, firmwareOf(e.Detail))
+			}
 		}
 		steps = append(steps, step)
 	}
@@ -506,6 +514,10 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 				// counted from the share sessions below
 			case step.problem != "":
 				progress.add("files")
+			case step.Stage == "iPXE" && isAutoexecFile(step.Raw):
+				if !step.Failed {
+					progress.add("ipxe")
+				}
 			case step.Failed:
 				progress.add("loader_failed")
 			case step.Stage == "TFTP":
@@ -535,6 +547,13 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 		if progress.loaderSent {
 			for j := range session.Steps {
 				if session.Steps[j].Failed && session.Steps[j].Stage == "TFTP" {
+					session.Steps[j].Failed, session.Steps[j].Text = false, "Передача прервана клиентом и повторена"
+				}
+			}
+		}
+		if progress.ipxe || progress.menu {
+			for j := range session.Steps {
+				if session.Steps[j].Failed && session.Steps[j].Stage == "iPXE" && isAutoexecFile(session.Steps[j].Raw) {
 					session.Steps[j].Failed, session.Steps[j].Text = false, "Передача прервана клиентом и повторена"
 				}
 			}
@@ -600,6 +619,11 @@ func stepStage(step machineStep) string {
 		return "loader_failed"
 	case step.Stage == "TFTP":
 		return loaderStage(step.Raw)
+	case step.Stage == "iPXE" && isAutoexecFile(step.Raw):
+		if step.Failed {
+			return ""
+		}
+		return "ipxe"
 	case localBootShowsMenu(step.localBootMode):
 		return "local_boot_menu"
 	case step.localBootMode != "":

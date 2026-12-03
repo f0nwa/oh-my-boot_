@@ -36,6 +36,7 @@ type Applier struct {
 	status            Status
 	current           network.Config
 	WinPE             *WinPEWaitUpdater
+	Autoexec          *AutoexecWriter
 	LocalSMB          *LocalSMBManager
 	NAT               *NATManager
 	lastDriverUpdates []DriverScriptUpdate
@@ -126,6 +127,18 @@ func (a *Applier) ReconcileNAT(ctx context.Context) error {
 	return a.NAT.Sync(ctx, a.current)
 }
 
+// ReconcileAutoexec ensures ipxeboot/x86_64-sb/autoexec.ipxe exists and matches
+// the saved network configuration on service startup.
+func (a *Applier) ReconcileAutoexec() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.Autoexec == nil || !a.status.Applied {
+		return nil
+	}
+	_, err := a.Autoexec.sync(a.current)
+	return err
+}
+
 // Apply validates, tests and restarts a dedicated PXE dnsmasq instance.
 func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	a.mu.Lock()
@@ -173,6 +186,14 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 			return err
 		}
 	}
+	autoexecRollback := func() error { return nil }
+	if a.Autoexec != nil {
+		var err error
+		autoexecRollback, err = a.Autoexec.sync(c)
+		if err != nil {
+			return errors.Join(err, winpeRollback())
+		}
+	}
 
 	clientAccessChanged := c.EffectiveClientAccess() != a.current.EffectiveClientAccess() ||
 		!reflect.DeepEqual(c.EffectiveAllowedSubnets(), a.current.EffectiveAllowedSubnets())
@@ -193,25 +214,25 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 	if !dnsmasqUnchanged {
 		candidate, err := writeCandidate(a.configPath, []byte(content), 0o640)
 		if err != nil {
-			return errors.Join(err, winpeRollback())
+			return errors.Join(err, autoexecRollback(), winpeRollback())
 		}
 		defer os.Remove(candidate)
 		if err := a.runner.Test(ctx, candidate); err != nil {
-			return errors.Join(fmt.Errorf("dnsmasq config test failed: %w", err), winpeRollback())
+			return errors.Join(fmt.Errorf("dnsmasq config test failed: %w", err), autoexecRollback(), winpeRollback())
 		}
 		if err := os.Rename(candidate, a.configPath); err != nil {
-			return errors.Join(fmt.Errorf("activate dnsmasq config: %w", err), winpeRollback())
+			return errors.Join(fmt.Errorf("activate dnsmasq config: %w", err), autoexecRollback(), winpeRollback())
 		}
 		if err := a.runner.Restart(ctx); err != nil {
-			return errors.Join(fmt.Errorf("restart PXE dnsmasq: %w", err), a.rollback(ctx, previous, previousExists), winpeRollback())
+			return errors.Join(fmt.Errorf("restart PXE dnsmasq: %w", err), a.rollback(ctx, previous, previousExists), autoexecRollback(), winpeRollback())
 		}
 	}
 	state, err := json.Marshal(c)
 	if err != nil {
-		return errors.Join(err, a.rollback(ctx, previous, previousExists), winpeRollback())
+		return errors.Join(err, a.rollback(ctx, previous, previousExists), autoexecRollback(), winpeRollback())
 	}
 	if err := writeAtomic(a.statePath, state, 0o600); err != nil {
-		return errors.Join(fmt.Errorf("save agent state: %w", err), a.rollback(ctx, previous, previousExists), winpeRollback())
+		return errors.Join(fmt.Errorf("save agent state: %w", err), a.rollback(ctx, previous, previousExists), autoexecRollback(), winpeRollback())
 	}
 	if (!dnsmasqUnchanged || clientAccessChanged) && a.LocalSMB != nil {
 		if err := a.LocalSMB.SyncPXENetwork(ctx); err != nil {
@@ -219,6 +240,7 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 				fmt.Errorf("sync samba for PXE network: %w", err),
 				rollbackState(),
 				a.rollback(ctx, previous, previousExists),
+				autoexecRollback(),
 				winpeRollback(),
 			)
 		}
@@ -240,6 +262,7 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 				stateRollbackErr,
 				smbRollbackErr,
 				a.rollback(ctx, previous, previousExists),
+				autoexecRollback(),
 				winpeRollback(),
 			)
 		}

@@ -36,14 +36,16 @@ Driver selection works at three levels (the most specific non-empty rule wins):
 > [!NOTE]
 > Per-machine and MAC-prefix rules are written to `/var/lib/omb-dhcp/hosts` and applied by sending `SIGHUP` to `omb-dnsmasq` — without restarting the service or dropping active DHCP/TFTP sessions.
 
-## “Reuse firmware network settings” option
+## Opening the UEFI menu without a second DHCP (`autoexec.ipxe`)
 
-The `reuse_firmware_network` checkbox under **iPXE bootloader** enables DHCP sub-option `175.81`: iPXE reuses the IP address already obtained by UEFI firmware during stage 1 instead of running a second DHCP cycle. This speeds up booting and helps Dell laptops after a warm reboot from Windows Setup.
+For all UEFI clients, `omb-agent` automatically generates `ipxeboot/x86_64-sb/autoexec.ipxe` in the TFTP directory. It is always active—with no separate toggle—in both **Full DHCP** and **Proxy DHCP** modes and for both drivers (`ipxe.efi` and `snponly.efi`).
 
-The option takes effect only when both conditions are met (verified live in the “Network boot scenario” panel):
+UEFI client boot sequence:
 
-1. **Full DHCP OMB** mode is enabled.
-2. The client uses the **firmware (`snponly`)** driver.
+1. iPXE fetches `autoexec.ipxe` over TFTP from the OMB server, waits for link-up (`iflinkwait --timeout 5000`), and opens the HTTP menu using the IP address already obtained by UEFI firmware, skipping a second DHCP cycle. This speeds up boot and avoids second-DHCP failures after a warm reboot from Windows Setup (preventing Dell laptops from falling into SupportAssist OS Recovery).
+2. If the menu cannot be reached with firmware network settings, iPXE falls back to ordinary DHCP via `autoboot`.
+3. If the menu remains unreachable after the fallback, a 10-second prompt appears: pressing any key opens the iPXE shell, otherwise the machine reboots.
+4. Intentional local-disk exits (`exit 1` under UEFI) return control to firmware immediately without running `autoboot` or rebooting.
 
 ## Network ports and firewall
 

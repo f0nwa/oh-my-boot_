@@ -45,7 +45,6 @@ func ValidateTFTPRoot(root string) error {
 }
 
 type Config struct {
-	ReuseFirmwareNetwork bool     `json:"reuse_firmware_network,omitempty"`
 	DefaultDriver        string   `json:"default_driver,omitempty"`
 	Mode                 string   `json:"mode"`
 	Interface            string   `json:"interface"`
@@ -217,17 +216,9 @@ func Validate(c Config) error {
 	}
 	u, err := url.Parse(c.BootURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" ||
-		strings.ContainsAny(c.BootURL, "\n\r,#") ||
+		strings.ContainsAny(c.BootURL, "\n\r,#\"\\$;") ||
 		strings.ContainsFunc(c.BootURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return fmt.Errorf("invalid HTTP boot URL")
-	}
-	if c.ReuseFirmwareNetwork {
-		// DHCP suboptions have an 8-bit length; the enclosing option also
-		// needs two bytes for the suboption header. The URL must stay one
-		// literal iPXE token inside a quoted dnsmasq string.
-		if len(firmwareNetworkScript(c.BootURL)) > 253 || strings.ContainsAny(c.BootURL, "\"\\$") || strings.ContainsFunc(c.BootURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-			return fmt.Errorf("boot URL is too long or contains characters unsafe for firmware network startup; use a shorter, percent-encoded URL")
-		}
 	}
 	if err := ValidateTFTPRoot(c.TFTPRoot); err != nil {
 		return err

@@ -1309,10 +1309,6 @@ html[data-theme="light"] .chan-pill.is-stable{background:rgba(13,148,104,.10);bo
 .net-ro-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px}
 .net-ro-group{padding-top:14px;border-top:1px solid var(--line)}
 .net-ro-group:nth-child(1),.net-ro-group:nth-child(2){padding-top:0;border-top:0}
-.net-cond-box{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
-.net-cond-title{font-size:12px;font-weight:600;margin:0 0 8px}
-.net-cond-list{list-style:none;padding:0;margin:0 0 10px;font-size:12px;display:flex;flex-direction:column;gap:6px}
-.net-summary{margin:0}
 @media (max-width:900px){.net-layout{grid-template-columns:1fr}.net-scenario-card{position:static}.net-ro-grid{grid-template-columns:1fr}.net-ro-group:nth-child(2){padding-top:14px;border-top:1px solid var(--line)}}
 @media (max-width:640px){.net-row-2{grid-template-columns:1fr}}
 @media (max-width:480px){.qr-setup-row{flex-direction:column;align-items:flex-start}.recovery-codes-grid{grid-template-columns:1fr}}

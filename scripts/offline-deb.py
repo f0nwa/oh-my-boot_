@@ -130,6 +130,16 @@ def require_regular_file(path: Path, label: str) -> Path:
     return path
 
 
+def require_release_public_key(path: Path) -> Path:
+    key_path = require_regular_file(path, "release public key")
+    pem_text = key_path.read_text(encoding="utf-8")
+    if "-----BEGIN PUBLIC KEY-----" not in pem_text or "-----END PUBLIC KEY-----" not in pem_text:
+        raise ValueError(f"release public key must be a PEM public key: {path}")
+    if "PRIVATE KEY" in pem_text:
+        raise ValueError(f"refusing to embed private key: {path}")
+    return key_path
+
+
 def require_amd64_elf(binary: Path) -> None:
     with binary.open("rb") as stream:
         header = stream.read(20)
@@ -435,12 +445,7 @@ def stage_package_tree(
     )
 
     if release_public_key is not None:
-        key_path = require_regular_file(release_public_key, str(release_public_key))
-        pem_text = key_path.read_text(encoding="utf-8")
-        if "-----BEGIN PUBLIC KEY-----" not in pem_text or "-----END PUBLIC KEY-----" not in pem_text:
-            raise ValueError(f"release public key must be a PEM public key: {release_public_key}")
-        if "PRIVATE KEY" in pem_text:
-            raise ValueError(f"refusing to embed private key in package: {release_public_key}")
+        key_path = require_release_public_key(release_public_key)
         stage_file(key_path, package, "usr/share/omb/release-public.pem")
 
 
@@ -653,20 +658,45 @@ def verify_repo(repo_dir: Path, public_key: Path, expected_ubuntu: str | None = 
     return data
 
 
-def pack_update(repo_dir: Path, output: Path, public_key: Path) -> None:
-    data = verify_repo(repo_dir, public_key)
+def archive_repo_files(repo_dir: Path, data: dict) -> dict[str, Path]:
     filenames = {REPO_MANIFEST, REPO_SIGNATURE, "Packages.gz", data["package"]["filename"]}
     filenames.update(entry["filename"] for entry in data["system_debs"])
-    if len(filenames) > 4096 or sum((repo_dir / name).stat().st_size for name in filenames) > 2 << 30:
-        raise ValueError("the repository exceeds the offline update extraction limits")
-    with tempfile.TemporaryDirectory(prefix=".omb-update-", dir=output.parent) as directory:
-        archive = Path(directory) / "update.tar.gz"
+    return {f"apt-repo/{name}": repo_dir / name for name in filenames}
+
+
+def write_archive(output: Path, files: dict[str, Path], max_bytes: int | None = None) -> None:
+    with tempfile.TemporaryDirectory(prefix=".omb-archive-", dir=output.parent) as directory:
+        archive = Path(directory) / "release.tar.gz"
         with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT) as stream:
-            for filename in sorted(filenames):
-                stream.add(repo_dir / filename, arcname=f"apt-repo/{filename}", recursive=False)
-        if archive.stat().st_size > 1 << 30:
+            for name, path in sorted(files.items()):
+                stream.add(path, arcname=name, recursive=False)
+        if max_bytes is not None and archive.stat().st_size > max_bytes:
             raise ValueError("the compressed update exceeds 1 GiB")
         os.link(archive, output)
+
+
+def pack_update(repo_dir: Path, output: Path, public_key: Path) -> None:
+    files = archive_repo_files(repo_dir, verify_repo(repo_dir, public_key))
+    if len(files) > 4096 or sum(path.stat().st_size for path in files.values()) > 2 << 30:
+        raise ValueError("the repository exceeds the offline update extraction limits")
+    write_archive(output, files, max_bytes=1 << 30)
+
+
+def pack_install(repo_dir: Path, output: Path, public_key: Path) -> None:
+    public_key = require_release_public_key(public_key)
+    data = verify_repo(repo_dir, public_key)
+    available = {entry["package"] for entry in data["system_debs"]}
+    missing = set(DEPENDENCIES.split(", ")) - available
+    if missing:
+        raise ValueError(f"missing installation dependencies: {', '.join(sorted(missing))}")
+
+    scripts = REPO_ROOT / "scripts"
+    files = archive_repo_files(repo_dir, data)
+    files["install.sh"] = scripts / "offline-install.sh"
+    files["omb-release-public.pem"] = public_key
+    for name in ("offline-deploy.sh", "offline-install-lib.sh", "offline-deb.py"):
+        files[f"scripts/{name}"] = scripts / name
+    write_archive(output, {f"omb-install/{name}": path for name, path in files.items()})
 
 
 def main() -> None:
@@ -712,10 +742,14 @@ def main() -> None:
         action="store_true",
         help="print FILENAME, SHA256, VERSION, COMMIT, CHANNEL as TSV",
     )
-    pack_cmd = sub.add_parser("pack-update", help="verify and archive an OMB APT repository")
-    pack_cmd.add_argument("repository", type=Path)
-    pack_cmd.add_argument("output", type=Path)
-    pack_cmd.add_argument("--public-key", type=Path, required=True)
+    for command, help_text in (
+        ("pack-update", "verify and archive an OMB APT repository for web updates"),
+        ("pack-install", "verify and archive a complete OMB offline installer"),
+    ):
+        pack_cmd = sub.add_parser(command, help=help_text)
+        pack_cmd.add_argument("repository", type=Path)
+        pack_cmd.add_argument("output", type=Path)
+        pack_cmd.add_argument("--public-key", type=Path, required=True)
 
     args = cli.parse_args()
     if args.command == "build":
@@ -725,11 +759,12 @@ def main() -> None:
             cli.exit(1, f"OMB package build failed: {error}\n")
         return
 
-    if args.command == "pack-update":
+    if args.command in {"pack-update", "pack-install"}:
+        pack = pack_update if args.command == "pack-update" else pack_install
         try:
-            pack_update(args.repository, args.output, args.public_key)
+            pack(args.repository, args.output, args.public_key)
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
-            cli.exit(1, f"OMB update archive failed: {error}\n")
+            cli.exit(1, f"OMB {args.command.removeprefix('pack-')} archive failed: {error}\n")
         return
 
     try:

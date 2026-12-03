@@ -43,7 +43,7 @@ Options:
   --channel stable|dev    Release channel. Default: inferred from tag/version.
   --sign-key PATH         OpenSSL private key (required for stable; optional temporary key for dev + --apply).
   --release-public-key P  Embed PEM public key at /usr/share/omb/release-public.pem inside the .deb package.
-  --target-ubuntu VER     Ubuntu target: 24.04 (updates only) or 26.04 (default).
+  --target-ubuntu VER     Ubuntu target: 24.04 or 26.04 (default).
   --sysdebs-dir PATH      Directory with system .deb files and Packages.gz for the target Ubuntu.
                           The cache is auto-detected only for Ubuntu 26.04.
   --assets-dir PATH       Directory with ipxeboot.tar.gz, ipxe-shimx64.efi, wimboot.

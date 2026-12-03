@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"omb/internal/localstorage"
 	"omb/internal/setup"
 )
 
@@ -31,6 +32,7 @@ type StatusReport struct {
 	Commit      string
 	Channel     string
 	InstallMode string
+	DataDir     string
 	UFWActive   bool
 	Services    []ServiceStatus
 }
@@ -73,6 +75,9 @@ func (a *App) CollectStatus(ctx context.Context) StatusReport {
 	}
 	if mode, err := a.ReadStateFile("INSTALL_MODE"); err == nil && mode != "" {
 		report.InstallMode = mode
+	}
+	if st, err := localstorage.LoadDataRootState(a.resolve(localstorage.DefaultDataRootStatePath)); err == nil && st.DataDir != "" {
+		report.DataDir = st.DataDir
 	}
 
 	report.UFWActive, _ = setup.DetectUFWActive(ctx, a.runner())
@@ -144,6 +149,9 @@ func (a *App) Status(ctx context.Context) error {
 	}
 	a.printKV(a.t("Канал:", "Channel:"), chVal)
 	a.printKV(a.t("Режим установки:", "Install mode:"), report.InstallMode)
+	if report.DataDir != "" {
+		a.printKV(a.t("Каталог данных:", "Data directory:"), a.white(report.DataDir))
+	}
 
 	_, webPort := a.controlListenHostPort()
 	var fwVal string

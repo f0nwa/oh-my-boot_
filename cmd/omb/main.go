@@ -224,6 +224,38 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		}
 		return 0
 
+	case "relocate-data":
+		fs := flag.NewFlagSet("omb relocate-data", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		langFlag := fs.String("lang", "", "output language (ru or en)")
+		statusFlag := fs.Bool("status", false, "show current data directory status")
+		cleanupFlag := fs.Bool("cleanup-old", false, "remove previous data backup")
+		yesFlag := fs.Bool("yes", false, "skip confirmation prompt")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"lang": true})); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		app, err := newApp(*langFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "omb: %v\n", err)
+			return 2
+		}
+		target := ""
+		if fs.NArg() > 0 {
+			target = fs.Arg(0)
+		}
+		if err := app.RelocateData(ctx, ombcli.RelocateOptions{
+			TargetDir:  target,
+			Status:     *statusFlag,
+			CleanupOld: *cleanupFlag,
+			Yes:        *yesFlag,
+		}); err != nil {
+			app.PrintError(err.Error())
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "omb: unknown command %q\n", subcmd)
 		printUsage(stderr, defaultLang, false)
@@ -289,6 +321,7 @@ func printUsage(w io.Writer, lang string, color bool) {
   reset-2fa [username]         Сбросить 2FA (TOTP) локальной учётной записи
   channel [stable|dev]         Показать или переключить канал обновлений (stable/dev)
   update                       Выполнить обновление OMB из GitHub Releases или локального --deb
+  relocate-data [каталог]      Перенести тяжёлые данные OMB (ISO, TFTP, драйверы) на другой диск
   version                      Показать версию утилиты omb
   help                         Показать эту справку
 
@@ -314,6 +347,7 @@ Commands:
   reset-2fa [username]         Reset 2FA (TOTP) for a local user account
   channel [stable|dev]         Show or switch the release channel (stable/dev)
   update                       Perform an OMB update from GitHub Releases or a local --deb
+  relocate-data [dir]          Relocate OMB heavy data (ISO, TFTP, drivers) to another disk
   version                      Print omb version
   help                         Show this help message
 

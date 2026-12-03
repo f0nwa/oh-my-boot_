@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"omb/internal/localstorage"
 	"omb/internal/winpe"
 )
 
@@ -55,6 +56,7 @@ type Options struct {
 	AdminPassword     string
 	AllowedInterfaces string
 	StateDir          string
+	DataDir           string
 	InstallMode       string
 	Channel           string
 	SkipPXE           bool
@@ -130,6 +132,7 @@ type Installer struct {
 	LookupUser  func(name string) bool
 	Chown       func(path, userName, groupName string) error
 	PortCheck   func(checkPXE bool) error
+	ReadMounts  func() ([]localstorage.MountEntry, error)
 	HealthCheck func(ctx context.Context, managementIP, bootURL string) error
 	Progress    func(step, msg string)
 }
@@ -423,11 +426,18 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"/mnt/omb-smb-upload",
 		"/mnt/omb-nfs",
 		"/mnt/omb-nfs-upload",
+		"/mnt/omb-local",
 		"/mnt/omb-iso",
 		"/mnt/omb-iso/profiles",
 		"/var/lib/omb-ubuntu-registry",
 	} {
 		if err := in.ensureDir(dir, 0o755, "", ""); err != nil {
+			return err
+		}
+	}
+
+	if opts.DataDir != "" {
+		if err := in.setupDataDir(ctx, opts.DataDir); err != nil {
 			return err
 		}
 	}
@@ -685,6 +695,85 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		}
 	}
 
+	return nil
+}
+
+func (in *Installer) setupDataDir(ctx context.Context, rawDataDir string) error {
+	dataDir, err := localstorage.ValidateHostPathInRoot(in.rootDir(), rawDataDir)
+	if err != nil {
+		return fmt.Errorf("invalid --data-dir %q: %w", rawDataDir, err)
+	}
+	resolvedDataDir := in.resolve(dataDir)
+	if entries, err := os.ReadDir(resolvedDataDir); err == nil {
+		if len(entries) > 0 {
+			return fmt.Errorf("target --data-dir %s is not empty", dataDir)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect --data-dir %s: %w", dataDir, err)
+	}
+
+	if err := os.MkdirAll(resolvedDataDir, 0o755); err != nil {
+		return fmt.Errorf("create --data-dir %s: %w", dataDir, err)
+	}
+
+	readMounts := in.ReadMounts
+	if readMounts == nil {
+		readMounts = localstorage.ReadProcMounts
+	}
+	mounts, _ := readMounts()
+	mountEntry, _ := localstorage.FindMountForPath(dataDir, mounts)
+	mountPoint := mountEntry.MountPoint
+	if mountPoint == "" {
+		mountPoint = "/"
+	}
+
+	var mountUnits []string
+	for _, b := range localstorage.CoreDataBindings {
+		src := filepath.Join(dataDir, b.Key)
+		if err := in.ensureDir(src, b.Mode, b.Owner, b.Group); err != nil {
+			return fmt.Errorf("prepare data subdir %s: %w", src, err)
+		}
+		if err := in.ensureDir(b.Target, b.Mode, b.Owner, b.Group); err != nil {
+			return fmt.Errorf("prepare mount target %s: %w", b.Target, err)
+		}
+		unitName := localstorage.MountUnitName(b.Target)
+		unitPath := in.resolve(filepath.Join("/etc/systemd/system", unitName))
+		unitBody := localstorage.RenderBindMountUnit("oh my boot_ data bind mount ("+b.Key+")", src, b.Target, mountPoint, false)
+		if err := writeFileAtomic(unitPath, []byte(unitBody), 0o644); err != nil {
+			return fmt.Errorf("write mount unit %s: %w", unitName, err)
+		}
+		mountUnits = append(mountUnits, unitName)
+	}
+
+	dropInBody := []byte(localstorage.RenderDataMountsDropIn())
+	for _, svc := range localstorage.DataMountServices {
+		dropDir := in.resolve(filepath.Join("/etc/systemd/system", svc+".d"))
+		if err := os.MkdirAll(dropDir, 0o755); err != nil {
+			return fmt.Errorf("create drop-in dir for %s: %w", svc, err)
+		}
+		dropPath := filepath.Join(dropDir, localstorage.DataMountsDropInName)
+		if err := writeFileAtomic(dropPath, dropInBody, 0o644); err != nil {
+			return fmt.Errorf("write drop-in for %s: %w", svc, err)
+		}
+	}
+
+	if _, err := in.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload for data mounts: %w", err)
+	}
+	enableArgs := append([]string{"enable", "--now"}, mountUnits...)
+	if _, err := in.run(ctx, "systemctl", enableArgs...); err != nil {
+		return fmt.Errorf("enable data bind-mounts: %w", err)
+	}
+
+	state := localstorage.DataRootState{
+		DataDir:      dataDir,
+		MountPoint:   mountPoint,
+		FSType:       mountEntry.FSType,
+		ConfiguredAt: time.Now().UTC(),
+	}
+	if err := localstorage.SaveDataRootState(in.resolve(localstorage.DefaultDataRootStatePath), state); err != nil {
+		return fmt.Errorf("save data-root.json: %w", err)
+	}
 	return nil
 }
 

@@ -61,7 +61,7 @@ func TestFirmwareNetworkOptionsFollowEffectiveSNPDriver(t *testing.T) {
 				if len(options) != want {
 					t.Fatalf("default=%s tags=%v stage=%s options=%v; want %d", defaultDriver, tc.tags, stage, options, want)
 				}
-				if want == 1 && !strings.HasSuffix(options[0], `encap:175,81,"chain http://192.0.2.10:8080/boot/menu.ipxe || autoboot"`) {
+				if want == 1 && !strings.HasSuffix(options[0], `encap:175,81,"chain http://192.0.2.10:8080/boot/menu.ipxe && exit 0 || iseq ${omb_local} 1 && exit 1 || autoboot"`) {
 					t.Fatalf("wrong menu or missing normal DHCP fallback: %s", options[0])
 				}
 			}

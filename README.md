@@ -130,11 +130,7 @@ sudo apt install ./omb_<версия>_amd64.deb
 sudo omb-setup
 ```
 
-**3. Офлайн-установка (изолированный контур, из подписанного `apt-repo`):**
-
-```sh
-sudo bash scripts/offline-deploy.sh install <apt-repo> <public-key>
-```
+**3. Офлайн-установка на чистую Ubuntu 24.04 или 26.04 LTS.** Скачайте пакеты заранее, перенесите их по SFTP и запустите мастер. [Пошаговая инструкция](docs/installation.md#способ-3-офлайн-установка-из-пакетов-deb)
 
 **4. Готовая ВМ для Proxmox VE / ESXi (`.qcow2.xz` и `.ova`, Ubuntu 24.04 LTS):**
 

@@ -20,7 +20,7 @@ It covers only the replacements for steps that download something. Service confi
 | wimboot 2.9.0 | GitHub | File from the kit |
 | virtio-win drivers (VMs only) | Fedora mirror | ZIP from the kit, imported on the **Drivers** page |
 
-The admin interface loads nothing from outside: styles, scripts and fonts are embedded in the Control binary. Operating system ISOs come from the connected storage (SMB or a local folder), not from the internet; put them on the NAS or the local storage beforehand.
+The admin interface loads nothing from outside: styles, scripts and fonts are embedded in the Control binary. Operating system ISOs come from the connected storage (SMB or a local folder), not from the internet; put them on the NAS or the local storage beforehand. For the complete list of Go modules, system packages, boot assets, and embedded third-party resources, see [docs/en/dependencies.md](dependencies.md).
 
 ## Requirements
 
@@ -79,6 +79,7 @@ Which services need which packages:
 | `nfs-common` | Mounting NFS storage with ISOs (`mount.nfs`) |
 | `samba` | The `ombwinpe` share WinPE starts Setup from; `smbstatus` for the Agent log |
 | `wimtools` | `wimlib-imagex` for driver WIMs |
+| `python3` | Server helper scripts (including `prepare-ubuntu-source.sh`) |
 
 The packages are downloaded in a clean container of the same Ubuntu release. The container has fewer packages installed than Ubuntu Server, so the kit gets every dependency, including ones the server already has. The local repository index is built from the same files:
 

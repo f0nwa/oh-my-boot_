@@ -103,6 +103,7 @@ func main() {
 			},
 		},
 	)
+	sftpServer.SetOSDriversRoot("/var/lib/omb/os-drivers")
 	server = &control.Server{
 		Store:             store,
 		Boot:              bootClient,
@@ -144,6 +145,9 @@ func main() {
 	}
 	if err := server.SyncBootAfterInstall(syncCtx); err != nil {
 		log.Printf("boot after-install synchronization: %v", err)
+	}
+	if err := server.SyncOSDriversPolicy(syncCtx); err != nil {
+		log.Printf("OS drivers policy synchronization: %v", err)
 	}
 	if err := server.SyncMaintenance(syncCtx); err != nil {
 		log.Printf("maintenance synchronization: %v", err)

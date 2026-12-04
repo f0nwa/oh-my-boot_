@@ -29,7 +29,7 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 }
 
 func (s Store) Installations(ctx context.Context) ([]Installation, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client,COALESCE(w.os_drivers_mode,''),w.os_driver_pack_ids FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -37,8 +37,12 @@ func (s Store) Installations(ctx context.Context) ([]Installation, error) {
 	result := []Installation{}
 	for rows.Next() {
 		var item Installation
-		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient); err != nil {
+		var packIDs []int64
+		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient, &item.OSDriversMode, &packIDs); err != nil {
 			return nil, err
+		}
+		if len(packIDs) > 0 {
+			item.OSDriverPackIDs = packIDs
 		}
 		result = append(result, item)
 	}
@@ -193,7 +197,21 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		}
 	}
 	if isWindowsBootKind(profile.Kind) {
-		if _, err := tx.Exec(ctx, `INSERT INTO windows_installation_options(installation_id,answer_id,driver_config_id,boot_image_id,install_image_id) VALUES($1,NULLIF($2,0),NULLIF($3,0),NULLIF($4,0),NULLIF($5,0)) ON CONFLICT(installation_id) DO UPDATE SET answer_id=EXCLUDED.answer_id,driver_config_id=EXCLUDED.driver_config_id,boot_image_id=EXCLUDED.boot_image_id,install_image_id=EXCLUDED.install_image_id`, item.ID, item.AnswerID, item.DriverConfigID, item.BootImageID, item.InstallImageID); err != nil {
+		osMode, err := normalizeOSDriversMode(item.OSDriversMode)
+		if err != nil {
+			return Installation{}, err
+		}
+		packIDs := item.OSDriverPackIDs
+		if osMode != OSDriversModeManual || packIDs == nil {
+			packIDs = []int64{}
+		}
+		item.OSDriversMode = osMode
+		if len(packIDs) > 0 {
+			item.OSDriverPackIDs = packIDs
+		} else {
+			item.OSDriverPackIDs = nil
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO windows_installation_options(installation_id,answer_id,driver_config_id,boot_image_id,install_image_id,os_drivers_mode,os_driver_pack_ids) VALUES($1,NULLIF($2,0),NULLIF($3,0),NULLIF($4,0),NULLIF($5,0),$6,$7) ON CONFLICT(installation_id) DO UPDATE SET answer_id=EXCLUDED.answer_id,driver_config_id=EXCLUDED.driver_config_id,boot_image_id=EXCLUDED.boot_image_id,install_image_id=EXCLUDED.install_image_id,os_drivers_mode=EXCLUDED.os_drivers_mode,os_driver_pack_ids=EXCLUDED.os_driver_pack_ids`, item.ID, item.AnswerID, item.DriverConfigID, item.BootImageID, item.InstallImageID, osMode, packIDs); err != nil {
 			return Installation{}, err
 		}
 	}

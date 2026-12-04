@@ -155,7 +155,7 @@ func TestISOPageListsUploadTargetsWithFreeSpace(t *testing.T) {
 }
 
 func TestLocalISOStorageMustBeUnderTheAgentRoot(t *testing.T) {
-	for root, want := range map[string]bool{"/var/lib/omb-images/iso": true, "/var/lib/omb-images": true, "/srv/iso": false, "/var/lib/omb-images/../x": false} {
+	for root, want := range map[string]bool{"/var/lib/omb/images/iso": true, "/var/lib/omb/images": true, "/srv/iso": false, "/var/lib/omb/images/../x": false} {
 		if got := localISOStorage(root); got != want {
 			t.Errorf("%s: %v", root, got)
 		}

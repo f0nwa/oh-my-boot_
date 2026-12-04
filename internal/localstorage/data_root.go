@@ -36,11 +36,12 @@ type DataBinding struct {
 	Mode   os.FileMode
 }
 
-// CoreDataBindings lists the four heavy OMB directories moved to --data-dir.
+// CoreDataBindings lists the heavy OMB directories moved to --data-dir.
 var CoreDataBindings = []DataBinding{
 	{Key: "iso", Target: "/var/lib/omb/images/iso", Owner: "root", Group: "omb-images", Mode: os.ModeSetgid | 0o770},
 	{Key: "tftp", Target: "/srv/omb/tftp", Owner: "root", Group: "root", Mode: 0o755},
 	{Key: "drivers", Target: "/var/lib/omb/agent/drivers", Owner: "root", Group: "omb-control", Mode: 0o750},
+	{Key: "os-drivers", Target: "/var/lib/omb/os-drivers", Owner: "root", Group: "omb-images", Mode: os.ModeSetgid | 0o770},
 	{Key: "uefica-usb", Target: "/var/lib/omb/agent/uefica-usb", Owner: "root", Group: "omb-control", Mode: 0o750},
 }
 

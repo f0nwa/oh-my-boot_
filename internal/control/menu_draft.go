@@ -233,6 +233,7 @@ func windowsWIMMenuProfile(installation Installation, base string, bootImg Windo
 		bootImageSHA256:  bootImg.SHA256,
 		installImageID:   installImg.ID,
 		installImageFile: installImg.InstallFile,
+		osDriversEnabled: installation.OSDriversMode == OSDriversModeAuto || installation.OSDriversMode == OSDriversModeManual,
 	}
 	if installation.DriverConfigID > 0 {
 		for _, config := range configs {
@@ -366,6 +367,9 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 					return menuProfile{}, "", err
 				}
 				entry.id, entry.kind = key, profile.Kind
+				if profile.Kind == BootProfileWindowsISO {
+					entry.osDriversEnabled = installation.OSDriversMode == OSDriversModeAuto || installation.OSDriversMode == OSDriversModeManual
+				}
 				if profile.Kind == BootProfileWindowsISO && (installation.BootImageID > 0 || installation.InstallImageID > 0) {
 					activeWIM := isoProfile.WIMInfo
 					if installation.InstallImageID > 0 {

@@ -904,3 +904,69 @@ func HandlerWithControlPort(next http.Handler, manager *ControlPortManager) http
 	mux.Handle("/", next)
 	return mux
 }
+
+// HandlerWithOSDrivers exposes /os-drivers/* endpoints over the agent socket.
+func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /os-drivers/scan", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		packs, err := manager.Scan(r.Context())
+		if err != nil {
+			http.Error(w, "scan OS driver packs failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"packs": packs})
+	})
+	mux.HandleFunc("POST /os-drivers/import", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.URL.Query().Get("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, "invalid multipart upload", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.ImportMultipart(r.Context(), slug, mr)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverPackEmpty), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrOSDriverPackTooLarge):
+				http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			default:
+				http.Error(w, "import OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("DELETE /os-drivers/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		if err := manager.Delete(r.Context(), slug); err != nil {
+			http.Error(w, "delete OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("/", next)
+	return mux
+}

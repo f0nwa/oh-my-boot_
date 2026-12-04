@@ -438,7 +438,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}}
+				for _, pid := range item.OSDriverPackIDs {
+					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
+				}
 				if item.BootImageID > 0 {
 					data.Form.Set("boot_image_id", strconv.FormatInt(item.BootImageID, 10))
 				}
@@ -499,6 +502,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 					"autoinstall_id":       {strconv.FormatInt(src.AutoinstallID, 10)},
 					"after_install_server": {src.AfterInstallServer},
 					"after_install_client": {src.AfterInstallClient},
+					"os_drivers_mode":      {src.OSDriversMode},
+				}
+				for _, pid := range src.OSDriverPackIDs {
+					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
 				}
 				for _, profile := range data.BootProfileChoices {
 					if profile.Value == bpVal {
@@ -627,6 +634,11 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 				data.SelectedWIM = img.WIMInfo
 				break
 			}
+		}
+	}
+	if osStore := s.osDriverStore(); osStore != nil {
+		if packs, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
+			data.OSDriverPacks = packs
 		}
 	}
 	normalizeDriverForm(data.Form, data.PackageChoices)
@@ -1005,8 +1017,24 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Недопустимая настройка порядка загрузки UEFI", http.StatusBadRequest)
 		return
 	}
+	osDriversMode, err := normalizeOSDriversMode(r.FormValue("os_drivers_mode"))
+	if err != nil {
+		http.Error(w, "Недопустимый режим драйверов ОС", http.StatusBadRequest)
+		return
+	}
+	var osDriverPackIDs []int64
+	if osDriversMode == OSDriversModeManual {
+		seenPack := map[int64]bool{}
+		for _, rawPID := range r.Form["os_driver_pack_ids"] {
+			pid, parseErr := strconv.ParseInt(strings.TrimSpace(rawPID), 10, 64)
+			if parseErr == nil && pid > 0 && !seenPack[pid] {
+				seenPack[pid] = true
+				osDriverPackIDs = append(osDriverPackIDs, pid)
+			}
+		}
+	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}
@@ -1143,6 +1171,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	s.draftMu.Unlock()
 	locked = false
 	_ = s.SyncBootAfterInstall(r.Context())
+	_ = s.SyncOSDriversPolicy(r.Context())
 	if !addToMenu {
 		needsPreparation = s.needsDownloadPreparation(r.Context(), item)
 	}

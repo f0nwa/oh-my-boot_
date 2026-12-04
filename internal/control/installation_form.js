@@ -1320,12 +1320,23 @@
     var answer = windows ? checked("answer_id") : null;
     var autoinstall = isUbuntu ? checked("autoinstall_id") : null;
 
+    var osDrvStep = document.getElementById("os-drivers-step");
+    if (osDrvStep) {
+      osDrvStep.hidden = !windows;
+      osDrvStep.disabled = !windows;
+      var osDrvVal = checked("os_drivers_mode");
+      var manualList = document.getElementById("os-drivers-manual-list");
+      if (manualList) {
+        manualList.hidden = !osDrvVal || osDrvVal.value !== "manual";
+      }
+    }
+
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
       var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE;
       aiStep.hidden = isServiceWinPE;
       aiStep.disabled = isServiceWinPE;
-      text("after-install-step-no", windows ? "5" : isUbuntu ? "4" : "3");
+      text("after-install-step-no", windows ? "6" : isUbuntu ? "4" : "3");
       var winNoAnswer = !!(windows && (!answer || answer.value === "0"));
       var aiClientRow = document.getElementById("after-install-client-row");
       var aiWinHint = document.getElementById("after-install-win-no-answer-hint");

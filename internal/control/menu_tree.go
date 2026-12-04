@@ -41,6 +41,7 @@ type menuProfile struct {
 	driverWIMKey       string
 	driverWIMSHA256    string
 	driverScriptSHA256 string
+	osDriversEnabled   bool
 }
 
 type menuTreeNode struct {
@@ -523,6 +524,8 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 		}
 		if profile.answerID > 0 {
 			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.answerID, profile.answerSHA256, installationID)})
+		} else if profile.osDriversEnabled && installationID > 0 {
+			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: base + "/boot/os-drivers-answer.xml?installation=" + strconv.FormatInt(installationID, 10) + "&mac=${netX/mac}"})
 		}
 		out.WriteString(":" + profile.id + "\n" + choiceReport +
 			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
@@ -560,8 +563,9 @@ func windowsWinpeshlURL(base string, profile menuProfile) string {
 }
 
 func windowsStartupURL(base string, profile menuProfile) string {
+	useAnswerScript := profile.answerID > 0 || profile.osDriversEnabled
 	scriptName := "omb-setup.cmd"
-	if profile.answerID > 0 {
+	if useAnswerScript {
 		scriptName = "omb-answer-setup.cmd"
 	}
 	if profile.windowsISOID > 0 && profile.installImageID == 0 {
@@ -569,7 +573,7 @@ func windowsStartupURL(base string, profile menuProfile) string {
 	}
 	if profile.windowsISOID > 0 && profile.installImageID > 0 {
 		isoSuffix := fmt.Sprintf("-iso-%d.cmd", profile.windowsISOID)
-		if profile.answerID > 0 {
+		if useAnswerScript {
 			scriptName = "omb-answer-setup" + isoSuffix
 		} else {
 			scriptName = "omb-setup" + isoSuffix

@@ -330,8 +330,53 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("#!ipxe\n"))
+		hq := helloQuery(r.URL.RawQuery)
+		if odm := publisher.OSDrivers(); odm != nil {
+			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"))
+		}
 		if record != nil {
-			record(Event{Kind: "hello", Path: helloPath(helloQuery(r.URL.RawQuery)), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
+			record(Event{Kind: "hello", Path: helloPath(hq), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
+		}
+	})
+	mux.HandleFunc("/boot/os-drivers-answer.xml", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var instID int64
+		if rawID := strings.TrimSpace(r.URL.Query().Get("installation")); rawID != "" {
+			if parsedID, parseErr := strconv.ParseInt(rawID, 10, 64); parseErr == nil && parsedID > 0 && strconv.FormatInt(parsedID, 10) == rawID {
+				instID = parsedID
+			}
+		}
+		rawMAC := r.URL.Query().Get("mac")
+		slugs := publisher.OSDrivers().ResolveForClient(instID, rawMAC, r.RemoteAddr)
+		var body []byte
+		if len(slugs) > 0 {
+			body = injectWindowsOSDriverPaths(nil, WinPEOSDriverPaths(slugs))
+		} else {
+			body = []byte("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<unattend xmlns=\"urn:schemas-microsoft-com:unattend\"/>\n")
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		sw := &statusWriter{ResponseWriter: w}
+		http.ServeContent(sw, r, "omb-answer.xml", time.Time{}, bytes.NewReader(body))
+		if record != nil && r.Method == http.MethodGet && len(slugs) > 0 {
+			normMAC, _ := NormalizeMAC(rawMAC)
+			record(Event{
+				Kind:       "os_drivers",
+				Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(slugs, ",")),
+				RemoteAddr: r.RemoteAddr,
+				MAC:        normMAC,
+				At:         time.Now().UTC(),
+				Status:     sw.status,
+				Bytes:      sw.bytes,
+			})
 		}
 	})
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
@@ -532,6 +577,10 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 				if reportToken != "" {
 					body = injectWindowsInstallReport(body, r.Host, reportToken)
 				}
+				osDriverSlugs := publisher.OSDrivers().ResolveForClient(instID, r.URL.Query().Get("mac"), r.RemoteAddr)
+				if len(osDriverSlugs) > 0 {
+					body = injectWindowsOSDriverPaths(body, WinPEOSDriverPaths(osDriverSlugs))
+				}
 				sw := &statusWriter{ResponseWriter: w}
 				http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
 				if record != nil {
@@ -540,6 +589,17 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 						event.Size = int64(len(body))
 					}
 					record(event)
+					if r.Method == http.MethodGet && len(osDriverSlugs) > 0 {
+						normMAC, _ := NormalizeMAC(r.URL.Query().Get("mac"))
+						record(Event{
+							Kind:       "os_drivers",
+							Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(osDriverSlugs, ",")),
+							RemoteAddr: r.RemoteAddr,
+							MAC:        normMAC,
+							At:         time.Now().UTC(),
+							Status:     sw.status,
+						})
+					}
 				}
 				return
 			}

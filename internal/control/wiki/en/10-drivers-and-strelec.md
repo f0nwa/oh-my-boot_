@@ -53,3 +53,14 @@ OMB automatically detects Strelec x64 (`SSTR`) service ISOs during ISO inspectio
 
 > [!IMPORTANT]
 > OMB stores Windows and Strelec configurations in `/var/lib/omb/windows-driver-configs/`. Test HTTP access to `/assets/windows-driver-configs/<ID>/omb-setup.cmd` from the PXE boot subnet. Requests from the management network return `404`.
+
+## Target Windows OS Drivers (by Hardware Model)
+
+In addition to WinPE drivers (network and storage during boot), OMB can automatically inject target Windows OS drivers (chipset, video, Wi-Fi, audio, touchpad) matched by hardware model — without Windows ADK, without PowerShell in WinPE, and preserving Secure Boot:
+
+1. Open [Library → Drivers](/drivers?tab=os) → **OS Drivers (by model)** tab.
+2. Upload driver packs (up to 4 GB each) in any way:
+   - via the Web UI (**Upload OS drivers** — ZIP archive or folder);
+   - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — copy unpacked model folders and click **Rescan**.
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines.
+4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).

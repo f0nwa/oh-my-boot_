@@ -410,6 +410,13 @@ type pageData struct {
 	DriverPackages        []DriverPackage
 	DriverUsage           driverUsage
 	DriverConfigs         []DriverConfig
+	ActiveTab             string
+	OSDriverPacks         []OSDriverPack
+	KnownMachineModels    []KnownMachineModel
+	OSDriversSMBHost      string
+	OSDriversSFTPPort     int
+	OSDriversSMBEnabled   bool
+	OSDriversSFTPEnabled  bool
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView
 	catalogCache          *images.Catalog
@@ -507,6 +514,8 @@ func parsePages(lang string) *template.Template {
 		},
 		"add1":            func(i int) int { return i + 1 },
 		"list":            func(s ...string) []string { return s },
+		"joinLines":       func(s []string) string { return strings.Join(s, "\n") },
+		"fmtInt64":        func(v int64) string { return strconv.FormatInt(v, 10) },
 		"filterList":             installationFilters,
 		"imageFilterList":        imageFilters,
 		"bootImageFilterList":    bootImageFilters,

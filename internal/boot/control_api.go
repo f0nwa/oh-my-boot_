@@ -142,6 +142,28 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.Current())
 	})
+	mux.HandleFunc("GET /os-drivers/policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p.OSDrivers().Current())
+	})
+	mux.HandleFunc("PUT /os-drivers/policy", func(w http.ResponseWriter, r *http.Request) {
+		m := p.OSDrivers()
+		if m == nil {
+			http.Error(w, "OS drivers policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var policy OSDriversPolicy
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&policy); err != nil {
+			http.Error(w, "invalid OS drivers policy payload", http.StatusBadRequest)
+			return
+		}
+		if err := m.Update(policy); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m.Current())
+	})
 	mux.HandleFunc("GET /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
 		store := p.LocalBootStore()
 		if store == nil {

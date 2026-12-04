@@ -901,6 +901,15 @@ func (c *BootClient) SetAfterInstallPolicy(ctx context.Context, policy boot.Afte
 	return localCall(ctx, c.http, http.MethodPut, "/after-install/policy", body, nil)
 }
 
+// SetOSDriversPolicy pushes the OS driver packs and per-installation bindings to omb-boot.
+func (c *BootClient) SetOSDriversPolicy(ctx context.Context, policy boot.OSDriversPolicy) error {
+	body, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/os-drivers/policy", body, nil)
+}
+
 // LocalBootMarks returns all MAC local-boot marks currently held by omb-boot.
 func (c *BootClient) LocalBootMarks(ctx context.Context) ([]boot.LocalBootMark, error) {
 	var marks []boot.LocalBootMark
@@ -1129,4 +1138,70 @@ func (c *AgentClient) SetControlPort(ctx context.Context, port int) (agent.Contr
 	var res agent.ControlPortApplyResult
 	err = localCall(ctx, client, http.MethodPut, "/control-port", body, &res)
 	return res, err
+}
+
+// OSDriverAPI is the Agent interface for managing target-OS driver packs in /var/lib/omb/os-drivers.
+type OSDriverAPI interface {
+	ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error)
+	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	DeleteOSDriverPack(ctx context.Context, slug string) error
+}
+
+var _ OSDriverAPI = (*AgentClient)(nil)
+
+func (c *AgentClient) ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var res struct {
+		Packs []agent.OSDriverPackScan `json:"packs"`
+	}
+	if err := localCall(ctx, client, http.MethodGet, "/os-drivers/scan", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Packs, nil
+}
+
+type osDriverHTTPStatusError struct {
+	status  int
+	message string
+}
+
+func (e *osDriverHTTPStatusError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
+	return fmt.Sprintf("agent returned HTTP %d", e.status)
+}
+
+func (c *AgentClient) ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://local/os-drivers/import?slug="+url.QueryEscape(slug), body)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := client.Do(req)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return agent.OSDriverPackScan{}, &osDriverHTTPStatusError{status: resp.StatusCode, message: strings.TrimSpace(string(msg))}
+	}
+	var scan agent.OSDriverPackScan
+	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	return localCall(ctx, client, http.MethodDelete, "/os-drivers/"+url.PathEscape(slug), nil, nil)
 }

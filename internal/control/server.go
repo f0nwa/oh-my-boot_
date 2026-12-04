@@ -217,6 +217,7 @@ type Server struct {
 	DriverPackages    DriverPackageAPI
 	DriverExport      DriverPackageExportAPI
 	DriverConfigs     DriverConfigAPI
+	OSDrivers         OSDriverAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
@@ -485,8 +486,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
+	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
+	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
+	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
+	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
 	mux.HandleFunc("GET /images/storages/{id}/folders", s.protect("view", s.imagesFolders))
 	mux.HandleFunc("POST /images/upload/{id}", s.protect("images", s.imagesUpload))
 	mux.HandleFunc("POST /images/url/probe", s.protect("images", s.imagesURLProbe))
@@ -619,6 +625,19 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					http.Error(w, "Форма больше 512 КиБ", http.StatusRequestEntityTooLarge)
 					return
 				}
+			} else if r.Pattern == "POST /drivers/os/import" {
+				csrf := r.Header.Get("X-CSRF-Token")
+				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
+					s.rejectCSRF(w, r, user, action)
+					return
+				}
+				headerCSRF = true
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
+				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxOSDriverImportBytes+(16<<20))
+				var finish func(error)
+				r.Body, finish = s.ops().uploads.WrapReader("os-drivers", "Загрузка драйверов ОС", "", user.Username, r.Body, r.ContentLength, false)
+				defer finish(errDriverUpload)
+				r = r.WithContext(context.WithValue(r.Context(), driverUploadFinishKey{}, finish))
 			} else if r.Pattern == "POST /drivers/import" {
 				if csrf := r.Header.Get("X-CSRF-Token"); csrf != "" {
 					headerCSRF = true

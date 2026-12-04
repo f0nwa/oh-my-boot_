@@ -90,7 +90,40 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 	if sortBy != "" {
 		sortDriverConfigs(configs, usage, sortBy, dir)
 	}
-	render(w, "drivers", pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message"), Error: pageError(r), DriverPackages: packages, WindowsProfiles: profiles, DriverConfigs: configs, DriverUsage: usage, Query: query, Sort: sortBy, Dir: dir})
+	activeTab := r.URL.Query().Get("tab")
+	if activeTab != "os" {
+		activeTab = "winpe"
+	}
+	var osPacks []OSDriverPack
+	var knownModels []KnownMachineModel
+	if osStore := s.osDriverStore(); osStore != nil {
+		if list, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
+			osPacks = list
+		}
+		if models, err := osStore.KnownMachineModels(r.Context()); err == nil {
+			knownModels = models
+		}
+	}
+	smbHost, smbEnabled, sftpEnabled, sftpPort := s.osDriversAccessInfo(r.Context(), r)
+	render(w, "drivers", pageData{
+		Info:                 requestInfo(r),
+		Message:              r.URL.Query().Get("message"),
+		Error:                pageError(r),
+		DriverPackages:       packages,
+		WindowsProfiles:      profiles,
+		DriverConfigs:        configs,
+		DriverUsage:          usage,
+		ActiveTab:            activeTab,
+		OSDriverPacks:        osPacks,
+		KnownMachineModels:   knownModels,
+		OSDriversSMBHost:     smbHost,
+		OSDriversSFTPPort:    sftpPort,
+		OSDriversSMBEnabled:  smbEnabled,
+		OSDriversSFTPEnabled: sftpEnabled,
+		Query:                query,
+		Sort:                 sortBy,
+		Dir:                  dir,
+	})
 }
 
 func filterDriverConfigs(configs []DriverConfig, usage driverUsage, query string) []DriverConfig {

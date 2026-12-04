@@ -133,9 +133,18 @@ func main() {
 		UserMapPath:      "/etc/omb/samba-usermap.conf",
 		NetworkStatePath: *state,
 		LocalISORoot:     filepath.Join(agent.LocalISORoot, "iso"),
+		OSDriversRoot:    agent.DefaultOSDriversRoot,
 		CustomConfDir:    "/etc/samba/omb-custom.d",
 		ControlEnvPath:   agent.DefaultControlEnvPath,
 		Runner:           agent.ExecDriverCommandRunner{},
+	}
+	osDrivers := &agent.OSDriverManager{
+		Root:        agent.DefaultOSDriversRoot,
+		MountTarget: agent.DefaultOSDriversMountTarget,
+		Runner:      agent.ExecDriverCommandRunner{},
+	}
+	if err := osDrivers.EnsureMount(context.Background()); err != nil {
+		log.Printf("oh my boot_: ensure OS drivers bind-mount: %v", err)
 	}
 	applier.LocalSMB = localSMB
 	applier.Autoexec = &agent.AutoexecWriter{}
@@ -155,6 +164,7 @@ func main() {
 	handler := agent.HandlerWithNFS(agent.HandlerWithUEFICAUSB(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), usbBuilder), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)
+	handler = agent.HandlerWithOSDrivers(handler, osDrivers)
 	handler = agent.HandlerWithLocalMounts(handler, localMounts)
 	handler = agent.HandlerWithControlPort(handler, &agent.ControlPortManager{
 		EnvPath:  agent.DefaultControlEnvPath,

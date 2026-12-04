@@ -109,19 +109,19 @@ sudo bash scripts/offline-deploy.sh rollback <management-ip>
 
 ### Первичная установка (`install`)
 
-Установка принимает только новую машину без существующих `/etc/omb`, `/srv/omb/tftp`, `/var/lib/omb-deployment` и бинарника `omb-control`. Скрипт:
+Установка принимает только новую машину без существующих `/etc/omb`, `/srv/omb/tftp`, `/var/lib/omb/deployment` и бинарника `omb-control`. Скрипт:
 
 1. Проверяет `apt-repo` и запускает `apt-get` в изолированном сетевом пространстве (`unshare --net`) с единственным локальным источником. Если для установки OMB нужно обновить системную зависимость, APT берёт её из того же репозитория. APT прерывает установку, если требуется удалить установленный пакет.
 2. При вызове в короткой форме (`install <apt-repo> <public-key>`) запускает интерактивный мастер `omb-setup --install-mode offline`; при позиционной форме запрашивает пароль первого администратора (не менее 12 символов), создаёт системных пользователей `omb-boot`, `omb-control`, `omb-images`, `omb-iso` и три базы PostgreSQL (`omb_boot`, `omb_images`, `omb_control`).
 3. Загружает начальные схемы из `/usr/share/omb/bootstrap/` и сразу регистрирует все миграции из `/usr/share/omb/migrations/manifest.json` в таблицах `schema_migrations`.
-4. Распаковывает закреплённые ассеты (`ipxeboot.tar.gz`, `ipxe-shimx64.efi`, `wimboot`), создаёт `/etc/omb/secrets.key` (`0600 omb-control:omb-control`) и TLS-сертификат `/var/lib/omb-control/control.{crt,key}`.
-5. Запускает `omb-boot`, `omb-agent`, `omb-images`, `omb-control` и сохраняет эталонный пакет и состояние в `/var/lib/omb-deployment/` (`current.deb`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`).
+4. Распаковывает закреплённые ассеты (`ipxeboot.tar.gz`, `ipxe-shimx64.efi`, `wimboot`), создаёт `/etc/omb/secrets.key` (`0600 omb-control:omb-control`) и TLS-сертификат `/var/lib/omb/control/control.{crt,key}`.
+5. Запускает `omb-boot`, `omb-agent`, `omb-images`, `omb-control` и сохраняет эталонный пакет и состояние в `/var/lib/omb/deployment/` (`current.deb`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`).
 
 Если PXE-интерфейс и режим DHCP (`proxy` или `full`) выбраны сразу в мастере `omb-setup`, `omb-dnsmasq` и Samba (`smbd` и `/etc/samba/smb.conf`) настраиваются и запускаются автоматически. Если настройка PXE отложена (или использована позиционная форма), DHCP и Samba остаются выключенными до первого применения PXE-сети в веб-панели (**Система → Сеть**), при котором `omb-agent` автоматически синхронизирует `omb-dnsmasq` и `/etc/samba/smb.conf`. При передаче `none` (или пропуске четвёртого аргумента) Control стартует с зарезервированным именем `omb-pxe-off`, которое можно позже заменить на физический интерфейс через `OMB_CONTROL_INTERFACES` и перезапуск `omb-control`. Подробнее о шагах мастера — в [руководстве по установке](installation.md).
 
 ### Локальный кеш `current.deb` и вычисление области изменений
 
-При установке и каждом успешном обновлении копия текущего пакета сохраняется в `/var/lib/omb-deployment/current.deb` (рядом с `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT` и `LAST`).
+При установке и каждом успешном обновлении копия текущего пакета сохраняется в `/var/lib/omb/deployment/current.deb` (рядом с `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT` и `LAST`).
 
 Во время `offline-deploy.sh update`:
 
@@ -145,7 +145,7 @@ sudo bash scripts/offline-deploy.sh rollback <management-ip>
 Перед изменением пакета и БД `offline-deploy.sh update`:
 
 1. Проверяет запас свободного места для дампов и тестовых копий БД.
-2. Снимает текущий опубликованный `menu.ipxe` и выставляет маркер `/var/lib/omb-deployment/PENDING`.
+2. Снимает текущий опубликованный `menu.ipxe` и выставляет маркер `/var/lib/omb/deployment/PENDING`.
 3. Останавливает только затронутые службы, сохраняет предыдущий `omb.deb`, конфиги из `/etc/omb/`, контрольные слепки пользователей/каталога/журнала и выполняет `pg_dump -Fc` с обязательным тестовым восстановлением в отдельные базы `omb_restore_*` в каталоге `/var/backups/omb/offline.<id>`.
 4. Ставит новый `.deb`, применяет недостающие миграции, запускает службы и проверяет их состояние, сохранность пользователей и неизменность опубликованного PXE-меню.
 5. Обновляет `current.deb`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`, `LAST` и удаляет `PENDING`.
@@ -165,7 +165,7 @@ OMB поддерживает два параллельных канала вып
 - **`stable` (ветка `main`):** теги `vX.Y.Z`, пакеты `.deb` с версиями `X.Y.Z` (например `0.2.0`).
 - **`dev` (ветка `dev`):** теги `vX.Y.Z-dev.N`, пакеты `.deb` с версиями `X.Y.Z~dev.N` (тильда `~` гарантирует `0.2.0~dev.N < 0.2.0` в `dpkg`).
 
-Текущий канал хранится в `/var/lib/omb-deployment/CHANNEL` и отражается в `/usr/share/omb/release.json` и в веб-интерфейсе. Проверить состояние и канал на сервере можно командой `sudo omb status`, а посмотреть или переключить канал — командой `sudo omb channel [stable|dev]`. По умолчанию `offline-deploy.sh update` разрешает обновление только внутри текущего канала; для явного перехода (`stable` ↔ `dev`) передайте `--allow-channel-switch`:
+Текущий канал хранится в `/var/lib/omb/deployment/CHANNEL` и отражается в `/usr/share/omb/release.json` и в веб-интерфейсе. Проверить состояние и канал на сервере можно командой `sudo omb status`, а посмотреть или переключить канал — командой `sudo omb channel [stable|dev]`. По умолчанию `offline-deploy.sh update` разрешает обновление только внутри текущего канала; для явного перехода (`stable` ↔ `dev`) передайте `--allow-channel-switch`:
 
 ```sh
 sudo bash scripts/offline-deploy.sh update --allow-channel-switch \
@@ -180,4 +180,4 @@ sudo bash scripts/offline-deploy.sh update --allow-channel-switch \
 sudo omb update --deb ./omb_<версия>_amd64.deb
 ```
 
-Утилита автоматически найдёт и проверит `SHA256SUMS` рядом с файлом (или по явному пути `--checksums <файл>`), создаст резервную копию всех трёх баз PostgreSQL и `/etc/omb` в `/var/backups/omb/local.<метка>`, установит пакет, применит кумулятивные SQL-миграции, выполнит `systemctl daemon-reload`, перезапустит службы, обновит `/var/lib/omb-deployment/` и проверит доступность HTTPS и `omb-boot`. Для полной криптографической проверки подписанного репозитория и автоматического отката по `rollback` используйте `offline-deploy.sh update` выше.
+Утилита автоматически найдёт и проверит `SHA256SUMS` рядом с файлом (или по явному пути `--checksums <файл>`), создаст резервную копию всех трёх баз PostgreSQL и `/etc/omb` в `/var/backups/omb/local.<метка>`, установит пакет, применит кумулятивные SQL-миграции, выполнит `systemctl daemon-reload`, перезапустит службы, обновит `/var/lib/omb/deployment/` и проверит доступность HTTPS и `omb-boot`. Для полной криптографической проверки подписанного репозитория и автоматического отката по `rollback` используйте `offline-deploy.sh update` выше.

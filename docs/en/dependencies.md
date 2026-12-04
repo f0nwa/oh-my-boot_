@@ -45,7 +45,7 @@ Declared in [`scripts/offline-deb.py`](../../scripts/offline-deb.py).
 | --- | --- |
 | `dnsmasq-base` | DHCP, proxy-DHCP, and TFTP (`omb-dnsmasq.service`) |
 | `postgresql` | Three databases: `omb_boot`, `omb_control`, `omb_images` |
-| `samba` | `ombwinpe` SMB share for WinPE and `smbstatus` for active session checks |
+| `samba` | SMB shares `[ombwinpe]` (RO, including `os-drivers`), `[iso]`, `[os-drivers]`, custom `/etc/samba/omb-custom.d/*.conf`, and `smbstatus` for active session checks |
 | `cifs-utils` | Mounting external SMB image storages |
 | `nfs-common` | Mounting external NFS image storages (`mount.nfs`) |
 | `wimtools` | `wimlib-imagex` for `boot.wim` / `install.wim` inspection and WinPE driver injection |
@@ -57,7 +57,7 @@ Declared in [`scripts/offline-deb.py`](../../scripts/offline-deb.py).
 
 Used from the standard Ubuntu installation:
 
-- `systemd` / `journald` — managing `omb-*` services and reading DHCP/TFTP logs;
+- `systemd` / `journald` — managing `omb-*` services, `CAP_NET_BIND_SERVICE` for port `443`, dynamic `.mount` units (`--data-dir`, `/mnt/omb-local/*`, `/mnt/omb-iso/profiles/os-drivers`), and reading DHCP/TFTP logs;
 - `nftables` (`/usr/sbin/nft`) — isolated `ip omb_pxe_nat` table for built-in PXE subnet NAT;
 - `chrony` or `systemd-timesyncd` — NTP and server time configuration from the control panel.
 

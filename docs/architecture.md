@@ -1,38 +1,43 @@
 # Архитектура oh my boot_ (OMB)
 
-Документ описывает устройство служб oh my boot_, разделение данных между базами PostgreSQL, слои сущностей от физических хранилищ до PXE-клиентов и сквозной конвейер сетевой загрузки.
+[English version](en/architecture.md)
+
+Документ описывает устройство служб `oh my boot_`, разделение данных между базами PostgreSQL, слои сущностей от физических хранилищ до PXE-клиентов, сквозной конвейер сетевой загрузки и полную карту каталогов, прав доступа и портов на сервере.
 
 ## 1. Службы, сокеты и границы доступа
 
-OMB построен как набор изолированных служб с минимальными привилегиями. Внешние сетевые порты открыты только у служб, которые непосредственно общаются с администратором или загружаемыми машинами; весь внутренний обмен между компонентами идёт по локальным Unix-сокетам с разграничением прав через системные группы.
+OMB работает на одном сервере Ubuntu Server 24.04 / 26.04 (`amd64`) как набор изолированных служб `systemd` с минимальными привилегиями. Внешние сетевые порты открыты только у служб, которые непосредственно общаются с администратором или загружаемыми машинами; весь внутренний обмен между компонентами идёт по локальным Unix-сокетам с разграничением прав через системные группы.
 
 ```mermaid
 flowchart LR
-    Admin["Администратор (HTTPS :8443 / SFTP :2022)"]
-    Client["PXE-клиент (BIOS / UEFI Secure Boot)"]
+    Admin["Администратор\nHTTPS :443 (:8443) · SFTP :2022"]
+    Client["PXE-клиент\nBIOS / UEFI Secure Boot"]
 
     subgraph Core ["Службы OMB"]
-        Control["omb-control\n(Веб-интерфейс, SFTP :2022)"]
-        Boot["omb-boot\n(HTTP :8080, меню iPXE)"]
-        Images["omb-images\n(Каталог ISO и сканирование)"]
-        Agent["omb-agent (root)\n(Сеть, монтирование, WinPE, NTP)"]
-        Dnsmasq["omb-dnsmasq\n(DHCP / Proxy DHCP :67, TFTP :69)"]
-        WinISO["omb-winiso@&lt;id&gt;\n(Loopback-монтирование ISO)"]
+        Control["omb-control\nВеб-панель · SFTP :2022\n(/iso, /os-drivers)"]
+        Boot["omb-boot\nHTTP :8080 · меню iPXE\nинъекция XML/YAML · OMBReport"]
+        Images["omb-images\nКаталог ISO · WIM · local_dir"]
+        Agent["omb-agent (root)\nСеть · монтирования · WinPE\nSamba · os-drivers · NTP"]
+        Dnsmasq["omb-dnsmasq\nDHCP/Proxy :67/:4011 · TFTP :69"]
+        WinISO["omb-winiso@id\nLoopback RO ISO"]
+        Update["omb-update (socket)\nОфлайн-обновление .deb"]
     end
 
     subgraph Infra ["Инфраструктура ОС"]
         PG["PostgreSQL\nomb_control · omb_images · omb_boot"]
-        Samba["Samba (smbd)\n[ombwinpe] RO · [iso] приём"]
-        TFTP["/srv/omb/tftp\n(загрузчики, WIM, профили)"]
+        Samba["Samba (smbd :445)\n[ombwinpe] RO · [iso] · [os-drivers]\nomb-custom.d/*.conf"]
+        TFTP["/srv/omb/tftp\nautoexec.ipxe · загрузчики · WIM"]
+        Data["/var/lib/omb/\nединый корень данных\n(--data-dir / bind-mount)"]
     end
 
-    Admin -->|"HTTPS :8443"| Control
+    Admin -->|"HTTPS :443"| Control
     Admin -.->|"SFTP :2022"| Control
-    Admin -.->|"SMB [iso]"| Samba
+    Admin -.->|"SMB [iso] / [os-drivers]"| Samba
 
     Control -->|"/run/omb-boot/control.sock"| Boot
     Control -->|"/run/omb-images/images.sock"| Images
     Control -->|"/run/omb/agent.sock"| Agent
+    Control -->|"/run/omb-update/update.sock"| Update
 
     Control --> PG
     Images --> PG
@@ -40,8 +45,9 @@ flowchart LR
 
     Agent -->|конфиг + SIGHUP| Dnsmasq
     Agent -->|запуск юнита| WinISO
-    Agent -->|запись артефактов| TFTP
-    Agent -->|конфиг шары| Samba
+    Agent -->|артефакты| TFTP
+    Agent -->|данные и os-drivers| Data
+    Agent -->|конфиг шар| Samba
     WinISO -->|"mount -o loop,ro"| Samba
     Boot -->|чтение файлов| TFTP
 
@@ -50,106 +56,107 @@ flowchart LR
     Client -->|"SMB [ombwinpe] RO"| Samba
 ```
 
-### Роли служб
+### Роли служб и юнитов `systemd`
 
-| Служба / юнит | Пользователь | Назначение |
-| --- | --- | --- |
-| `omb-control.service` | `omb-control` | Веб-панель администрирования (HTTPS), управление пользователями, ролями, 2FA, внешним входом (AD/LDAP, Keycloak OIDC), черновиком меню, загрузками, встроенный SFTP-сервер приёма ISO (`:2022`). |
-| `omb-boot.service` | `omb-boot` | Отдача опубликованного меню (`/boot/menu.ipxe`), загрузочных файлов (`/assets/...`), файлов Ubuntu Autoinstall (`/autoinstall/...`), приём телеметрии (`/boot/hello`, `/boot/choice`), режим обслуживания на лету и журнал загрузок. |
-| `omb-images.service` | `omb-images` | Инвентаризация локального, SMB- и NFS-хранилищ, инспекция ISO (`wimlib-imagex`), потоковая загрузка и миграция образов между хранилищами, фоновый рескан и учёт занятого места. |
-| `omb-agent.service` | `root` | Единственная привилегированная служба: настройка `omb-dnsmasq` и правил драйверов по MAC/OUI, монтирование SMB/NFS и loopback ISO (`omb-winiso@`), сборка WinPE `boot.wim` с драйверами, настройка Samba и системного времени/NTP. |
-| `omb-dnsmasq.service` | `dnsmasq` | Выделенный экземпляр `dnsmasq` с конфигурацией `/etc/omb/dnsmasq.conf`: полный DHCP или Proxy DHCP (порт 67/4011) и TFTP-раздача начальных загрузчиков (порт 69). |
-| `omb-winiso@.service` | `root` | Шаблонный oneshot-юнит (`/usr/local/bin/omb-winiso-prepare %i`), который монтирует конкретный Windows/Strelec ISO в `/mnt/omb-iso/profiles/<id>` в режиме только чтения для раздачи по Samba. |
+| Юнит `/usr/lib/systemd/system/` | Учётная запись | Привилегии / изоляция | Назначение |
+| --- | --- | --- | --- |
+| `omb-control.service` | `omb-control:omb-control` | `CAP_NET_BIND_SERVICE` (порт `443`), `ProtectSystem=strict` | Веб-панель администрирования (HTTPS), пользователи, роли, 2FA, AD/LDAP и Keycloak OIDC, черновик меню, загрузки, центр операций, встроенная Wiki и встроенный SFTP-сервер (`:2022`, виртуальные корни `/iso` и `/os-drivers`). |
+| `omb-boot.service` | `omb-boot:omb-control` | `ProtectSystem=strict` | Выдача опубликованного меню (`/boot/menu.ipxe`), загрузочных файлов (`/assets/...`), файлов Ubuntu Autoinstall (`/autoinstall/...`), динамическая инъекция `<DriverPaths>` (`offlineServicing`), UEFI boot order и `OMBReport`, приём `/boot/hello` (включая SMBIOS `version`), `/boot/choice`, `/boot/gate`, `/boot/ir`, режим обслуживания на лету и журнал загрузок. |
+| `omb-images.service` | `omb-images:omb-images` | `ProtectSystem=strict` | Инвентаризация локального хранилища, подключённых локальных папок (`local_dir`), SMB- и NFS-хранилищ; инспекция ISO (`wimlib-imagex`); потоковая загрузка (до 32 ГиБ), миграция ISO и фоновая индексация SHA-256. |
+| `omb-agent.service` | `root:omb-control` | `CAP_SETUID`, `ProtectSystem=strict` + белый список `ReadWritePaths` | Единственная привилегированная рабочая служба: генерация `/etc/omb/dnsmasq.conf` и `autoexec.ipxe`, правила драйверов по MAC/OUI, монтирование SMB/NFS/локальных папок (`/mnt/omb-local/*`), `omb-winiso@`, сборка WinPE `boot.wim`, управление `/var/lib/omb/os-drivers` и RO bind-mount, генерация `/etc/samba/smb.conf` (включая `/etc/samba/omb-custom.d/*.conf`), смена порта HTTPS с автооткатом, NAT (`nftables` `ip omb_pxe_nat`) и NTP. |
+| `omb-dnsmasq.service` | `dnsmasq` | Выделенный конфиг `/etc/omb/dnsmasq.conf` | Полный DHCP или Proxy DHCP (UDP `67`/`4011`) и TFTP-раздача начальных загрузчиков и `autoexec.ipxe` (UDP `69`). |
+| `omb-winiso@.service` | `root` (oneshot) | Запускается агентом | Монтирование конкретного Windows/Strelec ISO в `/mnt/omb-iso/profiles/<id>` (`mount -o loop,ro`) для read-only раздачи по Samba `[ombwinpe]`. |
+| `omb-update.service` + `omb-update.socket` | `root` | Socket-activated (`/run/omb-update/update.sock`) | Приём подписанных офлайн-обновлений через веб-интерфейс и их установка через `offline-deploy.sh` с откатом. |
+
+Кроме основных юнитов `omb-agent` и `omb-setup`/`omb relocate-data` создают управляемые `.mount`-юниты в `/etc/systemd/system/`:
+- `mnt-omb\x2diso-profiles-os\x2ddrivers.mount` — постоянный read-only bind-mount `/var/lib/omb/os-drivers` → `/mnt/omb-iso/profiles/os-drivers` (чтобы WinPE видел драйверы ОС как `Y:\os-drivers\<slug>` без отдельных паролей);
+- до 5 bind-mount юнитов при выносе данных на отдельный диск (`--data-dir` / `omb relocate-data`: `iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) + drop-in'ы `10-omb-data-mounts.conf` с `RequiresMountsFor=`;
+- bind-mount юниты для подключённых локальных папок хоста в `/mnt/omb-local/<key>`.
+
+На сервере также работают системные `postgresql` и `smbd`. Остановка `omb-control` не прерывает сетевую загрузку клиентов.
 
 ### Три изолированные базы PostgreSQL
 
-- **`omb_control`** — учётные записи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, аудит, системные события, машины и правила по префиксу MAC, загрузки (`installations`), черновик и версии меню, профили Windows/Ubuntu, файлы ответов и ручные проверки, пакеты и конфигурации драйверов WinPE, блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
-- **`omb_images`** — подключённые хранилища (`storages`), каталог обнаруженных образов (`images`) и расписание фоновых задач (`catalog_settings`).
-- **`omb_boot`** — журнал HTTP-запросов и событий загрузки PXE-клиентов (`boot_events`) и одноразовые токены отчётов о первом запуске ОС (`install_report_tokens`).
+Подключение локальное по Unix-сокету (`peer`), без паролей в `.env`:
+
+- **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, аудит, системные события (`system_events`), машины (`machines`, включая SMBIOS `version`) и правила по префиксу MAC (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), загрузки (`installations`), черновик и версии меню, профили Windows/Ubuntu, standalone WIM (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), файлы ответов и история проверок, пакеты и конфигурации драйверов WinPE, пакеты драйверов ОС по модели (`os_driver_packs`), блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
+- **`omb_images`** (роль `omb-images`) — подключённые хранилища (`storages`: `local`, `local_dir`, `smb`, `nfs`), каталог образов (`images`) и расписание фоновых задач (`catalog_settings`).
+- **`omb_boot`** (роль `omb-boot`) — журнал HTTP-запросов и событий загрузки (`boot_events`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`) и структурированные отчёты о первом запуске ОС (`install_reports`: проблемные PnP-устройства, OEM-драйверы, хвост `setuperr.log`).
 
 Секреты (пароли интеграций, секреты OIDC, ключи TOTP) хранятся в `omb_control` в зашифрованном виде (AES-256-GCM) с ключом `/etc/omb/secrets.key`.
 
 ### Фоновые операции
 
-`omb-control` ставит длительные операции, такие как публикация меню, подключение хранилища и пакетное удаление, в очереди по типу работы. После принятия задачи сервер выполняет её независимо от страницы, с которой она запущена.
-
-`GET /api/operations` возвращает авторизованным пользователям общий снимок очередей, проверок образов, загрузок, миграций, сканирования, индексации и обновления OMB. Кнопка «Операции» в шапке и статусы в таблицах получают данные из этого снимка. Отмена проверяет права пользователя и доступность действия для текущего состояния задачи.
-
-История центра операций хранится в памяти `omb-control`. Обычные завершённые задачи доступны 30 минут. Скрытие записи действует в текущем браузере. Ручное разрешение в журнале «События» применяется к записям в `system_events`.
+`omb-control` ставит длительные операции (публикация меню, применение сети, подключение хранилищ, сборка USB, импорт драйверов, пакетное удаление) в именованные FIFO-очереди. После принятия задача выполняется независимо от открытой вкладки браузера. `GET /api/operations` отдаёт общий снимок всех очередей, проверок образов, загрузок, миграций, сканирования, индексации SHA-256 и обновления OMB. История центра операций хранится в памяти `omb-control` (30 минут для завершённых задач).
 
 ---
 
 ## 2. Слои сущностей и связей
 
 Сущности OMB разделены на шесть слоёв. Это позволяет:
-- использовать один и тот же файл ответов для разных ISO (скрипты не привязаны жёстко к образу);
-- переиспользовать собранные конфигурации драйверов WinPE по контрольной сумме SHA-256;
-- перемещать исходный ISO между локальным диском, SMB и NFS без поломки загрузок и опубликованного меню;
+- использовать один и тот же файл ответов для разных ISO;
+- переиспользовать собранные WinPE `boot.wim` по SHA-256 и подставлять драйверы целевой ОС по модели на лету без пересборки WinPE;
+- перемещать исходный ISO между локальным диском, локальными папками, SMB и NFS без поломки загрузок и опубликованного меню;
 - переводить хранилище или образ в режим обслуживания без перепубликации черновика меню.
 
 ```mermaid
 flowchart TD
     subgraph L1 ["1. Клиенты и сетевые правила"]
-        Client["ПК / ВМ (MAC, BIOS / UEFI)"]
-        Rules["Машины и правила OUI\n(iPXE vs SNP, DHCP ignore)"]
+        Client["ПК / ВМ (MAC, SMBIOS, BIOS / UEFI)"]
+        Rules["Машины и правила OUI\n(iPXE vs SNP, DHCP ignore, local_boot)"]
         Client -->|DHCP / Proxy DHCP| Rules
     end
 
     subgraph L2 ["2. Меню и Загрузки"]
-        Menu["Опубликованное меню\n(/var/lib/omb-boot/menu.ipxe)"]
+        Menu["Опубликованное меню\n(/var/lib/omb/boot/menu.ipxe)"]
         Maint["Режим обслуживания\n(maintenance_locks → HTTP 503 / пауза)"]
         Inst["Загрузка (Installation)\n— рецепт развёртывания"]
-        Rules -->|TFTP загрузчик → HTTP /boot/menu.ipxe| Menu
+        Rules -->|"TFTP autoexec.ipxe → HTTP /boot/menu.ipxe"| Menu
         Maint -.->|динамический фильтр| Menu
         Menu -->|выбор пункта| Inst
     end
 
-    subgraph L3 ["3. Скрипты установки и WinPE"]
+    subgraph L3 ["3. Скрипты установки, WinPE и драйверы ОС"]
         Answers["Скрипты установки\n(autounattend.xml / Ubuntu user-data)"]
         WinPE["Конфигурации WinPE\n(boot.wim + INF + omb-setup.cmd)"]
+        OSDrv["Драйверы ОС по модели\n(/var/lib/omb/os-drivers → offlineServicing)"]
         Inst -.->|опционально| Answers
         Inst -.->|Windows / Strelec| WinPE
+        Inst -.->|"Windows (off / auto / manual)"| OSDrv
     end
 
-    subgraph L4 ["4. Профили и образы ISO"]
-        WinISO["Профиль Windows ISO\n(install.wim / boot.wim)"]
+    subgraph L4 ["4. Профили и образы"]
+        WinISO["Windows ISO или WIM-сборка\n(boot.wim + install.wim/.esd)"]
         UbuSrc["Источник Ubuntu\n(vmlinuz / initrd / ISO)"]
-        Strelec["Сервисный образ\n(Strelec / WinPE)"]
+        CustomPE["Сервисный образ / Свой WinPE\n(Strelec или boot.wim как есть)"]
         Inst ===> WinISO
         Inst ===> UbuSrc
-        Inst ===> Strelec
+        Inst ===> CustomPE
     end
 
     subgraph L5 ["5. Runtime-раздача клиентам"]
-        SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;"]
-        BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/"]
+        SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;\n/mnt/omb-iso/profiles/os-drivers"]
+        BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/ · /boot/ir"]
         WinISO -->|"omb-winiso@id"| SambaRO
-        Strelec -->|"omb-winiso@id"| SambaRO
+        OSDrv -->|"bind,ro"| SambaRO
         UbuSrc -->|"omb-agent"| BootHTTP
         WinPE -->|"кэш /srv/omb/tftp"| BootHTTP
     end
 
     subgraph L6 ["6. Физические хранилища"]
-        Local["Локальный диск\n/var/lib/omb-images/iso"]
+        Local["Локальный диск\n/var/lib/omb/images/iso"]
+        LocalDir["Локальные папки\n/mnt/omb-local/&lt;key&gt;"]
         SMB["SMB-хранилище\n/mnt/omb-smb"]
         NFS["NFS-хранилище (v4.1 / v3)\n/mnt/omb-nfs"]
         WinISO --- SMB
         UbuSrc --- NFS
-        Strelec --- Local
+        CustomPE --- Local
+        WinISO -.-> LocalDir
     end
 
-    Client -.->|"WinPE: net use I:"| SambaRO
-    Client -.->|"iPXE / cloud-init"| BootHTTP
+    Client -.->|"WinPE: Y: (ombwinpe)"| SambaRO
+    Client -.->|"iPXE / cloud-init / OMBReport"| BootHTTP
 ```
-
-### Кратко по слоям
-
-1. **Клиенты (`machines`, `mac_prefix_rules`)** — каждая загрузившаяся машина фиксируется по MAC-адресу. Для глобального уровня, префикса MAC (3–5 байт) или конкретной машины задаётся драйвер UEFI (`ipxe.efi` или `snponly.efi`). При DHCP-флуде проблемный MAC можно изолировать правилом `<mac>,ignore` в `omb-dnsmasq` через `SIGHUP` без перезапуска службы.
-2. **Меню и Загрузки (`installations`, `menu_draft`, `menu_versions`)** — «Загрузка» объединяет образ ОС, папку и название в меню, опциональный скрипт установки и конфигурацию драйверов WinPE. Изменения накапливаются в черновике (`menu_draft`) и не видны клиентам до явной публикации. Каждая опубликованная версия хранит снимок своих компонентов и допускает откат.
-3. **Скрипты установки (`windows_answer_variants`, `ubuntu_autoinstall_files`, `answer_installation_checks`)** — независимая библиотека сценариев Windows XML и Ubuntu cloud-init. Для Windows-сценариев совместимость с конкретным образом проверяется по метаданным XML и `install.wim`; в системе также хранится история ручных проверок (`answer_installation_checks`).
-4. **Драйверы и конфигурации WinPE (`winpe_driver_packages`, `winpe_driver_configs`)** — загруженные пакеты драйверов (папка или ZIP) внедряются через `wimlib-imagex` в базовый `boot.wim` вместе со скриптом `omb-setup.cmd` (параметры ожидания сети и действия по завершении Setup). Готовые WIM-файлы дедуплицируются по SHA-256 и хранятся в `/srv/omb/tftp/windows-driver-wims/`.
-5. **Образы ISO и runtime-монтирования (`omb_images.images`, `windows_profiles`, `ubuntu_sources`, `image_migrations`)** — `omb-images` индексирует ISO и собирает метаданные. Для Windows и Strelec `omb-agent` поднимает loopback-монтирование `omb-winiso@<id>` в `/mnt/omb-iso/profiles/<id>` и публикует его через read-only шару Samba `[ombwinpe]`. Для Ubuntu ядро и `initrd` извлекаются в `/srv/omb/tftp/ubuntu-sources/`. При перемещении ISO между хранилищами выполняется потоковый перенос с атомарной перепривязкой профилей и монтирований.
-6. **Хранилища и приём файлов (`omb_images.storages`, `file_server_settings`)** — локальный каталог `/var/lib/omb-images/iso`, внешние SMB-шары и NFS-экспорты (NFSv4.1/v3 с автоопределением `ro`/`rw`). Для удобной загрузки ISO в локальное хранилище предусмотрен отключаемый локальный файловый сервер: управляемая шара Samba `[iso]` (строго изолированная от PXE-шары `[ombwinpe]`) и встроенный SFTP-сервер на порту `2022` с отдельным паролем доступа в профиле пользователя.
 
 ---
 
@@ -157,42 +164,79 @@ flowchart TD
 
 ### Windows (BIOS и UEFI с Secure Boot)
 
-1. Клиент отправляет `DHCP DISCOVER`; `omb-dnsmasq` выдаёт адрес (или только PXE-опции в режиме Proxy DHCP) и имя начального загрузчика:
-   - **UEFI (Secure Boot):** `ipxe-shim.efi` (или `snponly-shim.efi`, обе ссылки ведут на двойно подписанный Microsoft UEFI CA 2011/2023 `shimx64.efi` из iPXE shim 16.1), который запускает подписанный `ipxe.efi` или `snponly.efi`.
+1. Клиент отправляет `DHCP DISCOVER`; `omb-dnsmasq` выдаёт IP (или только PXE-опции в Proxy DHCP) и имя загрузчика:
+   - **UEFI (Secure Boot):** `ipxe-shim.efi` или `snponly-shim.efi` (двойная подпись Microsoft UEFI CA 2011 + 2023 из iPXE shim 16.1) → подписанный `ipxe.efi` или `snponly.efi` → `ipxeboot/x86_64-sb/autoexec.ipxe` (работает по IP прошивки с запасным `autoboot`, устраняя уход Dell в SupportAssist).
    - **Legacy BIOS:** `ipxeboot/x86_64/undionly.kpxe`.
-2. iPXE запрашивает `http://<OMB-IP>:8080/boot/menu.ipxe` и отправляет идентификационные параметры (`/boot/hello`).
-3. Оператор выбирает пункт меню (или истекает таймер пункта по умолчанию); `omb-boot` фиксирует выбор (`/boot/choice`). Если образ или хранилище в режиме обслуживания, клиент получает экран паузы без запуска установки.
-4. iPXE скачивает по HTTP `wimboot`, `BCD`, `boot.sdi`, модифицированный `boot.wim` (с внедрёнными драйверами) и `omb-setup.cmd` (выдача `windows-driver-configs/*/omb-setup.cmd` ограничена загрузочной подсетью).
-5. В среде WinPE запускается `omb-setup.cmd`: ожидает сеть с заданными таймаутом и паузой, подключает read-only шару `\\<OMB-IP>\ombwinpe\<token>` как диск `I:`, при наличии файла ответов копирует его в `X:\autounattend.xml` и запускает `I:\sources\setup.exe`.
-6. По завершении Windows Setup выполняется настроенное действие (перезагрузка, выключение или командная строка).
+2. iPXE отправляет `/boot/hello` (MAC, производитель, модель `product`, версия модели SMBIOS `version`, серийный номер, UUID) и запрашивает `/boot/gate` / `/boot/menu.ipxe`.
+3. Оператор выбирает пункт (или срабатывает таймер); `omb-boot` фиксирует `/boot/choice` и, если включена защита после установки, ставит пометку `machine_local_boot`.
+4. iPXE скачивает по HTTP `wimboot`, `BCD`, `boot.sdi`, `boot.wim` и `omb-setup.cmd`. При запросе `omb-answer.xml` (или `/boot/os-drivers-answer.xml` для ручной установки без XML) `omb-boot` на лету инъектирует:
+   - `<DriverPaths>` в проход `offlineServicing` для подобранных по SMBIOS (`_common` + совпавшие пакеты `Y:\os-drivers\<slug>`);
+   - смену порядка загрузки UEFI (если включена);
+   - одноразовый самоудаляющийся скрипт `OMBReport` (7 коротких `RunSynchronousCommand`).
+5. В WinPE `omb-setup.cmd` подключает read-only шару `\\<OMB-IP>\ombwinpe` как `Y:` и запускает `setup.exe`. После перезагрузки и первого запуска Windows задача `OMBReport` отправляет UTF-8 JSON-отчёт (проблемные PnP-устройства, OEM-драйверы, хвост `setuperr.log`) на `POST /boot/ir?t=<token>` и удаляет себя и временный скрипт.
 
-### Ubuntu Desktop
+### Кастомный WinPE (как есть)
 
-1. Клиент проходит ту же цепочку DHCP/TFTP → iPXE → `/boot/menu.ipxe`.
-2. При выборе пункта Ubuntu iPXE загружает по HTTP ядро `vmlinuz` и `initrd` из `/assets/ubuntu-sources/...`.
-3. В параметрах ядра передаются URL образа ISO (HTTP) и, если выбран скрипт установки, источник `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/autoinstall/.../`.
+Для отдельных `boot.wim` и WinPE ISO (без `install.wim`/`.esd`) `omb-boot` отдаёт чистый сценарий `wimboot` + `boot.wim` без подмены `winpeshl.ini` и без запуска `omb-setup.cmd`.
 
-### Сервисный образ Strelec
+### Ubuntu Desktop и Strelec
 
-1. Используется нативный PXE-сценарий образа: iPXE загружает `wimboot` и подготовленный WinPE-образ по HTTP.
-2. После старта WinPE подключает read-only шару `[ombwinpe]` для доступа к набору утилит и программ из исходного ISO.
+- **Ubuntu:** iPXE загружает `vmlinuz` и `initrd` из `/assets/ubuntu-sources/...`, передаёт URL ISO и `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/assets/ubuntu-autoinstall/.../mac/<12hex>/` с одноразовым systemd-отчётом первого запуска.
+- **Strelec:** нативный `wimboot` + подготовленный WinPE-образ с подключением RO-шары `[ombwinpe]`.
 
 ---
 
-## 4. Карта основных путей и сокетов на сервере
+## 4. Куда устанавливается OMB, каталоги, владельцы и права доступа
 
-| Путь | Владелец / служба | Назначение |
-| --- | --- | --- |
-| `/etc/omb/` | `omb-agent`, службы | Конфигурации `dnsmasq.conf`, `*.env`, ключ шифрования `secrets.key`, шаблон `windows-profiles/omb-setup.cmd.in`. |
-| `/run/omb/agent.sock` | `omb-agent` | Локальный Unix-сокет управления сетью, монтированиями и сборкой WinPE. |
-| `/run/omb-boot/control.sock` | `omb-boot` | Локальный Unix-сокет публикации меню, режима обслуживания, журнала и отмены HTTP-передач. |
-| `/run/omb-images/images.sock` | `omb-images` | Локальный Unix-сокет каталога хранилищ, сканирования, загрузки и миграции ISO. |
-| `/var/lib/omb-images/iso` | `omb-images` | Локальное хранилище исходных ISO-образов (и корень локального SMB `[iso]` / SFTP). |
-| `/var/lib/omb-boot/menu.ipxe` | `omb-boot` | Опубликованный снимок активного меню iPXE. |
-| `/var/lib/omb-control/` | `omb-control` | TLS-сертификат и ключ веб-интерфейса (`control.crt`, `control.key`). |
-| `/srv/omb/tftp/` | `omb-dnsmasq`, `omb-boot`, `omb-agent` | Загрузчики iPXE/shim (`ipxeboot/`), профили Windows, кэш драйверных `boot.wim`, скрипты `omb-setup.cmd`, источники и `autoinstall` Ubuntu. |
-| `/mnt/omb-smb`, `/mnt/omb-nfs` | `omb-agent`, `omb-images` | Точки монтирования подключённых сетевых хранилищ (и `*-upload` для записи). |
-| `/mnt/omb-iso/profiles/<id>` | `omb-winiso@` | Read-only loopback-монтирования Windows и Strelec ISO для Samba `[ombwinpe]`. |
+### Файлы пакета `.deb` (`omb`)
+
+| Путь | Назначение |
+| --- | --- |
+| `/usr/local/bin/omb`, `omb-setup` | Основной CLI (`status`, `update`, `rollback`, `relocate-data`, `samba-reload`, `uninstall`) и мастер первичной настройки. |
+| `/usr/local/bin/omb-{control,boot,images,agent,update}` | Статические Go-бинарники служб. |
+| `/usr/local/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Утилиты администрирования и подготовки профилей. |
+| `/usr/lib/systemd/system/omb-*.service`, `omb-update.socket` | Юниты `systemd`. |
+| `/usr/lib/omb/` | Служебные скрипты развёртывания, миграций и обновления. |
+| `/usr/share/omb/` | Шаблоны `windows-profiles/`, SQL-схемы и миграции, метаданные `release.json`. |
+
+### Конфигурация, данные, сокеты и точки монтирования
+
+| Путь | Владелец и права | Кто пишет | Назначение |
+| --- | --- | --- | --- |
+| `/etc/omb/` | `root:omb-control` `0750` | `omb-setup`, `omb-agent` | `boot.env`, `control.env`, `images.env`, `dnsmasq.conf`, `data-root.json`, `omb-iso-password`, `samba-usermap.conf`, `smb/`, `nfs/`, `winiso/`, `windows-profiles/omb-setup.cmd.in`. |
+| `/etc/omb/secrets.key` | `omb-control:omb-control` `0600` | `omb-setup` | 32-байтный ключ AES-256-GCM для шифрования секретов в `omb_control`. |
+| `/etc/samba/omb-custom.d/` | `root:root` `0755` | Администратор | Пользовательские конфиги шар Samba (`*.conf`), не затираются агентом, применяются через `sudo omb samba-reload`. |
+| `/var/lib/omb/` | `root:root` `0755` | Пакет `omb` | Единый проходной корень служебных данных OMB. |
+| `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Состояние сети (`network.json`), пакеты драйверов WinPE (`drivers/`), кэш флешек UEFI CA (`uefica-usb/`). |
+| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Опубликованное меню `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`. |
+| `/var/lib/omb/control/` | `omb-control:omb-control` `0700` | Администратор / `omb-setup` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`). |
+| `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Метаданные установленного выпуска (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`). |
+| `/var/lib/omb/dhcp/` | `root:omb-control` `0755` | `omb-agent`, `omb-dnsmasq` | Файл `hosts` (драйверы UEFI по MAC/OUI, `<mac>,ignore`) и база аренд DHCP. |
+| `/var/lib/omb/images/iso/` | `root:omb-images` `2770` | `omb-images`, `omb-control` (SFTP), `smbd` | Локальное хранилище ISO и корень локального файлового сервера `[iso]` / SFTP `/iso`. |
+| `/var/lib/omb/os-drivers/` | `root:omb-images` `2775` | `omb-agent`, `omb-control` (SFTP), `smbd` | Пакеты драйверов целевой ОС Windows (`_common`, `<slug>`), корень шары `[os-drivers]` и SFTP `/os-drivers`. |
+| `/var/lib/omb/ubuntu-registry/` | `root:root` `0755` | `omb-agent` | Реестр проверенных источников Ubuntu. |
+| `/var/lib/omb/update/` | `root:root` `0700` | `omb-update` | Рабочий каталог службы веб-обновления. |
+| `/var/lib/omb/windows-driver-configs/` | `root:omb-control` `0750` | `omb-agent` | Подготовленные `omb-setup.cmd` и манифесты WinPE-конфигураций. |
+| `/srv/omb/tftp/` | `root:root` `0755` | `omb-agent`, `omb-boot` | Загрузчики `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, профили, WIM-кэш (`windows-driver-wims/`), `windows-answers/`, `ubuntu-sources/`, `ubuntu-autoinstall/`. |
+| `/mnt/omb-iso/profiles/<id>` | `root:root` (loop, `ro`) | `omb-winiso@` | Read-only loopback-монтирования Windows и Strelec ISO для Samba `[ombwinpe]`. |
+| `/mnt/omb-iso/profiles/os-drivers` | `root:omb-images` (bind, `ro`) | `systemd` `.mount` | Read-only проекция `/var/lib/omb/os-drivers` внутрь `[ombwinpe]` (`Y:\os-drivers\...`). |
+| `/mnt/omb-smb/`, `/mnt/omb-nfs/` | `root:omb-images` | `omb-agent` | Подключённые внешние SMB/NFS-хранилища (`*-upload/` для записи). |
+| `/mnt/omb-local/<key>` | `root:omb-images` (bind) | `omb-agent` | Подключённые локальные папки хоста (`local_dir`). |
+| `/run/omb/agent.sock` | `root:omb-control` `0660` | `omb-agent` | Unix-сокет управления сетью, монтированиями, WinPE, Samba, портом веб-панели. |
+| `/run/omb-boot/control.sock` | `omb-boot:omb-control` `0660` | `omb-boot` | Unix-сокет публикации меню, политик, журнала, `local_boot` и `OMBReport`. |
+| `/run/omb-images/images.sock` | `omb-images:omb-control` `0660` | `omb-images` | Unix-сокет каталога хранилищ, сканирования, загрузки и миграции ISO. |
+| `/run/omb-update/update.sock` | `root:omb-control` `0660` | `omb-update.socket` | Unix-сокет запуска офлайн-обновлений из веб-панели. |
+| `/var/backups/omb/` | `root:root` `0700` | `offline-deploy.sh` | Резервные копии перед обновлениями (дампы 3 БД, конфиги, пакет). |
+
+### Сетевые порты
+
+| Порт | Служба | Сеть | Назначение |
+| --- | --- | --- | --- |
+| TCP `443` (или `8443` / `1024–65535`) | `omb-control` | Управление | Веб-панель администрирования (HTTPS). По умолчанию `443`, меняется в `/system` или `/etc/omb/control.env`. |
+| TCP `2022` (настраивается) | `omb-control` | Управление | Встроенный SFTPv3-сервер (`/iso` и `/os-drivers`, если включён). |
+| TCP `8080` | `omb-boot` | PXE-сеть | Выдача меню iPXE, WIM, ISO Ubuntu, Autoinstall и приём `OMBReport`. |
+| UDP `67` / `4011` / `69` | `omb-dnsmasq` | PXE-сеть | Full DHCP (`67`), Proxy DHCP (`4011`), TFTP (`69`). |
+| TCP `445` | `smbd` | PXE + управление | `[ombwinpe]` (RO, строго PXE-подсеть), `[iso]` и `[os-drivers]` (управление), пользовательские `omb-custom.d/*.conf`. |
 
 ---
 
@@ -200,5 +244,6 @@ flowchart TD
 
 - [Установка и настройка Control](control-installation.md)
 - [Каталог образов ISO и профили Windows](images-installation.md)
+- [Зависимости и сторонние компоненты](dependencies.md)
 - [Цепочка Secure Boot](secure-boot.md) и [пути сетевой загрузки (iPXE, GRUB, Windows)](secure-boot-boot-paths.md)
-- [Переносимый офлайн-выпуск и обновление](offline-release.md)
+- [Переносимый офлайн-выпуск, обновление и удаление](offline-release.md)

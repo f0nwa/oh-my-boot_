@@ -9,18 +9,19 @@ keywords: [architecture, systemd, postgresql, sockets, omb-control, omb-boot, om
 
 OMB runs on a single Ubuntu Server host with no containers and no external message brokers. The system is split into least-privilege services so the web interface never performs privileged operations directly.
 
-## Six systemd services
+## systemd services
 
 | Service | System account | Entry point | Responsibility |
 | --- | --- | --- | --- |
-| `omb-control.service` | `omb-control` | HTTPS `:8443`, SFTP `:2022` | Web panel, users, 2FA, AD/LDAP, Keycloak, menu draft, audit log, this Wiki |
-| `omb-boot.service` | `omb-boot` | HTTP `:8080` | Serves `menu.ipxe`, assets and Autoinstall, boot log, maintenance mode |
-| `omb-images.service` | `omb-images` | Unix socket | ISO catalog, periodic rescan, streaming uploads (up to 32 GiB), ISO migration |
-| `omb-agent.service` | `root` | Unix socket | The only privileged service: `dnsmasq`, SMB/NFS mounts, `boot.wim` builds, Samba, NTP |
-| `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP or Proxy DHCP, TFTP delivery, and per-MAC driver rules |
+| `omb-control.service` | `omb-control` (`CAP_NET_BIND_SERVICE`) | HTTPS `:443` (or `:8443`), SFTP `:2022` | Web panel, users, 2FA, AD/LDAP, Keycloak, menu draft, audit log, embedded Wiki, SFTP (`/iso`, `/os-drivers`) |
+| `omb-boot.service` | `omb-boot` | HTTP `:8080` | Serves `menu.ipxe`, assets and Autoinstall, dynamic OS driver (`offlineServicing`) & `OMBReport` injection, boot log, maintenance mode |
+| `omb-images.service` | `omb-images` | Unix socket | ISO and local folder (`local_dir`) catalog, periodic rescan, streaming uploads (up to 32 GiB), ISO migration, SHA-256 indexing |
+| `omb-agent.service` | `root` (`ProtectSystem=strict`) | Unix socket | The only privileged runtime service: `dnsmasq` & `autoexec.ipxe`, SMB/NFS/local mounts, `boot.wim` builds, `/var/lib/omb/os-drivers`, Samba (`omb-custom.d`), HTTPS port switching, NAT, NTP |
+| `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP or Proxy DHCP, TFTP delivery (`autoexec.ipxe`, loaders), and per-MAC driver rules |
 | `omb-winiso@.service` | `root` (oneshot) | Triggered by agent | Prepares and mounts (`mount -o loop,ro`) Windows/Strelec ISOs under `/mnt/omb-iso/profiles/<id>` |
+| `omb-update.service` + `.socket` | `root` | `/run/omb-update/update.sock` | Installs signed offline updates uploaded via the web UI with rollback |
 
-Alongside the six OMB units, the server runs system `postgresql` and `smbd` (Samba serves the boot share `[ombwinpe]` and, when enabled, the `[iso]` upload share).
+Alongside the OMB units, the server runs system `postgresql` and `smbd` (Samba serves the read-only boot share `[ombwinpe]`, plus `[iso]`, `[os-drivers]`, and custom `/etc/samba/omb-custom.d/*.conf` shares).
 
 > [!IMPORTANT]
 > Stopping `omb-control` does not interrupt network booting: serving the published menu and images to clients is handled by `omb-boot`, `omb-dnsmasq`, and `smbd`.
@@ -31,23 +32,26 @@ Services communicate over HTTP via local Unix sockets without exposing extra TCP
 
 | Socket | Owner | Callers and purpose |
 | --- | --- | --- |
-| `/run/omb/agent.sock` | `omb-agent` | `omb-control` and `omb-images` — applying network config, mounting SMB/NFS, WinPE builds, time/NTP, session metrics |
-| `/run/omb-boot/control.sock` | `omb-boot` | `omb-control` — publishing and rolling back `menu.ipxe`, reading HTTP boot logs, managing maintenance locks |
-| `/run/omb-images/images.sock` | `omb-images` | `omb-control` — storage and ISO catalog, triggering scans, uploads, deletions, and migrations |
+| `/run/omb/agent.sock` | `omb-agent` | `omb-control` and `omb-images` — network config, SMB/NFS/local mounts, WinPE builds, `os-drivers`, Samba, HTTPS port, NTP, session metrics |
+| `/run/omb-boot/control.sock` | `omb-boot` | `omb-control` — publishing/rolling back `menu.ipxe`, policies, HTTP boot logs, `local_boot`, and `OMBReport` reads |
+| `/run/omb-images/images.sock` | `omb-images` | `omb-control` — storage and ISO catalog, scans, uploads, deletions, and migrations |
+| `/run/omb-update/update.sock` | `omb-update.socket` | `omb-control` — triggering offline updates from the web UI |
 
 ## Three isolated PostgreSQL databases
 
 All databases connect locally using peer authentication, with no database passwords in environment files:
 
-1. **`omb_control`** (role `omb-control`) — users, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, menu draft and versions, boots, Windows profiles and Ubuntu sources, answer files and manual checks, WinPE drivers, machine inventory and MAC prefix rules, maintenance locks, system events, file server settings, and audit log.
-2. **`omb_images`** (role `omb-images`, 3 tables) — connected storages (`storages`), discovered ISO files (`images`), and background task schedule (`catalog_settings`).
-3. **`omb_boot`** (role `omb-boot`) — client boot event log (`boot_events`) and single-use first-boot report tokens (`install_report_tokens`).
+1. **`omb_control`** (role `omb-control`) — users, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, menu draft and versions, boots, Windows profiles, custom WinPE and Ubuntu sources, answer files and check history, WinPE drivers and OS driver packs (`os_driver_packs`), machine inventory (including SMBIOS `version`) and MAC prefix rules, maintenance locks, system events, file server settings, and audit log.
+2. **`omb_images`** (role `omb-images`, 3 tables) — connected storages (`storages`: `local`, `local_dir`, `smb`, `nfs`), discovered image files (`images`), and background task schedule (`catalog_settings`).
+3. **`omb_boot`** (role `omb-boot`) — client boot event log (`boot_events`), local-disk boot marks (`machine_local_boot`), single-use report tokens (`install_report_tokens`), and structured first-boot installation reports (`install_reports`).
 
 ## Command-line utilities
 
 In addition to the services, the package ships CLI tools in `/usr/local/bin/`:
 
-- `omb-controlctl` — create the initial administrator (`create-admin`), reset a password (`reset-password`), and reset 2FA (`reset-2fa`).
+- `omb` — main CLI (`status`, `update`, `rollback`, `relocate-data`, `samba-reload`, `uninstall`).
+- `omb-setup` — initial setup wizard (HTTPS port, `--data-dir`, databases, and initial administrator).
+- `omb-controlctl` — create administrator (`create-admin`), reset password (`reset-password`), and reset 2FA (`reset-2fa`).
 - `omb-agentctl`, `omb-imagesctl`, `omb-winiso-prepare` — diagnostic and profile preparation helpers.
 
 ## Quick health check

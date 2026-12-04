@@ -197,9 +197,9 @@ echo '5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3  /srv/omb
 System users are created as in the guides. The `omb-control` group must exist before Boot and Agent start, because their units use it as `Group=`:
 
 ```sh
-sudo useradd --system --user-group --home /var/lib/omb-control --shell /usr/sbin/nologin omb-control
-sudo useradd --system --user-group --home /var/lib/omb-images --shell /usr/sbin/nologin omb-images
-sudo useradd --system --home /var/lib/omb-boot --shell /usr/sbin/nologin omb-boot
+sudo useradd --system --user-group --home /var/lib/omb/control --shell /usr/sbin/nologin omb-control
+sudo useradd --system --user-group --home /var/lib/omb/images --shell /usr/sbin/nologin omb-images
+sudo useradd --system --home /var/lib/omb/boot --shell /usr/sbin/nologin omb-boot
 for svc in boot control images; do
   sudo runuser -u postgres -- psql -c "CREATE ROLE \"omb-$svc\" LOGIN"
   sudo runuser -u postgres -- createdb -O "omb-$svc" "omb_$svc"
@@ -227,12 +227,12 @@ From here the setup is the same as usual:
 - [Boot installation](../installation.md): units, `boot.env`, menu check, applying DHCP with `omb-agentctl`. The `apt` and `fetch-ipxe.sh` steps are already done above.
 - [Control guide](control-installation.md): `control.env`, certificate, first administrator. The certificate is created locally, without network access, for example:
   ```sh
-  sudo install -d -m 0700 -o omb-control -g omb-control /var/lib/omb-control
+  sudo install -d -m 0700 -o omb-control -g omb-control /var/lib/omb/control
   sudo openssl req -x509 -newkey rsa:3072 -nodes -days 90 -subj '/CN=omb-control' \
     -addext 'subjectAltName=IP:<admin address>' \
-    -keyout /var/lib/omb-control/control.key -out /var/lib/omb-control/control.crt
-  sudo chown omb-control:omb-control /var/lib/omb-control/control.*
-  sudo chmod 0600 /var/lib/omb-control/control.key
+    -keyout /var/lib/omb/control/control.key -out /var/lib/omb/control/control.crt
+  sudo chown omb-control:omb-control /var/lib/omb/control/control.*
+  sudo chmod 0600 /var/lib/omb/control/control.key
   ```
 - [Images guide](images-installation.md): `images.env`, storage, Windows profiles, the `deploy/boot-assets/windows-profiles/` templates in `/usr/share/omb/windows-profiles`, the `omb-iso` Samba user.
 

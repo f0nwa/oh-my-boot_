@@ -17,15 +17,20 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | `/usr/lib/systemd/system/omb-*.service` | Юниты systemd служб OMB | Пакет `omb` (`.deb`) |
 | `/usr/share/omb/` | Шаблоны `windows-profiles/` и метаданные выпуска `release.json` | Пакет `omb` (`.deb`) |
 | `/etc/omb/` | Конфигурации служб (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), ключ шифрования `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, учётные данные `smb/` и `nfs/`, шаблон `windows-profiles/omb-setup.cmd.in` | Администратор / `omb-agent` |
-| `/var/lib/omb/control/` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`) | Администратор |
-| `/var/lib/omb/boot/` | Снимок опубликованного меню `menu.ipxe` | `omb-boot` |
-| `/var/lib/omb/dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` | `omb-agent` |
-| `/var/lib/omb/images/iso/` | Локальное хранилище образов ISO (также корень шары SMB `[iso]` и SFTP) | `omb-images`, `omb-control`, `smbd` |
-| `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` | `offline-deploy.sh` |
-| `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (дедупликация по SHA-256), `ubuntu-sources/` | `omb-agent` |
-| `/var/lib/omb/windows-driver-configs/` | Конфигурации WinPE для Windows и Strelec. Скрипты `omb-setup.cmd` выдаёт `omb-boot` по HTTP в PXE-подсети | `omb-agent` |
-| `/mnt/omb-smb/<ключ>`, `/mnt/omb-nfs/<ключ>` | Точки монтирования сетевых хранилищ для чтения (`*-upload/<ключ>` для записи) | `omb-agent` |
-| `/mnt/omb-iso/profiles/<id>` | Loopback-монтирования ISO Windows и Strelec (`mount -o loop,ro`) | `omb-winiso@` |
+| `/var/lib/omb/` | Единый проходной корень данных OMB (`root:root 0755`) | Пакет `omb` (`.deb`) |
+| `/var/lib/omb/agent/` | Состояние сети, драйверы WinPE (`drivers/`), кэш флешек UEFI CA (`uefica-usb/`) (`root:omb-control 0750`) | `omb-agent` |
+| `/var/lib/omb/control/` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`, `omb-control:omb-control 0700`) | Администратор |
+| `/var/lib/omb/boot/` | Опубликованное `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json` (`omb-boot:omb-control 0750`) | `omb-boot` |
+| `/var/lib/omb/dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` (`root:omb-control 0755`) | `omb-agent` |
+| `/var/lib/omb/images/iso/` | Локальное хранилище образов ISO — корень шары SMB `[iso]` и SFTP `/iso` (`root:omb-images 2770`) | `omb-images`, `omb-control`, `smbd` |
+| `/var/lib/omb/os-drivers/` | Драйверы целевой ОС Windows по моделям (`_common`, `<slug>`) — корень шары SMB `[os-drivers]` и SFTP `/os-drivers` (`root:omb-images 2775`) | `omb-agent`, `omb-control`, `smbd` |
+| `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` (`root:root 0755`) | `offline-deploy.sh` |
+| `/var/lib/omb/ubuntu-registry/` | Реестр проверенных источников Ubuntu (`root:root 0755`) | `omb-agent` |
+| `/var/lib/omb/update/` | Рабочий каталог службы веб-обновления `omb-update` (`root:root 0700`) | `omb-update` |
+| `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов (`root:root 0755`): `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/` | `omb-agent`, `omb-boot` |
+| `/var/lib/omb/windows-driver-configs/` | Конфигурации WinPE для Windows и Strelec (`root:omb-control 0750`). Скрипты `omb-setup.cmd` выдаёт `omb-boot` по HTTP в PXE-подсети | `omb-agent` |
+| `/mnt/omb-smb/<ключ>`, `/mnt/omb-nfs/<ключ>`, `/mnt/omb-local/<ключ>` | Точки монтирования сетевых хранилищ (`*-upload/<ключ>` для записи) и локальных папок хоста | `omb-agent` |
+| `/mnt/omb-iso/profiles/<id>` и `/mnt/omb-iso/profiles/os-drivers` | Loopback RO-монтирования ISO Windows/Strelec (`omb-winiso@`) и RO bind-mount драйверов ОС (`systemd`) для шары `[ombwinpe]` | `omb-winiso@`, `systemd` |
 | `/var/backups/omb/` | Резервные копии перед офлайн-обновлениями (бинарники, конфиги, дампы БД) | `offline-deploy.sh` |
 
 > [!WARNING]
@@ -49,7 +54,7 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 
 ## Вынос данных на другой диск и локальные папки
 
-Если системный диск ограничен, тяжёлые каталоги OMB (`iso`, `tftp`, `drivers`, `uefica-usb`) можно разместить на отдельном смонтированном диске (например, `/data/omb`) через управляемые bind-mount юниты systemd:
+Если системный диск ограничен, тяжёлые каталоги OMB (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) можно разместить на отдельном смонтированном диске (например, `/data/omb`) через управляемые bind-mount юниты systemd:
 
 - **При первичной установке:** мастер `omb-setup` автоматически предлагает обнаруженный дополнительный раздел (или флаг `--data-dir /data/omb`).
 - **На уже установленном сервере или OVA/QCOW2:** выполните `sudo omb relocate-data /data/omb`. Команда проверяет свободное место, останавливает службы, копирует данные с проверкой целостности, включает bind-mount юниты с `RequiresMountsFor=` и при сбое откатывает изменения. Старые файлы сохраняются до `sudo omb relocate-data --cleanup-old`; состояние показывает `omb relocate-data --status`.

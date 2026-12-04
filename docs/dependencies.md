@@ -45,7 +45,7 @@
 | --- | --- |
 | `dnsmasq-base` | DHCP, proxy-DHCP и TFTP (`omb-dnsmasq.service`) |
 | `postgresql` | Три базы данных: `omb_boot`, `omb_control`, `omb_images` |
-| `samba` | SMB-шара `ombwinpe` для WinPE и `smbstatus` для контроля сессий |
+| `samba` | SMB-шары `[ombwinpe]` (RO, включая `os-drivers`), `[iso]`, `[os-drivers]`, пользовательские `/etc/samba/omb-custom.d/*.conf` и `smbstatus` для контроля сессий |
 | `cifs-utils` | Монтирование внешних SMB-хранилищ образов |
 | `nfs-common` | Монтирование внешних NFS-хранилищ образов (`mount.nfs`) |
 | `wimtools` | `wimlib-imagex` для работы с `boot.wim` / `install.wim` и внедрения драйверов WinPE |
@@ -57,7 +57,7 @@
 
 Используются из базовой поставки Ubuntu:
 
-- `systemd` / `journald` — управление службами `omb-*` и сбор событий DHCP/TFTP;
+- `systemd` / `journald` — управление службами `omb-*`, `CAP_NET_BIND_SERVICE` для порта `443`, динамические `.mount`-юниты (`--data-dir`, `/mnt/omb-local/*`, `/mnt/omb-iso/profiles/os-drivers`) и сбор событий DHCP/TFTP;
 - `nftables` (`/usr/sbin/nft`) — изолированная таблица `ip omb_pxe_nat` для встроенного NAT PXE-подсети;
 - `chrony` или `systemd-timesyncd` — настройка NTP и времени сервера из веб-панели.
 

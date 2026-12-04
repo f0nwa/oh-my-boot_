@@ -14,11 +14,11 @@ Current OMB control panel operations guide. The initial setup commands below are
 | Administrative command | `/usr/local/bin/omb-controlctl` |
 | Database | `omb_control` |
 | Startup configuration | `/etc/omb/control.env` |
-| Certificate and key | `/var/lib/omb-control/control.crt`, `control.key` |
+| Certificate and key | `/var/lib/omb/control/control.crt`, `control.key` |
 | Boot API | `/run/omb-boot/control.sock` |
 | Agent API | `/run/omb/agent.sock` |
 | Images API | `/run/omb-images/images.sock` |
-| Published menu snapshot | `/var/lib/omb-boot/menu.ipxe` |
+| Published menu snapshot | `/var/lib/omb/boot/menu.ipxe` |
 
 Boot serves `http://10.30.0.10:8080/boot/menu.ipxe` to clients. Agent manages the boot network and mounts; Images manages the ISO catalog. Stopping Control does not stop these services or replace the published menu.
 
@@ -38,8 +38,8 @@ If you built on another machine, transfer the `dist` and `deploy` directories to
 
 ~~~sh
 install -m 0755 dist/omb-control dist/omb-controlctl /usr/local/bin/
-useradd --system --user-group --home-dir /var/lib/omb-control --shell /usr/sbin/nologin omb-control
-install -d -m 0700 -o omb-control -g omb-control /var/lib/omb-control
+useradd --system --user-group --home-dir /var/lib/omb/control --shell /usr/sbin/nologin omb-control
+install -d -m 0700 -o omb-control -g omb-control /var/lib/omb/control
 install -d -m 0750 -o root -g root /etc/omb
 
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c 'CREATE ROLE "omb-control" LOGIN'
@@ -57,16 +57,16 @@ For a lab server, a self-signed certificate can include the management IP in its
 (
   set -eu
   umask 077
-  test ! -e /var/lib/omb-control/control.crt
-  test ! -e /var/lib/omb-control/control.key
+  test ! -e /var/lib/omb/control/control.crt
+  test ! -e /var/lib/omb/control/control.key
   openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 90 \
     -subj '/CN=omb-control' \
     -addext 'subjectAltName=IP:192.0.2.10' \
-    -keyout /var/lib/omb-control/control.key \
-    -out /var/lib/omb-control/control.crt
-  chown omb-control:omb-control /var/lib/omb-control/control.crt /var/lib/omb-control/control.key
-  chmod 0600 /var/lib/omb-control/control.key
-  chmod 0644 /var/lib/omb-control/control.crt
+    -keyout /var/lib/omb/control/control.key \
+    -out /var/lib/omb/control/control.crt
+  chown omb-control:omb-control /var/lib/omb/control/control.crt /var/lib/omb/control/control.key
+  chmod 0600 /var/lib/omb/control/control.key
+  chmod 0644 /var/lib/omb/control/control.crt
 )
 ~~~
 
@@ -235,12 +235,12 @@ Administrators can unbind a connected SMB or NFS storage via the row menu **☰ 
 
 ## Local File Server (SMB and SFTP)
 
-OMB allows uploading and downloading ISO images directly to and from local storage `/var/lib/omb-images/iso` via standard SMB and SFTP protocols, without requiring root SSH access to the host.
+OMB allows uploading and downloading ISO images directly to and from local storage `/var/lib/omb/images/iso` via standard SMB and SFTP protocols, without requiring root SSH access to the host.
 
 ### Protocols and Architecture
 
 - **SMB:** network share `[iso]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombwinpe]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access to `[iso]` uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
-- **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The sandbox is strictly confined to `/var/lib/omb-images/iso`. Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
+- **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The sandbox is strictly confined to `/var/lib/omb/images/iso`. Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
 
 ### Access Permissions and Passwords
 
@@ -278,7 +278,7 @@ Agent auto-detects the host NTP backend (`chrony` via `/etc/chrony/sources.d/omb
 ### Changing the management IP address
 
 1. Update `OMB_CONTROL_LISTEN=<NEW_IP>:<PORT>` in `/etc/omb/control.env` and `OMB_UPDATE_MANAGEMENT_IP=<NEW_IP>` in `/etc/omb/update.env`.
-2. Regenerate or replace `/var/lib/omb-control/control.crt` and `/var/lib/omb-control/control.key` so the new IP (or DNS name) is included in the certificate SAN.
+2. Regenerate or replace `/var/lib/omb/control/control.crt` and `/var/lib/omb/control/control.key` so the new IP (or DNS name) is included in the certificate SAN.
 3. Run `sudo systemctl restart omb-control.service`. If local SMB/SFTP or Keycloak is enabled, update their settings for the new address as well.
 
 ## Diagnostics and rollback
@@ -289,7 +289,7 @@ Run as root:
 systemctl status omb-control.service omb-boot.service omb-agent.service omb-images.service omb-dnsmasq.service
 journalctl -u omb-control.service -u omb-boot.service -u omb-agent.service -n 100 --no-pager
 runuser -u omb-control -- psql -XAt --dbname=omb_control -c 'SELECT 1'
-curl --fail --cacert /var/lib/omb-control/control.crt https://192.0.2.10:8443/login
+curl --fail --cacert /var/lib/omb/control/control.crt https://192.0.2.10:8443/login
 curl --fail http://10.30.0.10:8080/boot/menu.ipxe
 ~~~
 

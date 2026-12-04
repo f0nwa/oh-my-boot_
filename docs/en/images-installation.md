@@ -20,10 +20,10 @@ Copy `dist` and `deploy` to the server. Run the server commands from their paren
 
 ~~~sh
 install -m 0755 dist/omb-images dist/omb-imagesctl /usr/local/bin/
-useradd --system --user-group --home-dir /var/lib/omb-images --shell /usr/sbin/nologin omb-images
+useradd --system --user-group --home-dir /var/lib/omb/images --shell /usr/sbin/nologin omb-images
 install -d -m 0750 -o root -g root /etc/omb
-install -d -m 0750 -o omb-images -g omb-images /var/lib/omb-images
-install -d -m 2770 -o root -g omb-images /var/lib/omb-images/iso
+install -d -m 0750 -o omb-images -g omb-images /var/lib/omb/images
+install -d -m 2770 -o root -g omb-images /var/lib/omb/images/iso
 install -d -m 0755 -o root -g root /mnt/omb-smb-upload
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c 'CREATE ROLE "omb-images" LOGIN'
 runuser -u postgres -- createdb --owner=omb-images omb_images
@@ -54,7 +54,7 @@ Register the local directory once:
 
 ~~~sh
 runuser -u omb-images -- env OMB_IMAGES_DATABASE_URL='host=/var/run/postgresql dbname=omb_images user=omb-images' \
-  /usr/local/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb-images/iso
+  /usr/local/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb/images/iso
 ~~~
 
 Use `-kind mounted` for an already mounted filesystem, with an absolute path to a real mount point and no symlinks.
@@ -102,7 +102,7 @@ OMB downloads up to three ISOs from URLs at once, including to the same storage.
 
 OMB saves the new file's SHA-256 during upload. The upload fails if the target folder already contains a file with the same name. Cancellation removes the temporary file. An administrator can enable sequential SHA-256 indexing for files without checksums and cap the read speed under “Storages” → “Background tasks”.
 
-SMB and NFS use separate mount points: `/mnt/omb-smb/<key>` or `/mnt/omb-nfs/<key>` for reading and `/mnt/omb-smb-upload/<key>` or `/mnt/omb-nfs-upload/<key>` for writing. The NAS account or directory permissions must permit writes. Local uploads use `/var/lib/omb-images/iso`; the `omb-images` group and service unit must permit writing there. Deleting an ISO from local, mounted, or network (SMB/NFS) storage also requires the `omb-images` user to have write permission in the corresponding directory. Free space refers to the selected storage filesystem.
+SMB and NFS use separate mount points: `/mnt/omb-smb/<key>` or `/mnt/omb-nfs/<key>` for reading and `/mnt/omb-smb-upload/<key>` or `/mnt/omb-nfs-upload/<key>` for writing. The NAS account or directory permissions must permit writes. Local uploads use `/var/lib/omb/images/iso`; the `omb-images` group and service unit must permit writing there. Deleting an ISO from local, mounted, or network (SMB/NFS) storage also requires the `omb-images` user to have write permission in the corresponding directory. Free space refers to the selected storage filesystem.
 
 ## Windows images, XML and drivers
 
@@ -111,7 +111,7 @@ Under **Boot entries**, create an entry from a Windows x64 ISO. Preparation star
 Windows Setup delivery flow when using network storage:
 `NAS (NFS export or SMB share) → OMB server (/mnt/omb-nfs/<key> or /mnt/omb-smb/<key>) → loop mount ISO (/mnt/omb-iso/profiles/<ID>) → local Samba ombwinpe share → WinPE client`. PXE and WinPE clients do not connect directly to the NAS and do not require client-side NFS support; the client runs standard SMB against the OMB server.
 
-Preparation requires `omb-winiso-prepare`, the [profile unit](../../deploy/systemd/omb-winiso@.service), [templates](../../deploy/boot-assets/windows-profiles/) under `/usr/share/omb/windows-profiles`, [Samba configuration](../../deploy/samba/smb.conf) and `/etc/omb/omb-iso-password`. Mount and configuration directories are `/mnt/omb-iso/profiles` and `/etc/omb/winiso`. Install these through the [server bundle](offline-installation.md); installing Images alone does not supply them. Local source ISOs for Windows must be inside `/var/lib/omb-images` or on managed SMB or NFS storage.
+Preparation requires `omb-winiso-prepare`, the [profile unit](../../deploy/systemd/omb-winiso@.service), [templates](../../deploy/boot-assets/windows-profiles/) under `/usr/share/omb/windows-profiles`, [Samba configuration](../../deploy/samba/smb.conf) and `/etc/omb/omb-iso-password`. Mount and configuration directories are `/mnt/omb-iso/profiles` and `/etc/omb/winiso`. Install these through the [server bundle](offline-installation.md); installing Images alone does not supply them. Local source ISOs for Windows must be inside `/var/lib/omb/images` or on managed SMB or NFS storage.
 
 Upload Windows XML under **Library → Installation scripts** and INF files with their dependencies under **Library → Drivers**. When creating or editing a boot entry, select the ISO and attach an XML script and drivers as needed. Wait for preparation, then publish the menu. [WinPE driver catalog](control-installation.md#winpe-driver-catalog).
 

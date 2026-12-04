@@ -111,18 +111,18 @@ sudo bash scripts/offline-deploy.sh rollback <management-ip>
 
 ### Fresh installation (`install`)
 
-- Requires a clean machine with no existing `/etc/omb`, `/srv/omb/tftp`, `/var/lib/omb-deployment`, or `omb-control`.
+- Requires a clean machine with no existing `/etc/omb`, `/srv/omb/tftp`, `/var/lib/omb/deployment`, or `omb-control`.
 - Verifies `<apt-repo>` and installs `omb` and its dependencies with APT in an isolated network namespace (`unshare --net`). APT can upgrade required system dependencies from the local repository and stops if installation would remove an existing package. The short form (`install <apt-repo> <public-key>`) starts the interactive `omb-setup --install-mode offline` wizard. The positional form uses the supplied IP and PXE settings.
-- Extracts pinned boot assets, generates `/etc/omb/secrets.key` and `/var/lib/omb-control/control.{crt,key}`, and saves `/var/lib/omb-deployment/{current.deb,PACKAGE,PACKAGE_SHA256,CHANNEL,COMMIT}`.
+- Extracts pinned boot assets, generates `/etc/omb/secrets.key` and `/var/lib/omb/control/control.{crt,key}`, and saves `/var/lib/omb/deployment/{current.deb,PACKAGE,PACKAGE_SHA256,CHANNEL,COMMIT}`.
 - When a PXE interface and DHCP mode (`proxy` or `full`) are selected in `omb-setup`, `omb-dnsmasq` and Samba (`smbd` and `/etc/samba/smb.conf`) are configured and started automatically. If PXE setup is deferred (or the positional form is used), DHCP and Samba stay disabled until PXE settings are applied in the web panel (**System → Network**), where `omb-agent` automatically syncs `omb-dnsmasq` and `/etc/samba/smb.conf` (`none` uses the reserved `omb-pxe-off` placeholder). See the [installation guide](installation.md) for the full `omb-setup` walkthrough.
 
 ### Local `current.deb` cache and automatic scope calculation
 
-On install and every completed update, the active `omb` package is cached at `/var/lib/omb-deployment/current.deb` alongside `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`, and `LAST`.
+On install and every completed update, the active `omb` package is cached at `/var/lib/omb/deployment/current.deb` alongside `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`, and `LAST`.
 
 During `offline-deploy.sh update`:
 
-- The script verifies `<apt-repo>`, checks `new_version > old_version` (`dpkg --compare-versions`), enforces channel matching unless `--allow-channel-switch` is set, and confirms that the installed `omb` package matches `/var/lib/omb-deployment/current.deb` (`dpkg --verify omb` and `omb.md5sums`).
+- The script verifies `<apt-repo>`, checks `new_version > old_version` (`dpkg --compare-versions`), enforces channel matching unless `--allow-channel-switch` is set, and confirms that the installed `omb` package matches `/var/lib/omb/deployment/current.deb` (`dpkg --verify omb` and `omb.md5sums`).
 - It diffs `current.deb` against the new `.deb` and compares `schema_migrations` across all three databases against `/usr/share/omb/migrations/manifest.json` to compute the exact service scope (`control` always included; `images`, `boot`, `agent`, `dnsmasq` when their files or databases change) and affected databases (`omb_boot`, `omb_images`, `omb_control`, or `none`). Unaffected services keep running.
 - Site configuration in `/etc/omb/`, `/srv/omb/tftp/`, and provisioning inputs under `/usr/share/omb/{assets,samba,windows-profiles}/` are never overwritten (updates attempting to modify those provisioning inputs are rejected).
 
@@ -137,17 +137,17 @@ Because every package embeds the full cumulative migration set, an operator can 
 
 ### Rollback guarantees
 
-Before installing the new `.deb` or running migrations, `offline-deploy.sh update` checks disk space, captures the published `menu.ipxe`, writes `/var/lib/omb-deployment/PENDING`, stops only affected services, saves the prior `omb.deb` and configs to `/var/backups/omb/offline.<id>`, and runs `pg_dump -Fc` plus a verified `pg_restore` into `omb_restore_*` recovery databases.
+Before installing the new `.deb` or running migrations, `offline-deploy.sh update` checks disk space, captures the published `menu.ipxe`, writes `/var/lib/omb/deployment/PENDING`, stops only affected services, saves the prior `omb.deb` and configs to `/var/backups/omb/offline.<id>`, and runs `pg_dump -Fc` plus a verified `pg_restore` into `omb_restore_*` recovery databases.
 
 On failure during `update`, or when running `sudo bash scripts/offline-deploy.sh rollback <management-ip>` (to recover from an interrupted `PENDING` update or revert the `LAST` completed update):
 
 - APT restores the saved previous `.deb` (`--allow-downgrades --reinstall`).
 - All affected databases are atomically swapped back to their verified `omb_restore_*` snapshots in a single PostgreSQL transaction, retaining the post-update databases as `omb_retained_*` with `ALLOW_CONNECTIONS false`.
-- Services, health endpoints, `menu.ipxe`, `/var/lib/omb-deployment/current.deb`, and state markers are restored. (If `/etc/omb/secrets.key` or the published `menu.ipxe` changed after the backup, rollback refuses and requires coordinated manual restoration.)
+- Services, health endpoints, `menu.ipxe`, `/var/lib/omb/deployment/current.deb`, and state markers are restored. (If `/etc/omb/secrets.key` or the published `menu.ipxe` changed after the backup, rollback refuses and requires coordinated manual restoration.)
 
 ## Release channels (`stable` and `dev`)
 
-OMB maintains two parallel release channels tracked in `/var/lib/omb-deployment/CHANNEL` and `/usr/share/omb/release.json`:
+OMB maintains two parallel release channels tracked in `/var/lib/omb/deployment/CHANNEL` and `/usr/share/omb/release.json`:
 
 - **`stable` (`main` branch):** Git tags `vX.Y.Z`, `.deb` versions `X.Y.Z` (for example `0.2.0`).
 - **`dev` (`dev` branch):** Git tags `vX.Y.Z-dev.N`, `.deb` versions `X.Y.Z~dev.N` (where `~` ensures `0.2.0~dev.N < 0.2.0` in `dpkg`).
@@ -167,4 +167,4 @@ If the server is already installed, system dependencies have not changed, and yo
 sudo omb update --deb ./omb_<version>_amd64.deb
 ```
 
-The CLI automatically locates and verifies `SHA256SUMS` next to the package (or via `--checksums <path>`), backs up all three PostgreSQL databases and `/etc/omb` to `/var/backups/omb/local.<timestamp>`, installs the package, applies cumulative SQL migrations, runs `systemctl daemon-reload`, restarts services, updates `/var/lib/omb-deployment/`, and verifies HTTPS and `omb-boot` health. For full signed repository verification and automated `rollback`, use `offline-deploy.sh update` above.
+The CLI automatically locates and verifies `SHA256SUMS` next to the package (or via `--checksums <path>`), backs up all three PostgreSQL databases and `/etc/omb` to `/var/backups/omb/local.<timestamp>`, installs the package, applies cumulative SQL migrations, runs `systemctl daemon-reload`, restarts services, updates `/var/lib/omb/deployment/`, and verifies HTTPS and `omb-boot` health. For full signed repository verification and automated `rollback`, use `offline-deploy.sh update` above.

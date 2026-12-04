@@ -13,6 +13,7 @@ import (
 
 	"omb/internal/drivers"
 	"omb/internal/nfsstorage"
+	"omb/internal/secureboot"
 	"omb/internal/smbstorage"
 
 	"omb/internal/network"
@@ -969,4 +970,108 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 	})
 	mux.Handle("/", next)
 	return mux
+}
+
+// HandlerWithSecureBoot exposes /secure-boot/* endpoints over the agent socket.
+func HandlerWithSecureBoot(next http.Handler, manager *SecureBootManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /secure-boot/status", func(w http.ResponseWriter, _ *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		status, err := manager.Status()
+		if err != nil {
+			http.Error(w, "secure boot status failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/apply", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			CertDER   []byte `json:"cert_der"`
+			OwnerGUID string `json:"owner_guid"`
+			Subject   string `json:"subject"`
+			KeyPKCS8  []byte `json:"key_pkcs8"`
+		}
+		if !decodeJSONBody(w, r, &req, 256<<10, "invalid secure boot request") {
+			return
+		}
+		status, err := manager.Apply(r.Context(), req.CertDER, req.OwnerGUID, req.Subject, req.KeyPKCS8)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSecureBootRequest) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "secure boot apply failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/restore", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		status, err := manager.Restore(r.Context())
+		if err != nil {
+			http.Error(w, "secure boot restore failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/sign-file", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			PEBase64 []byte `json:"pe_base64"`
+			CertDER  []byte `json:"cert_der"`
+			KeyPKCS8 []byte `json:"key_pkcs8"`
+		}
+		if !decodeJSONBody(w, r, &req, 32<<20, "invalid secure boot sign request") {
+			return
+		}
+		signed, sigs, err := manager.SignFile(r.Context(), req.PEBase64, req.CertDER, req.KeyPKCS8)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSecureBootRequest) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "secure boot sign failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			PEBase64   []byte                       `json:"pe_base64"`
+			Signatures []secureboot.PESignatureInfo `json:"signatures"`
+		}{
+			PEBase64:   signed,
+			Signatures: sigs,
+		})
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, out any, maxBytes int64, errMsg string) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return false
+	}
+	return true
 }

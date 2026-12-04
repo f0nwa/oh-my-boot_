@@ -171,6 +171,11 @@ func main() {
 		CertPath: agent.DefaultControlCertPath,
 		Runner:   agent.ExecDriverCommandRunner{},
 	})
+	secureBoot := &agent.SecureBootManager{
+		TFTPRoot: agent.DefaultSecureBootTFTPRoot,
+		StateDir: filepath.Join(filepath.Dir(*state), "secure-boot"),
+	}
+	handler = agent.HandlerWithSecureBoot(handler, secureBoot)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

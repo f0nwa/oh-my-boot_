@@ -2063,6 +2063,8 @@ var englishMessages = map[string]string{
 	"Нет":                                                        "None",
 	"Размер на сервере":                                          "Size on server",
 	"общий boot.wim":                                             "shared boot.wim",
+	"общий":                                                      "shared",
+	"Размер boot.wim":                                            "boot.wim size",
 	"Только для списка драйверов. В PXE-меню идёт название загрузки.":                          "Only for the driver list. The PXE menu uses the boot entry title.",
 	"Определён по загрузке, при сохранении которой появилась конфигурация":                     "Inferred from the boot entry that created this configuration",
 	"Имя конфигурации сохранено":                                                               "Configuration name saved",

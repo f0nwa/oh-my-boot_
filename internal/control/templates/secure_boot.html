@@ -5,16 +5,10 @@
 <h1>{{t "Сертификаты"}}</h1>
 <p class="lead">{{t "Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA. Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений."}}</p>
 </div>
-{{if and $sb $sb.IsAdmin}}
+{{if and $sb $sb.IsAdmin $sb.HasActive}}
 <div class="page-head-actions">
-{{if $sb.HasActive}}
 <button type="button" class="btn" data-sb-open="gen">{{t "Заменить / CSR…"}}</button>
 <button type="button" class="btn btn-danger" data-sb-disable-open>{{t "Отключить подпись OMB"}}</button>
-{{else}}
-<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Выпустить сертификат OMB"}}</button>
-<button type="button" class="btn" data-sb-open="csr">{{t "Создать CSR"}}</button>
-<button type="button" class="btn" data-sb-open="import">{{t "Импортировать пару"}}</button>
-{{end}}
 </div>
 {{end}}
 </div>
@@ -51,7 +45,7 @@
 <p class="sb-card-sub">{{t "Сейчас сервер отдаёт оригинальные загрузчики iPXE shim 16.1 с подписями Microsoft UEFI CA 2011 / 2023. Чтобы ноутбуки с закрытым 3rd-party CA доверяли только вашему серверу OMB, выпустите собственный сертификат или импортируйте корпоративный."}}</p>
 {{if $sb.IsAdmin}}
 <div class="sb-btn-row">
-<button type="button" class="btn" data-sb-open="gen">{{t "Сгенерировать сертификат в OMB"}}</button>
+<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Выпустить сертификат OMB"}}</button>
 <button type="button" class="btn" data-sb-open="csr">{{t "Выгрузить CSR для УЦ"}}</button>
 <button type="button" class="btn" data-sb-open="import">{{t "Импортировать сертификат и ключ"}}</button>
 </div>

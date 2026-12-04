@@ -524,6 +524,12 @@ case "$1" in
             for db in omb_control omb_images omb_boot; do
                 runuser -u postgres -- psql -Xw -d postgres -c "DROP DATABASE IF EXISTS \\"$db\\" WITH (FORCE);" >/dev/null 2>&1 || true
             done
+            for db in $(runuser -u postgres -- psql -XAt -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'omb\\_restore\\_%' ESCAPE '\\' OR datname LIKE 'omb\\_retained\\_%' ESCAPE '\\';" 2>/dev/null); do
+                case "$db" in
+                    *[!A-Za-z0-9_]*) continue ;;
+                esac
+                runuser -u postgres -- psql -Xw -d postgres -c "DROP DATABASE IF EXISTS \\"$db\\" WITH (FORCE);" >/dev/null 2>&1 || true
+            done
             for role in omb-control omb-images omb-boot; do
                 runuser -u postgres -- psql -Xw -d postgres -c "DROP ROLE IF EXISTS \\"$role\\";" >/dev/null 2>&1 || true
             done

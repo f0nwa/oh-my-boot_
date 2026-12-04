@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"omb/internal/localstorage"
+	"omb/internal/setup"
 )
 
 // UninstallOptions configures `omb uninstall`.
@@ -166,9 +167,19 @@ func (a *App) Uninstall(ctx context.Context, opts UninstallOptions) error {
 		_, _ = a.run(ctx, "systemctl", "reload", "smbd.service")
 	}
 
-	// 5. Drop PostgreSQL databases and roles.
+	// 5. Drop PostgreSQL databases (including any leftover omb_restore_* / omb_retained_* from updates) and roles.
 	a.step(a.t("Удаление баз данных и ролей PostgreSQL…", "Dropping PostgreSQL databases and roles…"))
-	for _, db := range coreOMBDatabases {
+	dbsToDrop := append([]string{}, coreOMBDatabases...)
+	if out, err := a.run(ctx, "runuser", "-u", "postgres", "--", "psql", "-XAt", "-d", "postgres", "-c",
+		`SELECT datname FROM pg_database WHERE datname LIKE 'omb\_restore\_%' ESCAPE '\' OR datname LIKE 'omb\_retained\_%' ESCAPE '\'`); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			name := strings.TrimSpace(line)
+			if name != "" && !strings.ContainsAny(name, "\"';\\ \t\r") {
+				dbsToDrop = append(dbsToDrop, name)
+			}
+		}
+	}
+	for _, db := range dbsToDrop {
 		_, _ = a.run(ctx, "runuser", "-u", "postgres", "--", "psql", "-Xw", "-d", "postgres", "-c",
 			fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, db))
 	}
@@ -199,7 +210,13 @@ func (a *App) Uninstall(ctx context.Context, opts UninstallOptions) error {
 
 	// 8. Purge Debian package if installed.
 	a.step(a.t("Удаление пакета omb…", "Purging omb package…"))
-	_, _ = a.run(ctx, "apt-get", "purge", "-y", "omb")
+	if out, err := a.runSpec(ctx, setup.CmdSpec{
+		Name: "apt-get",
+		Args: []string{"purge", "-y", "omb"},
+		Env:  []string{"DEBIAN_FRONTEND=noninteractive"},
+	}); err != nil {
+		fmt.Fprintf(a.out(), "  %s %s: %v (%s)\n", a.amber("!"), a.t("Не удалось удалить пакет omb автоматически; выполните вручную: sudo apt-get purge -y omb", "Failed to purge omb package automatically; run manually: sudo apt-get purge -y omb"), err, strings.TrimSpace(string(out)))
+	}
 
 	fmt.Fprintf(a.out(), "\n%s %s\n", a.green("✓"), a.t("OMB полностью удалён с сервера.", "OMB has been cleanly removed from the server."))
 	if plan.DataDir != "" {

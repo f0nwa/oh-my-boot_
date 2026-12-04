@@ -3157,6 +3157,7 @@ var englishMessages = map[string]string{
 	"Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA. Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений.": "Custom EFI bootloader signing certificate for laptops without the Microsoft 3rd-party UEFI CA. The signature is appended alongside stock Microsoft signatures so standard machines keep booting unchanged.",
 	"Заменить / CSR…":                                 "Replace / CSR…",
 	"Отключить подпись OMB":                           "Disable OMB signing",
+	"Настроить сертификат":                            "Configure certificate",
 	"Выпустить сертификат OMB":                        "Issue OMB certificate",
 	"Создать CSR":                                     "Create CSR",
 	"Импортировать пару":                              "Import pair",

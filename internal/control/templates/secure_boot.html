@@ -45,9 +45,7 @@
 <p class="sb-card-sub">{{t "Сейчас сервер отдаёт оригинальные загрузчики iPXE shim 16.1 с подписями Microsoft UEFI CA 2011 / 2023. Чтобы ноутбуки с закрытым 3rd-party CA доверяли только вашему серверу OMB, выпустите собственный сертификат или импортируйте корпоративный."}}</p>
 {{if $sb.IsAdmin}}
 <div class="sb-btn-row">
-<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Выпустить сертификат OMB"}}</button>
-<button type="button" class="btn" data-sb-open="csr">{{t "Выгрузить CSR для УЦ"}}</button>
-<button type="button" class="btn" data-sb-open="import">{{t "Импортировать сертификат и ключ"}}</button>
+<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Настроить сертификат"}}</button>
 </div>
 {{end}}
 </section>

@@ -1006,6 +1006,8 @@ tr.is-migrating td{background:var(--draft-bg)}
 .answer-target-cell .chips{gap:4px}
 .answer-target-cell .chip{font-size:11px;padding:1px 6px}
 .answers-table .answer-use-link{display:block;margin-top:4px;font-size:12px}
+.answers-table .answer-use-link:first-child{margin-top:0}
+.answers-table .answer-use-meta{display:block;margin-top:4px;color:var(--muted);font-size:11px;font-family:var(--mono)}
 .answers-table .answer-state{white-space:nowrap}
 .answers-table time{font-variant-numeric:tabular-nums;white-space:nowrap}
 .answers-table .answer-time-cell time{display:block}
@@ -1018,8 +1020,8 @@ tr.is-migrating td{background:var(--draft-bg)}
 .answer-check-item{font-size:12px;line-height:1.35}
 .answer-check-item .answer-meta{margin-top:1px}
 .answer-check-image{color:var(--text-2);font-weight:500}
-.answer-check-history{display:block;margin:5px 0 0;padding:0;min-height:0;border:0;border-radius:0;background:none;color:var(--text);font-size:12px;text-decoration:underline;text-underline-offset:3px}
-.answer-check-history:hover{background:none}
+.answer-check-history{display:block;margin:5px auto 0;padding:0;min-height:0;border:0;border-radius:0;background:none;color:var(--text-2);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.answer-check-history:hover{background:none;color:var(--text)}
 .answer-check-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;text-align:left;white-space:normal}
 .answer-check-title{overflow-wrap:anywhere}
 .answer-check-options{display:flex;flex-wrap:wrap;gap:10px 20px;border:0;padding:0;margin:0}

@@ -3114,4 +3114,5 @@ var englishMessages = map[string]string{
 	"Скачать JSON": "Download JSON",
 	"Не удалось загрузить отчёт об установке": "Failed to load installation report",
 	"Не удалось сформировать отчёт":           "Failed to format installation report",
+	"OMB передаст выбранный boot.wim в wimboot как есть — собственный startnet.cmd / winpeshl.ini не изменяется.": "OMB will pass the selected boot.wim to wimboot as-is — your startnet.cmd / winpeshl.ini is not modified.",
 }

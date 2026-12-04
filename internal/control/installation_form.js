@@ -451,14 +451,21 @@
   function renderSlotCard(container, opts) {
     if (!container) return;
     container.textContent = "";
-    container.className = "wim-slot" + (opts.isOverride ? " is-override" : "") + (opts.isEmpty ? " is-empty" : "");
+    container.className = "wim-slot" +
+      (opts.isOverride ? " is-override" : "") +
+      (opts.isEmpty ? " is-empty" : "") +
+      (opts.inline ? " wim-slot-inline" : "");
 
-    var head = el("div", "wim-slot-head");
-    head.appendChild(el("span", "wim-slot-label", opts.slotLabel));
-    if (opts.originText) {
-      head.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
+    if (opts.slotLabel || opts.originText) {
+      var head = el("div", "wim-slot-head");
+      if (opts.slotLabel) {
+        head.appendChild(el("span", "wim-slot-label", opts.slotLabel));
+      }
+      if (opts.originText) {
+        head.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
+      }
+      container.appendChild(head);
     }
-    container.appendChild(head);
 
     var main = el("div", "wim-slot-main");
     main.appendChild(el("div", "wim-slot-title" + (opts.isEmpty ? " muted" : ""), opts.title));
@@ -608,22 +615,18 @@
       specs.push({ text: en ? "As-is" : "Как есть", cls: "chip-ok" });
       renderSlotCard(customWinPESlot, {
         kind: "custom_boot",
-        label: en ? "WinPE environment · boot.wim" : "Среда WinPE · boot.wim",
-        originBadge: en ? "Standalone file" : "Отдельный файл",
-        originClass: "chip-file",
+        inline: true,
         title: bootItem.title,
         pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
-        specs: specs,
+        specs: [{ text: en ? "Standalone file" : "Отдельный файл", cls: "chip-file" }].concat(specs),
         canPick: !isEditPage,
-        pickLabel: en ? "Change…" : "Выбрать другой…",
+        pickLabel: en ? "Change…" : "Изменить…",
         fixedNote: isEditPage ? (en ? "Fixed for this entry" : "Закреплён за загрузкой") : ""
       });
     } else {
       renderSlotCard(customWinPESlot, {
         kind: "custom_boot",
-        label: en ? "WinPE environment · boot.wim" : "Среда WinPE · boot.wim",
-        originBadge: en ? "Not selected" : "Не выбран",
-        originClass: "chip-warn",
+        inline: true,
         title: en ? "No standalone boot.wim uploaded" : "Нет загруженных отдельных boot.wim",
         isEmpty: true,
         emptyLinkHref: "/images?tab=boot",

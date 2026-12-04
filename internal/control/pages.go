@@ -524,6 +524,7 @@ func parsePages(lang string) *template.Template {
 		"installImageFilterList": installImageFilters,
 		"indexCount":             func(n int) string { return indexCountLabel(lang, n) },
 		"size":            func(n int64) string { return humanSize(lang, n) },
+		"sharePct":        func(part, total int64) string { return formatSharePct(lang, part, total) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
 		"queuePos":        func(i int) int { return i + 1 },
 		"hasEnoughSpace":  func(free, size int64) bool { return free >= size+(512<<20) },

@@ -383,7 +383,68 @@
     }
   }
 
+  var activeArtifactFilter = 'all';
+
+  function formatArtifactBytes(bytes) {
+    var isEn = document.documentElement && document.documentElement.lang === 'en';
+    var units = isEn ? ['B', 'KB', 'MB', 'GB', 'TB'] : ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+    if (!bytes || bytes <= 0) return '0 ' + units[0];
+    var v = bytes;
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) {
+      v = v / 1024;
+      i++;
+    }
+    var num = i === 0 ? String(Math.round(v)) : v.toFixed(1);
+    if (!isEn) num = num.replace('.', ',');
+    return num + ' ' + units[i];
+  }
+
+  function applyArtifactFilter(cat) {
+    var filterBar = document.getElementById('artifacts-filters');
+    var tbody = document.getElementById('artifacts-tbody');
+    var summary = document.getElementById('artifacts-summary');
+    if (!filterBar || !tbody) return;
+    var targetCat = cat || 'all';
+    if (targetCat !== 'all' && !filterBar.querySelector('[data-artifact-filter="' + targetCat + '"]')) {
+      targetCat = 'all';
+    }
+    activeArtifactFilter = targetCat;
+    filterBar.querySelectorAll('[data-artifact-filter]').forEach(function (btn) {
+      var isActive = btn.getAttribute('data-artifact-filter') === targetCat;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+    var shown = 0;
+    var sumBytes = 0;
+    tbody.querySelectorAll('tr').forEach(function (row) {
+      var match = targetCat === 'all' ||
+        (targetCat === 'orphan' ? row.getAttribute('data-artifact-orphan') === '1' : row.getAttribute('data-artifact-cat') === targetCat);
+      row.hidden = !match;
+      if (match) {
+        shown++;
+        sumBytes += Number(row.getAttribute('data-artifact-bytes') || 0);
+      }
+    });
+    if (summary) {
+      if (targetCat === 'all') {
+        var tc = summary.getAttribute('data-total-count');
+        var ts = summary.getAttribute('data-total-size');
+        if (tc && ts) summary.textContent = tc + ' · ' + ts;
+      } else {
+        summary.textContent = shown + ' · ' + formatArtifactBytes(sumBytes);
+      }
+    }
+  }
+
   document.addEventListener('click', function (event) {
+    var artFilterBtn = event.target.closest('[data-artifact-filter]');
+    if (artFilterBtn) {
+      event.preventDefault();
+      applyArtifactFilter(artFilterBtn.getAttribute('data-artifact-filter'));
+      return;
+    }
+
     var copyBtn = event.target.closest('[data-copy], [data-copy-target]');
     if (copyBtn) {
       event.preventDefault();
@@ -693,5 +754,11 @@
 
   document.addEventListener('omb:operations', function (event) {
     if (recoveryDialog && recoveryDialog.open) renderHashLive(event.detail.hash_index);
+  });
+
+  document.addEventListener('omb:bulk-sync', function () {
+    if (activeArtifactFilter !== 'all') {
+      applyArtifactFilter(activeArtifactFilter);
+    }
   });
 })();

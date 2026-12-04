@@ -212,3 +212,86 @@ func TestSortServerArtifacts(t *testing.T) {
 		t.Fatalf("unexpected downloads desc sort: %+v", r4)
 	}
 }
+
+func TestArtifactDriversSummaryCountsAndSharePct(t *testing.T) {
+	wimKey := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	view := buildStorageSpaceView(storageSpaceInput{
+		Catalog: images.Catalog{
+			Storages: []images.Storage{{ID: 5, Name: "DSM", Kind: "smb", State: "ready", Total: 10000, Free: 5000}},
+		},
+		Report: &agent.DiskUsageReport{
+			WindowsProfiles:      map[int64]int64{1: 500, 99: 100},
+			WindowsDriverWIMs:    map[string]int64{wimKey: 600},
+			WindowsDriverConfigs: map[int64]int64{10: 50},
+			DriverPackagesBytes:  200,
+			UbuntuSources:        map[int64]int64{3: 150},
+			UEFICAUSBBytes:       400,
+		},
+		WindowsProfiles: []WindowsProfile{
+			{WindowsProfileSource: WindowsProfileSource{StorageID: 5, Path: "win11.iso", Title: "Windows 11 26H2"}, ID: 1},
+		},
+		DriverPackages: []DriverPackage{
+			{SHA256: "sha-b", Title: "VirtIO SCSI"},
+			{SHA256: "sha-a", Title: "VirtIO Net"},
+			{SHA256: "sha-c", Title: "Intel RST"},
+		},
+		DriverConfigs: []DriverConfig{
+			{
+				ID:        10,
+				ProfileID: 1,
+				Title:     "All drivers",
+				Build:     agent.DriverBuildResult{WIMKey: wimKey},
+				PackageINFs: []agent.SelectedINF{
+					{PackageSHA256: "sha-b", INFPath: "vioscsi.inf"},
+					{PackageSHA256: "sha-a", INFPath: "netkvm.inf"},
+					{PackageSHA256: "sha-c", INFPath: "iastor.inf"},
+					{PackageSHA256: "sha-a", INFPath: "netkvm2.inf"},
+				},
+			},
+		},
+		BootProfiles: []BootProfile{
+			{ID: 2, Kind: BootProfileUbuntuISO, Title: "Ubuntu 24.04", UbuntuSourceID: 3, UbuntuStorageID: 5},
+		},
+	})
+
+	if view.ArtifactCounts != (artifactCategoryCounts{Total: 6, BootWIM: 2, Drivers: 2, Ubuntu: 1, Cache: 1, Orphan: 1}) {
+		t.Fatalf("unexpected ArtifactCounts: %+v", view.ArtifactCounts)
+	}
+	var foundDrv, foundPkg bool
+	for _, a := range view.Artifacts {
+		if a.Category == artifactCategoryDrivers && a.Detail == "драйверный boot.wim" {
+			foundDrv = true
+			if a.DriversSummary != "Intel RST, VirtIO Net +1" {
+				t.Fatalf("DriversSummary = %q, want %q", a.DriversSummary, "Intel RST, VirtIO Net +1")
+			}
+			if a.StorageName != "DSM" {
+				t.Fatalf("StorageName = %q, want DSM", a.StorageName)
+			}
+		}
+		if a.Title == "Пакеты драйверов WinPE" {
+			foundPkg = true
+			if len(a.Links) != 1 || !a.Links[0].IsSection {
+				t.Fatalf("expected IsSection on driver packages link: %+v", a.Links)
+			}
+		}
+	}
+	if !foundDrv || !foundPkg {
+		t.Fatalf("missing expected driver rows: foundDrv=%v foundPkg=%v", foundDrv, foundPkg)
+	}
+
+	if got := formatSharePct("ru", 669, 6900); got != "9,7%" {
+		t.Fatalf("formatSharePct ru = %q, want 9,7%%", got)
+	}
+	if got := formatSharePct("en", 669, 6900); got != "9.7%" {
+		t.Fatalf("formatSharePct en = %q, want 9.7%%", got)
+	}
+	if got := formatSharePct("ru", 1, 10000); got != "<0,1%" {
+		t.Fatalf("formatSharePct tiny ru = %q, want <0,1%%", got)
+	}
+	if got := formatSharePct("en", 1, 10000); got != "<0.1%" {
+		t.Fatalf("formatSharePct tiny en = %q, want <0.1%%", got)
+	}
+	if got := formatSharePct("ru", 0, 100); got != "" {
+		t.Fatalf("formatSharePct zero = %q, want empty", got)
+	}
+}

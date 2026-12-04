@@ -813,8 +813,38 @@ td .mono.muted{color:var(--muted)}
 .space-sub{font-size:12px;color:var(--muted);margin-top:2px}
 .table-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:10px 16px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .table-head h2{margin:0;font-size:14px}
-.artifact-title{display:inline-flex;align-items:center;gap:8px;font-weight:500}
-.artifact-links{display:flex;flex-wrap:wrap;gap:4px 10px}
+.artifact-table-head{align-items:center}
+.artifact-head-left{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.artifact-head-summary{font-size:12px;font-variant-numeric:tabular-nums}
+.artifact-filter-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.artifact-fchip{appearance:none;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:5px;border:1px solid var(--line-strong);background:transparent;color:var(--text-2);font:500 12px/1.2 var(--sans);cursor:pointer;transition:border-color .12s,color .12s,background-color .12s}
+.artifact-fchip:hover{color:var(--text);border-color:var(--muted)}
+.artifact-fchip.active{background:var(--chip);border-color:var(--muted);color:var(--text);font-weight:600}
+.artifact-fchip .fc-cnt{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.artifact-fchip.active .fc-cnt{color:var(--text-2)}
+.artifact-fchip.is-warn{border-color:var(--draft-line);color:var(--accent-ink)}
+.artifact-fchip.is-warn.active{background:var(--draft-bg);border-color:var(--accent);color:var(--accent-ink)}
+.artifacts-table .art-col-main{width:44%}
+.artifacts-table .art-col-links{width:38%}
+.artifacts-table .art-col-size{width:18%}
+.art-cell{display:flex;align-items:flex-start;gap:9px}
+.art-cell .cat-sq{margin-top:5px}
+.art-main{min-width:0}
+.art-name{font-weight:500;color:var(--text);line-height:1.35}
+.art-sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:2px;font-size:11.5px;color:var(--muted);line-height:1.35}
+.art-sep{color:var(--faint)}
+.art-drv-list{color:var(--text-2)}
+.art-iso-src{display:inline-flex;align-items:center;gap:4px}
+.art-storage-tag{display:inline-flex;align-items:center;padding:0 5px;border-radius:3px;background:var(--chip);color:var(--text-2);font:500 11px/1.45 var(--sans)}
+.badge-orphan{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;background:var(--draft-bg);border:1px solid var(--draft-line);color:var(--accent-ink);font:500 11px/1.3 var(--sans)}
+.artifact-link-pills{display:flex;flex-wrap:wrap;gap:5px}
+.artifact-link-pill{display:inline-flex;align-items:center;padding:3px 8px;border-radius:5px;border:1px solid var(--line-strong);background:var(--bg);color:var(--text);text-decoration:none;font-size:12px;line-height:1.25;transition:border-color .12s,background-color .12s}
+.artifact-link-pill:hover{border-color:var(--accent);background:var(--draft-bg);color:var(--text)}
+.artifact-link-pill.is-section{border-style:dashed;color:var(--text-2)}
+.artifact-link-pill.is-section:hover{color:var(--text);border-style:solid;border-color:var(--accent)}
+.art-size-top{display:inline-flex;align-items:baseline;justify-content:flex-end;gap:8px;white-space:nowrap}
+.art-size-val{font-weight:500;color:var(--text);font-variant-numeric:tabular-nums}
+.art-size-pct{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:36px;text-align:right}
 .num-col{text-align:right}
 .kv-list li>.seg-bar-sm{flex-basis:100%;margin-top:4px}
 .kv-list li>.space-meta{flex-basis:100%;margin-top:2px}
@@ -1770,7 +1800,8 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .lib-table .col-check{text-align:center}
 .lib-table .col-check input[type=checkbox]{margin:0 auto;display:block}
 .lib-table th.col-mid,.lib-table td.col-mid{text-align:center}
-.lib-table td.col-mid .status,.lib-table td.col-mid .chips,.lib-table td.col-mid .artifact-links,.lib-table td.col-mid .answer-state{justify-content:center}
+.lib-table th.col-right,.lib-table td.col-right{text-align:right}
+.lib-table td.col-mid .status,.lib-table td.col-mid .chips,.lib-table td.col-mid .answer-state{justify-content:center}
 .lib-table td.col-mid .storage-warning{justify-content:center}
 .install-rev-inline{display:inline-block;margin-top:2px;font-variant-numeric:tabular-nums}
 .install-rev-inline a{color:var(--text)}

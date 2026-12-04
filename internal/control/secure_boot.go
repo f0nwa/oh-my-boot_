@@ -276,8 +276,16 @@ func (s *Server) secureBootDownloadKit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось собрать комплект Secure Boot", http.StatusInternalServerError)
 		return
 	}
+	short := active.CertSHA256
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	filename := "omb-secureboot-kit.zip"
+	if short != "" {
+		filename = fmt.Sprintf("omb-secureboot-kit-%s.zip", short)
+	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="omb-secureboot-kit.zip"`)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(kitZip)
 }
@@ -473,6 +481,7 @@ func (s *Server) secureBootCompleteCSR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось расшифровать закрытый ключ CSR", http.StatusInternalServerError)
 		return
 	}
+	defer clear(keyPKCS8)
 	bundle, err := secureboot.CompleteCSR(certBytes, keyPKCS8, pending.OwnerGUID)
 	if err != nil {
 		http.Error(w, "Сертификат не соответствует ключу CSR", http.StatusBadRequest)
@@ -609,6 +618,7 @@ func (s *Server) secureBootResign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось расшифровать закрытый ключ", http.StatusInternalServerError)
 		return
 	}
+	defer clear(keyPKCS8)
 	if _, err := sbAgent.ApplySecureBoot(r.Context(), active.CertDER, active.OwnerGUID, active.Subject, keyPKCS8); err != nil {
 		http.Error(w, "Не удалось подписать загрузчики UEFI", http.StatusServiceUnavailable)
 		return

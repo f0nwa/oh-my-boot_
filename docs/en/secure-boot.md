@@ -92,7 +92,7 @@ For our own boot chain, we can generate a key pair, enroll its **public certific
 
 ### Custom OMB Secure Boot certificate
 
-Under **System → Security → Secure Boot** you can configure an internal signing certificate for OMB bootloaders:
+Under **System → Secure Boot** you can configure an internal signing certificate for OMB bootloaders:
 
 - **Three provisioning modes:** generate a self-signed RSA-3072 certificate directly in the panel, create a CSR to be signed by an internal CA, or import an existing certificate and private key pair.
 - **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.

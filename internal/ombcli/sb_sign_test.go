@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"omb/internal/secureboot"
+	"omb/internal/setup"
 )
 
 func buildTestPE64(t *testing.T) []byte {
@@ -173,5 +174,80 @@ func TestSBSignErrors(t *testing.T) {
 	}
 	if err := app.SBSign(context.Background(), SBSignOptions{InputPath: badFile}); err == nil {
 		t.Fatal("expected error for non-PE file")
+	}
+}
+
+type mockSBSignRunner struct {
+	gotSpec setup.CmdSpec
+	bundle  secureboot.CertBundle
+}
+
+func (m *mockSBSignRunner) Run(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+	m.gotSpec = spec
+	return secureboot.SignPEAppend(spec.Stdin, m.bundle.CertDER, m.bundle.KeyPKCS8)
+}
+
+func TestSBSignViaControlCtlRunuser(t *testing.T) {
+	bundle, err := secureboot.GenerateSelfSigned("OMB ControlCtl Runner", "OMB", 5)
+	if err != nil {
+		t.Fatalf("GenerateSelfSigned: %v", err)
+	}
+
+	root := t.TempDir()
+	envPath := filepath.Join(root, "etc", "omb", "control.env")
+	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envPath, []byte("OMB_CONTROL_DATABASE_URL=\"postgres:///omb_control?user=omb-control\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pe := buildTestPE64(t)
+	inPath := filepath.Join(root, "input.efi")
+	outPath := filepath.Join(root, "output.efi")
+	if err := os.WriteFile(inPath, pe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &mockSBSignRunner{bundle: bundle}
+	var stdout bytes.Buffer
+	app := &App{
+		RootDir: root,
+		Lang:    "en",
+		Out:     &stdout,
+		Euid:    func() int { return 0 },
+		Runner:  runner,
+	}
+
+	if err := app.SBSign(context.Background(), SBSignOptions{
+		InputPath:  inPath,
+		OutputPath: outPath,
+	}); err != nil {
+		t.Fatalf("SBSign via runuser: %v", err)
+	}
+
+	if runner.gotSpec.Name != "runuser" {
+		t.Fatalf("runner Name = %q, want runuser", runner.gotSpec.Name)
+	}
+	argsJoined := strings.Join(runner.gotSpec.Args, " ")
+	for _, want := range []string{"-u omb-control", "/usr/bin/omb-controlctl", "sb-sign-stdin", "OMB_CONTROL_DATABASE_URL=postgres:///omb_control?user=omb-control", "OMB_SECRETS_KEY=/etc/omb/secrets.key"} {
+		if !strings.Contains(argsJoined, want) {
+			t.Fatalf("runner Args %q missing %q", argsJoined, want)
+		}
+	}
+	if !bytes.Equal(runner.gotSpec.Stdin, pe) {
+		t.Fatal("runner Stdin did not match input PE bytes")
+	}
+
+	signed, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs, err := secureboot.VerifyPESignatures(signed)
+	if err != nil || len(sigs) != 1 || !sigs[0].DigestOK || !strings.EqualFold(sigs[0].CertSHA256, bundle.SHA256) {
+		t.Fatalf("unexpected sigs: %+v err=%v", sigs, err)
+	}
+	if !strings.Contains(stdout.String(), "Signed file: "+outPath) {
+		t.Fatalf("unexpected stdout:\n%s", stdout.String())
 	}
 }

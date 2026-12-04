@@ -202,11 +202,19 @@ func (m *SecureBootManager) Apply(ctx context.Context, certDER []byte, ownerGUID
 	if err != nil {
 		return SecureBootAgentStatus{}, err
 	}
-	if err := os.MkdirAll(originalsDir, 0o755); err != nil {
-		return SecureBootAgentStatus{}, fmt.Errorf("create secure boot originals dir: %w", err)
+
+	type plannedApplyItem struct {
+		rel          string
+		tftpPath     string
+		origPath     string
+		origBytes    []byte
+		saveOrig     bool
+		signedBytes  []byte
+		signedSHA256 string
 	}
 
-	signedFiles := make(map[string]string, len(secureBootTargets))
+	// Phase 1: read all targets and sign them in memory before any disk write.
+	plan := make([]plannedApplyItem, 0, len(secureBootTargets))
 	for _, rel := range secureBootTargets {
 		if err := ctx.Err(); err != nil {
 			return SecureBootAgentStatus{}, err
@@ -234,12 +242,13 @@ func (m *SecureBootManager) Apply(ctx context.Context, certDER []byte, ownerGUID
 			}
 		}
 
-		var origBytes []byte
+		var (
+			origBytes []byte
+			saveOrig  bool
+		)
 		if origMissing || !signedByPrev {
-			if err := writeFileAtomic(origPath, curBytes, 0o644); err != nil {
-				return SecureBootAgentStatus{}, fmt.Errorf("save original %s: %w", rel, err)
-			}
 			origBytes = curBytes
+			saveOrig = true
 		} else {
 			origBytes, err = os.ReadFile(origPath)
 			if err != nil {
@@ -251,12 +260,42 @@ func (m *SecureBootManager) Apply(ctx context.Context, certDER []byte, ownerGUID
 		if err != nil {
 			return SecureBootAgentStatus{}, fmt.Errorf("sign %s: %w", rel, err)
 		}
-		if err := writeFileAtomic(tftpPath, signedBytes, 0o644); err != nil {
-			return SecureBootAgentStatus{}, fmt.Errorf("write signed %s: %w", rel, err)
-		}
 
 		sum := sha256.Sum256(signedBytes)
-		signedFiles[rel] = hex.EncodeToString(sum[:])
+		plan = append(plan, plannedApplyItem{
+			rel:          rel,
+			tftpPath:     tftpPath,
+			origPath:     origPath,
+			origBytes:    origBytes,
+			saveOrig:     saveOrig,
+			signedBytes:  signedBytes,
+			signedSHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+
+	if err := ctx.Err(); err != nil {
+		return SecureBootAgentStatus{}, err
+	}
+
+	// Phase 2: write planned originals, then signed EFI binaries, then state.json.
+	if err := os.MkdirAll(originalsDir, 0o750); err != nil {
+		return SecureBootAgentStatus{}, fmt.Errorf("create secure boot originals dir: %w", err)
+	}
+	for _, item := range plan {
+		if !item.saveOrig {
+			continue
+		}
+		if err := writeFileAtomic(item.origPath, item.origBytes, 0o644); err != nil {
+			return SecureBootAgentStatus{}, fmt.Errorf("save original %s: %w", item.rel, err)
+		}
+	}
+
+	signedFiles := make(map[string]string, len(plan))
+	for _, item := range plan {
+		if err := writeFileAtomic(item.tftpPath, item.signedBytes, 0o644); err != nil {
+			return SecureBootAgentStatus{}, fmt.Errorf("write signed %s: %w", item.rel, err)
+		}
+		signedFiles[item.rel] = item.signedSHA256
 	}
 
 	newState := SecureBootState{

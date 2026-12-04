@@ -183,6 +183,7 @@ UNIT_TO_SVC = {
 HELPER_TO_SVC = {
     "usr/lib/omb/omb-prepare-ubuntu-source": "agent",
     "usr/lib/omb/fetch-ipxe": "agent",
+    "usr/lib/omb/omb-sbcheck.exe": "agent",
 }
 DB_TO_SVC = {
     "omb_control": "control",

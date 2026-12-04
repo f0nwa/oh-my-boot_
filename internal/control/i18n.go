@@ -3255,4 +3255,5 @@ var englishMessages = map[string]string{
 	"Не удалось отключить сертификат Secure Boot":     "Failed to disable Secure Boot certificate",
 	"Подпись OMB отключена, восстановлены штатные загрузчики": "OMB signing disabled and stock bootloaders restored",
 	"Сертификат OMB":                                  "OMB certificate",
+	"Запрос больше 256 КиБ":                           "Request exceeds 256 KiB",
 }

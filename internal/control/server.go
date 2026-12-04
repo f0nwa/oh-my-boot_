@@ -698,6 +698,17 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			} else if r.Pattern == "POST /drivers/packages/export" {
 				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				err = r.ParseForm()
+			} else if r.Pattern == "POST /secure-boot/import" || r.Pattern == "POST /secure-boot/csr/complete" {
+				r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+				err = r.ParseMultipartForm(256 << 10)
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
+				var sizeError *http.MaxBytesError
+				if errors.As(err, &sizeError) {
+					http.Error(w, translate(normalizeLanguage(user.Language), "Запрос больше 256 КиБ"), http.StatusRequestEntityTooLarge)
+					return
+				}
 			} else if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 				r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 				err = r.ParseMultipartForm(64 << 10)

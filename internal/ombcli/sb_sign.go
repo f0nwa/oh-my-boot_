@@ -4,15 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"omb/internal/control"
 	"omb/internal/secureboot"
+	"omb/internal/setup"
 )
 
 // ActiveSecureBootCert holds the decrypted signing material for `omb sb-sign`.
@@ -60,15 +57,33 @@ func (a *App) SBSign(ctx context.Context, opts SBSignOptions) error {
 		return fmt.Errorf("%s: %w", a.t("не удалось прочитать входной файл", "failed to read input file"), err)
 	}
 
-	cert, err := a.loadActiveSecureBootCert(ctx)
-	if err != nil {
-		return err
-	}
-	defer clear(cert.KeyPKCS8)
+	var (
+		signedBytes []byte
+		expectedSHA string
+		subject     string
+	)
+	if a.LoadActiveSecureBootCert != nil {
+		cert, err := a.LoadActiveSecureBootCert(ctx)
+		if err != nil {
+			return err
+		}
+		defer clear(cert.KeyPKCS8)
 
-	signedBytes, err := secureboot.SignPEAppend(inputBytes, cert.CertDER, cert.KeyPKCS8)
-	if err != nil {
-		return fmt.Errorf("%s: %w", a.t("не удалось подписать EFI-файл", "failed to sign EFI file"), err)
+		signedBytes, err = secureboot.SignPEAppend(inputBytes, cert.CertDER, cert.KeyPKCS8)
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.t("не удалось подписать EFI-файл", "failed to sign EFI file"), err)
+		}
+		expectedSHA = cert.CertSHA256
+		if expectedSHA == "" && len(cert.CertDER) > 0 {
+			sum := sha256.Sum256(cert.CertDER)
+			expectedSHA = hex.EncodeToString(sum[:])
+		}
+		subject = cert.Subject
+	} else {
+		signedBytes, err = a.signPEViaControlCtl(ctx, inputBytes)
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.t("не удалось подписать EFI-файл", "failed to sign EFI file"), err)
+		}
 	}
 
 	sigs, err := secureboot.VerifyPESignatures(signedBytes)
@@ -76,21 +91,25 @@ func (a *App) SBSign(ctx context.Context, opts SBSignOptions) error {
 		return fmt.Errorf("%s: %w", a.t("не удалось проверить подписи результата", "failed to verify signed output"), err)
 	}
 
-	expectedSHA := cert.CertSHA256
-	if expectedSHA == "" && len(cert.CertDER) > 0 {
-		sum := sha256.Sum256(cert.CertDER)
-		expectedSHA = hex.EncodeToString(sum[:])
-	}
 	ombSigValid := false
-	for _, s := range sigs {
-		if s.DigestOK && strings.EqualFold(s.CertSHA256, expectedSHA) {
+	if expectedSHA != "" {
+		for _, s := range sigs {
+			if s.DigestOK && strings.EqualFold(s.CertSHA256, expectedSHA) {
+				ombSigValid = true
+				break
+			}
+		}
+	} else if len(sigs) > 0 {
+		last := sigs[len(sigs)-1]
+		if last.DigestOK {
 			ombSigValid = true
-			break
+			expectedSHA = last.CertSHA256
+			subject = last.Subject
 		}
 	}
 	if !ombSigValid {
 		return fmt.Errorf("%s", a.t(
-			"подпись сертификатом OMB не прошла проверку после записи",
+			"подпись сертификатом OMB не прошла проверку после подписи",
 			"OMB certificate signature failed verification",
 		))
 	}
@@ -112,8 +131,8 @@ func (a *App) SBSign(ctx context.Context, opts SBSignOptions) error {
 		fmt.Sprintf("Файл подписан: %s", outputPath),
 		fmt.Sprintf("Signed file: %s", outputPath),
 	))
-	if cert.Subject != "" {
-		a.printKV(a.t("Сертификат:", "Certificate:"), cert.Subject)
+	if subject != "" {
+		a.printKV(a.t("Сертификат:", "Certificate:"), subject)
 	}
 	if shortSHA != "" {
 		a.printKV("SHA-256:", shortSHA)
@@ -122,65 +141,33 @@ func (a *App) SBSign(ctx context.Context, opts SBSignOptions) error {
 	return nil
 }
 
-func (a *App) loadActiveSecureBootCert(ctx context.Context) (ActiveSecureBootCert, error) {
-	if a.LoadActiveSecureBootCert != nil {
-		return a.LoadActiveSecureBootCert(ctx)
-	}
-
+func (a *App) signPEViaControlCtl(ctx context.Context, inputBytes []byte) ([]byte, error) {
 	envPath := a.resolve(DefaultControlEnvPath)
 	envMap, err := ParseEnvFile(envPath)
 	if err != nil {
-		return ActiveSecureBootCert{}, fmt.Errorf("read %s: %w", DefaultControlEnvPath, err)
+		return nil, fmt.Errorf("read %s: %w", DefaultControlEnvPath, err)
 	}
 	dsn := strings.TrimSpace(envMap["OMB_CONTROL_DATABASE_URL"])
 	if dsn == "" {
 		dsn = strings.TrimSpace(envMap["OMB_CONTROL_DSN"])
 	}
 	if dsn == "" {
-		return ActiveSecureBootCert{}, fmt.Errorf("OMB_CONTROL_DATABASE_URL is missing in %s", DefaultControlEnvPath)
+		return nil, fmt.Errorf("OMB_CONTROL_DATABASE_URL is missing in %s", DefaultControlEnvPath)
 	}
 	secretsKeyPath := strings.TrimSpace(envMap["OMB_SECRETS_KEY"])
 	if secretsKeyPath == "" {
 		secretsKeyPath = DefaultSecretsKeyPath
 	}
 
-	box, err := control.LoadSecretBox(a.resolve(secretsKeyPath))
-	if err != nil {
-		if errors.Is(err, control.ErrSecretsKeyMissing) {
-			return ActiveSecureBootCert{}, fmt.Errorf("%s (%s)", a.t(
-				"ключ шифрования секретов не найден",
-				"secrets encryption key not found",
-			), secretsKeyPath)
-		}
-		return ActiveSecureBootCert{}, fmt.Errorf("load secrets key: %w", err)
-	}
-
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return ActiveSecureBootCert{}, fmt.Errorf("connect omb_control database: %w", err)
-	}
-	defer pool.Close()
-
-	store := control.Store{Pool: pool}
-	rec, ok, err := store.ActiveSecureBootCert(ctx)
-	if err != nil {
-		return ActiveSecureBootCert{}, fmt.Errorf("query active secure boot certificate: %w", err)
-	}
-	if !ok {
-		return ActiveSecureBootCert{}, fmt.Errorf("%s", a.t(
-			"активный собственный сертификат Secure Boot не настроен",
-			"no active custom Secure Boot certificate is configured",
-		))
-	}
-
-	keyPKCS8, err := control.DecryptSecureBootKey(box, rec.KeyEnc)
-	if err != nil {
-		return ActiveSecureBootCert{}, fmt.Errorf("decrypt secure boot private key: %w", err)
-	}
-	return ActiveSecureBootCert{
-		CertDER:    rec.CertDER,
-		KeyPKCS8:   keyPKCS8,
-		Subject:    rec.Subject,
-		CertSHA256: rec.CertSHA256,
-	}, nil
+	return a.runSpec(ctx, setup.CmdSpec{
+		Name: "runuser",
+		Args: []string{
+			"-u", "omb-control", "--",
+			"env",
+			"OMB_CONTROL_DATABASE_URL=" + dsn,
+			"OMB_SECRETS_KEY=" + secretsKeyPath,
+			"/usr/bin/omb-controlctl", "sb-sign-stdin",
+		},
+		Stdin: inputBytes,
+	})
 }

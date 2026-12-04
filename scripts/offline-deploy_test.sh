@@ -180,6 +180,14 @@ make_pkg_tree "$work/new-with-omb-v2"
 printf 'omb-v2' > "$work/new-with-omb-v2/usr/bin/omb"
 test "$(compute_update_scope "$work/new-with-omb" "$work/new-with-omb-v2" "$work/no-pending")" = $'SERVICES\tcontrol\nDATABASES\tnone'
 
+# 5j. Adding or changing usr/lib/omb/omb-sbcheck.exe triggers agent scope.
+make_pkg_tree "$work/new-with-sbcheck"
+printf 'sbcheck-v1' > "$work/new-with-sbcheck/usr/lib/omb/omb-sbcheck.exe"
+test "$(compute_update_scope "$work/old-boot" "$work/new-with-sbcheck" "$work/no-pending")" = $'SERVICES\tagent,control\nDATABASES\tnone'
+make_pkg_tree "$work/new-with-sbcheck-v2"
+printf 'sbcheck-v2' > "$work/new-with-sbcheck-v2/usr/lib/omb/omb-sbcheck.exe"
+test "$(compute_update_scope "$work/new-with-sbcheck" "$work/new-with-sbcheck-v2" "$work/no-pending")" = $'SERVICES\tagent,control\nDATABASES\tnone'
+
 # 6. plan_migrations tests.
 sha1=1111111111111111111111111111111111111111111111111111111111111111
 sha2=2222222222222222222222222222222222222222222222222222222222222222

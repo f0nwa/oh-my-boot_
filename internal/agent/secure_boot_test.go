@@ -383,3 +383,59 @@ func TestSecureBootManagerSignFileEndpoint(t *testing.T) {
 		t.Fatalf("nil manager status = %d, want 503", recNil.Code)
 	}
 }
+
+func TestSecureBootManagerApplyNoDiskWritesOnCorruptSecondFile(t *testing.T) {
+	tftpDir := t.TempDir()
+	stateDir := t.TempDir()
+
+	shimRel := "ipxeboot/x86_64-sb/shimx64.efi"
+	ubuntuRel := "ubuntu/bootx64.efi"
+	shimPath := filepath.Join(tftpDir, filepath.FromSlash(shimRel))
+	ubuntuPath := filepath.Join(tftpDir, filepath.FromSlash(ubuntuRel))
+
+	if err := os.MkdirAll(filepath.Dir(shimPath), 0o755); err != nil {
+		t.Fatalf("mkdir shim dir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(ubuntuPath), 0o755); err != nil {
+		t.Fatalf("mkdir ubuntu dir: %v", err)
+	}
+
+	origShim := buildTestPE64(t, 7)
+	corruptUbuntu := []byte("corrupt-not-a-pe-binary")
+	if err := os.WriteFile(shimPath, origShim, 0o644); err != nil {
+		t.Fatalf("write shim: %v", err)
+	}
+	if err := os.WriteFile(ubuntuPath, corruptUbuntu, 0o644); err != nil {
+		t.Fatalf("write corrupt ubuntu: %v", err)
+	}
+
+	cert, err := secureboot.GenerateSelfSigned("OMB Atomicity Test", "OMB", 5)
+	if err != nil {
+		t.Fatalf("GenerateSelfSigned: %v", err)
+	}
+
+	mgr := &SecureBootManager{
+		TFTPRoot: tftpDir,
+		StateDir: stateDir,
+	}
+	if _, err := mgr.Apply(context.Background(), cert.CertDER, cert.OwnerGUID, cert.Subject, cert.KeyPKCS8); err == nil {
+		t.Fatal("expected Apply to fail on corrupt second EFI file, got nil")
+	}
+
+	// First file must remain completely untouched.
+	afterShim, err := os.ReadFile(shimPath)
+	if err != nil {
+		t.Fatalf("read shim after failed Apply: %v", err)
+	}
+	if !bytes.Equal(afterShim, origShim) {
+		t.Fatal("first EFI file was modified despite failure on second file")
+	}
+
+	// originals/ and state.json must not have been created.
+	if _, err := os.Stat(filepath.Join(stateDir, "originals")); !os.IsNotExist(err) {
+		t.Fatalf("originals directory should not exist after failed Apply, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "state.json")); !os.IsNotExist(err) {
+		t.Fatalf("state.json should not exist after failed Apply, stat err=%v", err)
+	}
+}

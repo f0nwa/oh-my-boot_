@@ -3194,6 +3194,8 @@ var englishMessages = map[string]string{
 	"Штатный":                                         "Stock",
 	"Список загрузчиков TFTP пуст.":                   "TFTP bootloader list is empty.",
 	"Добавление сертификата на ноутбуки":              "Enrolling the certificate on laptops",
+	"Сертификат автоматически добавляется в корень флешки WinPE. Подробная инструкция по добавлению в BIOS (Dell, Lenovo, HP) — во встроенной Wiki.": "The certificate is automatically placed at the root of the WinPE USB stick. See the built-in Wiki for step-by-step BIOS instructions (Dell, Lenovo, HP).",
+	"Инструкция в Wiki":                               "Wiki guide",
 	"Библиотека → USB-носители":                       "Library → USB media",
 	"Заводские ключи Windows остаются в db — выбирайте Append (добавить), а не Replace. Перед изменением сохраните PK/KEK/db/dbx скриптом Check-OMB-SecureBoot.ps1 -Backup из комплекта и убедитесь, что есть ключ восстановления BitLocker.": "Factory Windows keys remain in db — always choose Append, never Replace. Before making changes, back up PK/KEK/db/dbx with Check-OMB-SecureBoot.ps1 -Backup from the kit and make sure you have your BitLocker recovery key.",
 	"BIOS → Secure Boot → Expert Key Management → Custom Mode: On → db → Append from File → omb-secureboot.cer.": "BIOS → Secure Boot → Expert Key Management → Custom Mode: On → db → Append from File → omb-secureboot.cer.",

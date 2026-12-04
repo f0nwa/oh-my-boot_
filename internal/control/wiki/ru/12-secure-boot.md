@@ -68,3 +68,21 @@ OMB показывает «Прошивка отклонила загрузчи�
 ```bash
 sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 ```
+
+### Добавление сертификата на ноутбуки (Dell, Lenovo, HP)
+
+Заводские ключи Windows должны остаться в `db` — всегда выбирайте **Append** (добавить), а не **Replace** (заменить). Перед изменением сохраните текущие переменные `PK`/`KEK`/`db`/`dbx` скриптом `Check-OMB-SecureBoot.ps1 -Backup` из скачанного комплекта ZIP и убедитесь, что у вас есть ключ восстановления BitLocker.
+
+- **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS → Security → Secure Boot → Key Management / Custom Mode → `db` → **Append** → `omb-secureboot.cer`.
+- **HP (EliteBook / ProBook):** BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+
+После добавления загрузитесь с [флешки WinPE](/usb) — утилита `omb-sbcheck.exe` проверит `db` и выведет подтверждение готовности:
+
+```text
+Manufacturer:    LENOVO
+Model:           21HM002CRT (ThinkPad T14 Gen 4)
+Secure Boot:     on
+OMB certificate: installed in db (sha256: <8 символов>)
+This laptop is ready for oh my boot_ PXE with Secure Boot.
+```

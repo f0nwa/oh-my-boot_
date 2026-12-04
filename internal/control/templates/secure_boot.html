@@ -141,42 +141,14 @@
 </div>
 
 {{if $sb.HasActive}}
-<section class="card sb-enroll-card">
-<div class="sb-card-head">
-<h2>{{t "Добавление сертификата на ноутбуки"}}</h2>
-<a class="btn btn-sm" href="/usb">{{t "Библиотека → USB-носители"}}</a>
-</div>
-<p class="sb-card-sub">{{t "Заводские ключи Windows остаются в db — выбирайте Append (добавить), а не Replace. Перед изменением сохраните PK/KEK/db/dbx скриптом Check-OMB-SecureBoot.ps1 -Backup из комплекта и убедитесь, что есть ключ восстановления BitLocker."}}</p>
-<div class="sb-vendor-grid">
-<div class="sb-vendor-box">
-<h3>Dell (Latitude / Precision)</h3>
-<p>{{t "BIOS → Secure Boot → Expert Key Management → Custom Mode: On → db → Append from File → omb-secureboot.cer."}}</p>
-</div>
-<div class="sb-vendor-box">
-<h3>Lenovo (ThinkPad / ThinkCentre)</h3>
-<p>{{t "BIOS → Security → Secure Boot → Key Management / Custom Mode → db → Append → omb-secureboot.cer."}}</p>
-</div>
-<div class="sb-vendor-box">
-<h3>HP (EliteBook / ProBook)</h3>
-<p>{{t "BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append db → omb-secureboot.cer."}}</p>
-</div>
-</div>
-
-<div class="sb-usb-preview">
-<div class="sb-usb-head">
+<section class="card sb-enroll-card sb-enroll-bar">
 <div>
-<strong>{{t "Интеграция с флешкой WinPE («Библиотека → USB-носители»)"}}</strong>
-<div class="sb-small muted">{{t "При активном сертификате omb-secureboot.cer и omb-secureboot.esl автоматически кладутся в корень ZIP-архива флешки, а omb-sbcheck.exe проверяет наличие ключа в UEFI db."}}</div>
+<h2>{{t "Добавление сертификата на ноутбуки"}}</h2>
+<p class="sb-small muted">{{t "Сертификат автоматически добавляется в корень флешки WinPE. Подробная инструкция по добавлению в BIOS (Dell, Lenovo, HP) — во встроенной Wiki."}}</p>
 </div>
-<span class="sb-pill sb-pill-accent">{{t "Автоматически в ZIP флешки"}}</span>
-</div>
-<pre class="sb-usb-console">Manufacturer:    LENOVO
-Model:           21HM002CRT (ThinkPad T14 Gen 4)
-Secure Boot:     on
-<span class="sb-console-ok">OMB certificate: installed in db (sha256: {{$sb.ShortSHA}})</span>
-UEFI CA 3rd:     disabled (not required — OMB certificate is active)
-
-<span class="sb-console-acc">This laptop is ready for oh my boot_ PXE with Secure Boot.</span></pre>
+<div class="sb-enroll-actions">
+<a class="btn btn-sm" href="/wiki/secure-boot">{{t "Инструкция в Wiki"}}</a>
+<a class="btn btn-sm" href="/usb">{{t "Библиотека → USB-носители"}}</a>
 </div>
 </section>
 {{end}}

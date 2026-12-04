@@ -68,3 +68,21 @@ If enabling the third-party **Microsoft UEFI CA** is not permitted in your envir
 ```bash
 sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 ```
+
+### Enrolling the certificate on laptops (Dell, Lenovo, HP)
+
+Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.
+
+- **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS → Security → Secure Boot → Key Management / Custom Mode → `db` → **Append** → `omb-secureboot.cer`.
+- **HP (EliteBook / ProBook):** BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+
+After enrolling, boot from the [WinPE USB stick](/usb) — `omb-sbcheck.exe` inspects UEFI `db` and confirms readiness:
+
+```text
+Manufacturer:    LENOVO
+Model:           21HM002CRT (ThinkPad T14 Gen 4)
+Secure Boot:     on
+OMB certificate: installed in db (sha256: <8 hex chars>)
+This laptop is ready for oh my boot_ PXE with Secure Boot.
+```

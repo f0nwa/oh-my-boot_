@@ -1514,6 +1514,8 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .inspect-inline-form{margin:0}
 .inspect-inline{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:2px 8px;border-radius:5px;border:1px dashed var(--line-strong);background:transparent;color:var(--text-2);font:500 11.5px/1.2 var(--sans);cursor:pointer}
 .inspect-inline:hover{border-color:var(--accent);color:var(--text);background:var(--draft-bg)}
+.lib-table td .iso-size-main{color:var(--text);font-weight:500}
+.lib-table td .iso-size-sub .mono{color:var(--text-2)}
 .hidden{display:none!important}
 .upload-dock{position:fixed;right:24px;bottom:24px;z-index:40;width:min(360px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.38);display:flex;flex-direction:column;gap:8px}
 .upload-dock.is-done{border-color:color-mix(in srgb,var(--ok) 45%,var(--line-strong))}

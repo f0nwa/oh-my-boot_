@@ -2007,6 +2007,7 @@ var englishMessages = map[string]string{
 	"Источник Ubuntu":        "Ubuntu source",
 	"источник Ubuntu":        "Ubuntu source",
 	"Загрузки и состояние":   "Boot entries & status",
+	"Размер ISO":             "ISO size",
 	"на сервере:":            "on server:",
 	"В загрузках":            "In boot entries",
 	"Свободные":              "Unused",

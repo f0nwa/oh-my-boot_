@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
@@ -37,16 +38,17 @@ type secureBootFileRow struct {
 }
 
 type secureBootArchiveRow struct {
-	ID          int64
-	Subject     string
-	IssuerLabel string
-	SourceLabel string
-	CertSHA256  string
-	ShortSHA    string
-	CreatedBy   string
-	ActivatedAt *time.Time
-	CreatedAt   time.Time
-	NotAfter    time.Time
+	ID            int64
+	Subject       string
+	IssuerLabel   string
+	SourceLabel   string
+	CertSHA256    string
+	ShortSHA      string
+	ConfirmPrefix string
+	CreatedBy     string
+	ActivatedAt   *time.Time
+	CreatedAt     time.Time
+	NotAfter      time.Time
 }
 
 type secureBootView struct {
@@ -54,6 +56,8 @@ type secureBootView struct {
 	HasActive      bool
 	HasPendingCSR  bool
 	IsAdmin        bool
+	ConfirmMode    string // "password" or "sha256"
+	ConfirmPrefix  string
 	StoreAvailable bool
 	AgentAvailable bool
 	AgentError     string
@@ -64,6 +68,10 @@ type secureBootView struct {
 	ShortSHA       string
 	Files          []secureBootFileRow
 	Archived       []secureBootArchiveRow
+}
+
+type localPasswordVerifier interface {
+	VerifyLocalPasswordByID(ctx context.Context, userID int64, password string) error
 }
 
 func (s *Server) secureBootAgent() SecureBootAgentAPI {
@@ -81,9 +89,14 @@ func (s *Server) secureBootAgent() SecureBootAgentAPI {
 
 func (s *Server) secureBootPage(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
+	confirmMode := "password"
+	if info.User.AuthSource == AuthSourceKeycloak {
+		confirmMode = "sha256"
+	}
 	view := &secureBootView{
-		State:   "empty",
-		IsAdmin: Allowed(info.User.Role, "admin"),
+		State:       "empty",
+		IsAdmin:     Allowed(info.User.Role, "admin"),
+		ConfirmMode: confirmMode,
 	}
 
 	var pageErr string
@@ -99,6 +112,7 @@ func (s *Server) secureBootPage(w http.ResponseWriter, r *http.Request) {
 			view.IssuerLabel = secureBootIssuerLabel(active)
 			view.KeyAlgoLabel = secureBootKeyAlgoLabel(active.CertDER)
 			view.ShortSHA = shortSecureBootSHA(active.CertSHA256)
+			view.ConfirmPrefix = secureBootConfirmPrefix(active.CertSHA256)
 		}
 
 		pending, hasPending, err := sbStore.PendingSecureBootCSR(r.Context())
@@ -175,16 +189,17 @@ func buildSecureBootArchiveRows(certs []SecureBootCert) []secureBootArchiveRow {
 	rows := make([]secureBootArchiveRow, 0, len(certs))
 	for _, c := range certs {
 		rows = append(rows, secureBootArchiveRow{
-			ID:          c.ID,
-			Subject:     c.Subject,
-			IssuerLabel: secureBootIssuerLabel(c),
-			SourceLabel: secureBootSourceLabel(c.Source),
-			CertSHA256:  c.CertSHA256,
-			ShortSHA:    shortSecureBootSHA(c.CertSHA256),
-			CreatedBy:   c.CreatedBy,
-			ActivatedAt: c.ActivatedAt,
-			CreatedAt:   c.CreatedAt,
-			NotAfter:    c.NotAfter,
+			ID:            c.ID,
+			Subject:       c.Subject,
+			IssuerLabel:   secureBootIssuerLabel(c),
+			SourceLabel:   secureBootSourceLabel(c.Source),
+			CertSHA256:    c.CertSHA256,
+			ShortSHA:      shortSecureBootSHA(c.CertSHA256),
+			ConfirmPrefix: secureBootConfirmPrefix(c.CertSHA256),
+			CreatedBy:     c.CreatedBy,
+			ActivatedAt:   c.ActivatedAt,
+			CreatedAt:     c.CreatedAt,
+			NotAfter:      c.NotAfter,
 		})
 	}
 	return rows
@@ -206,6 +221,58 @@ func shortSecureBootSHA(sha string) string {
 		return sha
 	}
 	return sha[:8] + "…" + sha[len(sha)-8:]
+}
+
+func secureBootConfirmPrefix(sha string) string {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if len(sha) > 8 {
+		return sha[:8]
+	}
+	return sha
+}
+
+func (s *Server) verifySecureBootDangerConfirm(r *http.Request, info requestContext, action, targetSHA string) (int, string) {
+	if strings.TrimSpace(r.FormValue("confirm_ack")) != "1" {
+		_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "confirm_ack missing")
+		return http.StatusBadRequest, "Подтвердите осознание последствий операции"
+	}
+	switch info.User.AuthSource {
+	case AuthSourceKeycloak:
+		want := secureBootConfirmPrefix(targetSHA)
+		got := strings.ToLower(strings.TrimSpace(r.FormValue("confirm_sha256")))
+		if want == "" || got != want {
+			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong confirm_sha256")
+			return http.StatusForbidden, "Неверный отпечаток сертификата для подтверждения"
+		}
+		return 0, ""
+	case AuthSourceLDAP:
+		pw := r.FormValue("admin_password")
+		if pw == "" {
+			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "empty password")
+			return http.StatusForbidden, "Введите пароль администратора для подтверждения"
+		}
+		ident, err := s.authenticateLDAP(r.Context(), info.User.Username, pw)
+		if err != nil || !Allowed(ident.Role, "admin") {
+			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong ldap password")
+			return http.StatusForbidden, "Неверный пароль администратора"
+		}
+		return 0, ""
+	default:
+		pw := r.FormValue("admin_password")
+		if pw == "" {
+			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "empty password")
+			return http.StatusForbidden, "Введите пароль администратора для подтверждения"
+		}
+		verifier, ok := s.Store.(localPasswordVerifier)
+		if !ok {
+			return http.StatusServiceUnavailable, "Проверка пароля недоступна"
+		}
+		if err := verifier.VerifyLocalPasswordByID(r.Context(), info.User.ID, pw); err != nil {
+			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong password")
+			return http.StatusForbidden, "Неверный пароль администратора"
+		}
+		return 0, ""
+	}
 }
 
 func buildSecureBootFileRows(files []agent.SecureBootFileStatus, activeSHA string) []secureBootFileRow {
@@ -390,6 +457,17 @@ func (s *Server) secureBootGenerate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Ключ шифрования секретов недоступен", http.StatusServiceUnavailable)
 		return
 	}
+	active, hasActive, err := sbStore.ActiveSecureBootCert(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if hasActive {
+		if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.generate", active.CertSHA256); status != 0 {
+			http.Error(w, msg, status)
+			return
+		}
+	}
 
 	cn := strings.TrimSpace(r.FormValue("common_name"))
 	if cn == "" {
@@ -528,6 +606,17 @@ func (s *Server) secureBootCompleteCSR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Ожидающий запрос CSR не найден", http.StatusBadRequest)
 		return
 	}
+	active, hasActive, err := sbStore.ActiveSecureBootCert(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if hasActive {
+		if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.csr", active.CertSHA256); status != 0 {
+			http.Error(w, msg, status)
+			return
+		}
+	}
 
 	certBytes, err := readUploadedField(r, "cert_file")
 	if err != nil {
@@ -598,6 +687,17 @@ func (s *Server) secureBootImport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "Ключ шифрования секретов недоступен", http.StatusServiceUnavailable)
 		return
+	}
+	active, hasActive, err := sbStore.ActiveSecureBootCert(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if hasActive {
+		if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.import", active.CertSHA256); status != 0 {
+			http.Error(w, msg, status)
+			return
+		}
 	}
 
 	certBytes, err := readUploadedField(r, "cert_file")
@@ -698,6 +798,19 @@ func (s *Server) secureBootDisable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Агент Secure Boot недоступен", http.StatusServiceUnavailable)
 		return
 	}
+	active, hasActive, err := sbStore.ActiveSecureBootCert(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if !hasActive {
+		http.Error(w, "Активный сертификат Secure Boot не найден", http.StatusBadRequest)
+		return
+	}
+	if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.disable", active.CertSHA256); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 
 	if _, err := sbAgent.RestoreSecureBoot(r.Context()); err != nil {
 		http.Error(w, "Не удалось восстановить штатные загрузчики", http.StatusServiceUnavailable)
@@ -786,6 +899,10 @@ func (s *Server) secureBootArchiveActivate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
 		return
 	}
+	if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.restore", rec.CertSHA256); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 
 	keyPKCS8, err := DecryptSecureBootKey(box, rec.KeyEnc)
 	if err != nil {
@@ -831,6 +948,10 @@ func (s *Server) secureBootArchiveDelete(w http.ResponseWriter, r *http.Request)
 	}
 	if !found {
 		http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+		return
+	}
+	if status, msg := s.verifySecureBootDangerConfirm(r, info, "secure_boot.delete_archived", rec.CertSHA256); status != 0 {
+		http.Error(w, msg, status)
 		return
 	}
 	if err := sbStore.DeleteArchivedSecureBootCert(r.Context(), id); err != nil {

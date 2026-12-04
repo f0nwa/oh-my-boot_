@@ -1875,3 +1875,10 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .sb-dlg-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 14px;background:var(--bg);padding:3px;border-radius:7px;border:1px solid var(--line)}
 .sb-dlg-tabs button{flex:1 1 auto;white-space:nowrap;border:0;background:transparent;color:var(--text-2);padding:6px 10px;border-radius:5px;font:12px/1.2 var(--sans);font-weight:500;cursor:pointer;margin:0;min-height:0}
 .sb-dlg-tabs button.is-active{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.sb-danger-zone{margin-top:4px;padding:12px 14px;border-radius:8px;border:1px solid var(--bad-line);background:var(--bad-bg);display:flex;flex-direction:column;gap:10px}
+.sb-danger-title{margin:0;font-size:12.5px;font-weight:600;color:var(--bad-text)}
+.sb-danger-desc{margin:0;font-size:12px;color:var(--text-2);line-height:1.45}
+.sb-danger-desc strong{color:var(--text);font-weight:600}
+.sb-danger-sha{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;background:var(--chip);border:1px solid var(--line-strong);font:11.5px/1.4 var(--mono);color:var(--text)}
+.user-dialog label.sb-danger-check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;font-size:12.5px;font-weight:400;color:var(--text);cursor:pointer;line-height:1.4;margin:0}
+.user-dialog label.sb-danger-check input[type=checkbox]{width:16px;height:16px;flex:none;margin:1px 0 0;accent-color:var(--bad);cursor:pointer}

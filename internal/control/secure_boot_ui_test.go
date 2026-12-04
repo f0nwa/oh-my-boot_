@@ -28,11 +28,23 @@ import (
 
 type fakeSecureBootStore struct {
 	authOnlyStore
-	active   *SecureBootCert
-	pending  *SecureBootCert
-	archived []SecureBootCert
-	audits   []AuditEvent
-	nextID   int64
+	adminPassword string
+	active        *SecureBootCert
+	pending       *SecureBootCert
+	archived      []SecureBootCert
+	audits        []AuditEvent
+	nextID        int64
+}
+
+func (f *fakeSecureBootStore) VerifyLocalPasswordByID(_ context.Context, userID int64, password string) error {
+	want := f.adminPassword
+	if want == "" {
+		want = "AdminPass123!"
+	}
+	if userID != f.user.ID || password != want {
+		return os.ErrPermission
+	}
+	return nil
 }
 
 func (f *fakeSecureBootStore) Audit(_ context.Context, _ int64, action, result, detail string) error {
@@ -273,10 +285,20 @@ func sbPostForm(t *testing.T, s *Server, target string, vals url.Values) *httpte
 
 func sbPostMultipart(t *testing.T, s *Server, target string, files map[string][]byte) *httptest.ResponseRecorder {
 	t.Helper()
+	return sbPostMultipartFields(t, s, target, nil, files)
+}
+
+func sbPostMultipartFields(t *testing.T, s *Server, target string, fields map[string]string, files map[string][]byte) *httptest.ResponseRecorder {
+	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	if err := mw.WriteField("csrf", CSRFToken("sb-test-session")); err != nil {
 		t.Fatal(err)
+	}
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for field, content := range files {
 		fw, err := mw.CreateFormFile(field, field+".pem")
@@ -709,13 +731,16 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 		t.Fatalf("resign failed: status=%d calls=%d", res.Code, sbAgent.applyCalls)
 	}
 
-	// 6. Import pair
+	// 6. Import pair (replaces active cert -> requires confirm_ack + admin_password)
 	impBundle, err := secureboot.GenerateSelfSigned("Imported SB CA", "Org", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: impBundle.KeyPKCS8})
-	res = sbPostMultipart(t, srv, "/certificates/secure-boot/import", map[string][]byte{
+	res = sbPostMultipartFields(t, srv, "/certificates/secure-boot/import", map[string]string{
+		"confirm_ack":    "1",
+		"admin_password": "AdminPass123!",
+	}, map[string][]byte{
 		"cert_file": secureboot.EncodePEM(impBundle.CertDER),
 		"key_file":  keyPEM,
 	})
@@ -723,8 +748,11 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 		t.Fatalf("import failed: status=%d active=%+v body=%s", res.Code, store.active, res.Body.String())
 	}
 
-	// 7. Disable
-	res = sbPostForm(t, srv, "/certificates/secure-boot/disable", nil)
+	// 7. Disable (requires confirm_ack + admin_password)
+	res = sbPostForm(t, srv, "/certificates/secure-boot/disable", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"AdminPass123!"},
+	})
 	if res.Code != http.StatusSeeOther || store.active != nil || sbAgent.restoreCalls != 1 {
 		t.Fatalf("disable failed: status=%d active=%v restoreCalls=%d", res.Code, store.active, sbAgent.restoreCalls)
 	}
@@ -802,7 +830,10 @@ func TestSecureBootArchiveRestoreAndDeleteFlows(t *testing.T) {
 	// 3. Activate with agent re-signs bootloaders, swaps active/archived, and audits secure_boot.restore.
 	sbAgent := &fakeSecureBootAgent{}
 	srv := &Server{Store: store, Secrets: box, SecureBoot: sbAgent}
-	res := sbPostForm(t, srv, "/certificates/secure-boot/archive/11/activate", nil)
+	res := sbPostForm(t, srv, "/certificates/secure-boot/archive/11/activate", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"AdminPass123!"},
+	})
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("POST activate archived: status=%d body=%s", res.Code, res.Body.String())
 	}
@@ -817,7 +848,10 @@ func TestSecureBootArchiveRestoreAndDeleteFlows(t *testing.T) {
 	}
 
 	// 4. Delete archived cert 10 removes it and audits secure_boot.delete_archived.
-	delRes := sbPostForm(t, srv, "/certificates/secure-boot/archive/10/delete", nil)
+	delRes := sbPostForm(t, srv, "/certificates/secure-boot/archive/10/delete", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"AdminPass123!"},
+	})
 	if delRes.Code != http.StatusSeeOther {
 		t.Fatalf("POST delete archived: status=%d body=%s", delRes.Code, delRes.Body.String())
 	}
@@ -891,5 +925,174 @@ func TestSecureBootAgentClientRoundTrip(t *testing.T) {
 	}
 	if st.Active {
 		t.Fatalf("expected inactive after restore")
+	}
+}
+
+func TestSecureBootDangerConfirmationLocalAdmin(t *testing.T) {
+	box, err := NewSecretBox(bytes.Repeat([]byte{0x77}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCert := mustTestCert(t, box)
+	activeCert.ID = 10
+	archivedCert := mustTestCert(t, box)
+	archivedCert.ID = 11
+	archivedCert.State = SecureBootCertStateArchived
+
+	store := &fakeSecureBootStore{
+		authOnlyStore: authOnlyStore{
+			user: User{ID: 1, Username: "admin", AuthSource: AuthSourceLocal, Role: "admin", Enabled: true, Language: langRU},
+		},
+		adminPassword: "CorrectAdminPassword!",
+		active:        &activeCert,
+		archived:      []SecureBootCert{archivedCert},
+	}
+	sbAgent := &fakeSecureBootAgent{}
+	srv := &Server{Store: store, Secrets: box, SecureBoot: sbAgent}
+
+	// Active page renders danger zone with admin_password input and disabled submit buttons.
+	pageRes := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pageRes, sbReq(http.MethodGet, "/certificates", nil, ""))
+	if pageRes.Code != http.StatusOK {
+		t.Fatalf("GET /certificates: status=%d", pageRes.Code)
+	}
+	body := pageRes.Body.String()
+	for _, want := range []string{`name="confirm_ack"`, `name="admin_password"`, `data-sb-guard-submit disabled`, `Заменить сертификат Secure Boot OMB`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /certificates active page missing %q", want)
+		}
+	}
+
+	// Replace generate without ack -> 400, no mutation.
+	res := sbPostForm(t, srv, "/certificates/secure-boot/generate", url.Values{
+		"common_name":    {"New CA"},
+		"admin_password": {"CorrectAdminPassword!"},
+	})
+	if res.Code != http.StatusBadRequest || store.active.ID != 10 || sbAgent.applyCalls != 0 {
+		t.Fatalf("generate without ack: status=%d active=%d applyCalls=%d", res.Code, store.active.ID, sbAgent.applyCalls)
+	}
+
+	// Replace generate with wrong password -> 403, no mutation.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/generate", url.Values{
+		"common_name":    {"New CA"},
+		"confirm_ack":    {"1"},
+		"admin_password": {"WrongPass"},
+	})
+	if res.Code != http.StatusForbidden || store.active.ID != 10 || sbAgent.applyCalls != 0 {
+		t.Fatalf("generate with wrong password: status=%d active=%d applyCalls=%d", res.Code, store.active.ID, sbAgent.applyCalls)
+	}
+
+	// Disable with wrong password -> 403, no restore.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/disable", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"WrongPass"},
+	})
+	if res.Code != http.StatusForbidden || store.active == nil || sbAgent.restoreCalls != 0 {
+		t.Fatalf("disable with wrong password: status=%d active=%v restoreCalls=%d", res.Code, store.active != nil, sbAgent.restoreCalls)
+	}
+
+	// Archive restore & delete with wrong password -> 403, no mutation.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/archive/11/activate", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"WrongPass"},
+	})
+	if res.Code != http.StatusForbidden || store.active.ID != 10 || sbAgent.applyCalls != 0 {
+		t.Fatalf("archive activate with wrong password: status=%d active=%d", res.Code, store.active.ID)
+	}
+	res = sbPostForm(t, srv, "/certificates/secure-boot/archive/11/delete", url.Values{
+		"confirm_ack":    {"1"},
+		"admin_password": {"WrongPass"},
+	})
+	if res.Code != http.StatusForbidden || len(store.archived) != 1 {
+		t.Fatalf("archive delete with wrong password: status=%d archived=%d", res.Code, len(store.archived))
+	}
+
+	// Replace generate with ack + correct password -> 303 and replaces active cert.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/generate", url.Values{
+		"common_name":    {"Replaced CA"},
+		"confirm_ack":    {"1"},
+		"admin_password": {"CorrectAdminPassword!"},
+	})
+	if res.Code != http.StatusSeeOther || store.active == nil || !strings.Contains(store.active.Subject, "Replaced CA") || sbAgent.applyCalls != 1 {
+		t.Fatalf("generate replace with valid confirm failed: status=%d active=%+v calls=%d", res.Code, store.active, sbAgent.applyCalls)
+	}
+
+	// Verify error audit entries were logged for failed confirmations.
+	var errAudits int
+	for _, ev := range store.audits {
+		if ev.Result == "error" {
+			errAudits++
+		}
+	}
+	if errAudits < 5 {
+		t.Fatalf("expected >=5 error audit events for failed confirmations, got %d (%+v)", errAudits, store.audits)
+	}
+}
+
+func TestSecureBootDangerConfirmationKeycloakSHA256(t *testing.T) {
+	box, err := NewSecretBox(bytes.Repeat([]byte{0x88}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCert := mustTestCert(t, box)
+	activeCert.ID = 20
+	archivedCert := mustTestCert(t, box)
+	archivedCert.ID = 21
+	archivedCert.State = SecureBootCertStateArchived
+
+	store := &fakeSecureBootStore{
+		authOnlyStore: authOnlyStore{
+			user: User{ID: 2, Username: "oidc-admin", AuthSource: AuthSourceKeycloak, ExternalID: "kc:2", Role: "admin", Enabled: true, Language: langRU},
+		},
+		active:   &activeCert,
+		archived: []SecureBootCert{archivedCert},
+	}
+	sbAgent := &fakeSecureBootAgent{}
+	srv := &Server{
+		Store:           store,
+		Secrets:         box,
+		SecureBoot:      sbAgent,
+		ExternalChecker: &stubExternalChecker{status: ExternalUserStatus{Active: true, Role: "admin"}},
+	}
+
+	// Keycloak admin sees confirm_sha256 instead of admin_password.
+	pageRes := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pageRes, sbReq(http.MethodGet, "/certificates", nil, ""))
+	if pageRes.Code != http.StatusOK {
+		t.Fatalf("GET /certificates (keycloak): status=%d", pageRes.Code)
+	}
+	body := pageRes.Body.String()
+	if !strings.Contains(body, `name="confirm_sha256"`) || !strings.Contains(body, activeCert.CertSHA256[:8]) {
+		t.Fatalf("expected confirm_sha256 and active prefix %q on page", activeCert.CertSHA256[:8])
+	}
+	if strings.Contains(body, `name="admin_password"`) {
+		t.Fatalf("keycloak admin page should not render admin_password input")
+	}
+
+	// Wrong SHA prefix rejected.
+	res := sbPostForm(t, srv, "/certificates/secure-boot/disable", url.Values{
+		"confirm_ack":    {"1"},
+		"confirm_sha256": {"00000000"},
+	})
+	if res.Code != http.StatusForbidden || store.active == nil {
+		t.Fatalf("disable with wrong sha prefix: status=%d active=%v", res.Code, store.active != nil)
+	}
+
+	// Matching uppercase SHA prefix accepted for archive delete.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/archive/21/delete", url.Values{
+		"confirm_ack":    {"1"},
+		"confirm_sha256": {strings.ToUpper(archivedCert.CertSHA256[:8])},
+	})
+	if res.Code != http.StatusSeeOther || len(store.archived) != 0 {
+		t.Fatalf("archive delete with valid sha prefix failed: status=%d archived=%d", res.Code, len(store.archived))
+	}
+
+	// Matching SHA prefix accepted for disable.
+	res = sbPostForm(t, srv, "/certificates/secure-boot/disable", url.Values{
+		"confirm_ack":    {"1"},
+		"confirm_sha256": {activeCert.CertSHA256[:8]},
+	})
+	if res.Code != http.StatusSeeOther || store.active != nil || sbAgent.restoreCalls != 1 {
+		t.Fatalf("disable with valid sha prefix failed: status=%d active=%v calls=%d", res.Code, store.active != nil, sbAgent.restoreCalls)
 	}
 }

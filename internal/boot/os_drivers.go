@@ -39,10 +39,11 @@ type OSDriversPolicy struct {
 	Installations map[int64]OSDriversInstallationPolicy `json:"installations,omitempty"`
 }
 
-// HelloIdentity caches the most recent SMBIOS manufacturer/product reported via /boot/hello.
+// HelloIdentity caches the most recent SMBIOS manufacturer/product/version reported via /boot/hello.
 type HelloIdentity struct {
 	Manufacturer string
 	Product      string
+	Version      string
 	SeenAt       time.Time
 }
 
@@ -118,19 +119,21 @@ func (m *OSDriversManager) Update(p OSDriversPolicy) error {
 	return nil
 }
 
-// RecordHello caches a client's SMBIOS manufacturer/product from /boot/hello.
-func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product string) {
+// RecordHello caches a client's SMBIOS manufacturer/product/version from /boot/hello.
+func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, version string) {
 	if m == nil {
 		return
 	}
-	manufacturer = strings.TrimSpace(manufacturer)
-	product = strings.TrimSpace(product)
-	if manufacturer == "" && product == "" {
+	manufacturer = cleanSMBIOSValue(manufacturer)
+	product = cleanSMBIOSValue(product)
+	version = cleanSMBIOSValue(version)
+	if manufacturer == "" && product == "" && version == "" {
 		return
 	}
 	id := HelloIdentity{
 		Manufacturer: manufacturer,
 		Product:      product,
+		Version:      version,
 		SeenAt:       time.Now().UTC(),
 	}
 	ip := clientIPKey(remoteAddr)
@@ -177,7 +180,7 @@ func (m *OSDriversManager) ResolveForClient(instID int64, mac, remoteAddr string
 	}
 	id, _ := m.LookupHello(mac, remoteAddr)
 	policy := m.Current()
-	return MatchOSDriverPacks(policy, instID, id.Manufacturer, id.Product)
+	return MatchOSDriverPacks(policy, instID, id.Manufacturer, id.Product, id.Version)
 }
 
 func validateOSDriversPolicy(p OSDriversPolicy) (OSDriversPolicy, error) {
@@ -288,7 +291,7 @@ func validOSDriverSlug(slug string) bool {
 }
 
 // MatchOSDriverPacks returns the ordered list of pack slugs that apply to instID and hardware model.
-func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, product string) []string {
+func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, product string, version ...string) []string {
 	inst, ok := policy.Installations[instID]
 	if !ok || inst.Mode == "" || inst.Mode == OSDriversModeOff {
 		return nil
@@ -335,7 +338,11 @@ func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, prod
 		}
 	}
 
-	candidates := hardwareCandidates(manufacturer, product)
+	ver := ""
+	if len(version) > 0 {
+		ver = version[0]
+	}
+	candidates := hardwareCandidates(manufacturer, product, ver)
 	if len(candidates) == 0 {
 		return result
 	}
@@ -364,15 +371,31 @@ func WinPEOSDriverPaths(slugs []string) []string {
 	return out
 }
 
-func hardwareCandidates(manufacturer, product string) []string {
-	m := strings.TrimSpace(manufacturer)
-	p := strings.TrimSpace(product)
+func cleanSMBIOSValue(v string) string {
+	v = strings.TrimSpace(v)
+	switch strings.ToLower(v) {
+	case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "system version", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
+		return ""
+	}
+	return v
+}
+
+func hardwareCandidates(manufacturer, product, version string) []string {
+	m := cleanSMBIOSValue(manufacturer)
+	p := cleanSMBIOSValue(product)
+	v := cleanSMBIOSValue(version)
 	var out []string
 	if p != "" {
 		out = append(out, p)
 	}
+	if v != "" && !strings.EqualFold(v, p) {
+		out = append(out, v)
+	}
 	if m != "" && p != "" {
 		out = append(out, m+" "+p)
+	}
+	if m != "" && v != "" && !strings.EqualFold(v, p) {
+		out = append(out, m+" "+v)
 	}
 	if m != "" {
 		out = append(out, m)

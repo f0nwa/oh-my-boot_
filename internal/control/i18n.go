@@ -3092,4 +3092,6 @@ var englishMessages = map[string]string{
 	"Пакет драйверов ОС удалён":                                                          "OS driver pack deleted",
 	"Общие драйверы (_common)":                                                           "Common drivers (_common)",
 	"Загрузка драйверов ОС":                                                              "Uploading OS drivers",
+	"Подобраны драйверы ОС":                                                              "OS drivers matched",
+	"Версия модели (SMBIOS)":                                                             "Model version (SMBIOS)",
 }

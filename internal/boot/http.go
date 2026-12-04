@@ -332,7 +332,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		_, _ = w.Write([]byte("#!ipxe\n"))
 		hq := helloQuery(r.URL.RawQuery)
 		if odm := publisher.OSDrivers(); odm != nil {
-			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"))
+			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"), hq.Get("version"))
 		}
 		if record != nil {
 			record(Event{Kind: "hello", Path: helloPath(hq), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
@@ -743,7 +743,7 @@ func privateWinPEScript(name string) bool {
 }
 
 // HelloFields are the machine details the menu reports to /boot/hello.
-var HelloFields = []string{"manufacturer", "product", "serial", "uuid", "platform"}
+var HelloFields = []string{"manufacturer", "product", "version", "serial", "uuid", "platform"}
 
 // helloPath keeps the known fields of a hello request, each cut to 128
 // characters, as the logged path.

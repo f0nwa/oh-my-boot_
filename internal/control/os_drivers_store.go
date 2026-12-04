@@ -271,12 +271,24 @@ func (s Store) PruneMissingOSDriverPacks(ctx context.Context, presentSlugs []str
 
 func (s Store) KnownMachineModels(ctx context.Context) ([]KnownMachineModel, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT
-			COALESCE(NULLIF(btrim(manufacturer_override), ''), btrim(manufacturer)) AS mfg,
-			COALESCE(NULLIF(btrim(product_override), ''), btrim(product)) AS prod,
-			COUNT(*)::int AS cnt
-		FROM machines
-		WHERE COALESCE(NULLIF(btrim(product_override), ''), btrim(product)) <> ''
+		WITH candidates AS (
+			SELECT
+				COALESCE(NULLIF(btrim(manufacturer_override), ''), btrim(manufacturer)) AS mfg,
+				COALESCE(NULLIF(btrim(product_override), ''), btrim(product)) AS prod,
+				last_seen
+			FROM machines
+			WHERE COALESCE(NULLIF(btrim(product_override), ''), btrim(product)) <> ''
+			UNION ALL
+			SELECT
+				COALESCE(NULLIF(btrim(manufacturer_override), ''), btrim(manufacturer)) AS mfg,
+				btrim(version) AS prod,
+				last_seen
+			FROM machines
+			WHERE btrim(version) <> ''
+			  AND lower(btrim(version)) <> lower(COALESCE(NULLIF(btrim(product_override), ''), btrim(product)))
+		)
+		SELECT mfg, prod, COUNT(*)::int AS cnt
+		FROM candidates
 		GROUP BY 1, 2
 		ORDER BY MAX(last_seen) DESC, cnt DESC
 		LIMIT 60`)

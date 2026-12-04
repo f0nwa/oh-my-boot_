@@ -20,6 +20,7 @@ type MachineInfo struct {
 	FirstSeen, LastSeen   time.Time
 	LastIP, Firmware      string
 	Manufacturer, Product string // from SMBIOS, reported by the menu
+	Version               string // SMBIOS Type 1 version (e.g. Lenovo ThinkPad model name)
 	Serial, UUID          string
 	DetectedAt            *time.Time
 	Name, Note            string
@@ -45,6 +46,7 @@ type MachineSeen struct {
 	MAC, IP, Firmware     string
 	At                    time.Time
 	Manufacturer, Product string
+	Version               string
 	Serial, UUID          string
 	DetectedAt            time.Time // zero without a hello report
 }
@@ -135,25 +137,25 @@ func machineLabel(info *MachineInfo, mac string) string {
 }
 
 // helloDetails reads a /boot/hello request logged by Boot.
-func helloDetails(e boot.Event) (manufacturer, product, serial, uuid string, ok bool) {
+func helloDetails(e boot.Event) (manufacturer, product, version, serial, uuid string, ok bool) {
 	if e.Kind != "hello" {
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
 	_, raw, _ := strings.Cut(e.Path, "?")
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
 	clean := func(v string) string {
 		v = strings.TrimSpace(v)
 		// Placeholders firmware fills in when nobody set the field.
 		switch strings.ToLower(v) {
-		case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
+		case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "system version", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
 			return ""
 		}
 		return v
 	}
-	return clean(q.Get("manufacturer")), clean(q.Get("product")), clean(q.Get("serial")), clean(q.Get("uuid")), true
+	return clean(q.Get("manufacturer")), clean(q.Get("product")), clean(q.Get("version")), clean(q.Get("serial")), clean(q.Get("uuid")), true
 }
 
 // machinesSeen sums up the logs per MAC for the book: the latest IP and
@@ -171,11 +173,11 @@ func machinesSeen(rows []machineRow, httpEvents []boot.Event) []MachineSeen {
 		if !ok {
 			continue
 		}
-		manufacturer, product, serial, uuid, ok := helloDetails(e)
+		manufacturer, product, version, serial, uuid, ok := helloDetails(e)
 		if !ok || !e.At.After(seen.DetectedAt) {
 			continue
 		}
-		seen.Manufacturer, seen.Product, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, serial, uuid, e.At
+		seen.Manufacturer, seen.Product, seen.Version, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, version, serial, uuid, e.At
 	}
 	out := make([]MachineSeen, 0, len(byMAC))
 	for _, seen := range byMAC {

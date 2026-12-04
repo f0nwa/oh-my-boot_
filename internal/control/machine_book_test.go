@@ -98,8 +98,11 @@ func TestHelloReportsFillTheBookButAreNotBootSteps(t *testing.T) {
 	if len(seen) != 1 || seen[0].Manufacturer != "Dell Inc." || seen[0].Product != "OptiPlex 7090" || seen[0].Serial != "7XK2JQ3" || !seen[0].DetectedAt.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("seen=%+v", seen)
 	}
-	if _, product, _, uuid, _ := helloDetails(events[1]); product != "QEMU Standard PC" || uuid != "" {
-		t.Fatalf("placeholders kept: %q %q", product, uuid)
+	if _, product, version, _, uuid, _ := helloDetails(events[1]); product != "QEMU Standard PC" || version != "" || uuid != "" {
+		t.Fatalf("placeholders kept: %q %q %q", product, version, uuid)
+	}
+	if _, product, version, _, _, ok := helloDetails(helloEvent(mac, t0, "manufacturer=LENOVO&product=21HM002CRT&version=ThinkPad+T14+Gen+4")); !ok || product != "21HM002CRT" || version != "ThinkPad T14 Gen 4" {
+		t.Fatalf("lenovo version parse failed: %q %q %v", product, version, ok)
 	}
 	info := MachineInfo{MAC: mac, Manufacturer: "Dell Inc.", Product: "OptiPlex 7090"}
 	if got := machineLabel(&info, mac); got != "Dell Inc. OptiPlex 7090" {

@@ -271,12 +271,24 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 	for _, e := range httpEvents {
 		if e.Kind == "hello" {
 			text := "Машина сообщила о себе"
-			if manufacturer, product, serial, _, ok := helloDetails(e); ok {
+			if manufacturer, product, version, serial, _, ok := helloDetails(e); ok {
 				raw := strings.TrimSpace(strings.Join([]string{manufacturer, product}, " "))
+				if version != "" && !strings.EqualFold(version, product) {
+					raw = strings.TrimSpace(raw + " (" + version + ")")
+				}
 				if serial != "" {
 					raw += " · " + serial
 				}
 				steps = append(steps, machineStep{At: e.At, Stage: "iPXE", Text: text, Raw: raw})
+			}
+			continue
+		}
+		if e.Kind == "os_drivers" {
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				if packs := strings.TrimSpace(q.Get("packs")); packs != "" {
+					steps = append(steps, machineStep{At: e.At, Stage: "WinPE", Text: "Подобраны драйверы ОС", Raw: packs})
+				}
 			}
 			continue
 		}

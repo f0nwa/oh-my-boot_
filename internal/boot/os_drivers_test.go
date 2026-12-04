@@ -26,6 +26,12 @@ func TestMatchOSDriverPacksAutoAndManual(t *testing.T) {
 		t.Fatalf("auto match Lenovo = %v, want [_common ThinkPad_T14_Gen4]", got)
 	}
 
+	// Auto mode matches Lenovo ThinkPad by SMBIOS Type 1 version when product is MTM code.
+	got = MatchOSDriverPacks(policy, 10, "LENOVO", "21HM002CRT", "ThinkPad T14 Gen 4")
+	if strings.Join(got, ",") != "_common,ThinkPad_T14_Gen4" {
+		t.Fatalf("auto match Lenovo by SMBIOS version = %v, want [_common ThinkPad_T14_Gen4]", got)
+	}
+
 	// Unknown model in auto mode still gets _common.
 	got = MatchOSDriverPacks(policy, 10, "QEMU", "Standard PC")
 	if strings.Join(got, ",") != "_common" {

@@ -153,6 +153,55 @@
 </section>
 {{end}}
 
+{{if len $sb.Archived}}
+<section class="card sb-archive-card">
+<div class="sb-card-head">
+<h2>{{t "Архив сертификатов"}} <span class="tab-count">{{len $sb.Archived}}</span></h2>
+</div>
+<p class="sb-card-sub">{{t "Прежние сертификаты OMB сохраняются с зашифрованным закрытым ключом. Можно скачать .cer, откатиться на прежний сертификат с автоматической переподписью загрузчиков или удалить запись."}}</p>
+<div class="table-wrap">
+<table class="sb-tbl sb-archive-tbl">
+<thead>
+<tr>
+<th>{{t "Сертификат"}}</th>
+<th>{{t "Отпечаток SHA-256"}}</th>
+<th>{{t "Активирован · Срок"}}</th>
+<th class="col-right">{{t "Действия"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range $sb.Archived}}
+<tr>
+<td>
+<div class="mono">{{.Subject}}</div>
+<div class="muted sb-small">{{t .IssuerLabel}} · {{t .SourceLabel}}{{if .CreatedBy}} · {{.CreatedBy}}{{end}}</div>
+</td>
+<td>{{template "sha_chip" .CertSHA256}}</td>
+<td>
+<div>{{if .ActivatedAt}}{{formatLocalDateTime .ActivatedAt}}{{else}}{{formatLocalDateTime .CreatedAt}}{{end}}</div>
+{{if not .NotAfter.IsZero}}<div class="muted sb-small">{{t "до"}} {{formatLocalDate .NotAfter}}</div>{{end}}
+</td>
+<td class="col-right">
+<button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="sb-arch-menu-{{.ID}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
+<div id="sb-arch-menu-{{.ID}}" popover class="row-menu-popover" role="menu">
+{{if $sb.IsAdmin}}
+<button type="button" class="row-menu-item" role="menuitem" data-close-popover data-sb-archive-restore data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-subject="{{.Subject}}">{{t "Откатить (сделать активным)…"}}</button>
+{{end}}
+<a class="row-menu-item" role="menuitem" data-close-popover href="/certificates/secure-boot/archive/{{.ID}}/cert.cer">{{t "Скачать .cer"}}</a>
+{{if $sb.IsAdmin}}
+<hr class="row-menu-sep">
+<button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-sb-archive-delete data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-subject="{{.Subject}}">{{t "Удалить из архива…"}}</button>
+{{end}}
+</div>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</section>
+{{end}}
+
 {{if $sb.IsAdmin}}
 <dialog id="sb-setup-dialog" class="user-dialog" aria-labelledby="sb-setup-title">
 <div class="user-dialog-head">
@@ -237,6 +286,44 @@
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 <button type="submit" class="btn btn-danger">{{t "Отключить подпись OMB"}}</button>
+</div>
+</form>
+</dialog>
+
+<dialog id="sb-archive-restore-dialog" class="user-dialog" aria-labelledby="sb-archive-restore-title">
+<div class="user-dialog-head">
+<h2 id="sb-archive-restore-title">{{t "Откатить на архивный сертификат"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dialog-target">
+<div class="mono" data-sb-restore-subject></div>
+<div class="mono muted sb-small" data-sb-restore-sha></div>
+</div>
+<p class="hint">{{t "Выбранный сертификат снова станет активным, текущий активный перейдёт в архив, а загрузчики UEFI в TFTP будут автоматически переподписаны поверх заводских эталонов."}}</p>
+<form method="post" action="" data-sb-restore-form>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary">{{t "Откатить и переподписать"}}</button>
+</div>
+</form>
+</dialog>
+
+<dialog id="sb-archive-delete-dialog" class="user-dialog" aria-labelledby="sb-archive-delete-title">
+<div class="user-dialog-head">
+<h2 id="sb-archive-delete-title">{{t "Удалить сертификат из архива"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dialog-target">
+<div class="mono" data-sb-delete-subject></div>
+<div class="mono muted sb-small" data-sb-delete-sha></div>
+</div>
+<p class="hint">{{t "Запись архивного сертификата и его зашифрованный закрытый ключ будут безвозвратно удалены из базы данных. Вернуться к этому сертификату позже будет невозможно."}}</p>
+<form method="post" action="" data-sb-delete-form>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-danger">{{t "Удалить навсегда"}}</button>
 </div>
 </form>
 </dialog>

@@ -3,12 +3,14 @@ package control
 import (
 	"crypto/rsa"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/secureboot"
@@ -34,6 +36,19 @@ type secureBootFileRow struct {
 	Error       string
 }
 
+type secureBootArchiveRow struct {
+	ID          int64
+	Subject     string
+	IssuerLabel string
+	SourceLabel string
+	CertSHA256  string
+	ShortSHA    string
+	CreatedBy   string
+	ActivatedAt *time.Time
+	CreatedAt   time.Time
+	NotAfter    time.Time
+}
+
 type secureBootView struct {
 	State          string // "empty", "pending_csr", "active"
 	HasActive      bool
@@ -48,6 +63,7 @@ type secureBootView struct {
 	KeyAlgoLabel   string
 	ShortSHA       string
 	Files          []secureBootFileRow
+	Archived       []secureBootArchiveRow
 }
 
 func (s *Server) secureBootAgent() SecureBootAgentAPI {
@@ -95,6 +111,13 @@ func (s *Server) secureBootPage(w http.ResponseWriter, r *http.Request) {
 				view.State = "pending_csr"
 			}
 		}
+
+		archived, err := sbStore.ListArchivedSecureBootCerts(r.Context())
+		if err != nil && pageErr == "" {
+			pageErr = "Не удалось загрузить архив сертификатов Secure Boot"
+		} else {
+			view.Archived = buildSecureBootArchiveRows(archived)
+		}
 	}
 
 	if sbAgent := s.secureBootAgent(); sbAgent != nil {
@@ -130,6 +153,41 @@ func secureBootIssuerLabel(cert SecureBootCert) string {
 		return "Самоподписанный (OMB)"
 	}
 	return cert.Issuer
+}
+
+func secureBootSourceLabel(source string) string {
+	switch source {
+	case SecureBootCertSourceGenerated:
+		return "Сгенерирован"
+	case SecureBootCertSourceCSR:
+		return "CSR"
+	case SecureBootCertSourceImported:
+		return "Импортирован"
+	default:
+		return source
+	}
+}
+
+func buildSecureBootArchiveRows(certs []SecureBootCert) []secureBootArchiveRow {
+	if len(certs) == 0 {
+		return nil
+	}
+	rows := make([]secureBootArchiveRow, 0, len(certs))
+	for _, c := range certs {
+		rows = append(rows, secureBootArchiveRow{
+			ID:          c.ID,
+			Subject:     c.Subject,
+			IssuerLabel: secureBootIssuerLabel(c),
+			SourceLabel: secureBootSourceLabel(c.Source),
+			CertSHA256:  c.CertSHA256,
+			ShortSHA:    shortSecureBootSHA(c.CertSHA256),
+			CreatedBy:   c.CreatedBy,
+			ActivatedAt: c.ActivatedAt,
+			CreatedAt:   c.CreatedAt,
+			NotAfter:    c.NotAfter,
+		})
+	}
+	return rows
 }
 
 func secureBootKeyAlgoLabel(certDER []byte) string {
@@ -652,4 +710,138 @@ func (s *Server) secureBootDisable(w http.ResponseWriter, r *http.Request) {
 
 	_ = s.Store.Audit(r.Context(), info.User.ID, "secure_boot.disable", "ok", "")
 	secureBootRedirect(w, r, "Подпись OMB отключена, восстановлены штатные загрузчики")
+}
+
+func parseSecureBootArchiveID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *Server) secureBootArchiveDownloadCER(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseSecureBootArchiveID(r)
+	if !ok {
+		http.Error(w, "Некорректный идентификатор сертификата", http.StatusBadRequest)
+		return
+	}
+	sbStore := s.secureBootStore()
+	if sbStore == nil {
+		http.Error(w, "Хранилище сертификатов Secure Boot недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	rec, found, err := sbStore.ArchivedSecureBootCertByID(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if !found || len(rec.CertDER) == 0 {
+		http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+		return
+	}
+	short := rec.CertSHA256
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	filename := "omb-secureboot.cer"
+	if short != "" {
+		filename = fmt.Sprintf("omb-secureboot-%s.cer", short)
+	}
+	w.Header().Set("Content-Type", "application/pkix-cert")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(rec.CertDER)
+}
+
+func (s *Server) secureBootArchiveActivate(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	id, ok := parseSecureBootArchiveID(r)
+	if !ok {
+		http.Error(w, "Некорректный идентификатор сертификата", http.StatusBadRequest)
+		return
+	}
+	sbStore := s.secureBootStore()
+	if sbStore == nil {
+		http.Error(w, "Хранилище сертификатов Secure Boot недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	sbAgent := s.secureBootAgent()
+	if sbAgent == nil {
+		http.Error(w, "Агент Secure Boot не подключён", http.StatusServiceUnavailable)
+		return
+	}
+	box, err := s.ensureSecretBox()
+	if err != nil {
+		http.Error(w, "Ключ шифрования секретов недоступен", http.StatusServiceUnavailable)
+		return
+	}
+
+	rec, found, err := sbStore.ArchivedSecureBootCertByID(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if !found || len(rec.CertDER) == 0 {
+		http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+		return
+	}
+
+	keyPKCS8, err := DecryptSecureBootKey(box, rec.KeyEnc)
+	if err != nil {
+		http.Error(w, "Не удалось расшифровать закрытый ключ", http.StatusInternalServerError)
+		return
+	}
+	defer clear(keyPKCS8)
+
+	if _, err := sbAgent.ApplySecureBoot(r.Context(), rec.CertDER, rec.OwnerGUID, rec.Subject, keyPKCS8); err != nil {
+		http.Error(w, "Не удалось подписать загрузчики UEFI", http.StatusServiceUnavailable)
+		return
+	}
+	activated, err := sbStore.ActivateArchivedSecureBootCert(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrSecureBootArchivedNotFound) {
+			http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "Не удалось активировать сертификат из архива", http.StatusInternalServerError)
+		return
+	}
+
+	_ = s.Store.Audit(r.Context(), info.User.ID, "secure_boot.restore", "ok", fmt.Sprintf("id=%d sha256=%s subject=%s", activated.ID, activated.CertSHA256, activated.Subject))
+	secureBootRedirect(w, r, "Сертификат восстановлен из архива и загрузчики переподписаны")
+}
+
+func (s *Server) secureBootArchiveDelete(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	id, ok := parseSecureBootArchiveID(r)
+	if !ok {
+		http.Error(w, "Некорректный идентификатор сертификата", http.StatusBadRequest)
+		return
+	}
+	sbStore := s.secureBootStore()
+	if sbStore == nil {
+		http.Error(w, "Хранилище сертификатов Secure Boot недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	rec, found, err := sbStore.ArchivedSecureBootCertByID(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить сертификат Secure Boot", http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+		return
+	}
+	if err := sbStore.DeleteArchivedSecureBootCert(r.Context(), id); err != nil {
+		if errors.Is(err, ErrSecureBootArchivedNotFound) {
+			http.Error(w, "Архивный сертификат Secure Boot не найден", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "Не удалось удалить сертификат из архива", http.StatusInternalServerError)
+		return
+	}
+
+	_ = s.Store.Audit(r.Context(), info.User.ID, "secure_boot.delete_archived", "ok", fmt.Sprintf("id=%d sha256=%s subject=%s", rec.ID, rec.CertSHA256, rec.Subject))
+	secureBootRedirect(w, r, "Сертификат удалён из архива")
 }

@@ -3,6 +3,8 @@
 
   var setupDialog = document.getElementById('sb-setup-dialog');
   var disableDialog = document.getElementById('sb-disable-dialog');
+  var restoreDialog = document.getElementById('sb-archive-restore-dialog');
+  var deleteDialog = document.getElementById('sb-archive-delete-dialog');
 
   function selectTab(tab) {
     if (!setupDialog) return;
@@ -15,6 +17,26 @@
     setupDialog.querySelectorAll('[data-sb-panel]').forEach(function (panel) {
       panel.hidden = panel.getAttribute('data-sb-panel') !== target;
     });
+  }
+
+  function openArchiveDialog(dialog, formAttr, subjectAttr, shaAttr, actionSuffix, trigger) {
+    if (!dialog || typeof dialog.showModal !== 'function') return;
+    var id = trigger.getAttribute('data-id') || '';
+    var subject = trigger.getAttribute('data-subject') || '';
+    var sha = trigger.getAttribute('data-sha') || '';
+    var form = dialog.querySelector('[' + formAttr + ']');
+    var subjectEl = dialog.querySelector('[' + subjectAttr + ']');
+    var shaEl = dialog.querySelector('[' + shaAttr + ']');
+    if (form) {
+      form.setAttribute('action', '/certificates/secure-boot/archive/' + encodeURIComponent(id) + '/' + actionSuffix);
+    }
+    if (subjectEl) {
+      subjectEl.textContent = subject;
+    }
+    if (shaEl) {
+      shaEl.textContent = sha ? 'SHA-256: ' + sha : '';
+    }
+    dialog.showModal();
   }
 
   document.addEventListener('click', function (event) {
@@ -37,6 +59,34 @@
     if (disableBtn && disableDialog && typeof disableDialog.showModal === 'function') {
       event.preventDefault();
       disableDialog.showModal();
+      return;
+    }
+
+    var restoreBtn = event.target.closest('[data-sb-archive-restore]');
+    if (restoreBtn) {
+      event.preventDefault();
+      openArchiveDialog(
+        restoreDialog,
+        'data-sb-restore-form',
+        'data-sb-restore-subject',
+        'data-sb-restore-sha',
+        'activate',
+        restoreBtn
+      );
+      return;
+    }
+
+    var deleteBtn = event.target.closest('[data-sb-archive-delete]');
+    if (deleteBtn) {
+      event.preventDefault();
+      openArchiveDialog(
+        deleteDialog,
+        'data-sb-delete-form',
+        'data-sb-delete-subject',
+        'data-sb-delete-sha',
+        'delete',
+        deleteBtn
+      );
       return;
     }
 

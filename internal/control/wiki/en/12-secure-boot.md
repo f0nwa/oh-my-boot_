@@ -69,6 +69,12 @@ If enabling the third-party **Microsoft UEFI CA** is not permitted in your envir
 sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 ```
 
+### Re-issuing, re-signing, and certificate archive
+
+- When re-issuing a certificate (generating a new one, completing a CSR, or importing a pair), all managed TFTP bootloaders are automatically re-signed over the clean stock originals (old OMB signatures do not accumulate), and the [WinPE USB stick](/usb) cache is refreshed automatically. Laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`.
+- Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package.
+- Previous certificates are kept in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to a previous certificate with automatic bootloader re-signing, or permanently delete the entry.
+
 ### Enrolling the certificate on laptops (Dell, Lenovo, HP)
 
 Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.

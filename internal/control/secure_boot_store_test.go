@@ -297,6 +297,85 @@ func TestSecureBootStoreLifecycle(t *testing.T) {
 	if err := store.DisableActiveSecureBootCert(ctx); err != nil {
 		t.Fatalf("idempotent DisableActiveSecureBootCert: %v", err)
 	}
+
+	// 8. ListArchivedSecureBootCerts returns all archived certs with non-empty cert_der, newest first.
+	// Insert an archived row with empty cert_der to confirm it is filtered out.
+	if _, err := store.Pool.Exec(ctx, `
+		INSERT INTO secure_boot_certs (state, source, owner_guid, subject, issuer, cert_sha256, cert_der, key_enc, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, ''::bytea, $7, 'admin')`,
+		SecureBootCertStateArchived, SecureBootCertSourceCSR, "eeeeeeee-ffff-0000-1111-222222222222",
+		"CN=Empty DER", "", "", encKey1,
+	); err != nil {
+		t.Fatalf("insert empty cert_der archived row: %v", err)
+	}
+
+	archived, err := store.ListArchivedSecureBootCerts(ctx)
+	if err != nil {
+		t.Fatalf("ListArchivedSecureBootCerts: %v", err)
+	}
+	if len(archived) != 3 {
+		t.Fatalf("ListArchivedSecureBootCerts len = %d, want 3: %+v", len(archived), archived)
+	}
+	// Order: activated (newest) -> second -> first (oldest).
+	if archived[0].ID != activated.ID || archived[1].ID != second.ID || archived[2].ID != first.ID {
+		t.Fatalf("ListArchivedSecureBootCerts order = [%d, %d, %d], want [%d, %d, %d]",
+			archived[0].ID, archived[1].ID, archived[2].ID, activated.ID, second.ID, first.ID)
+	}
+
+	// 9. ArchivedSecureBootCertByID finds archived row and returns false for missing ID.
+	gotArch, ok, err := store.ArchivedSecureBootCertByID(ctx, first.ID)
+	if err != nil || !ok || gotArch.ID != first.ID || !bytes.Equal(gotArch.CertDER, []byte("cert-der-1")) {
+		t.Fatalf("ArchivedSecureBootCertByID(first): ok=%v err=%v rec=%+v", ok, err, gotArch)
+	}
+	if _, ok, err := store.ArchivedSecureBootCertByID(ctx, 999999); err != nil || ok {
+		t.Fatalf("ArchivedSecureBootCertByID(missing): ok=%v err=%v", ok, err)
+	}
+
+	// 10. ActivateArchivedSecureBootCert promotes first to active and archives any current active.
+	restored, err := store.ActivateArchivedSecureBootCert(ctx, first.ID)
+	if err != nil {
+		t.Fatalf("ActivateArchivedSecureBootCert(first): %v", err)
+	}
+	if restored.ID != first.ID || restored.State != SecureBootCertStateActive || restored.ActivatedAt == nil {
+		t.Fatalf("unexpected restored cert: %+v", restored)
+	}
+	// Active cert is no longer returned by ArchivedSecureBootCertByID.
+	if _, ok, err := store.ArchivedSecureBootCertByID(ctx, first.ID); err != nil || ok {
+		t.Fatalf("ArchivedSecureBootCertByID(active): ok=%v err=%v", ok, err)
+	}
+	// Calling ActivateArchivedSecureBootCert on an already-active or nonexistent ID returns ErrSecureBootArchivedNotFound.
+	if _, err := store.ActivateArchivedSecureBootCert(ctx, first.ID); !errors.Is(err, ErrSecureBootArchivedNotFound) {
+		t.Fatalf("ActivateArchivedSecureBootCert(active): err=%v, want ErrSecureBootArchivedNotFound", err)
+	}
+	if _, err := store.ActivateArchivedSecureBootCert(ctx, 999999); !errors.Is(err, ErrSecureBootArchivedNotFound) {
+		t.Fatalf("ActivateArchivedSecureBootCert(missing): err=%v, want ErrSecureBootArchivedNotFound", err)
+	}
+
+	// Activating second archives first again.
+	restored2, err := store.ActivateArchivedSecureBootCert(ctx, second.ID)
+	if err != nil {
+		t.Fatalf("ActivateArchivedSecureBootCert(second): %v", err)
+	}
+	if restored2.ID != second.ID || restored2.State != SecureBootCertStateActive {
+		t.Fatalf("unexpected restored2 cert: %+v", restored2)
+	}
+	if _, ok, err := store.ArchivedSecureBootCertByID(ctx, first.ID); err != nil || !ok {
+		t.Fatalf("expected first to be archived again: ok=%v err=%v", ok, err)
+	}
+
+	// 11. DeleteArchivedSecureBootCert deletes archived row and refuses active/missing rows.
+	if err := store.DeleteArchivedSecureBootCert(ctx, second.ID); !errors.Is(err, ErrSecureBootArchivedNotFound) {
+		t.Fatalf("DeleteArchivedSecureBootCert(active): err=%v, want ErrSecureBootArchivedNotFound", err)
+	}
+	if err := store.DeleteArchivedSecureBootCert(ctx, first.ID); err != nil {
+		t.Fatalf("DeleteArchivedSecureBootCert(first): %v", err)
+	}
+	if _, ok, err := store.ArchivedSecureBootCertByID(ctx, first.ID); err != nil || ok {
+		t.Fatalf("first cert still present after delete: ok=%v err=%v", ok, err)
+	}
+	if err := store.DeleteArchivedSecureBootCert(ctx, first.ID); !errors.Is(err, ErrSecureBootArchivedNotFound) {
+		t.Fatalf("DeleteArchivedSecureBootCert(already deleted): err=%v, want ErrSecureBootArchivedNotFound", err)
+	}
 }
 
 func TestSecureBootStoreMigrationIdempotent(t *testing.T) {

@@ -24,6 +24,8 @@ const (
 var (
 	// ErrSecureBootPendingCSRNotFound is returned when activating a CSR while none is pending.
 	ErrSecureBootPendingCSRNotFound = errors.New("pending secure boot CSR not found")
+	// ErrSecureBootArchivedNotFound is returned when an archived certificate with the given ID is not found.
+	ErrSecureBootArchivedNotFound = errors.New("archived secure boot certificate not found")
 )
 
 // SecureBootCert represents a row in secure_boot_certs.
@@ -49,9 +51,13 @@ type SecureBootCert struct {
 type SecureBootStore interface {
 	ActiveSecureBootCert(ctx context.Context) (SecureBootCert, bool, error)
 	PendingSecureBootCSR(ctx context.Context) (SecureBootCert, bool, error)
+	ListArchivedSecureBootCerts(ctx context.Context) ([]SecureBootCert, error)
+	ArchivedSecureBootCertByID(ctx context.Context, id int64) (SecureBootCert, bool, error)
 	SaveActiveSecureBootCert(ctx context.Context, cert SecureBootCert) (SecureBootCert, error)
 	SavePendingSecureBootCSR(ctx context.Context, cert SecureBootCert) (SecureBootCert, error)
 	ActivatePendingSecureBootCSR(ctx context.Context, certDER []byte, subject, issuer, sha256 string, notBefore, notAfter time.Time) (SecureBootCert, error)
+	ActivateArchivedSecureBootCert(ctx context.Context, id int64) (SecureBootCert, error)
+	DeleteArchivedSecureBootCert(ctx context.Context, id int64) error
 	CancelPendingSecureBootCSR(ctx context.Context) error
 	DisableActiveSecureBootCert(ctx context.Context) error
 }
@@ -345,4 +351,108 @@ func (s Store) DisableActiveSecureBootCert(ctx context.Context) error {
 		SecureBootCertStateArchived, SecureBootCertStateActive,
 	)
 	return err
+}
+
+// ListArchivedSecureBootCerts returns archived certificates with a non-empty DER payload, newest first.
+func (s Store) ListArchivedSecureBootCerts(ctx context.Context) ([]SecureBootCert, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT `+secureBootCertColumns+`
+		FROM secure_boot_certs
+		WHERE state = $1 AND cert_der IS NOT NULL AND octet_length(cert_der) > 0
+		ORDER BY COALESCE(activated_at, created_at) DESC, id DESC`,
+		SecureBootCertStateArchived,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SecureBootCert
+	for rows.Next() {
+		rec, err := scanSecureBootCert(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ArchivedSecureBootCertByID returns a specific archived certificate by ID.
+func (s Store) ArchivedSecureBootCertByID(ctx context.Context, id int64) (SecureBootCert, bool, error) {
+	row := s.Pool.QueryRow(ctx,
+		`SELECT `+secureBootCertColumns+` FROM secure_boot_certs WHERE id = $1 AND state = $2`,
+		id, SecureBootCertStateArchived,
+	)
+	rec, err := scanSecureBootCert(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SecureBootCert{}, false, nil
+	}
+	if err != nil {
+		return SecureBootCert{}, false, err
+	}
+	return rec, true, nil
+}
+
+// ActivateArchivedSecureBootCert archives any current active certificate and promotes the archived row to active.
+func (s Store) ActivateArchivedSecureBootCert(ctx context.Context, id int64) (SecureBootCert, error) {
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return SecureBootCert{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var archivedID int64
+	if err := tx.QueryRow(ctx,
+		`SELECT id FROM secure_boot_certs WHERE id = $1 AND state = $2 FOR UPDATE`,
+		id, SecureBootCertStateArchived,
+	).Scan(&archivedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SecureBootCert{}, ErrSecureBootArchivedNotFound
+		}
+		return SecureBootCert{}, err
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE secure_boot_certs SET state = $1 WHERE state = $2`,
+		SecureBootCertStateArchived, SecureBootCertStateActive,
+	); err != nil {
+		return SecureBootCert{}, err
+	}
+
+	row := tx.QueryRow(ctx, `
+		UPDATE secure_boot_certs
+		SET state = $1,
+		    activated_at = now()
+		WHERE id = $2
+		RETURNING `+secureBootCertColumns,
+		SecureBootCertStateActive,
+		archivedID,
+	)
+	activated, err := scanSecureBootCert(row)
+	if err != nil {
+		return SecureBootCert{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return SecureBootCert{}, err
+	}
+	return activated, nil
+}
+
+// DeleteArchivedSecureBootCert permanently deletes an archived certificate by ID.
+func (s Store) DeleteArchivedSecureBootCert(ctx context.Context, id int64) error {
+	tag, err := s.Pool.Exec(ctx,
+		`DELETE FROM secure_boot_certs WHERE id = $1 AND state = $2`,
+		id, SecureBootCertStateArchived,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrSecureBootArchivedNotFound
+	}
+	return nil
 }

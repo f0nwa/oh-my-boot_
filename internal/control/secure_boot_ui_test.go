@@ -28,10 +28,11 @@ import (
 
 type fakeSecureBootStore struct {
 	authOnlyStore
-	active  *SecureBootCert
-	pending *SecureBootCert
-	audits  []AuditEvent
-	nextID  int64
+	active   *SecureBootCert
+	pending  *SecureBootCert
+	archived []SecureBootCert
+	audits   []AuditEvent
+	nextID   int64
 }
 
 func (f *fakeSecureBootStore) Audit(_ context.Context, _ int64, action, result, detail string) error {
@@ -72,6 +73,11 @@ func (f *fakeSecureBootStore) PendingSecureBootCSR(context.Context) (SecureBootC
 }
 
 func (f *fakeSecureBootStore) SaveActiveSecureBootCert(_ context.Context, cert SecureBootCert) (SecureBootCert, error) {
+	if f.active != nil {
+		prev := *f.active
+		prev.State = SecureBootCertStateArchived
+		f.archived = append([]SecureBootCert{prev}, f.archived...)
+	}
 	f.nextID++
 	cert.ID = f.nextID
 	cert.State = SecureBootCertStateActive
@@ -132,8 +138,67 @@ func (f *fakeSecureBootStore) CancelPendingSecureBootCSR(context.Context) error 
 }
 
 func (f *fakeSecureBootStore) DisableActiveSecureBootCert(context.Context) error {
-	f.active = nil
+	if f.active != nil {
+		prev := *f.active
+		prev.State = SecureBootCertStateArchived
+		f.archived = append([]SecureBootCert{prev}, f.archived...)
+		f.active = nil
+	}
 	return nil
+}
+
+func (f *fakeSecureBootStore) ListArchivedSecureBootCerts(context.Context) ([]SecureBootCert, error) {
+	out := make([]SecureBootCert, 0, len(f.archived))
+	for _, c := range f.archived {
+		if c.State == SecureBootCertStateArchived && len(c.CertDER) > 0 {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeSecureBootStore) ArchivedSecureBootCertByID(_ context.Context, id int64) (SecureBootCert, bool, error) {
+	for _, c := range f.archived {
+		if c.ID == id && c.State == SecureBootCertStateArchived {
+			return c, true, nil
+		}
+	}
+	return SecureBootCert{}, false, nil
+}
+
+func (f *fakeSecureBootStore) ActivateArchivedSecureBootCert(_ context.Context, id int64) (SecureBootCert, error) {
+	idx := -1
+	for i, c := range f.archived {
+		if c.ID == id && c.State == SecureBootCertStateArchived {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return SecureBootCert{}, ErrSecureBootArchivedNotFound
+	}
+	target := f.archived[idx]
+	f.archived = append(f.archived[:idx], f.archived[idx+1:]...)
+	if f.active != nil {
+		prev := *f.active
+		prev.State = SecureBootCertStateArchived
+		f.archived = append([]SecureBootCert{prev}, f.archived...)
+	}
+	now := time.Now().UTC()
+	target.State = SecureBootCertStateActive
+	target.ActivatedAt = &now
+	f.active = &target
+	return target, nil
+}
+
+func (f *fakeSecureBootStore) DeleteArchivedSecureBootCert(_ context.Context, id int64) error {
+	for i, c := range f.archived {
+		if c.ID == id && c.State == SecureBootCertStateArchived {
+			f.archived = append(f.archived[:i], f.archived[i+1:]...)
+			return nil
+		}
+	}
+	return ErrSecureBootArchivedNotFound
 }
 
 type fakeSecureBootAgent struct {
@@ -266,6 +331,10 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	activeCert := mustTestCert(t, box)
+	archivedCert := mustTestCert(t, box)
+	archivedCert.ID = 3
+	archivedCert.State = SecureBootCertStateArchived
+	archivedCert.Subject = "CN=oh my boot_ Archived CA,O=OMB Lab"
 	csrBundle, err := secureboot.GenerateCSR("oh my boot_ CSR CA", "OMB Lab")
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +350,7 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	}
 
-	for _, state := range []string{"empty", "pending_csr", "active"} {
+	for _, state := range []string{"empty", "empty_with_archive", "pending_csr", "active"} {
 		for _, role := range []string{"admin", "observer"} {
 			for _, lang := range []string{langRU, langEN} {
 				t.Run(state+"/"+role+"/"+lang, func(t *testing.T) {
@@ -307,10 +376,13 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 						},
 					}
 					switch state {
+					case "empty_with_archive":
+						store.archived = []SecureBootCert{archivedCert}
 					case "pending_csr":
 						store.pending = &pendingCSR
 					case "active":
 						store.active = &activeCert
+						store.archived = []SecureBootCert{archivedCert}
 						sbAgent.status.Active = true
 						sbAgent.status.CertSHA256 = activeCert.CertSHA256
 					}
@@ -338,9 +410,15 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 						if !strings.Contains(body, `id="sb-setup-dialog"`) {
 							t.Fatalf("admin page missing setup dialog")
 						}
+						if !strings.Contains(body, `id="sb-archive-restore-dialog"`) || !strings.Contains(body, `id="sb-archive-delete-dialog"`) {
+							t.Fatalf("admin page missing archive dialogs")
+						}
 					} else {
 						if strings.Contains(body, `id="sb-setup-dialog"`) {
 							t.Fatalf("observer page must not expose admin setup dialog")
+						}
+						if strings.Contains(body, `data-sb-archive-restore`) || strings.Contains(body, `data-sb-archive-delete`) {
+							t.Fatalf("observer page must not expose admin archive actions")
 						}
 					}
 					if state == "active" {
@@ -348,6 +426,14 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 							if !strings.Contains(body, link) {
 								t.Fatalf("active page missing download link %s", link)
 							}
+						}
+					}
+					if state == "active" || state == "empty_with_archive" {
+						if !strings.Contains(body, "sb-archive-card") || !strings.Contains(body, "/certificates/secure-boot/archive/3/cert.cer") {
+							t.Fatalf("%s page missing archive card or download link", state)
+						}
+						if !strings.Contains(body, `popovertarget="sb-arch-menu-3"`) {
+							t.Fatalf("%s page missing archive row menu", state)
 						}
 					}
 				})
@@ -362,6 +448,9 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	activeCert := mustTestCert(t, box)
+	archivedCert := mustTestCert(t, box)
+	archivedCert.ID = 7
+	archivedCert.State = SecureBootCertStateArchived
 
 	for _, role := range []string{"observer", "operator"} {
 		t.Run(role, func(t *testing.T) {
@@ -369,7 +458,8 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 				authOnlyStore: authOnlyStore{
 					user: User{ID: 2, Username: role, Role: role, Enabled: true, Language: langRU},
 				},
-				active: &activeCert,
+				active:   &activeCert,
+				archived: []SecureBootCert{archivedCert},
 			}
 			srv := &Server{Store: store, Secrets: box, SecureBoot: &fakeSecureBootAgent{}}
 
@@ -381,6 +471,8 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 				"/certificates/secure-boot/import",
 				"/certificates/secure-boot/resign",
 				"/certificates/secure-boot/disable",
+				"/certificates/secure-boot/archive/7/activate",
+				"/certificates/secure-boot/archive/7/delete",
 			} {
 				res := sbPostForm(t, srv, postPath, url.Values{"common_name": {"test"}})
 				if res.Code != http.StatusForbidden {
@@ -395,12 +487,13 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 				t.Errorf("%s GET /certificates/secure-boot/csr.pem: got %d, want 403", role, resCSR.Code)
 			}
 
-			// Public cert downloads and kit.zip are allowed for all authenticated roles
+			// Public cert downloads, archived .cer, and kit.zip are allowed for all authenticated roles
 			for _, getPath := range []string{
 				"/certificates/secure-boot/cert.cer",
 				"/certificates/secure-boot/cert.esl",
 				"/certificates/secure-boot/cert.pem",
 				"/certificates/secure-boot/kit.zip",
+				"/certificates/secure-boot/archive/7/cert.cer",
 			} {
 				res := httptest.NewRecorder()
 				srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, getPath, nil, ""))
@@ -655,6 +748,100 @@ func TestSecureBootGracefulWithoutStoreOrAgent(t *testing.T) {
 	srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/certificates", nil, ""))
 	if res.Code != http.StatusOK {
 		t.Fatalf("expected 200 without SecureBootStore/Agent, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestSecureBootArchiveRestoreAndDeleteFlows(t *testing.T) {
+	box, err := NewSecretBox(bytes.Repeat([]byte{0x66}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCert := mustTestCert(t, box)
+	activeCert.ID = 10
+	activeCert.Subject = "CN=Active CA"
+
+	archivedCert := mustTestCert(t, box)
+	archivedCert.ID = 11
+	archivedCert.State = SecureBootCertStateArchived
+	archivedCert.Subject = "CN=Archived CA"
+
+	store := &fakeSecureBootStore{
+		authOnlyStore: authOnlyStore{
+			user: User{ID: 1, Username: "admin", Role: "admin", Enabled: true, Language: langRU},
+		},
+		active:   &activeCert,
+		archived: []SecureBootCert{archivedCert},
+	}
+
+	// 1. Download archived .cer verifies Content-Type, filename, and DER bytes.
+	srvNoAgent := &Server{Store: store, Secrets: box}
+	dlRes := httptest.NewRecorder()
+	srvNoAgent.Handler().ServeHTTP(dlRes, sbReq(http.MethodGet, "/certificates/secure-boot/archive/11/cert.cer", nil, ""))
+	if dlRes.Code != http.StatusOK {
+		t.Fatalf("GET archived cert.cer: status=%d body=%s", dlRes.Code, dlRes.Body.String())
+	}
+	if ct := dlRes.Header().Get("Content-Type"); ct != "application/pkix-cert" {
+		t.Fatalf("Content-Type = %q, want application/pkix-cert", ct)
+	}
+	if cd := dlRes.Header().Get("Content-Disposition"); !strings.Contains(cd, "omb-secureboot-"+archivedCert.CertSHA256[:8]+".cer") {
+		t.Fatalf("Content-Disposition = %q, want short sha filename", cd)
+	}
+	if !bytes.Equal(dlRes.Body.Bytes(), archivedCert.CertDER) {
+		t.Fatalf("archived cert.cer body mismatch")
+	}
+
+	// 2. Activate without agent fails with 503 + page error and leaves store intact.
+	noAgentRes := sbPostForm(t, srvNoAgent, "/certificates/secure-boot/archive/11/activate", nil)
+	if noAgentRes.Code != http.StatusServiceUnavailable || !strings.Contains(noAgentRes.Body.String(), "Агент Secure Boot не подключён") {
+		t.Fatalf("activate without agent: status=%d body=%s", noAgentRes.Code, noAgentRes.Body.String())
+	}
+	if store.active == nil || store.active.ID != 10 {
+		t.Fatalf("store active mutated without agent: %+v", store.active)
+	}
+
+	// 3. Activate with agent re-signs bootloaders, swaps active/archived, and audits secure_boot.restore.
+	sbAgent := &fakeSecureBootAgent{}
+	srv := &Server{Store: store, Secrets: box, SecureBoot: sbAgent}
+	res := sbPostForm(t, srv, "/certificates/secure-boot/archive/11/activate", nil)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("POST activate archived: status=%d body=%s", res.Code, res.Body.String())
+	}
+	if sbAgent.applyCalls != 1 || !bytes.Equal(sbAgent.lastCertDER, archivedCert.CertDER) {
+		t.Fatalf("ApplySecureBoot not called with archived cert: calls=%d", sbAgent.applyCalls)
+	}
+	if store.active == nil || store.active.ID != 11 {
+		t.Fatalf("expected cert 11 active after restore, got %+v", store.active)
+	}
+	if len(store.archived) != 1 || store.archived[0].ID != 10 {
+		t.Fatalf("expected previous active cert 10 in archive, got %+v", store.archived)
+	}
+
+	// 4. Delete archived cert 10 removes it and audits secure_boot.delete_archived.
+	delRes := sbPostForm(t, srv, "/certificates/secure-boot/archive/10/delete", nil)
+	if delRes.Code != http.StatusSeeOther {
+		t.Fatalf("POST delete archived: status=%d body=%s", delRes.Code, delRes.Body.String())
+	}
+	if len(store.archived) != 0 {
+		t.Fatalf("expected empty archive after delete, got %+v", store.archived)
+	}
+	dlMissing := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dlMissing, sbReq(http.MethodGet, "/certificates/secure-boot/archive/10/cert.cer", nil, ""))
+	if dlMissing.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for deleted archived cert, got %d", dlMissing.Code)
+	}
+
+	// 5. Verify both audit actions recorded with id, sha256, subject.
+	var foundRestore, foundDelete bool
+	for _, ev := range store.audits {
+		if ev.Action == "secure_boot.restore" && strings.Contains(ev.Detail, "id=11") && strings.Contains(ev.Detail, archivedCert.CertSHA256) {
+			foundRestore = true
+		}
+		if ev.Action == "secure_boot.delete_archived" && strings.Contains(ev.Detail, "id=10") && strings.Contains(ev.Detail, activeCert.CertSHA256) {
+			foundDelete = true
+		}
+	}
+	if !foundRestore || !foundDelete {
+		t.Fatalf("missing archive audit events: restore=%v delete=%v audits=%+v", foundRestore, foundDelete, store.audits)
 	}
 }
 

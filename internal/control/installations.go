@@ -52,6 +52,10 @@ type installationRow struct {
 	// Used counts explicit choices of this installation; LastUsed is the latest.
 	Used     int
 	LastUsed time.Time
+	// LastEdited* hold metadata of the latest 'edited' revision, if any.
+	LastEditedVersion int64
+	LastEditedBy      string
+	LastEditedAt      time.Time
 }
 
 // UsedLabel says how often and how recently machines chose this installation.
@@ -478,7 +482,27 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 	queuedIDs := prepareStatus.QueuedInstallationIDs()
 	runningID := prepareStatus.RunningInstallationID()
 	data.InstallCounts = map[string]int{}
-	for _, row := range s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources) {
+	allRows := s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources)
+	if hs := s.installationHistoryStore(); hs != nil && len(allRows) > 0 {
+		ids := make([]int64, 0, len(allRows))
+		for _, row := range allRows {
+			if row.ID > 0 {
+				ids = append(ids, row.ID)
+			}
+		}
+		if len(ids) > 0 {
+			if edits, err := hs.LatestInstallationEdits(r.Context(), ids); err == nil {
+				for i := range allRows {
+					if edit, ok := edits[allRows[i].ID]; ok {
+						allRows[i].LastEditedVersion = edit.Version
+						allRows[i].LastEditedBy = edit.ActorName
+						allRows[i].LastEditedAt = edit.ChangedAt
+					}
+				}
+			}
+		}
+	}
+	for _, row := range allRows {
 		if row.ID > 0 {
 			if queuedIDs[row.ID] && (row.Status == "needs_prepare" || row.Status == "needs_build" || row.Status == "error" || row.Status == "unavailable") {
 				row.Status = "queued"
@@ -486,7 +510,7 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 				row.Status = "preparing"
 			}
 		}
-		haystack := strings.ToLower(row.Title + " " + row.Key + " " + row.Image + " " + row.Answer + " " + row.Drivers + " " + row.SourcePath + " " + row.StorageName + " " + row.Author + " " + row.AnswerAuthor + " " + row.ImageAuthor + " " + row.AnswerSHA + " " + row.DriverSHA)
+		haystack := strings.ToLower(row.Title + " " + row.Key + " " + row.Image + " " + row.Answer + " " + row.Drivers + " " + row.SourcePath + " " + row.StorageName + " " + row.Author + " " + row.LastEditedBy + " " + row.AnswerAuthor + " " + row.ImageAuthor + " " + row.AnswerSHA + " " + row.DriverSHA)
 		if data.Query != "" && !strings.Contains(haystack, strings.ToLower(data.Query)) && !searchMatchSHA(data.Query, row.AnswerSHA) && !searchMatchSHA(data.Query, row.DriverSHA) {
 			continue
 		}

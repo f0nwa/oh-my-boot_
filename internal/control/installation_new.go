@@ -432,6 +432,25 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		historyVersion := int64(0)
+		if rawVer := strings.TrimSpace(r.URL.Query().Get("history_version")); rawVer != "" {
+			v, vErr := strconv.ParseInt(rawVer, 10, 64)
+			if vErr != nil || v <= 0 {
+				http.Error(w, "Неверная версия истории", http.StatusBadRequest)
+				return
+			}
+			historyVersion = v
+		}
+		if hs := s.installationHistoryStore(); hs != nil {
+			hist, histErr := hs.InstallationHistory(r.Context(), data.EditInstallationID, historyVersion, installationHistoryPageLimit)
+			if histErr != nil {
+				data.InstallationHistory = &InstallationHistoryPage{ThroughVersion: historyVersion, LoadError: true}
+			} else {
+				data.InstallationHistory = &hist
+			}
+		} else {
+			data.InstallationHistory = &InstallationHistoryPage{ThroughVersion: historyVersion}
+		}
 	}
 	if data.EditInstallationID > 0 && data.Form == nil {
 		found := false
@@ -1123,41 +1142,67 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		item.DriverConfigID = selectedConfig.ID
 	}
 
-	if editID > 0 {
-		item.ID = editID
-		err = s.Store.UpdateInstallation(r.Context(), item)
-	} else {
-		item, err = s.Store.CreateInstallation(r.Context(), item)
-	}
-	if err != nil {
-		http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
-		return
-	}
-	if editID > 0 && draft.InstallationIndex(editID) >= 0 {
-		i := draft.InstallationIndex(editID)
-		menuTitle := draft.Items[i].Title
-		if draft.Items[i].InheritsTitle {
-			menuTitle = title
+	if hs := s.installationHistoryStore(); hs != nil {
+		opts := InstallationSaveOptions{Actor: requestInfo(r).User}
+		if editID > 0 {
+			item.ID = editID
+			if draft.InstallationIndex(editID) >= 0 {
+				opts.Draft = &draft
+			}
 		}
-		menuFolder := draft.Items[i].Folder
-		if menuFolder == previous.Folder {
-			menuFolder = folder
-		}
-		err = draft.UpdateInstallation(editID, menuTitle, menuFolder)
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-	if i := draft.InstallationIndex(item.ID); editID > 0 && i >= 0 {
-		draft.Items[i].Components = installationComponents(item)
-		if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
-			http.Error(w, "Не удалось сохранить черновик меню", http.StatusServiceUnavailable)
+		saved, changed, saveErr := hs.SaveInstallation(r.Context(), item, opts)
+		if saveErr != nil {
+			http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
 			return
 		}
+		item = saved
+		if editID == 0 {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
+		} else if changed {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+		}
+	} else {
+		if editID > 0 {
+			item.ID = editID
+			err = s.Store.UpdateInstallation(r.Context(), item)
+		} else {
+			item, err = s.Store.CreateInstallation(r.Context(), item)
+		}
+		if err != nil {
+			http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
+			return
+		}
+		if editID > 0 && draft.InstallationIndex(editID) >= 0 {
+			i := draft.InstallationIndex(editID)
+			menuTitle := draft.Items[i].Title
+			if draft.Items[i].InheritsTitle {
+				menuTitle = title
+			}
+			menuFolder := draft.Items[i].Folder
+			if menuFolder == previous.Folder {
+				menuFolder = folder
+			}
+			err = draft.UpdateInstallation(editID, menuTitle, menuFolder)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if i := draft.InstallationIndex(item.ID); editID > 0 && i >= 0 {
+			draft.Items[i].Components = installationComponents(item)
+			if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
+				http.Error(w, "Не удалось сохранить черновик меню", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if editID == 0 {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
+		} else {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+		}
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
-	s.InvalidateResourceAuthorsCache()
 	var addErr error
 	var needsPreparation bool
 	if addToMenu {

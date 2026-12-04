@@ -418,6 +418,7 @@ type pageData struct {
 	OSDriversSFTPPort     int
 	OSDriversSMBEnabled   bool
 	OSDriversSFTPEnabled  bool
+	InstallationHistory   *InstallationHistoryPage
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView
 	catalogCache          *images.Catalog
@@ -578,6 +579,10 @@ func parsePages(lang string) *template.Template {
 				return "—"
 			}
 			return t.In(serverLocation()).Format("02.01.2006 15:04")
+		},
+		"formatTimeRFC3339": formatInstallationTimeRFC3339,
+		"installationChangeView": func(ch InstallationChange) installationChangeView {
+			return buildInstallationChangeView(lang, ch)
 		},
 		"isWikiPath": func(p string) bool {
 			return p == "/wiki" || strings.HasPrefix(p, "/wiki/")

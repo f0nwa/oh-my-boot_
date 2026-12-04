@@ -1,6 +1,6 @@
 {{define "answer_check_cell"}}
 {{$sum := .Summary}}
-<td class="answer-check-cell">
+<td class="answer-check-cell col-mid">
 {{if not $sum.Known}}<span class="muted">{{t "Сведения недоступны"}}</span>
 {{else if $sum.Visible}}
 <div class="answer-check-list">{{range $sum.Visible}}<div class="answer-check-item">

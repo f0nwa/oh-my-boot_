@@ -2,7 +2,7 @@
 {{$sb := .SecureBoot}}
 <div class="page-head">
 <div>
-<h1>{{t "Secure Boot — сертификат OMB"}}</h1>
+<h1>{{t "Сертификаты"}}</h1>
 <p class="lead">{{t "Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA. Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений."}}</p>
 </div>
 {{if and $sb $sb.IsAdmin}}
@@ -18,6 +18,9 @@
 </div>
 {{end}}
 </div>
+<nav class="drivers-tabs" aria-label="{{t "Разделы сертификатов"}}">
+<a class="drivers-tab is-active" href="/certificates" aria-current="page">Secure Boot</a>
+</nav>
 
 {{if $sb}}
 {{if $sb.HasPendingCSR}}
@@ -28,9 +31,9 @@
 </div>
 {{if $sb.IsAdmin}}
 <div class="sb-banner-actions">
-<a class="btn btn-sm" href="/secure-boot/csr.pem">{{t "Скачать .csr"}}</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/csr.pem">{{t "Скачать .csr"}}</a>
 <button type="button" class="btn btn-sm" data-sb-open="csr">{{t "Загрузить подписанный .cer/.pem"}}</button>
-<form method="post" action="/secure-boot/csr/cancel" class="inline-form">
+<form method="post" action="/certificates/secure-boot/csr/cancel" class="inline-form">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <button type="submit" class="btn btn-danger btn-sm">{{t "Отменить CSR"}}</button>
 </form>
@@ -80,10 +83,10 @@
 <dd>{{if $sb.Active.ActivatedAt}}{{formatLocalDateTime $sb.Active.ActivatedAt}}{{else}}{{formatLocalDateTime $sb.Active.CreatedAt}}{{end}}{{if $sb.Active.CreatedBy}} · {{$sb.Active.CreatedBy}}{{end}}</dd>
 </dl>
 <div class="sb-dl-group">
-<a class="btn btn-primary btn-sm" href="/secure-boot/kit.zip">{{t "Скачать комплект (ZIP)"}}</a>
-<a class="btn btn-sm" href="/secure-boot/cert.cer">omb-secureboot.cer</a>
-<a class="btn btn-sm" href="/secure-boot/cert.esl">omb-secureboot.esl</a>
-<a class="btn btn-sm" href="/secure-boot/cert.pem">omb-secureboot.pem</a>
+<a class="btn btn-primary btn-sm" href="/certificates/secure-boot/kit.zip">{{t "Скачать комплект (ZIP)"}}</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.cer">omb-secureboot.cer</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.esl">omb-secureboot.esl</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.pem">omb-secureboot.pem</a>
 </div>
 </section>
 {{end}}
@@ -92,7 +95,7 @@
 <div class="sb-card-head">
 <h2>{{t "Загрузчики UEFI на сервере TFTP"}}</h2>
 {{if and $sb.HasActive $sb.IsAdmin}}
-<form method="post" action="/secure-boot/resign" class="inline-form">
+<form method="post" action="/certificates/secure-boot/resign" class="inline-form">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <button type="submit" class="btn btn-sm">{{t "Переподписать все"}}</button>
 </form>
@@ -202,7 +205,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 </div>
 
 <div data-sb-panel="gen" role="tabpanel">
-<form method="post" action="/secure-boot/generate">
+<form method="post" action="/certificates/secure-boot/generate">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-gen-cn">{{t "Имя сертификата (Common Name)"}}</label>
 <input id="sb-gen-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
@@ -223,7 +226,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 </div>
 
 <div data-sb-panel="csr" role="tabpanel" hidden>
-<form method="post" action="/secure-boot/csr">
+<form method="post" action="/certificates/secure-boot/csr">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-csr-cn">{{t "Шаг 1 · Создать запрос CSR (RSA-3072)"}}</label>
 <input id="sb-csr-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
@@ -234,7 +237,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 </div>
 </form>
 <hr class="card-divider">
-<form method="post" action="/secure-boot/csr/complete" enctype="multipart/form-data">
+<form method="post" action="/certificates/secure-boot/csr/complete" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-csr-cert">{{t "Шаг 2 · Загрузить подписанный сертификат (.cer / .crt / .pem)"}}</label>
 <input id="sb-csr-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
@@ -247,7 +250,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 </div>
 
 <div data-sb-panel="import" role="tabpanel" hidden>
-<form method="post" action="/secure-boot/import" enctype="multipart/form-data">
+<form method="post" action="/certificates/secure-boot/import" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-imp-cert">{{t "Сертификат (.cer / .crt / .pem)"}}</label>
 <input id="sb-imp-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
@@ -268,7 +271,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
 </div>
 <p class="hint">{{t "Оригинальные загрузчики TFTP с подписями Microsoft будут восстановлены из резервной копии, а текущий сертификат OMB перейдёт в архив."}}</p>
-<form method="post" action="/secure-boot/disable">
+<form method="post" action="/certificates/secure-boot/disable">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>

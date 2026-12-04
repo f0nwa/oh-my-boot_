@@ -317,7 +317,7 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 
 					srv := &Server{Store: store, Secrets: box, SecureBoot: sbAgent}
 					res := httptest.NewRecorder()
-					srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/secure-boot", nil, ""))
+					srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/certificates", nil, ""))
 					if res.Code != http.StatusOK {
 						t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 					}
@@ -344,7 +344,7 @@ func TestSecureBootPageStatesAndRoles(t *testing.T) {
 						}
 					}
 					if state == "active" {
-						for _, link := range []string{"/secure-boot/kit.zip", "/secure-boot/cert.cer", "/secure-boot/cert.esl", "/secure-boot/cert.pem"} {
+						for _, link := range []string{"/certificates/secure-boot/kit.zip", "/certificates/secure-boot/cert.cer", "/certificates/secure-boot/cert.esl", "/certificates/secure-boot/cert.pem"} {
 							if !strings.Contains(body, link) {
 								t.Fatalf("active page missing download link %s", link)
 							}
@@ -374,13 +374,13 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 			srv := &Server{Store: store, Secrets: box, SecureBoot: &fakeSecureBootAgent{}}
 
 			for _, postPath := range []string{
-				"/secure-boot/generate",
-				"/secure-boot/csr",
-				"/secure-boot/csr/complete",
-				"/secure-boot/csr/cancel",
-				"/secure-boot/import",
-				"/secure-boot/resign",
-				"/secure-boot/disable",
+				"/certificates/secure-boot/generate",
+				"/certificates/secure-boot/csr",
+				"/certificates/secure-boot/csr/complete",
+				"/certificates/secure-boot/csr/cancel",
+				"/certificates/secure-boot/import",
+				"/certificates/secure-boot/resign",
+				"/certificates/secure-boot/disable",
 			} {
 				res := sbPostForm(t, srv, postPath, url.Values{"common_name": {"test"}})
 				if res.Code != http.StatusForbidden {
@@ -390,17 +390,17 @@ func TestSecureBootRBACAndDownloads(t *testing.T) {
 
 			// CSR download is admin-only
 			resCSR := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(resCSR, sbReq(http.MethodGet, "/secure-boot/csr.pem", nil, ""))
+			srv.Handler().ServeHTTP(resCSR, sbReq(http.MethodGet, "/certificates/secure-boot/csr.pem", nil, ""))
 			if resCSR.Code != http.StatusForbidden {
-				t.Errorf("%s GET /secure-boot/csr.pem: got %d, want 403", role, resCSR.Code)
+				t.Errorf("%s GET /certificates/secure-boot/csr.pem: got %d, want 403", role, resCSR.Code)
 			}
 
 			// Public cert downloads and kit.zip are allowed for all authenticated roles
 			for _, getPath := range []string{
-				"/secure-boot/cert.cer",
-				"/secure-boot/cert.esl",
-				"/secure-boot/cert.pem",
-				"/secure-boot/kit.zip",
+				"/certificates/secure-boot/cert.cer",
+				"/certificates/secure-boot/cert.esl",
+				"/certificates/secure-boot/cert.pem",
+				"/certificates/secure-boot/kit.zip",
 			} {
 				res := httptest.NewRecorder()
 				srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, getPath, nil, ""))
@@ -427,9 +427,9 @@ func TestSecureBootKitZipContents(t *testing.T) {
 	srv := &Server{Store: store, Secrets: box}
 
 	res := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/secure-boot/kit.zip", nil, ""))
+	srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/certificates/secure-boot/kit.zip", nil, ""))
 	if res.Code != http.StatusOK {
-		t.Fatalf("GET /secure-boot/kit.zip: status=%d body=%s", res.Code, res.Body.String())
+		t.Fatalf("GET /certificates/secure-boot/kit.zip: status=%d body=%s", res.Code, res.Body.String())
 	}
 
 	zr, err := zip.NewReader(bytes.NewReader(res.Body.Bytes()), int64(res.Body.Len()))
@@ -499,15 +499,15 @@ func TestSecureBootGenerateFlowAndAudit(t *testing.T) {
 		SecureBoot:     sbAgent,
 	}
 
-	res := sbPostForm(t, srv, "/secure-boot/generate", url.Values{
+	res := sbPostForm(t, srv, "/certificates/secure-boot/generate", url.Values{
 		"common_name":  {"OMB Corp SB CA"},
 		"organization": {"Corp IT"},
 		"valid_years":  {"10"},
 	})
 	if res.Code != http.StatusSeeOther {
-		t.Fatalf("POST /secure-boot/generate: status=%d body=%s", res.Code, res.Body.String())
+		t.Fatalf("POST /certificates/secure-boot/generate: status=%d body=%s", res.Code, res.Body.String())
 	}
-	if !strings.HasPrefix(res.Header().Get("Location"), "/secure-boot") {
+	if !strings.HasPrefix(res.Header().Get("Location"), "/certificates") {
 		t.Fatalf("unexpected redirect location: %q", res.Header().Get("Location"))
 	}
 	if sbAgent.applyCalls != 1 {
@@ -547,16 +547,16 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 	srv := &Server{Store: store, Secrets: box, SecureBoot: sbAgent}
 
 	// 1. Create CSR
-	res := sbPostForm(t, srv, "/secure-boot/csr", url.Values{"common_name": {"OMB CSR Test"}})
+	res := sbPostForm(t, srv, "/certificates/secure-boot/csr", url.Values{"common_name": {"OMB CSR Test"}})
 	if res.Code != http.StatusSeeOther || store.pending == nil {
-		t.Fatalf("POST /secure-boot/csr failed: status=%d pending=%v", res.Code, store.pending)
+		t.Fatalf("POST /certificates/secure-boot/csr failed: status=%d pending=%v", res.Code, store.pending)
 	}
 
 	// 2. Download CSR
 	csrRes := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(csrRes, sbReq(http.MethodGet, "/secure-boot/csr.pem", nil, ""))
+	srv.Handler().ServeHTTP(csrRes, sbReq(http.MethodGet, "/certificates/secure-boot/csr.pem", nil, ""))
 	if csrRes.Code != http.StatusOK || !bytes.Contains(csrRes.Body.Bytes(), []byte("CERTIFICATE REQUEST")) {
-		t.Fatalf("GET /secure-boot/csr.pem failed: status=%d", csrRes.Code)
+		t.Fatalf("GET /certificates/secure-boot/csr.pem failed: status=%d", csrRes.Code)
 	}
 
 	// 3. Sign CSR with an external test CA and complete CSR
@@ -594,24 +594,24 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 	}
 	signedPEM := secureboot.EncodePEM(signedDER)
 
-	res = sbPostMultipart(t, srv, "/secure-boot/csr/complete", map[string][]byte{"cert_file": signedPEM})
+	res = sbPostMultipart(t, srv, "/certificates/secure-boot/csr/complete", map[string][]byte{"cert_file": signedPEM})
 	if res.Code != http.StatusSeeOther || store.active == nil || store.pending != nil {
-		t.Fatalf("POST /secure-boot/csr/complete failed: status=%d active=%v pending=%v body=%s", res.Code, store.active != nil, store.pending != nil, res.Body.String())
+		t.Fatalf("POST /certificates/secure-boot/csr/complete failed: status=%d active=%v pending=%v body=%s", res.Code, store.active != nil, store.pending != nil, res.Body.String())
 	}
 
 	// 4. Create & cancel another CSR
-	res = sbPostForm(t, srv, "/secure-boot/csr", url.Values{"common_name": {"OMB CSR Cancel"}})
+	res = sbPostForm(t, srv, "/certificates/secure-boot/csr", url.Values{"common_name": {"OMB CSR Cancel"}})
 	if res.Code != http.StatusSeeOther || store.pending == nil {
 		t.Fatalf("second CSR failed: %d", res.Code)
 	}
-	res = sbPostForm(t, srv, "/secure-boot/csr/cancel", nil)
+	res = sbPostForm(t, srv, "/certificates/secure-boot/csr/cancel", nil)
 	if res.Code != http.StatusSeeOther || store.pending != nil {
 		t.Fatalf("cancel CSR failed: %d pending=%v", res.Code, store.pending)
 	}
 
 	// 5. Resign
 	prevApply := sbAgent.applyCalls
-	res = sbPostForm(t, srv, "/secure-boot/resign", nil)
+	res = sbPostForm(t, srv, "/certificates/secure-boot/resign", nil)
 	if res.Code != http.StatusSeeOther || sbAgent.applyCalls != prevApply+1 {
 		t.Fatalf("resign failed: status=%d calls=%d", res.Code, sbAgent.applyCalls)
 	}
@@ -622,7 +622,7 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: impBundle.KeyPKCS8})
-	res = sbPostMultipart(t, srv, "/secure-boot/import", map[string][]byte{
+	res = sbPostMultipart(t, srv, "/certificates/secure-boot/import", map[string][]byte{
 		"cert_file": secureboot.EncodePEM(impBundle.CertDER),
 		"key_file":  keyPEM,
 	})
@@ -631,7 +631,7 @@ func TestSecureBootCSRImportResignDisableFlows(t *testing.T) {
 	}
 
 	// 7. Disable
-	res = sbPostForm(t, srv, "/secure-boot/disable", nil)
+	res = sbPostForm(t, srv, "/certificates/secure-boot/disable", nil)
 	if res.Code != http.StatusSeeOther || store.active != nil || sbAgent.restoreCalls != 1 {
 		t.Fatalf("disable failed: status=%d active=%v restoreCalls=%d", res.Code, store.active, sbAgent.restoreCalls)
 	}
@@ -652,7 +652,7 @@ func TestSecureBootGracefulWithoutStoreOrAgent(t *testing.T) {
 	store := authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Enabled: true, Language: langRU}}
 	srv := &Server{Store: store}
 	res := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/secure-boot", nil, ""))
+	srv.Handler().ServeHTTP(res, sbReq(http.MethodGet, "/certificates", nil, ""))
 	if res.Code != http.StatusOK {
 		t.Fatalf("expected 200 without SecureBootStore/Agent, got %d: %s", res.Code, res.Body.String())
 	}

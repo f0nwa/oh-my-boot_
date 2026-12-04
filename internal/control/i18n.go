@@ -3151,6 +3151,8 @@ var englishMessages = map[string]string{
 	"Удалён пакет драйверов ОС":                      "Removed OS driver pack",
 	"После установки (сервер) изменено с":            "After install (server) changed from",
 	"После установки (UEFI) изменено с":              "After install (UEFI) changed from",
+	"Сертификаты":                                    "Certificates",
+	"Разделы сертификатов":                           "Certificate sections",
 	"Secure Boot — сертификат OMB":                   "Secure Boot — OMB certificate",
 	"Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA. Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений.": "Custom EFI bootloader signing certificate for laptops without the Microsoft 3rd-party UEFI CA. The signature is appended alongside stock Microsoft signatures so standard machines keep booting unchanged.",
 	"Заменить / CSR…":                                 "Replace / CSR…",

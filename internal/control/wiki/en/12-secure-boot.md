@@ -57,7 +57,7 @@ Boot from the USB stick and press Y to confirm. Enter the BIOS password if WinPE
 
 ## Method 3. Custom OMB Secure Boot certificate
 
-If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Secure Boot](/secure-boot) and configure an internal signing certificate:
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
 
 1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
 2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.

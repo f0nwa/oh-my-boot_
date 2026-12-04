@@ -312,7 +312,7 @@ func (s *Server) secureBootDownloadCSR(w http.ResponseWriter, r *http.Request) {
 }
 
 func secureBootRedirect(w http.ResponseWriter, r *http.Request, msg string) {
-	http.Redirect(w, r, "/secure-boot?message="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/certificates?message="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) secureBootGenerate(w http.ResponseWriter, r *http.Request) {

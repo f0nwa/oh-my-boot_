@@ -32,7 +32,7 @@ wc -c < "${!#}" | tr -d ' '
 MOCK
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH" TEST_MEDIA="$work/media"
-(cd "$repo" && GOTOOLCHAIN=go1.26.0 TMPDIR=/tmp go build -o "$work/verifier" ./cmd/omb-ubuntu-source-check)
+(cd "$repo" && GOTOOLCHAIN=go1.27.2 TMPDIR=/tmp go build -o "$work/verifier" ./cmd/omb-ubuntu-source-check)
 bash "$repo/scripts/preflight-legacy-ubuntu.sh" --iso "$work/desktop.iso" --legacy-assets "$work/old" --output "$work/verified" --verifier "$work/verifier"
 test -s "$work/verified/attestation.json"
 test -s "$work/verified/ubuntu-sources/1/$(sha256sum "$work/desktop.iso" | cut -d ' ' -f 1)/manifest.json"

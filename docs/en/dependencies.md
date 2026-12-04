@@ -10,7 +10,7 @@ To check what a specific release contains, look at its signed `repo-manifest.jso
 
 The source of truth is [`go.mod`](../../go.mod) and [`go.sum`](../../go.sum). The Go toolchain is not required on the target server.
 
-- **Go version:** `1.26.0` (`CGO_ENABLED=0`, static builds).
+- **Go version:** `1.27.2` (`CGO_ENABLED=0`, static builds).
 
 ### Direct modules
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -25,7 +26,50 @@ const (
 	installReportCleanupAfter   = 24 * time.Hour
 	installReportCleanupSpacing = 10 * time.Minute
 	installReportRawTokenBytes  = 32
+	maxInstallReportsPerMAC     = 20
 )
+
+// InstallReportDriver describes one third-party OEM driver installed in the OS.
+type InstallReportDriver struct {
+	InfName    string `json:"inf"`
+	DeviceName string `json:"device,omitempty"`
+	Class      string `json:"class,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Version    string `json:"version,omitempty"`
+}
+
+// InstallReportProblemDevice describes a PnP device with Error or Unknown status.
+type InstallReportProblemDevice struct {
+	Name       string `json:"name"`
+	Class      string `json:"class,omitempty"`
+	Status     string `json:"status,omitempty"`
+	InstanceID string `json:"instance_id,omitempty"`
+}
+
+// InstallReportDetail holds the structured payload collected on first OS boot.
+type InstallReportDetail struct {
+	Drivers        []InstallReportDriver        `json:"drivers,omitempty"`
+	ProblemDevices []InstallReportProblemDevice `json:"problem_devices,omitempty"`
+	SetupErrLog    string                       `json:"setuperr_log,omitempty"`
+}
+
+// InstallReportRecord is a persisted installation report for a machine MAC.
+type InstallReportRecord struct {
+	ID             int64               `json:"id"`
+	MAC            string              `json:"mac"`
+	InstallationID int64               `json:"installation_id,omitempty"`
+	OSKind         string              `json:"os_kind"`
+	Hostname       string              `json:"hostname,omitempty"`
+	CreatedAt      time.Time           `json:"created_at"`
+	Detail         InstallReportDetail `json:"detail"`
+}
+
+// InstallReportDataStore optionally persists structured installation reports
+// alongside single-use tokens.
+type InstallReportDataStore interface {
+	SaveInstallReport(ctx context.Context, rec InstallReportRecord) error
+	LatestInstallReport(ctx context.Context, mac string) (InstallReportRecord, bool, error)
+}
 
 // InstallReportToken tracks a single-use installation completion token issued
 // when serving a Windows answer XML or Ubuntu autoinstall user-data.
@@ -116,6 +160,8 @@ func validateInstallReportToken(tok InstallReportToken) (InstallReportToken, err
 type MemoryInstallReportTokenStore struct {
 	mu            sync.Mutex
 	tokens        map[string]InstallReportToken
+	reports       map[string][]InstallReportRecord
+	nextReportID  int64
 	recentChoices map[string]struct {
 		mac string
 		at  time.Time
@@ -124,7 +170,8 @@ type MemoryInstallReportTokenStore struct {
 
 func NewMemoryInstallReportTokenStore() *MemoryInstallReportTokenStore {
 	return &MemoryInstallReportTokenStore{
-		tokens: make(map[string]InstallReportToken),
+		tokens:  make(map[string]InstallReportToken),
+		reports: make(map[string][]InstallReportRecord),
 		recentChoices: make(map[string]struct {
 			mac string
 			at  time.Time
@@ -294,4 +341,117 @@ func (s PostgresStore) LookupRecentChoiceMAC(ctx context.Context, ip string, sin
 		return "", false, nil
 	}
 	return norm, true, nil
+}
+
+func validateInstallReportRecord(rec InstallReportRecord) (InstallReportRecord, error) {
+	mac, ok := NormalizeMAC(rec.MAC)
+	if !ok {
+		return InstallReportRecord{}, fmt.Errorf("invalid MAC %q", rec.MAC)
+	}
+	rec.MAC = mac
+	if rec.OSKind != InstallReportOSWindows && rec.OSKind != InstallReportOSUbuntu {
+		return InstallReportRecord{}, fmt.Errorf("invalid OS kind %q", rec.OSKind)
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	} else {
+		rec.CreatedAt = rec.CreatedAt.UTC()
+	}
+	return rec, nil
+}
+
+func (m *MemoryInstallReportTokenStore) SaveInstallReport(_ context.Context, rec InstallReportRecord) error {
+	clean, err := validateInstallReportRecord(rec)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reports == nil {
+		m.reports = make(map[string][]InstallReportRecord)
+	}
+	m.nextReportID++
+	clean.ID = m.nextReportID
+	list := append(m.reports[clean.MAC], clean)
+	if len(list) > maxInstallReportsPerMAC {
+		list = list[len(list)-maxInstallReportsPerMAC:]
+	}
+	m.reports[clean.MAC] = list
+	return nil
+}
+
+func (m *MemoryInstallReportTokenStore) LatestInstallReport(_ context.Context, mac string) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return InstallReportRecord{}, false, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.reports[norm]
+	if len(list) == 0 {
+		return InstallReportRecord{}, false, nil
+	}
+	return list[len(list)-1], true, nil
+}
+
+func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportRecord) error {
+	clean, err := validateInstallReportRecord(rec)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(clean.Detail)
+	if err != nil {
+		return fmt.Errorf("marshal install report detail: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err = s.Pool.Exec(ctx,
+		`INSERT INTO install_reports (mac, installation_id, os_kind, hostname, created_at, report_json)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		clean.MAC, clean.InstallationID, clean.OSKind, clean.Hostname, clean.CreatedAt, payload,
+	)
+	if err != nil {
+		return err
+	}
+	_, _ = s.Pool.Exec(ctx,
+		`DELETE FROM install_reports
+		 WHERE mac = $1
+		   AND id NOT IN (
+		       SELECT id FROM install_reports
+		       WHERE mac = $1
+		       ORDER BY created_at DESC, id DESC
+		       LIMIT $2
+		   )`,
+		clean.MAC, maxInstallReportsPerMAC,
+	)
+	return nil
+}
+
+func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return InstallReportRecord{}, false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var rec InstallReportRecord
+	var rawJSON []byte
+	err := s.Pool.QueryRow(ctx,
+		`SELECT id, mac, installation_id, os_kind, hostname, created_at, report_json
+		 FROM install_reports
+		 WHERE mac = $1
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 1`,
+		norm,
+	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.CreatedAt, &rawJSON)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstallReportRecord{}, false, nil
+	}
+	if err != nil {
+		return InstallReportRecord{}, false, err
+	}
+	if len(rawJSON) > 0 {
+		_ = json.Unmarshal(rawJSON, &rec.Detail)
+	}
+	return rec, true, nil
 }

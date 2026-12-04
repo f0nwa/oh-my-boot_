@@ -237,6 +237,30 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
 	})
+	mux.HandleFunc("GET /install-reports/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		if !ok {
+			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			return
+		}
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			http.NotFound(w, r)
+			return
+		}
+		rec, found, err := dataStore.LatestInstallReport(r.Context(), mac)
+		if err != nil {
+			http.Error(w, "failed to load install report", http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(rec)
+	})
 	mux.HandleFunc("GET /transfers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(transfers.List())

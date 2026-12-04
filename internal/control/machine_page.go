@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -745,6 +746,11 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Machine = card
 	}
+	if s.Boot != nil {
+		if rep, err := s.Boot.LatestInstallReport(r.Context(), mac); err == nil {
+			data.MachineInstallReport = rep
+		}
+	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
 		data.Sessions[0].Download = data.Machines[0].Download
@@ -836,4 +842,38 @@ func (s *Server) machineDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.bookCache.forget(mac)
 	http.Redirect(w, r, "/events?message="+url.QueryEscape(message), http.StatusSeeOther)
+}
+
+// machineInstallReportJSON downloads the latest structured OS installation report
+// for a machine as a formatted JSON attachment.
+func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(r.PathValue("mac"))
+	if !macAddress.MatchString(mac) {
+		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		return
+	}
+	if s.Boot == nil {
+		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	rep, err := s.Boot.LatestInstallReport(r.Context(), mac)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
+		return
+	}
+	if rep == nil {
+		http.NotFound(w, r)
+		return
+	}
+	out, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		http.Error(w, "Не удалось сформировать отчёт", http.StatusInternalServerError)
+		return
+	}
+	out = append(out, '\n')
+	filename := "omb-install-report-" + strings.ReplaceAll(mac, ":", "-") + ".json"
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	_, _ = w.Write(out)
 }

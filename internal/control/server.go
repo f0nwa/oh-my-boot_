@@ -379,6 +379,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events/services", s.protect("view", s.eventsServices))
 	mux.HandleFunc("GET /events/journal", s.protect("delete", s.eventsJournal))
 	mux.HandleFunc("GET /events/machines/{mac}", s.protect("view", s.machinePage))
+	mux.HandleFunc("GET /events/machines/{mac}/install-report.json", s.protect("view", s.machineInstallReportJSON))
 	mux.HandleFunc("POST /events/machines/{mac}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{mac}/dhcp-ignore", s.protect("network", withPageErrors(s.machinePage, s.machineDHCPIgnore)))
 	mux.HandleFunc("POST /events/machines/{mac}/local-boot", s.protect("images", withPageErrors(s.machinePage, s.machineLocalBoot)))

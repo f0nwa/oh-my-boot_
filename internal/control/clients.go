@@ -934,6 +934,32 @@ func (c *BootClient) ClearLocalBootMark(ctx context.Context, mac string) error {
 	return localCall(ctx, c.http, http.MethodDelete, "/after-install/marks/"+url.PathEscape(mac), nil, nil)
 }
 
+// LatestInstallReport fetches the latest structured installation report for a
+// machine MAC from omb-boot. Returns (nil, nil) when no report is stored yet.
+func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot.InstallReportRecord, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var rec boot.InstallReportRecord
+	if err := json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
 // BuildUEFICAUSB has the Agent build (or find in its cache) the
 // "enable the Microsoft UEFI CA key" USB stick archive of a profile.
 func (c *AgentClient) BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {

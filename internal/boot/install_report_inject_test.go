@@ -27,12 +27,12 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	if !strings.Contains(s, "bcdedit /set {fwbootmgr}") {
 		t.Fatal("lost UEFI boot order command")
 	}
-	if !strings.Contains(s, "OMB first-boot install report (1/3)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>3</Order>") || !strings.Contains(s, "<Order>4</Order>") {
-		t.Fatalf("expected Orders 2..4 report commands, got:\n%s", s)
+	if !strings.Contains(s, "OMB first-boot install report (1/7)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>8</Order>") {
+		t.Fatalf("expected Orders 2..8 report commands, got:\n%s", s)
 	}
-	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
-	if len(matches) != 3 {
-		t.Fatalf("expected 3 injected Path elements, got %d:\n%s", len(matches), s)
+	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-7]/7\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
+	if len(matches) != 7 {
+		t.Fatalf("expected 7 injected Path elements, got %d:\n%s", len(matches), s)
 	}
 	var paths []string
 	for _, m := range matches {
@@ -44,8 +44,12 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	}
 	joined := strings.Join(paths, "\n")
 	for _, want := range []string{
+		"Get-PnpDevice -PresentOnly",
+		"gcim Win32_PnPSignedDriver",
+		"Panther\\setuperr.log",
+		"[Text.Encoding]::UTF8.GetBytes",
 		"foreach($i in 1..18){",
-		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012&h=",
+		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012",
 		"schtasks /Delete /TN OMBReport /F",
 		"schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport",
 	} {
@@ -63,9 +67,9 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 		t.Fatalf("GenerateInstallReportToken: %v", err)
 	}
 	withMaxHost := injectWindowsInstallReport(baseXML, "255.255.255.255:65535", rawTok)
-	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([123]/3\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
-	if len(maxMatches) != 3 {
-		t.Fatalf("expected 3 injected commands for max-length host+token, got %d", len(maxMatches))
+	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-7]/7\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
+	if len(maxMatches) != 7 {
+		t.Fatalf("expected 7 injected commands for max-length host+token, got %d", len(maxMatches))
 	}
 	for _, m := range maxMatches {
 		p := html.UnescapeString(m[1])

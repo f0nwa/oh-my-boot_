@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -118,6 +119,10 @@ func TestMachinePageTargetedBootEvents(t *testing.T) {
 	var requestedMAC string
 	var requestedLimit string
 	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
 		requestedMAC = r.URL.Query().Get("mac")
 		requestedLimit = r.URL.Query().Get("limit")
 		w.Header().Set("Content-Type", "application/json")
@@ -204,5 +209,113 @@ func TestMachinePageLoadsDialogScriptUnderCSP(t *testing.T) {
 	}
 	if strings.Contains(body, "<script>\n(function()") {
 		t.Fatal("machine page must not use inline dialog handlers blocked by CSP")
+	}
+}
+
+func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
+	mac := "bc:24:11:52:02:37"
+	pub, err := boot.NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStore := boot.NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokStore)
+	created := time.Date(2026, 12, 4, 13, 18, 5, 0, time.UTC)
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:            mac,
+		InstallationID: 12,
+		OSKind:         boot.InstallReportOSWindows,
+		Hostname:       "DESKTOP-T14G4",
+		CreatedAt:      created,
+		Detail: boot.InstallReportDetail{
+			Drivers: []boot.InstallReportDriver{
+				{InfName: "oem1.inf", DeviceName: "Intel Wi-Fi 6E", Class: "Net", Provider: "Intel", Version: "23.60.1.2"},
+			},
+			ProblemDevices: []boot.InstallReportProblemDevice{
+				{Name: "PCI Encryption Controller", Class: "Unknown", Status: "Error", InstanceID: `PCI\VEN_1022&DEV_15DF`},
+			},
+			SetupErrLog: "2026-12-04 Error CBS",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
+	s := &Server{Boot: bootClient}
+
+	// Render RU card and dialog.
+	data := samplePageData(langRU)
+	data.MACFilter = mac
+	rep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	if err != nil || rep == nil {
+		t.Fatalf("LatestInstallReport err=%v rep=%v", err, rep)
+	}
+	data.MachineInstallReport = rep
+	bodyRU := renderPage("machine", data)
+	for _, want := range []string{
+		`class="card install-report-card"`,
+		"Последний отчёт об установке ОС",
+		"DESKTOP-T14G4",
+		"Драйверов OEM: 1",
+		"Без драйвера / с ошибкой: 1",
+		"setuperr.log: есть ошибки",
+		`id="machine-install-report-dialog"`,
+		"PCI Encryption Controller",
+		"oem1.inf",
+		"2026-12-04 Error CBS",
+		`/events/machines/bc:24:11:52:02:37/install-report.json`,
+	} {
+		if !strings.Contains(bodyRU, want) {
+			t.Fatalf("RU machine page missing %q", want)
+		}
+	}
+	if strings.Contains(bodyRU, "<details") {
+		t.Fatal("install report UI must not use <details>")
+	}
+
+	// Render EN card and dialog.
+	dataEN := samplePageData(langEN)
+	dataEN.MACFilter = mac
+	dataEN.MachineInstallReport = rep
+	bodyEN := renderPage("machine", dataEN)
+	for _, want := range []string{
+		"Latest OS installation report",
+		"OEM drivers: 1",
+		"Missing driver / error: 1",
+		"setuperr.log: has errors",
+		"Open report",
+		"Download JSON",
+	} {
+		if !strings.Contains(bodyEN, want) {
+			t.Fatalf("EN machine page missing %q", want)
+		}
+	}
+
+	// JSON download endpoint returns formatted attachment.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/events/machines/"+mac+"/install-report.json", nil)
+	req.SetPathValue("mac", mac)
+	s.machineInstallReportJSON(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("install-report.json status = %d body=%q", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "omb-install-report-bc-24-11-52-02-37.json") {
+		t.Fatalf("unexpected Content-Disposition: %q", rec.Header().Get("Content-Disposition"))
+	}
+	var downloaded boot.InstallReportRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &downloaded); err != nil {
+		t.Fatalf("decode downloaded report: %v", err)
+	}
+	if downloaded.Hostname != "DESKTOP-T14G4" || len(downloaded.Detail.Drivers) != 1 || len(downloaded.Detail.ProblemDevices) != 1 {
+		t.Fatalf("unexpected downloaded report: %+v", downloaded)
+	}
+
+	// Unknown MAC returns 404.
+	rec404 := httptest.NewRecorder()
+	req404 := httptest.NewRequest(http.MethodGet, "/events/machines/aa:bb:cc:dd:ee:ff/install-report.json", nil)
+	req404.SetPathValue("mac", "aa:bb:cc:dd:ee:ff")
+	s.machineInstallReportJSON(rec404, req404)
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("missing report status = %d, want 404", rec404.Code)
 	}
 }

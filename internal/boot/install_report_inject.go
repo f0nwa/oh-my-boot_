@@ -20,11 +20,13 @@ func sanitizeReportEndpointHost(host string) string {
 
 const maxWindowsRunSyncPathLen = 259
 
-// injectWindowsInstallReport inserts three short specialize RunSynchronousCommands
+// injectWindowsInstallReport inserts short specialize RunSynchronousCommands
 // (each strictly under Windows Setup's 259-char Path limit) that write a
 // self-deleting PowerShell script to %WINDIR%\Temp\omb-ir.ps1 and register a
 // one-shot ONSTART SYSTEM scheduled task (OMBReport) so the report runs after
 // the post-specialize reboot once Windows networking is up, before user logon.
+// The script collects problem PnP devices, installed third-party OEM drivers
+// and the tail of Panther\setuperr.log and posts them as UTF-8 JSON.
 func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 	host = sanitizeReportEndpointHost(host)
 	if len(xmlData) == 0 || host == "" || token == "" || !xmlIsWellFormed(xmlData) {
@@ -34,19 +36,28 @@ func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 	if strings.Contains(lower, "/boot/ir?t=") || strings.Contains(lower, "/boot/install-report") || strings.Contains(lower, "ombreport") {
 		return xmlData
 	}
-	cmd1 := fmt.Sprintf(
-		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 'foreach($i in 1..18){try{irm -Method Post -TimeoutSec 5 (''http://%s/boot/ir?t=%s&h=''+$env:COMPUTERNAME);break}catch{sleep 5}}'"`,
-		host, token,
-	)
-	cmd2 := `powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`
-	cmd3 := `schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport /TR "powershell -NoP -W Hidden -EP Bypass -File %WINDIR%\Temp\omb-ir.ps1"`
-	if len(cmd1) >= maxWindowsRunSyncPathLen || len(cmd2) >= maxWindowsRunSyncPathLen || len(cmd3) >= maxWindowsRunSyncPathLen {
-		log.Printf("install-report: skipping Windows XML injection for host %q: command length (%d/%d/%d) reaches %d-char limit", host, len(cmd1), len(cmd2), len(cmd3), maxWindowsRunSyncPathLen)
-		return xmlData
+	cmds := []string{
+		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 '$u=@(Get-PnpDevice -PresentOnly -EA 0|?{$_.Status -match ''Err|Unk''}|select -First 64 FriendlyName,Class,Status,InstanceId)'"`,
+		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$d=@(gcim Win32_PnPSignedDriver -EA 0|?{$_.InfName -like ''oem*.inf''}|select -First 200 InfName,DeviceName,DeviceClass,DriverProviderName,DriverVersion)'"`,
+		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$f=$env:WINDIR+''\Panther\setuperr.log'';$e='''';try{if(Test-Path $f){$s=gc $f -Raw -EA 0;if($s -and $s.Length -gt 16384){$s=$s.Substring($s.Length-16384)};$e=[string]$s}}catch{}'"`,
+		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$b=[Text.Encoding]::UTF8.GetBytes((@{h=$env:COMPUTERNAME;d=$d;u=$u;e=$e}|ConvertTo-Json -Depth 3 -Compress))'"`,
+		fmt.Sprintf(
+			`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'foreach($i in 1..18){try{irm -Method Post -Body $b -TimeoutSec 5 ''http://%s/boot/ir?t=%s'';break}catch{sleep 5}}'"`,
+			host, token,
+		),
+		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`,
+		`schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport /TR "powershell -NoP -W Hidden -EP Bypass -File %WINDIR%\Temp\omb-ir.ps1"`,
 	}
-	out := injectWindowsSpecializeRunSync(xmlData, "OMB first-boot install report (1/3)", cmd1)
-	out = injectWindowsSpecializeRunSync(out, "OMB first-boot install report (2/3)", cmd2)
-	out = injectWindowsSpecializeRunSync(out, "OMB first-boot install report (3/3)", cmd3)
+	for i, c := range cmds {
+		if len(c) >= maxWindowsRunSyncPathLen {
+			log.Printf("install-report: skipping Windows XML injection for host %q: command %d/%d length %d reaches %d-char limit", host, i+1, len(cmds), len(c), maxWindowsRunSyncPathLen)
+			return xmlData
+		}
+	}
+	out := xmlData
+	for i, c := range cmds {
+		out = injectWindowsSpecializeRunSync(out, fmt.Sprintf("OMB first-boot install report (%d/%d)", i+1, len(cmds)), c)
+	}
 	return out
 }
 

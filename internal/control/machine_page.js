@@ -19,6 +19,26 @@
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
+  setupDialog('[data-install-report-open]', 'machine-install-report-dialog');
+
+  var reportDlg = document.getElementById('machine-install-report-dialog');
+  if (reportDlg) {
+    var reportTabs = reportDlg.querySelectorAll('[data-report-tab]');
+    var reportPanels = reportDlg.querySelectorAll('[data-report-panel]');
+    reportTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        var target = tab.getAttribute('data-report-tab');
+        reportTabs.forEach(function(t) {
+          var active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        reportPanels.forEach(function(panel) {
+          panel.hidden = panel.getAttribute('data-report-panel') !== target;
+        });
+      });
+    });
+  }
 
   var editDlg = document.getElementById('machine-edit-dialog');
   if (editDlg) {

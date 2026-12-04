@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +64,7 @@ func TestInstallReportEndToEndWindowsAndUbuntu(t *testing.T) {
 	if res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", res.Header().Get("Cache-Control"))
 	}
-	m := regexp.MustCompile(`/boot/ir\?t=([A-Za-z0-9_-]+)&h=`).FindStringSubmatch(html.UnescapeString(res.Body.String()))
+	m := regexp.MustCompile(`/boot/ir\?t=([A-Za-z0-9_-]+)`).FindStringSubmatch(html.UnescapeString(res.Body.String()))
 	if len(m) != 2 {
 		t.Fatalf("missing injected short report URL in XML:\n%s", res.Body.String())
 	}
@@ -164,5 +165,113 @@ func TestInstallReportEndToEndWindowsAndUbuntu(t *testing.T) {
 	handler.ServeHTTP(resOff, reqOff)
 	if resOff.Code != http.StatusOK || strings.Contains(resOff.Body.String(), "OMB first-boot install report") {
 		t.Fatalf("expected no injection when ReportDisabled=true")
+	}
+}
+
+func TestInstallReportDetailedPayloadAndControlAPI(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager(filepath.Join(dir, "access.json"), "10.30.0.0/24"))
+	pub.SetAfterInstall(NewAfterInstallManager(filepath.Join(dir, "after-install.json")))
+	store := NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(store)
+
+	rawTok, hash, err := GenerateInstallReportToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateInstallReportToken(t.Context(), InstallReportToken{
+		TokenHash:      hash,
+		MAC:            "bc:24:11:52:02:37",
+		InstallationID: 19,
+		OSKind:         InstallReportOSWindows,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(InstallReportTokenTTL),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var recorded []Event
+	handler, err := NewDynamicHandler(dir, pub, func(ev Event) { recorded = append(recorded, ev) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlHandler := ControlHandler(pub, nil, nil)
+
+	// Before POST: Control API returns 404.
+	res404 := httptest.NewRecorder()
+	controlHandler.ServeHTTP(res404, httptest.NewRequest(http.MethodGet, "/install-reports/bc:24:11:52:02:37", nil))
+	if res404.Code != http.StatusNotFound {
+		t.Fatalf("before report status = %d, want 404", res404.Code)
+	}
+
+	// Invalid MAC returns 400.
+	res400 := httptest.NewRecorder()
+	controlHandler.ServeHTTP(res400, httptest.NewRequest(http.MethodGet, "/install-reports/not-a-mac", nil))
+	if res400.Code != http.StatusBadRequest {
+		t.Fatalf("invalid mac status = %d, want 400", res400.Code)
+	}
+
+	// PowerShell 5.1 style payload: single object for u, array for d, Cyrillic, NUL byte, oversized log.
+	longLog := strings.Repeat("A", 18000) + "\nTAIL_MARKER_123"
+	payload, err := json.Marshal(map[string]any{
+		"h": "DESKTOP-T14G4",
+		"d": []map[string]string{
+			{
+				"InfName":            "oem1.inf",
+				"DeviceName":         "Сетевой адаптер Intel\x00 Wi-Fi 6E",
+				"DeviceClass":        "Net",
+				"DriverProviderName": "Intel Corporation",
+				"DriverVersion":      "23.60.1.2",
+			},
+		},
+		"u": map[string]string{
+			"FriendlyName": "Контроллер шифрования PCI",
+			"Class":        "Unknown",
+			"Status":       "Error",
+			"InstanceId":   `PCI\VEN_1022&DEV_15DF`,
+		},
+		"e": longLog,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/boot/ir?t="+rawTok, strings.NewReader(string(payload)))
+	req.RemoteAddr = "10.30.0.114:5555"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("POST detailed report status = %d body=%q", res.Code, res.Body.String())
+	}
+	if len(recorded) != 1 || !strings.Contains(recorded[0].Path, "host=DESKTOP-T14G4") {
+		t.Fatalf("unexpected recorded event: %+v", recorded)
+	}
+
+	// Control API now returns the sanitized report.
+	resOK := httptest.NewRecorder()
+	controlHandler.ServeHTTP(resOK, httptest.NewRequest(http.MethodGet, "/install-reports/BC:24:11:52:02:37", nil))
+	if resOK.Code != http.StatusOK {
+		t.Fatalf("GET install-reports status = %d body=%q", resOK.Code, resOK.Body.String())
+	}
+	var got InstallReportRecord
+	if err := json.Unmarshal(resOK.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	if got.MAC != "bc:24:11:52:02:37" || got.Hostname != "DESKTOP-T14G4" || got.InstallationID != 19 || got.OSKind != InstallReportOSWindows {
+		t.Fatalf("unexpected report header: %+v", got)
+	}
+	if len(got.Detail.Drivers) != 1 || got.Detail.Drivers[0].InfName != "oem1.inf" || got.Detail.Drivers[0].DeviceName != "Сетевой адаптер Intel Wi-Fi 6E" {
+		t.Fatalf("unexpected drivers: %+v", got.Detail.Drivers)
+	}
+	if len(got.Detail.ProblemDevices) != 1 || got.Detail.ProblemDevices[0].Name != "Контроллер шифрования PCI" || got.Detail.ProblemDevices[0].InstanceID != `PCI\VEN_1022&DEV_15DF` {
+		t.Fatalf("unexpected problem devices: %+v", got.Detail.ProblemDevices)
+	}
+	if len(got.Detail.SetupErrLog) > maxInstallReportSetupErrBytes || !strings.HasSuffix(got.Detail.SetupErrLog, "TAIL_MARKER_123") {
+		t.Fatalf("unexpected setuperr_log length=%d suffix ok=%v", len(got.Detail.SetupErrLog), strings.HasSuffix(got.Detail.SetupErrLog, "TAIL_MARKER_123"))
 	}
 }

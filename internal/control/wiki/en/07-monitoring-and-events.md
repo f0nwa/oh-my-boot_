@@ -32,6 +32,7 @@ If confirmation is missing, verify that the installation used Windows XML or Ubu
 - Each machine can be given a readable name, a note, and an individual UEFI network driver (`ipxe.efi` or `snponly.efi`).
 - In the machine list, choose **Import CSV**, review the changes, and click **Apply**. The preview expires after 30 minutes. Upload the file again if it expires. You can also export the full list as CSV.
 - An individual machine card (`/events/machines/{mac}`) displays SMBIOS manufacturer/model, the effective driver rule, and a targeted history of its HTTP and DHCP events.
+- After the first Windows boot with automatic reporting (`OMBReport`) enabled, a **Latest OS installation report** card appears beneath the machine summary showing problem PnP devices, installed OEM drivers, and `setuperr.log` status. Detailed tabs (“Problem devices”, “Installed OEM drivers”, `setuperr.log`) open in a modal dialog with a JSON download button.
 
 ## Logs (`/events`) — four tabs
 

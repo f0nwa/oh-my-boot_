@@ -312,6 +312,7 @@ type pageData struct {
 	Wiki                  *wikiView
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
+	MachineInstallReport  *boot.InstallReportRecord
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan

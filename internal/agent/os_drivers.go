@@ -49,7 +49,15 @@ type OSDriverManager struct {
 	mu          sync.Mutex
 	Root        string
 	MountTarget string
+	UnitDir     string
 	Runner      CommandRunner
+}
+
+func (m *OSDriverManager) unitDir() string {
+	if m.UnitDir != "" {
+		return m.UnitDir
+	}
+	return "/etc/systemd/system"
 }
 
 func (m *OSDriverManager) root() string {
@@ -84,13 +92,14 @@ func ValidOSDriverSlug(slug string) bool {
 	return true
 }
 
-// EnsureMount creates the OS drivers root and bind-mounts it read-only into /mnt/omb-iso/profiles/os-drivers.
+// EnsureMount creates the OS drivers root and mounts it read-only into /mnt/omb-iso/profiles/os-drivers
+// via a systemd .mount unit so the bind-mount is visible in the host mount namespace (for smbd) and persists across reboots.
 func (m *OSDriverManager) EnsureMount(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	root := m.root()
-	if err := os.MkdirAll(root, 0o770); err != nil {
+	if err := os.MkdirAll(root, 0o775); err != nil {
 		return fmt.Errorf("create os-drivers root: %w", err)
 	}
 	m.applyRootPermissions(root)
@@ -102,14 +111,29 @@ func (m *OSDriverManager) EnsureMount(ctx context.Context) error {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return fmt.Errorf("create os-drivers mount target: %w", err)
 	}
-	if _, err := m.runner().Run(ctx, "", "mountpoint", "-q", target); err == nil {
-		return nil
+	unitName := systemdMountUnitName(target)
+	unitPath := filepath.Join(m.unitDir(), unitName)
+	unitBody := fmt.Sprintf("[Unit]\nDescription=oh my boot_ OS drivers read-only bind-mount for WinPE\nAfter=local-fs.target\n\n[Mount]\nWhat=%s\nWhere=%s\nType=none\nOptions=bind,ro\n\n[Install]\nWantedBy=multi-user.target\n", root, target)
+
+	needReload := false
+	if existing, err := os.ReadFile(unitPath); err != nil || string(existing) != unitBody {
+		if err := os.MkdirAll(m.unitDir(), 0o755); err != nil {
+			return fmt.Errorf("create unit dir: %w", err)
+		}
+		if err := writeAtomic(unitPath, []byte(unitBody), 0o644); err != nil {
+			return fmt.Errorf("write mount unit: %w", err)
+		}
+		needReload = true
 	}
-	if out, err := m.runner().Run(ctx, "", "mount", "--bind", root, target); err != nil {
-		return fmt.Errorf("bind-mount os-drivers: %w (%s)", err, strings.TrimSpace(string(out)))
+	if needReload {
+		if out, err := m.runner().Run(ctx, "", "systemctl", "daemon-reload"); err != nil {
+			return fmt.Errorf("systemctl daemon-reload: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
 	}
-	if out, err := m.runner().Run(ctx, "", "mount", "-o", "remount,ro,bind", target); err != nil {
-		return fmt.Errorf("remount os-drivers read-only: %w (%s)", err, strings.TrimSpace(string(out)))
+	if _, err := m.runner().Run(ctx, "", "systemctl", "is-active", "--quiet", unitName); err != nil {
+		if out, err := m.runner().Run(ctx, "", "systemctl", "enable", "--now", unitName); err != nil {
+			return fmt.Errorf("start %s: %w (%s)", unitName, err, strings.TrimSpace(string(out)))
+		}
 	}
 	return nil
 }
@@ -123,7 +147,7 @@ func (m *OSDriverManager) applyRootPermissions(dir string) {
 			_ = os.Chown(dir, 0, gid)
 		}
 	}
-	_ = os.Chmod(dir, os.ModeSetgid|0o770)
+	_ = os.Chmod(dir, os.ModeSetgid|0o775)
 }
 
 func (m *OSDriverManager) applyPackPermissions(dir string) {
@@ -147,7 +171,7 @@ func (m *OSDriverManager) applyPackPermissions(dir string) {
 			_ = os.Chown(p, 0, gid)
 		}
 		if d.IsDir() {
-			_ = os.Chmod(p, os.ModeSetgid|0o770)
+			_ = os.Chmod(p, os.ModeSetgid|0o775)
 		} else {
 			_ = os.Chmod(p, 0o664)
 		}

@@ -787,23 +787,27 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				osFlags |= os.O_EXCL
 			}
 
-			targetFS, subRel, _ := resolveFS(rel)
+			targetFS, subRel, isOSDrivers := resolveFS(rel)
 			if subRel == "" {
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				continue
+			}
+			dirMode := os.FileMode(0770)
+			if isOSDrivers {
+				dirMode = 0775
 			}
 
 			if flags&sftpFXFCreat != 0 {
 				parentRel := filepath.Dir(subRel)
 				if parentRel != "" && parentRel != "." {
-					if mkErr := targetFS.MkdirAll(parentRel, 0770); mkErr != nil {
+					if mkErr := targetFS.MkdirAll(parentRel, dirMode); mkErr != nil {
 						_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 						continue
 					}
 					curr := parentRel
 					for curr != "" && curr != "." && curr != "/" {
-						if cerr := targetFS.Chmod(curr, 0770|os.ModeSetgid); cerr != nil {
-							_ = targetFS.Chmod(curr, 0770)
+						if cerr := targetFS.Chmod(curr, dirMode|os.ModeSetgid); cerr != nil {
+							_ = targetFS.Chmod(curr, dirMode)
 						}
 						next := filepath.Dir(curr)
 						if next == curr {
@@ -1238,15 +1242,19 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			targetFS, subRel, _ := resolveFS(rel)
+			targetFS, subRel, isOSDrivers := resolveFS(rel)
 			if subRel == "" {
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				continue
 			}
-			err = targetFS.Mkdir(subRel, 0770)
+			dirMode := os.FileMode(0770)
+			if isOSDrivers {
+				dirMode = 0775
+			}
+			err = targetFS.Mkdir(subRel, dirMode)
 			if err == nil {
-				if cerr := targetFS.Chmod(subRel, 0770|os.ModeSetgid); cerr != nil {
-					_ = targetFS.Chmod(subRel, 0770)
+				if cerr := targetFS.Chmod(subRel, dirMode|os.ModeSetgid); cerr != nil {
+					_ = targetFS.Chmod(subRel, dirMode)
 				}
 			}
 			if err != nil {

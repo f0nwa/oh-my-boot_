@@ -492,7 +492,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := in.ensureDir("/var/lib/omb/images/iso", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
 		return err
 	}
-	if err := in.ensureDir("/var/lib/omb/os-drivers", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
+	if err := in.ensureDir("/var/lib/omb/os-drivers", os.ModeSetgid|0o775, "root", "omb-images"); err != nil {
 		return err
 	}
 	if err := in.ensureDir("/var/lib/omb/control", 0o700, "omb-control", "omb-control"); err != nil {

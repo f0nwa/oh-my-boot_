@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -45,7 +46,7 @@ func inspectMountedStrelecISO(root string) (string, error) {
 	}
 	for _, version := range []string{"11", "10"} {
 		name := "SSTR/strelec" + version + "x64.wim"
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err := requireStrelecFile(root, name); err != nil {
@@ -171,7 +172,7 @@ func prepareStrelecISOAssets(ctx context.Context, root, assetRoot string, id int
 			}
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	stage, err := os.MkdirTemp(assetRoot, ".strelec-")

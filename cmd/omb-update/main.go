@@ -75,7 +75,7 @@ func main() {
 			return
 		case <-ticker.C:
 			installed, err := os.Stat("/usr/bin/omb-update")
-			replaced := os.IsNotExist(err) || err == nil && !os.SameFile(running, installed)
+			replaced := errors.Is(err, os.ErrNotExist) || err == nil && !os.SameFile(running, installed)
 			if replaced && service.BeginRestart() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				err := server.Shutdown(ctx)

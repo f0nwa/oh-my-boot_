@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ func removeManagedDirectory(root, child string) error {
 	}
 	target := filepath.Join(root, child)
 	info, err := os.Lstat(target)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -68,7 +69,7 @@ func removeManagedFile(root, name string) error {
 	}
 	target := filepath.Join(root, name+".json")
 	info, err := os.Lstat(target)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -100,7 +101,7 @@ func (m *WindowsISOManager) RemoveProfile(ctx context.Context, id int64) error {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("Windows ISO mount target is unsafe")
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := m.Systemctl.Run(ctx, "disable", "--now", "omb-winiso@"+name+".service"); err != nil {
@@ -123,7 +124,7 @@ func (m *WindowsISOManager) RemoveProfile(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := removeManagedDirectory(m.AssetRoot, name); err != nil {

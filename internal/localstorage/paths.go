@@ -1,6 +1,7 @@
 package localstorage
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func rejectSymlinksInExistingComponents(rootDir, clean string) error {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				// Remaining components do not exist yet; nothing further to stat.
 				return nil
 			}

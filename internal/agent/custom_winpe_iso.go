@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -83,7 +84,7 @@ func prepareCustomWinPEISOAssets(ctx context.Context, mountedRoot, assetRoot str
 		}
 		bootInfo, _ := inspectWindowsWIMInfo(ctx, commands, filepath.Join(final, "boot.wim"))
 		return bootInfo, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return WindowsWIMInfo{}, err
 	}
 

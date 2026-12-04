@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpa
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("refusing to replace non-regular upload mount unit")
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	} else {
 		if err := os.MkdirAll(target, 0755); err != nil {
@@ -150,7 +151,7 @@ func (m *SMBManager) Mount(ctx context.Context, req SMBMountRequest) error {
 			if err := m.Systemctl.Run(ctx, "stop", uploadUnitName); err != nil {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		} else {
 			uploadUnitName = ""
@@ -172,7 +173,7 @@ func (m *SMBManager) Mount(ctx context.Context, req SMBMountRequest) error {
 		if err := m.Systemctl.Run(ctx, "stop", unitName); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := writeAtomic(credPath, []byte("username="+req.Username+"\npassword="+req.Password+"\n"+optionalDomain(req.Domain)), 0600); err != nil {
@@ -223,13 +224,13 @@ func (m *SMBManager) Remove(ctx context.Context, key string) error {
 			if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(uploadUnitPath)); err != nil {
 				return err
 			}
-			if err := os.Remove(uploadTarget); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(uploadTarget); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if err := os.Remove(uploadUnitPath); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(uploadUnitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -237,19 +238,19 @@ func (m *SMBManager) Remove(ctx context.Context, key string) error {
 		if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(unitPath)); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(unitPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := m.Systemctl.Run(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := os.Remove(credPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(credPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

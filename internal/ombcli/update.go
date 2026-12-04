@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -333,7 +334,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		return err
 	}
 	defer lock.Close()
-	if _, err := os.Lstat(filepath.Join(a.stateDir(), "PENDING")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(a.stateDir(), "PENDING")); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return fmt.Errorf("check deployment state: %w", err)
 		}
@@ -790,7 +791,7 @@ func (a *App) applyPendingMigrations(ctx context.Context) (int, error) {
 
 func (a *App) configureWebUpdate(ctx context.Context) {
 	updateEnvPath := a.resolve("/etc/omb/update.env")
-	if _, err := os.Stat(updateEnvPath); os.IsNotExist(err) {
+	if _, err := os.Stat(updateEnvPath); errors.Is(err, os.ErrNotExist) {
 		if envMap, err := ParseEnvFile(a.resolve(DefaultControlEnvPath)); err == nil {
 			if listen := strings.TrimSpace(envMap["OMB_CONTROL_LISTEN"]); listen != "" {
 				if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
@@ -803,7 +804,7 @@ func (a *App) configureWebUpdate(ctx context.Context) {
 	}
 
 	etcPubKey := a.resolve("/etc/omb/release-public.pem")
-	if _, err := os.Stat(etcPubKey); os.IsNotExist(err) {
+	if _, err := os.Stat(etcPubKey); errors.Is(err, os.ErrNotExist) {
 		bundledPubKey := a.resolve("/usr/share/omb/release-public.pem")
 		if info, err := os.Stat(bundledPubKey); err == nil && info.Mode().IsRegular() {
 			_ = copyFileAtomic(bundledPubKey, etcPubKey, 0o644)
@@ -853,8 +854,11 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 	httpsClient := &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			Proxy: nil,
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+			},
 		},
 	}
 	httpClient := &http.Client{
@@ -996,7 +1000,7 @@ func copyFileWithSHA256(src, dst string, mode os.FileMode) (string, error) {
 func backupDirTree(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err

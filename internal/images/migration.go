@@ -73,7 +73,7 @@ func pathDev(path string) (uint64, bool) {
 func promoteNoReplaceInRoot(root *os.Root, tempRel, finalRel string) error {
 	if _, err := root.Lstat(finalRel); err == nil {
 		return ErrTargetExists
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := root.Link(tempRel, finalRel); err == nil {
@@ -88,7 +88,7 @@ func promoteNoReplaceInRoot(root *os.Root, tempRel, finalRel string) error {
 	// re-check target absence and rename confined within os.Root.
 	if _, err := root.Lstat(finalRel); err == nil {
 		return ErrTargetExists
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return root.Rename(tempRel, finalRel)
@@ -118,7 +118,7 @@ func validateNoSymlinks(root, relPath string) error {
 		curr = filepath.Join(curr, seg)
 		info, err := os.Lstat(curr)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
 			return err
@@ -217,7 +217,7 @@ func (e *MigrationEngine) StartMigration(ctx context.Context, sourceStorageID in
 	dstFinalPath := filepath.Join(targetWriteRoot, filepath.FromSlash(relPath))
 	if _, err := os.Lstat(dstFinalPath); err == nil {
 		return nil, ErrTargetExists
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if _, free, ok := Space(targetWriteRoot); ok && free < totalBytes {
@@ -615,7 +615,7 @@ func (e *MigrationEngine) CommitDeleteSource(ctx context.Context, id string) err
 				} else {
 					removeErr = delRootFS.Remove(path)
 				}
-			} else if !os.IsNotExist(lerr) {
+			} else if !errors.Is(lerr, os.ErrNotExist) {
 				removeErr = lerr
 			}
 			_ = delRootFS.Close()
@@ -623,7 +623,7 @@ func (e *MigrationEngine) CommitDeleteSource(ctx context.Context, id string) err
 	} else {
 		removeErr = os.Remove(deletePath)
 	}
-	if removeErr != nil && !os.IsNotExist(removeErr) {
+	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		e.mu.Lock()
 		job.deleteFailures++
 		permanent := errors.Is(removeErr, syscall.EROFS) || errors.Is(removeErr, os.ErrPermission) || job.deleteFailures >= 3

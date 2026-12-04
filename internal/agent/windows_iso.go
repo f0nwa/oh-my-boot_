@@ -39,7 +39,7 @@ func ResolveWinPETemplate(customPath, fallbackPath string) ([]byte, error) {
 		}
 		migrated, _ := winpe.MigrateStartupShareName(raw)
 		return migrated, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	info, err := os.Lstat(fallbackPath)
@@ -140,7 +140,7 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return WindowsISOResult{}, fmt.Errorf("Windows ISO mount target is not a directory")
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		if err := os.Mkdir(target, 0755); err != nil {
 			return WindowsISOResult{}, err
 		}
@@ -357,7 +357,7 @@ func prepareWindowsISOAssets(mountedRoot, assetRoot string, profileID int64, tem
 			return "", err
 		}
 		return installFile, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	stage, err := os.MkdirTemp(assetRoot, ".winiso-")
@@ -411,7 +411,7 @@ func ensureAnswerStartupAsset(profileDir string, profileID int64, preRendered []
 		}
 		return nil
 	}
-	if !os.IsNotExist(err) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return isoPathError(err)
 	}
 	content := preRendered

@@ -164,7 +164,12 @@
     if (dirtyStatus) {
       if (changes.count > 0) {
         dirtyStatus.className = 'net-dirty-pill';
-        dirtyStatus.innerHTML = '<span class="dot dot-accent"></span>' + (dirtyStatus.dataset.txtChanged || '') + ' ' + changes.count;
+        var dotEl = document.createElement('span');
+        dotEl.className = 'dot dot-accent';
+        dirtyStatus.replaceChildren(
+          dotEl,
+          document.createTextNode((dirtyStatus.dataset.txtChanged || '') + ' ' + changes.count)
+        );
       } else {
         dirtyStatus.className = 'muted net-footer-note';
         dirtyStatus.textContent = dirtyStatus.dataset.txtDefault || '';

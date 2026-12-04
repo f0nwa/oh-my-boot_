@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	MaxISOBytes           int64 = 32 << 30
-	streamSpaceCheckChunk int64 = 32 << 20
+	MaxISOBytes           int64  = 32 << 30
+	streamSpaceCheckChunk int64  = 32 << 20
 	streamSpaceHeadroom   uint64 = 16 << 20
 )
 
@@ -231,7 +231,7 @@ func ReceiveImageWithOptions(ctx context.Context, root, folder, name, expectedKi
 	destination := filepath.Join(directory, name)
 	if _, err := os.Lstat(destination); err == nil {
 		return UploadResult{}, ErrISOExists
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return UploadResult{}, err
 	}
 	temp, err := os.CreateTemp(directory, ".omb-upload-*.part")

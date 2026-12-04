@@ -1,6 +1,7 @@
 package images
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,7 @@ func ensureDirMode(dir, root string, mode os.FileMode) error {
 				if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 					return os.ErrPermission
 				}
-			} else if !os.IsNotExist(statErr) {
+			} else if !errors.Is(statErr, os.ErrNotExist) {
 				return statErr
 			}
 		}
@@ -118,7 +119,7 @@ func cleanEmptyParentDirs(filePath, rootDir string) error {
 
 		entries, err := os.ReadDir(curr)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				curr = filepath.Dir(curr)
 				continue
 			}

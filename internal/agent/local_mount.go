@@ -242,7 +242,7 @@ func (m *LocalMountManager) Mount(ctx context.Context, req LocalMountRequest) (L
 	created := false
 	info, statErr := os.Lstat(resolved)
 	if statErr != nil {
-		if !os.IsNotExist(statErr) {
+		if !errors.Is(statErr, os.ErrNotExist) {
 			return LocalMountResult{}, statErr
 		}
 		if !req.CreateIfMissing {
@@ -359,11 +359,11 @@ func (m *LocalMountManager) Remove(ctx context.Context, key string) error {
 	unitPath := filepath.Join(m.unitDir(), unitName)
 
 	_ = m.Systemctl.Run(ctx, "disable", "--now", unitName)
-	if err := os.Remove(unitPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	_ = m.Systemctl.Run(ctx, "daemon-reload")
-	if err := os.Remove(filepath.Join(m.configDir(), key+".json")); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(m.configDir(), key+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	_ = os.Remove(target)

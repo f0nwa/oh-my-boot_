@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"net"
@@ -75,7 +76,7 @@ func main() {
 		if err := os.Remove(*controlSocket); err != nil {
 			log.Fatal(err)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		log.Fatal(err)
 	}
 	listener, err := net.Listen("unix", *controlSocket)

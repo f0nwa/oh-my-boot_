@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -166,7 +167,7 @@ func (m *LocalSMBManager) saveState(cfg LocalSMBConfig) error {
 func (m *LocalSMBManager) loadState() (LocalSMBConfig, error) {
 	data, err := os.ReadFile(m.statePath())
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return LocalSMBConfig{Enabled: false}, nil
 		}
 		return LocalSMBConfig{}, fmt.Errorf("read local smb state: %w", err)
@@ -436,7 +437,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		return users[i].ID < users[j].ID
 	})
 
-	if err := os.MkdirAll(m.localISORoot(), 0770); err != nil && !os.IsPermission(err) {
+	if err := os.MkdirAll(m.localISORoot(), 0770); err != nil && !errors.Is(err, os.ErrPermission) {
 		return fmt.Errorf("create local iso directory: %w", err)
 	}
 
@@ -590,7 +591,7 @@ func (m *LocalSMBManager) MigrateShareName(ctx context.Context) error {
 	defer m.mu.Unlock()
 
 	raw, err := os.ReadFile(m.smbConfPath())
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -949,4 +950,3 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 
 	return b.String()
 }
-

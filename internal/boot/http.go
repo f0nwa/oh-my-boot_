@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -467,7 +468,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			candidate := filepath.Join(root, filepath.FromSlash(name))
 			resolved, err := filepath.EvalSymlinks(candidate)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					if id, digest, ok := parseVersionedWindowsAnswerAsset(name); ok {
 						file, err = openLegacyWindowsAnswerFallback(root, id, digest)
 					}

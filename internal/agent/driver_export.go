@@ -108,7 +108,7 @@ func (m *DriverManager) PrepareExport(ctx context.Context, items []DriverExportI
 		return nil, fmt.Errorf("driver root must be absolute")
 	}
 	rootInfo, err := os.Lstat(m.Root)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrDriverPackageMissing
 	}
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
@@ -150,7 +150,7 @@ func (m *DriverManager) PrepareExport(ctx context.Context, items []DriverExportI
 func (m *DriverManager) inspectPackageForExport(hash string) (preparedDriverPackage, error) {
 	pkgDir := filepath.Join(m.Root, hash)
 	info, err := os.Lstat(pkgDir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return preparedDriverPackage{}, ErrDriverPackageMissing
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -158,7 +158,7 @@ func (m *DriverManager) inspectPackageForExport(hash string) (preparedDriverPack
 	}
 	manifestPath := filepath.Join(pkgDir, "inventory.json")
 	manifestInfo, err := os.Lstat(manifestPath)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return preparedDriverPackage{}, ErrDriverPackageMissing
 	}
 	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Size() > 1<<20 {
@@ -178,7 +178,7 @@ func (m *DriverManager) inspectPackageForExport(hash string) (preparedDriverPack
 
 	fileRoot := filepath.Join(pkgDir, "files")
 	frInfo, err := os.Lstat(fileRoot)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return preparedDriverPackage{}, ErrDriverPackageMissing
 	}
 	if err != nil || !frInfo.IsDir() || frInfo.Mode()&os.ModeSymlink != 0 {
@@ -203,7 +203,7 @@ func (m *DriverManager) inspectPackageForExport(hash string) (preparedDriverPack
 			checkedDirs[dir] = true
 		}
 		st, err := os.Lstat(full)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return preparedDriverPackage{}, ErrDriverPackageMissing
 		}
 		if err != nil || !st.Mode().IsRegular() || st.Size() != f.Size {

@@ -24,10 +24,10 @@ import (
 )
 
 var (
-	maxSFTPConcurrentConns    = 16
-	sftpHandshakeTimeout      = 15 * time.Second
-	maxSFTPAuthFailuresPerMin = 10
-	minSFTPFreeBytes   uint64 = 512 << 20
+	maxSFTPConcurrentConns           = 16
+	sftpHandshakeTimeout             = 15 * time.Second
+	maxSFTPAuthFailuresPerMin        = 10
+	minSFTPFreeBytes          uint64 = 512 << 20
 )
 
 type SFTPHooks struct {
@@ -107,7 +107,7 @@ func (s *LocalSFTPServer) initHostKeyAndConfig() {
 
 	keyData, err := os.ReadFile(s.hostKeyPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			_, priv, genErr := ed25519.GenerateKey(rand.Reader)
 			if genErr == nil {
 				block, mErr := ssh.MarshalPrivateKey(priv, "")
@@ -582,7 +582,7 @@ func (s *LocalSFTPServer) sanitizePathInternal(clientPath string, allowVeto bool
 				if fi.Mode()&os.ModeSymlink != 0 {
 					return "", "", sftpStatusPermissionDenied
 				}
-			} else if !os.IsNotExist(lerr) {
+			} else if !errors.Is(lerr, os.ErrNotExist) {
 				return "", "", sftpStatusPermissionDenied
 			}
 		}
@@ -823,9 +823,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = file.Chmod(0664)
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -978,9 +978,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 			entries, err := os.ReadDir(abs)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such directory")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1078,9 +1078,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				fi, err = os.Lstat(abs)
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1147,9 +1147,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 			err = targetFS.Remove(subRel)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1205,9 +1205,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 			err = oldFS.Rename(oldSub, newSub)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1258,7 +1258,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				}
 			}
 			if err != nil {
-				if os.IsPermission(err) {
+				if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1317,9 +1317,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				}
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())

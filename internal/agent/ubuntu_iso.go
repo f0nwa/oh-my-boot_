@@ -383,7 +383,7 @@ func (m *UbuntuISOManager) Prepare(ctx context.Context, req UbuntuISORequest) er
 			return fmt.Errorf("Ubuntu source registry entry is immutable")
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return writeAtomic(configPath, contents, 0644)

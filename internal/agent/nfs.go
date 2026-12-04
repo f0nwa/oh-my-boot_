@@ -125,7 +125,7 @@ func (m *NFSManager) mountUploadUnit(ctx context.Context, req NFSMountRequest) e
 			return fmt.Errorf("refusing to replace non-regular upload mount unit")
 		}
 		_ = m.Systemctl.Run(ctx, "stop", unitName)
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -183,7 +183,7 @@ func (m *NFSManager) Mount(ctx context.Context, req NFSMountRequest) (NFSMountRe
 		if err := m.Systemctl.Run(ctx, "stop", uploadUnitName); err != nil {
 			return NFSMountResult{}, err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return NFSMountResult{}, err
 	}
 
@@ -209,7 +209,7 @@ func (m *NFSManager) Mount(ctx context.Context, req NFSMountRequest) (NFSMountRe
 		if err := m.Systemctl.Run(ctx, "stop", unitName); err != nil {
 			return NFSMountResult{}, err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return NFSMountResult{}, err
 	}
 
@@ -369,13 +369,13 @@ func (m *NFSManager) Remove(ctx context.Context, key string) error {
 		if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(uploadUnitPath)); err != nil {
 			return err
 		}
-		if err := os.Remove(uploadTarget); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(uploadTarget); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Remove(uploadUnitPath); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(uploadUnitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -385,14 +385,14 @@ func (m *NFSManager) Remove(ctx context.Context, key string) error {
 		if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(unitPath)); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
-	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(unitPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -401,7 +401,7 @@ func (m *NFSManager) Remove(ctx context.Context, key string) error {
 	}
 
 	cfgPath := filepath.Join(m.configDir(), key+".json")
-	if err := os.Remove(cfgPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 

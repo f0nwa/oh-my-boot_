@@ -2,6 +2,7 @@ package update
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -29,7 +30,7 @@ type Status struct {
 
 func loadStatus(dir string) (Status, error) {
 	data, err := os.ReadFile(filepath.Join(dir, statusFilename))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return Status{State: "idle"}, nil
 	}
 	if err != nil {

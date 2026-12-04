@@ -111,7 +111,7 @@ func (u *WinPEWaitUpdater) migrateShareNameLocked(ctx context.Context) ([]Driver
 					newContent: newCustom,
 				})
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 	}
@@ -125,7 +125,7 @@ func (u *WinPEWaitUpdater) migrateShareNameLocked(ctx context.Context) ([]Driver
 			for _, scriptName := range []string{"omb-setup.cmd", "omb-answer-setup.cmd"} {
 				scriptPath := filepath.Join(u.ProfileRoot, strconv.FormatInt(id, 10), scriptName)
 				info, err := os.Lstat(scriptPath)
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
 				if err != nil {
@@ -208,7 +208,7 @@ func (u *WinPEWaitUpdater) migrateShareNameLocked(ctx context.Context) ([]Driver
 			manifestPath := filepath.Join(dir, "build.json")
 
 			scriptInfo, err := os.Lstat(scriptPath)
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
@@ -218,7 +218,7 @@ func (u *WinPEWaitUpdater) migrateShareNameLocked(ctx context.Context) ([]Driver
 				return nil, fmt.Errorf("driver script %d is not a regular file", id)
 			}
 			manifestInfo, err := os.Lstat(manifestPath)
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
@@ -359,7 +359,7 @@ func (u *WinPEWaitUpdater) applyLocked(ctx context.Context, attempts, retrySecon
 			return nil, nil, err
 		}
 		customExisted = true
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
 	if !customExisted || string(oldCustom) != string(newTmpl) {
@@ -400,7 +400,7 @@ func (u *WinPEWaitUpdater) applyLocked(ctx context.Context, attempts, retrySecon
 		for i := len(applied) - 1; i >= 0; i-- {
 			m := applied[i]
 			if !m.existed {
-				if err := os.Remove(m.path); err != nil && !os.IsNotExist(err) {
+				if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					errs = append(errs, err)
 				}
 				continue
@@ -434,7 +434,7 @@ func planScriptDirUpdates(root string, attempts, retrySeconds int, exitAction, s
 		for _, scriptName := range []string{"omb-setup.cmd", "omb-answer-setup.cmd"} {
 			scriptPath := filepath.Join(root, strconv.FormatInt(id, 10), scriptName)
 			info, err := os.Lstat(scriptPath)
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
@@ -627,7 +627,7 @@ func planDriverConfigUpdates(root string, attempts, retrySeconds int, exitAction
 
 func numericSubdirs(root string) ([]int64, error) {
 	info, err := os.Lstat(root)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {

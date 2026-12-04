@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -101,7 +102,7 @@ func (m *UbuntuISOManager) PinLegacy(ctx context.Context, id int64, digest strin
 			return nil
 		}
 		return fmt.Errorf("legacy source is already pinned")
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	temp, err := os.CreateTemp(m.RegistryRoot, ".legacy-*.tmp")

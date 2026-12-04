@@ -1,6 +1,7 @@
 package localstorage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -83,7 +84,7 @@ func unescapeMountField(s string) string {
 func DiscoverDisks() ([]MountedDisk, error) {
 	raw, err := os.ReadFile("/proc/mounts")
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err

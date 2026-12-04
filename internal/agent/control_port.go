@@ -156,7 +156,10 @@ func (m *ControlPortManager) probeHealth(ctx context.Context, host string, port 
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+			},
 		},
 	}
 	url := fmt.Sprintf("https://%s/login", net.JoinHostPort(host, strconv.Itoa(port)))

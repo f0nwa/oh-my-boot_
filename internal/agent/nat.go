@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -187,10 +188,10 @@ func (m *NATManager) Sync(ctx context.Context, c network.Config) error {
 		}
 	}
 	if _, err := os.Stat(sysctlPath); err == nil {
-		if err := os.Remove(sysctlPath); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(sysctlPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove sysctl NAT config: %w", err)
 		}
-		if err := os.WriteFile(ipForwardPath, []byte("0\n"), 0o644); err != nil && !os.IsNotExist(err) {
+		if err := os.WriteFile(ipForwardPath, []byte("0\n"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("disable IPv4 forwarding: %w", err)
 		}
 	}

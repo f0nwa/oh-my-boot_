@@ -71,7 +71,7 @@ func (i LocalInstaller) Apply(repo string, release Release, progress func(string
 
 func (i LocalInstaller) Pending() (bool, error) {
 	_, err := os.Stat(filepath.Join(i.DeploymentDir, "PENDING"))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err

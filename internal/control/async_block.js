@@ -33,10 +33,34 @@
     activeControllers.add(controller);
     blockControllers.set(el, controller);
 
+    function renderLoading(target) {
+      var wrap = document.createElement('div');
+      wrap.className = 'async-block-loading';
+      var spin = document.createElement('span');
+      spin.className = 'search-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      wrap.append(spin, document.createTextNode(' ' + tr('Загрузка…')));
+      target.replaceChildren(wrap);
+    }
+
+    function renderError(target) {
+      var wrap = document.createElement('div');
+      wrap.className = 'async-block-error';
+      var msg = document.createElement('span');
+      msg.className = 'error';
+      msg.textContent = tr('Не удалось загрузить данные');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.setAttribute('data-async-retry', '');
+      btn.textContent = '↻ ' + tr('Повторить');
+      wrap.append(msg, document.createTextNode(' '), btn);
+      target.replaceChildren(wrap);
+    }
+
     el.setAttribute('aria-busy', 'true');
     el.dataset.loading = 'true';
-    el.innerHTML = '<div class="async-block-loading"><span class="search-spinner" aria-hidden="true"></span> ' +
-      tr('Загрузка…') + '</div>';
+    renderLoading(el);
 
     fetch(url, {
       credentials: 'same-origin',
@@ -62,11 +86,7 @@
         if (!el.isConnected) return;
         el.removeAttribute('aria-busy');
         el.removeAttribute('data-loading');
-        el.innerHTML = '<div class="async-block-error"><span class="error">' +
-          tr('Не удалось загрузить данные') +
-          '</span> <button type="button" class="btn" data-async-retry>↻ ' +
-          tr('Повторить') +
-          '</button></div>';
+        renderError(el);
       })
       .finally(function () {
         activeControllers.delete(controller);

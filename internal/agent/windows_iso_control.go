@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -98,7 +99,7 @@ func (m *WindowsISOManager) Prepare(ctx context.Context, req WindowsISORequest) 
 		if !sameStoredWindowsISORequest(existing, req) {
 			return WindowsISOResult{}, fmt.Errorf("Windows ISO profile source is immutable")
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		if err := writeAtomic(configPath, content, 0600); err != nil {
 			return WindowsISOResult{}, err
 		}

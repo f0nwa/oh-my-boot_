@@ -449,7 +449,7 @@ func (m *OSDriverManager) Delete(ctx context.Context, slug string) error {
 
 	target := filepath.Join(m.root(), slug)
 	info, err := os.Lstat(target)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -331,7 +332,7 @@ func (m *DriverManager) ensureDriverWIM(ctx context.Context, source string, sour
 	final := filepath.Join(m.WIMRoot, key)
 	if _, err := os.Lstat(final); err == nil {
 		return m.readCachedDriverWIM(final)
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	free := m.FreeBytes
@@ -457,7 +458,7 @@ func MigrateDriverConfigsRoot(oldRoot, newRoot string) error {
 	}
 	info, err := os.Lstat(oldRoot)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
@@ -581,7 +582,7 @@ func (m *DriverManager) publishDriverConfig(req DriverBuildRequest, result Drive
 			return fmt.Errorf("existing driver script differs")
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	stage, err := os.MkdirTemp(m.ConfigRoot, ".driver-config-")

@@ -3,6 +3,7 @@ package ombcli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -67,7 +68,7 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 		if len(entries) > 0 {
 			return fmt.Errorf("%s: %s", a.t("Целевой каталог не пуст", "Target directory is not empty"), targetDir)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -76,7 +77,7 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 	var totalFiles int64
 	for _, b := range localstorage.CoreDataBindings {
 		bytesN, filesN, err := dirStats(a.resolve(b.Target))
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("measure %s: %w", b.Target, err)
 		}
 		totalBytes += bytesN

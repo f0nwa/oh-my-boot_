@@ -2,6 +2,7 @@ package localstorage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func LoadDataRootState(path string) (DataRootState, error) {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return DataRootState{}, nil
 		}
 		return DataRootState{}, fmt.Errorf("read data-root state: %w", err)

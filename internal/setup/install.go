@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -534,7 +535,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("write update.env: %w", err)
 	}
 	etcPubKey := in.resolve("/etc/omb/release-public.pem")
-	if _, err := os.Stat(etcPubKey); os.IsNotExist(err) {
+	if _, err := os.Stat(etcPubKey); errors.Is(err, os.ErrNotExist) {
 		bundledPubKey := in.resolve("/usr/share/omb/release-public.pem")
 		if info, err := os.Stat(bundledPubKey); err == nil && info.Mode().IsRegular() {
 			if err := copyFile(bundledPubKey, etcPubKey, 0o644); err != nil {
@@ -705,7 +706,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	}
 	channelPath := filepath.Join(in.resolve(stateDir), "CHANNEL")
 	_, channelStatErr := os.Stat(channelPath)
-	if installMode != "offline" || os.IsNotExist(channelStatErr) {
+	if installMode != "offline" || errors.Is(channelStatErr, os.ErrNotExist) {
 		if err := writeFileAtomic(channelPath, []byte(channel+"\n"), 0o600); err != nil {
 			return fmt.Errorf("write CHANNEL: %w", err)
 		}
@@ -724,7 +725,7 @@ func (in *Installer) setupDataDir(ctx context.Context, rawDataDir string) error 
 		if len(entries) > 0 {
 			return fmt.Errorf("target --data-dir %s is not empty", dataDir)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect --data-dir %s: %w", dataDir, err)
 	}
 
@@ -858,8 +859,11 @@ func (in *Installer) checkHealth(ctx context.Context, managementIP string, webPo
 	httpsClient := &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			Proxy: nil,
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+			},
 		},
 	}
 	httpClient := &http.Client{

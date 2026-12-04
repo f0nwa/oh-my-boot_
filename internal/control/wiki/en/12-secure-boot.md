@@ -54,3 +54,17 @@ Operators and administrators can build a new archive. Observers can download an 
 3. Download the generated archive `omb-uefica-<profile>-<2011|2023>.zip` (~600 MB) and extract it to the root of a standard FAT32 USB flash drive.
 
 Boot from the USB stick and press Y to confirm. Enter the BIOS password if WinPE asks for it. If the setting changes, the machine reboots after 10 seconds. If the setting was already enabled or an error occurred, WinPE shows the result and offers a manual reboot. Select network boot after restarting.
+
+## Method 3. Custom OMB Secure Boot certificate
+
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Security → Secure Boot](/settings/security/secure-boot) and configure an internal signing certificate:
+
+1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
+2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.
+3. Download the public certificate (`.cer`, `.pem`, or `.esl`) and append it to the target machines' UEFI `db` database.
+4. While a custom certificate is active, the [WinPE USB stick](/usb) archive automatically bundles `omb-secureboot.cer`, `omb-secureboot.esl`, and `omb-sbcheck.exe`, which checks whether the OMB certificate is already enrolled in UEFI `db` before offering to enable the third-party CA.
+5. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
+
+```bash
+sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
+```

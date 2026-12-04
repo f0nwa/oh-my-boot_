@@ -37,10 +37,20 @@ type usbProfile struct {
 }
 
 type usbView struct {
-	Profiles  []usbProfile
-	Selected  usbProfile
-	Loader    string
-	Operation *Operation
+	Profiles              []usbProfile
+	Selected              usbProfile
+	Loader                string
+	Operation             *Operation
+	SecureBootCertSubject string
+	SecureBootCertSHA256  string
+}
+
+// SecureBootCertShort returns the first 8 hex characters of the active cert SHA-256.
+func (v usbView) SecureBootCertShort() string {
+	if len(v.SecureBootCertSHA256) <= 8 {
+		return v.SecureBootCertSHA256
+	}
+	return v.SecureBootCertSHA256[:8]
 }
 
 // Archive is the file name the download gets.
@@ -87,6 +97,12 @@ func (s *Server) usbPage(w http.ResponseWriter, r *http.Request) {
 				view.Operation = &operation
 				break
 			}
+		}
+	}
+	if sbStore := s.secureBootStore(); sbStore != nil {
+		if cert, ok, err := sbStore.ActiveSecureBootCert(r.Context()); err == nil && ok {
+			view.SecureBootCertSubject = cert.Subject
+			view.SecureBootCertSHA256 = cert.CertSHA256
 		}
 	}
 	data.USB = view

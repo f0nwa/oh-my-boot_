@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,8 +9,31 @@ import (
 	"net/http"
 	"strconv"
 
+	"omb/internal/secureboot"
 	"omb/internal/ueficausb"
 )
+
+// NewSecureBootCertProvider returns a ueficausb.Builder CertProvider that reads
+// the active custom OMB Secure Boot certificate from stateDir/state.json.
+func NewSecureBootCertProvider(stateDir string) func() (certDER, esl []byte, sha256 string) {
+	return func() ([]byte, []byte, string) {
+		st, exists, err := ReadSecureBootState(stateDir)
+		if err != nil || !exists || !st.Active || st.CertDERBase64 == "" || st.CertSHA256 == "" {
+			return nil, nil, ""
+		}
+		certDER, err := base64.StdEncoding.DecodeString(st.CertDERBase64)
+		if err != nil || len(certDER) == 0 {
+			return nil, nil, ""
+		}
+		var esl []byte
+		if st.OwnerGUID != "" {
+			if encoded, err := secureboot.EncodeESL(certDER, st.OwnerGUID); err == nil {
+				esl = encoded
+			}
+		}
+		return certDER, esl, st.CertSHA256
+	}
+}
 
 // UEFICAUSBRequest asks for the "enable the Microsoft UEFI CA key" USB stick of a profile.
 type UEFICAUSBRequest struct {

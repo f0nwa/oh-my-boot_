@@ -90,6 +90,25 @@ For our own boot chain, we can generate a key pair, enroll its **public certific
 
 [Example Dell Latitude manual](https://www.dell.com/support/manuals/en-us/latitude-15-5590-laptop/latitude_5590_om/secure-boot-screen-options?guid=guid-10e2d556-4d8c-40f5-a192-a95aa791e1a1&lang=en-us), [Lenovo ThinkPad Secure Boot paper](https://download.lenovo.com/pccbbs/mobiles_pdf/lenovo_thinkpad_x250_bios_security_white_paper.pdf). These documents establish behavior for the **named models**, not every Dell or Lenovo.
 
+### Custom OMB Secure Boot certificate
+
+Under **System → Security → Secure Boot** you can configure an internal signing certificate for OMB bootloaders:
+
+- **Three provisioning modes:** generate a self-signed RSA-3072 certificate directly in the panel, create a CSR to be signed by an internal CA, or import an existing certificate and private key pair.
+- **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
+- **Key protection:** the private key is encrypted with AES-256-GCM using `/etc/omb/secrets.key` and stored only in `omb_control`. The agent persists only public metadata (`/var/lib/omb/agent/secure-boot/state.json`).
+- **Firmware export formats:** download the public certificate as `.cer` (DER), `.pem`, or `.esl` (UEFI `EFI_SIGNATURE_LIST`) to append it to client `db` databases.
+- **WinPE USB stick integration (`/usb`):** when an OMB certificate is active, the USB archive automatically includes `omb-secureboot.cer` and `omb-secureboot.esl` at the root, and bundles `omb-sbcheck.exe` into `sources/boot.wim`. At boot, `uefica.cmd` runs `omb-sbcheck.exe` first: if the OMB certificate is already enrolled in UEFI `db`, the machine is reported ready for OMB Secure Boot PXE without prompting to enable Microsoft's third-party CA.
+- **Signing arbitrary EFI binaries from the CLI:**
+
+```bash
+sudo omb sb-sign /path/to/loader.efi -o /path/to/loader-signed.efi
+# or sign in place:
+sudo omb sb-sign /path/to/loader.efi
+```
+
+The command appends a signature using the active OMB certificate, preserves existing signatures, and verifies the signed output before writing it atomically.
+
 ## If a machine does not boot
 
 ### What it looks like

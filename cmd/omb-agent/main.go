@@ -114,7 +114,17 @@ func main() {
 	listener = peercred.RestrictListener(listener, allowedUIDs...)
 	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Local: localMounts, Windows: windows, ConfigPath: *recoveryConfig}
 	smbSessions := agent.NewSMBWatcher("/var/lib/omb/agent/smb-sessions.json")
-	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb/agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}
+	secureBoot := &agent.SecureBootManager{
+		TFTPRoot: agent.DefaultSecureBootTFTPRoot,
+		StateDir: filepath.Join(filepath.Dir(*state), "secure-boot"),
+	}
+	usbBuilder := &ueficausb.Builder{
+		MediaRoot:    "/mnt/omb-iso/profiles",
+		CacheRoot:    "/var/lib/omb/agent/uefica-usb",
+		Runner:       agent.ExecDriverCommandRunner{},
+		FreeBytes:    agent.FreeBytes,
+		CertProvider: agent.NewSecureBootCertProvider(secureBoot.StateDir),
+	}
 	diskUsage := &agent.DiskUsageCollector{
 		Roots: agent.DiskUsageRoots{
 			WindowsProfiles:      windows.AssetRoot,
@@ -171,10 +181,6 @@ func main() {
 		CertPath: agent.DefaultControlCertPath,
 		Runner:   agent.ExecDriverCommandRunner{},
 	})
-	secureBoot := &agent.SecureBootManager{
-		TFTPRoot: agent.DefaultSecureBootTFTPRoot,
-		StateDir: filepath.Join(filepath.Dir(*state), "secure-boot"),
-	}
 	handler = agent.HandlerWithSecureBoot(handler, secureBoot)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

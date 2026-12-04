@@ -61,6 +61,9 @@ HELPERS = (
     ("scripts/offline-install-lib.sh", "usr/lib/omb/offline-update/offline-install-lib.sh"),
     ("scripts/offline-deb.py", "usr/lib/omb/offline-update/offline-deb.py"),
 )
+WINDOWS_HELPERS = (
+    ("winbin/omb-sbcheck.exe", "usr/lib/omb/omb-sbcheck.exe"),
+)
 BOOT_ASSETS = ("ipxeboot.tar.gz", "ipxe-shimx64.efi", "wimboot")
 WINDOWS_PROFILES = ("omb-setup.cmd.in", "winpeshl.ini")
 BOOTSTRAP_SQL = ("boot.sql", "images.sql", "control.sql")
@@ -147,6 +150,13 @@ def require_amd64_elf(binary: Path) -> None:
     machine = int.from_bytes(header[18:20], "little")
     if not is_elf64_little_endian or machine != 62:
         raise ValueError(f"expected an amd64 ELF binary: {binary.name}")
+
+
+def require_pe_binary(binary: Path) -> None:
+    with binary.open("rb") as stream:
+        header = stream.read(2)
+    if header != b"MZ":
+        raise ValueError(f"expected a Windows PE binary: {binary.name}")
 
 
 def package_unit(name: str, content: str) -> str:
@@ -408,6 +418,11 @@ def stage_package_tree(
     for src_rel, dst_rel in HELPERS:
         source = require_regular_file(payload / src_rel, src_rel)
         stage_file(source, package, dst_rel, 0o755)
+
+    for src_rel, dst_rel in WINDOWS_HELPERS:
+        source = require_regular_file(payload / src_rel, src_rel)
+        require_pe_binary(source)
+        stage_file(source, package, dst_rel, 0o644)
 
     smb_conf = require_regular_file(payload / "deploy/samba/smb.conf", "deploy/samba/smb.conf")
     stage_file(smb_conf, package, "usr/share/omb/samba/smb.conf")

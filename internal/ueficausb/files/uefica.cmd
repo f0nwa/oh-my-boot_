@@ -10,6 +10,13 @@ wpeutil SetKeyboardLayout 0409:00000409 >nul
 set "VBS=%~dp0uefica.vbs"
 if exist X:\uefica.txt del /q X:\uefica.txt
 cls
+if not exist "%~dp0omb-sbcheck.exe" goto check_uefica
+if not exist "%~dp0omb-secureboot.cer" goto check_uefica
+"%~dp0omb-sbcheck.exe" "%~dp0omb-secureboot.cer"
+set SBCODE=%ERRORLEVEL%
+if "%SBCODE%"=="0" goto omb_ready
+echo.
+:check_uefica
 cscript //nologo "%VBS%" /check
 set CODE=%ERRORLEVEL%
 if "%CODE%"=="40" goto confirm
@@ -47,6 +54,11 @@ echo.
 echo Password not accepted, 1 attempt left.
 set TRY=2
 goto passloop
+
+:omb_ready
+echo.
+echo This machine is ready for OMB Secure Boot PXE.
+goto menu
 
 :declined
 echo.

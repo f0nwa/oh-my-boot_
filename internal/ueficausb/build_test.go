@@ -491,3 +491,71 @@ func TestBuildSetsFileTimes(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildBundlesOMBCertAndChangesCacheKey(t *testing.T) {
+	b, runner := newBuilder(t)
+	sbcheck := filepath.Join(t.TempDir(), "omb-sbcheck.exe")
+	writeFile(t, sbcheck, "MZ-fake-sbcheck")
+	b.SBCheckPath = sbcheck
+
+	base, err := b.Build(context.Background(), 17, LoaderPCA2011)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseFiles := readZip(t, b, base)
+	if _, ok := baseFiles["omb-secureboot.cer"]; ok {
+		t.Fatal("omb-secureboot.cer must not be present without CertProvider")
+	}
+
+	certDER := []byte("fake-der-cert-1")
+	certESL := []byte("fake-esl-cert-1")
+	certHash := "1111111111111111111111111111111111111111111111111111111111111111"
+	b.CertProvider = func() ([]byte, []byte, string) {
+		return certDER, certESL, certHash
+	}
+
+	withCert1, err := b.Build(context.Background(), 17, LoaderPCA2011)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withCert1.Key == base.Key {
+		t.Fatalf("cache key did not change when OMB cert became active: %s", withCert1.Key)
+	}
+	files1 := readZip(t, b, withCert1)
+	if content(t, files1["omb-secureboot.cer"]) != string(certDER) {
+		t.Fatal("omb-secureboot.cer missing or mismatched in ZIP")
+	}
+	if content(t, files1["omb-secureboot.esl"]) != string(certESL) {
+		t.Fatal("omb-secureboot.esl missing or mismatched in ZIP")
+	}
+
+	// Verify wimlib-imagex update received omb-sbcheck.exe and omb-secureboot.cer.
+	lastUpdate := ""
+	for i, c := range runner.calls {
+		if strings.HasPrefix(c, "wimlib-imagex update ") {
+			lastUpdate = runner.inputs[i]
+		}
+	}
+	if !strings.Contains(lastUpdate, "'/Windows/System32/omb-sbcheck.exe'") {
+		t.Fatalf("wimlib update missing omb-sbcheck.exe:\n%s", lastUpdate)
+	}
+	if !strings.Contains(lastUpdate, "'/Windows/System32/omb-secureboot.cer'") {
+		t.Fatalf("wimlib update missing omb-secureboot.cer:\n%s", lastUpdate)
+	}
+
+	// Changing certificate rotates the cache key.
+	certDER = []byte("fake-der-cert-2")
+	certESL = []byte("fake-esl-cert-2")
+	certHash = "2222222222222222222222222222222222222222222222222222222222222222"
+	withCert2, err := b.Build(context.Background(), 17, LoaderPCA2011)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withCert2.Key == withCert1.Key {
+		t.Fatalf("cache key did not change when OMB cert rotated: %s", withCert2.Key)
+	}
+	files2 := readZip(t, b, withCert2)
+	if content(t, files2["omb-secureboot.cer"]) != string(certDER) {
+		t.Fatal("rotated omb-secureboot.cer missing or mismatched")
+	}
+}

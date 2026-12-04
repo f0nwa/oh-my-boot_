@@ -90,6 +90,25 @@ foreach ($name in 'PK','KEK','db','dbx') {
 
 [Пример руководства Dell Latitude](https://www.dell.com/support/manuals/en-us/latitude-15-5590-laptop/latitude_5590_om/secure-boot-screen-options?guid=guid-10e2d556-4d8c-40f5-a192-a95aa791e1a1&lang=en-us), [документ Lenovo ThinkPad о Secure Boot](https://download.lenovo.com/pccbbs/mobiles_pdf/lenovo_thinkpad_x250_bios_security_white_paper.pdf). Эти документы подтверждают возможности **указанных моделей**, но не заменяют проверку меню конкретного Dell или Lenovo.
 
+### Собственный сертификат Secure Boot в OMB
+
+В панели управления (`Система → Безопасность → Secure Boot`) можно настроить собственный сертификат для подписи загрузчиков OMB:
+
+- **Три способа получения:** выпустить самоподписанный сертификат RSA-3072 прямо в панели, создать запрос CSR для подписи в корпоративном УЦ или импортировать готовую пару сертификата и закрытого ключа.
+- **Двойная подпись (dual-sign):** при активации OMB сохраняет оригиналы управляемых загрузчиков (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) в `/var/lib/omb/agent/secure-boot/originals` и добавляет подпись сертификатом OMB поверх существующих подписей Microsoft и iPXE. Машины с Microsoft UEFI CA и машины с сертификатом OMB в `db` продолжают загружаться одновременно. При отключении сертификата восстанавливаются исходные файлы.
+- **Хранение ключа:** закрытый ключ шифруется AES-256-GCM с помощью `/etc/omb/secrets.key` и хранится только в базе `omb_control`. На стороне агента сохраняются лишь публичные метаданные (`/var/lib/omb/agent/secure-boot/state.json`).
+- **Экспорт для прошивки:** из панели можно скачать публичный сертификат в форматах `.cer` (DER), `.pem` и `.esl` (UEFI `EFI_SIGNATURE_LIST`) для добавления (*Append*) в базу `db` клиентских машин.
+- **Интеграция с USB-носителем WinPE (`/usb`):** когда сертификат OMB активен, в корень архива флешки автоматически добавляются `omb-secureboot.cer` и `omb-secureboot.esl`, а в `sources/boot.wim` — утилита `omb-sbcheck.exe`. При загрузке с флешки `uefica.cmd` сначала проверяет через `omb-sbcheck.exe`, установлен ли сертификат OMB в UEFI `db`: если он уже присутствует, машина готова к сетевой загрузке и включать сторонний Microsoft UEFI CA не требуется.
+- **Подпись произвольных EFI-файлов из консоли:**
+
+```bash
+sudo omb sb-sign /path/to/loader.efi -o /path/to/loader-signed.efi
+# или перезапись файла на месте:
+sudo omb sb-sign /path/to/loader.efi
+```
+
+Команда добавляет подпись активным сертификатом OMB с сохранением прежних подписей и сразу проверяет валидность результата.
+
 ## Если машина не загружается
 
 ### Как это выглядит

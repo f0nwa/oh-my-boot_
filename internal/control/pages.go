@@ -421,6 +421,7 @@ type pageData struct {
 	InstallationHistory   *InstallationHistoryPage
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView
+	SecureBoot            *secureBootView
 	catalogCache          *images.Catalog
 }
 

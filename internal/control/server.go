@@ -223,6 +223,7 @@ type Server struct {
 	SystemTime        SystemTimeAPI
 	ControlPort       ControlPortAPI
 	UEFICAUSB         UEFICAUSBAPI
+	SecureBoot        SecureBootAgentAPI
 	LocalSMB          LocalSMBAPI
 	SFTPServer        *LocalSFTPServer
 	Secrets           *SecretBox
@@ -358,6 +359,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/bulk-select.js", bulkSelectScript)
 	mux.HandleFunc("GET /assets/maintenance.js", maintenanceScript)
 	mux.HandleFunc("GET /assets/system.js", systemScript)
+	mux.HandleFunc("GET /secure-boot", s.protect("view", s.secureBootPage))
+	mux.HandleFunc("GET /secure-boot/cert.cer", s.protect("view", s.secureBootDownloadCER))
+	mux.HandleFunc("GET /secure-boot/cert.esl", s.protect("view", s.secureBootDownloadESL))
+	mux.HandleFunc("GET /secure-boot/cert.pem", s.protect("view", s.secureBootDownloadPEM))
+	mux.HandleFunc("GET /secure-boot/kit.zip", s.protect("view", s.secureBootDownloadKit))
+	mux.HandleFunc("GET /secure-boot/csr.pem", s.protect("admin", s.secureBootDownloadCSR))
+	mux.HandleFunc("POST /secure-boot/generate", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootGenerate)))
+	mux.HandleFunc("POST /secure-boot/csr", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCreateCSR)))
+	mux.HandleFunc("POST /secure-boot/csr/complete", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCompleteCSR)))
+	mux.HandleFunc("POST /secure-boot/csr/cancel", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCancelCSR)))
+	mux.HandleFunc("POST /secure-boot/import", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootImport)))
+	mux.HandleFunc("POST /secure-boot/resign", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootResign)))
+	mux.HandleFunc("POST /secure-boot/disable", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootDisable)))
+	mux.HandleFunc("GET /assets/secure-boot.js", secureBootScript)
 	mux.HandleFunc("GET /search", s.protect("view", s.searchPage))
 	mux.HandleFunc("GET /assets/search.js", searchScript)
 	mux.HandleFunc("GET /wiki", s.protect("view", s.wikiHome))

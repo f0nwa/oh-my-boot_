@@ -20,6 +20,7 @@ import (
 	"omb/internal/drivers"
 	"omb/internal/images"
 	"omb/internal/network"
+	"omb/internal/secureboot"
 	"omb/internal/ueficausb"
 )
 
@@ -1230,4 +1231,81 @@ func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
 	return localCall(ctx, client, http.MethodDelete, "/os-drivers/"+url.PathEscape(slug), nil, nil)
+}
+
+// SecureBootAgentAPI is the Agent interface for custom Secure Boot signing and verification.
+type SecureBootAgentAPI interface {
+	SecureBootStatus(ctx context.Context) (agent.SecureBootAgentStatus, error)
+	ApplySecureBoot(ctx context.Context, certDER []byte, ownerGUID, subject string, keyPKCS8 []byte) (agent.SecureBootAgentStatus, error)
+	RestoreSecureBoot(ctx context.Context) (agent.SecureBootAgentStatus, error)
+	SignEFIWithAgent(ctx context.Context, peBytes, certDER, keyPKCS8 []byte) ([]byte, []secureboot.PESignatureInfo, error)
+}
+
+var _ SecureBootAgentAPI = (*AgentClient)(nil)
+
+func (c *AgentClient) SecureBootStatus(ctx context.Context) (agent.SecureBootAgentStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
+	var status agent.SecureBootAgentStatus
+	err := localCall(ctx, client, http.MethodGet, "/secure-boot/status", nil, &status)
+	return status, err
+}
+
+func (c *AgentClient) ApplySecureBoot(ctx context.Context, certDER []byte, ownerGUID, subject string, keyPKCS8 []byte) (agent.SecureBootAgentStatus, error) {
+	body, err := json.Marshal(struct {
+		CertDER   []byte `json:"cert_der"`
+		OwnerGUID string `json:"owner_guid"`
+		Subject   string `json:"subject"`
+		KeyPKCS8  []byte `json:"key_pkcs8"`
+	}{
+		CertDER:   certDER,
+		OwnerGUID: ownerGUID,
+		Subject:   subject,
+		KeyPKCS8:  keyPKCS8,
+	})
+	if err != nil {
+		return agent.SecureBootAgentStatus{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var status agent.SecureBootAgentStatus
+	err = localCall(ctx, client, http.MethodPost, "/secure-boot/apply", body, &status)
+	return status, err
+}
+
+func (c *AgentClient) RestoreSecureBoot(ctx context.Context) (agent.SecureBootAgentStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var status agent.SecureBootAgentStatus
+	err := localCall(ctx, client, http.MethodPost, "/secure-boot/restore", nil, &status)
+	return status, err
+}
+
+func (c *AgentClient) SignEFIWithAgent(ctx context.Context, peBytes, certDER, keyPKCS8 []byte) ([]byte, []secureboot.PESignatureInfo, error) {
+	body, err := json.Marshal(struct {
+		PEBase64 []byte `json:"pe_base64"`
+		CertDER  []byte `json:"cert_der"`
+		KeyPKCS8 []byte `json:"key_pkcs8"`
+	}{
+		PEBase64: peBytes,
+		CertDER:  certDER,
+		KeyPKCS8: keyPKCS8,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var res struct {
+		PEBase64   []byte                       `json:"pe_base64"`
+		Signatures []secureboot.PESignatureInfo `json:"signatures"`
+	}
+	if err := localCall(ctx, client, http.MethodPost, "/secure-boot/sign-file", body, &res); err != nil {
+		return nil, nil, err
+	}
+	return res.PEBase64, res.Signatures, nil
 }

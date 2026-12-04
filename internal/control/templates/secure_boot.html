@@ -1,0 +1,284 @@
+{{define "secure_boot"}}{{template "top" .}}
+{{$sb := .SecureBoot}}
+<div class="page-head">
+<div>
+<h1>{{t "Secure Boot — сертификат OMB"}}</h1>
+<p class="lead">{{t "Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA. Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений."}}</p>
+</div>
+{{if and $sb $sb.IsAdmin}}
+<div class="page-head-actions">
+{{if $sb.HasActive}}
+<button type="button" class="btn" data-sb-open="gen">{{t "Заменить / CSR…"}}</button>
+<button type="button" class="btn btn-danger" data-sb-disable-open>{{t "Отключить подпись OMB"}}</button>
+{{else}}
+<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Выпустить сертификат OMB"}}</button>
+<button type="button" class="btn" data-sb-open="csr">{{t "Создать CSR"}}</button>
+<button type="button" class="btn" data-sb-open="import">{{t "Импортировать пару"}}</button>
+{{end}}
+</div>
+{{end}}
+</div>
+
+{{if $sb}}
+{{if $sb.HasPendingCSR}}
+<div class="sb-banner" role="status">
+<div>
+<p><strong>{{t "Ожидается подписанный сертификат по CSR"}}</strong> · <span class="mono">{{$sb.PendingCSR.Subject}}</span> (RSA-3072)</p>
+<p class="sb-banner-sub">{{t "Закрытый ключ сохранён зашифрованным на сервере. Скачайте CSR, подпишите в корпоративном УЦ и загрузите готовый сертификат — после этого загрузчики подпишутся автоматически."}}</p>
+</div>
+{{if $sb.IsAdmin}}
+<div class="sb-banner-actions">
+<a class="btn btn-sm" href="/secure-boot/csr.pem">{{t "Скачать .csr"}}</a>
+<button type="button" class="btn btn-sm" data-sb-open="csr">{{t "Загрузить подписанный .cer/.pem"}}</button>
+<form method="post" action="/secure-boot/csr/cancel" class="inline-form">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<button type="submit" class="btn btn-danger btn-sm">{{t "Отменить CSR"}}</button>
+</form>
+</div>
+{{end}}
+</div>
+{{end}}
+
+{{if and (not $sb.HasActive) (not $sb.HasPendingCSR)}}
+<section class="card sb-empty-card">
+<div class="sb-card-head">
+<h2>{{t "Собственный сертификат не настроен"}}</h2>
+<span class="sb-pill"><span class="dot dot-off"></span>{{t "Только подписи Microsoft CA"}}</span>
+</div>
+<p class="sb-card-sub">{{t "Сейчас сервер отдаёт оригинальные загрузчики iPXE shim 16.1 с подписями Microsoft UEFI CA 2011 / 2023. Чтобы ноутбуки с закрытым 3rd-party CA доверяли только вашему серверу OMB, выпустите собственный сертификат или импортируйте корпоративный."}}</p>
+{{if $sb.IsAdmin}}
+<div class="sb-btn-row">
+<button type="button" class="btn" data-sb-open="gen">{{t "Сгенерировать сертификат в OMB"}}</button>
+<button type="button" class="btn" data-sb-open="csr">{{t "Выгрузить CSR для УЦ"}}</button>
+<button type="button" class="btn" data-sb-open="import">{{t "Импортировать сертификат и ключ"}}</button>
+</div>
+{{end}}
+</section>
+{{end}}
+
+<div class="{{if $sb.HasActive}}grid grid-2 sb-grid{{else}}sb-stack{{end}}">
+{{if $sb.HasActive}}
+<section class="card">
+<div class="sb-card-head">
+<h2>{{t "Активный сертификат подписи"}}</h2>
+<span class="sb-pill pill-ok"><span class="dot dot-ok"></span>{{t "Подпись активна"}}</span>
+</div>
+<dl class="sb-kv">
+<dt>{{t "Субъект (CN)"}}</dt>
+<dd class="mono">{{$sb.Active.Subject}}</dd>
+<dt>{{t "Издатель"}}</dt>
+<dd class="mono">{{t $sb.IssuerLabel}}</dd>
+<dt>{{t "Алгоритм"}}</dt>
+<dd>{{$sb.KeyAlgoLabel}}</dd>
+<dt>{{t "Отпечаток SHA-256"}}</dt>
+<dd>{{template "sha_chip" $sb.Active.CertSHA256}}</dd>
+<dt>{{t "GUID владельца (ESL)"}}</dt>
+<dd class="mono sb-small">{{$sb.Active.OwnerGUID}}</dd>
+<dt>{{t "Действует"}}</dt>
+<dd>{{formatLocalDate $sb.Active.NotBefore}} — {{formatLocalDate $sb.Active.NotAfter}} <span class="muted sb-small">{{t "(UEFI срок не проверяет)"}}</span></dd>
+<dt>{{t "Активирован"}}</dt>
+<dd>{{if $sb.Active.ActivatedAt}}{{formatLocalDateTime $sb.Active.ActivatedAt}}{{else}}{{formatLocalDateTime $sb.Active.CreatedAt}}{{end}}{{if $sb.Active.CreatedBy}} · {{$sb.Active.CreatedBy}}{{end}}</dd>
+</dl>
+<div class="sb-dl-group">
+<a class="btn btn-primary btn-sm" href="/secure-boot/kit.zip">{{t "Скачать комплект (ZIP)"}}</a>
+<a class="btn btn-sm" href="/secure-boot/cert.cer">omb-secureboot.cer</a>
+<a class="btn btn-sm" href="/secure-boot/cert.esl">omb-secureboot.esl</a>
+<a class="btn btn-sm" href="/secure-boot/cert.pem">omb-secureboot.pem</a>
+</div>
+</section>
+{{end}}
+
+<section class="card">
+<div class="sb-card-head">
+<h2>{{t "Загрузчики UEFI на сервере TFTP"}}</h2>
+{{if and $sb.HasActive $sb.IsAdmin}}
+<form method="post" action="/secure-boot/resign" class="inline-form">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<button type="submit" class="btn btn-sm">{{t "Переподписать все"}}</button>
+</form>
+{{end}}
+</div>
+<p class="sb-card-sub">{{t "Подпись OMB добавляется в таблицу сертификатов PE без удаления заводских подписей Microsoft — машины со сторонним CA 2011/2023 продолжают работать параллельно."}}</p>
+{{if $sb.AgentError}}
+<p class="notice error" role="alert">{{t $sb.AgentError}}</p>
+{{else if not $sb.AgentAvailable}}
+<p class="muted">{{t "Агент Secure Boot не подключён."}}</p>
+{{else if len $sb.Files}}
+<div class="table-wrap">
+<table class="sb-tbl">
+<thead>
+<tr>
+<th>{{t "Файл EFI"}}</th>
+<th>{{t "Подписи в файле"}}</th>
+<th>{{t "Статус"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range $sb.Files}}
+<tr>
+<td class="mono">{{.RelPath}}{{if .AliasNote}}<div class="muted sb-small">{{.AliasNote}}</div>{{end}}</td>
+<td>
+{{if .Signatures}}
+<div class="sig-list">
+{{range .Signatures}}<span class="sig-chip{{if .IsOMB}} sig-chip-omb{{end}}">{{.Label}}</span>{{end}}
+</div>
+{{else}}
+<span class="muted">—</span>
+{{end}}
+</td>
+<td>
+{{if not .Exists}}
+<span class="sb-pill">{{t "Отсутствует"}}</span>
+{{else if .Error}}
+<span class="sb-pill pill-bad" title="{{.Error}}">{{t "Ошибка"}}</span>
+{{else if .SignedByOMB}}
+<span class="sb-pill pill-ok">{{t "Подписан"}}</span>
+{{else}}
+<span class="sb-pill">{{t "Штатный"}}</span>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">{{t "Список загрузчиков TFTP пуст."}}</p>
+{{end}}
+</section>
+</div>
+
+{{if $sb.HasActive}}
+<section class="card sb-enroll-card">
+<div class="sb-card-head">
+<h2>{{t "Добавление сертификата на ноутбуки"}}</h2>
+<a class="btn btn-sm" href="/usb">{{t "Библиотека → USB-носители"}}</a>
+</div>
+<p class="sb-card-sub">{{t "Заводские ключи Windows остаются в db — выбирайте Append (добавить), а не Replace. Перед изменением сохраните PK/KEK/db/dbx скриптом Check-OMB-SecureBoot.ps1 -Backup из комплекта и убедитесь, что есть ключ восстановления BitLocker."}}</p>
+<div class="sb-vendor-grid">
+<div class="sb-vendor-box">
+<h3>Dell (Latitude / Precision)</h3>
+<p>{{t "BIOS → Secure Boot → Expert Key Management → Custom Mode: On → db → Append from File → omb-secureboot.cer."}}</p>
+</div>
+<div class="sb-vendor-box">
+<h3>Lenovo (ThinkPad / ThinkCentre)</h3>
+<p>{{t "BIOS → Security → Secure Boot → Key Management / Custom Mode → db → Append → omb-secureboot.cer."}}</p>
+</div>
+<div class="sb-vendor-box">
+<h3>HP (EliteBook / ProBook)</h3>
+<p>{{t "BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append db → omb-secureboot.cer."}}</p>
+</div>
+</div>
+
+<div class="sb-usb-preview">
+<div class="sb-usb-head">
+<div>
+<strong>{{t "Интеграция с флешкой WinPE («Библиотека → USB-носители»)"}}</strong>
+<div class="sb-small muted">{{t "При активном сертификате omb-secureboot.cer и omb-secureboot.esl автоматически кладутся в корень ZIP-архива флешки, а omb-sbcheck.exe проверяет наличие ключа в UEFI db."}}</div>
+</div>
+<span class="sb-pill sb-pill-accent">{{t "Автоматически в ZIP флешки"}}</span>
+</div>
+<pre class="sb-usb-console">Manufacturer:    LENOVO
+Model:           21HM002CRT (ThinkPad T14 Gen 4)
+Secure Boot:     on
+<span class="sb-console-ok">OMB certificate: installed in db (sha256: {{$sb.ShortSHA}})</span>
+UEFI CA 3rd:     disabled (not required — OMB certificate is active)
+
+<span class="sb-console-acc">This laptop is ready for oh my boot_ PXE with Secure Boot.</span></pre>
+</div>
+</section>
+{{end}}
+
+{{if $sb.IsAdmin}}
+<dialog id="sb-setup-dialog" class="user-dialog" aria-labelledby="sb-setup-title">
+<div class="user-dialog-head">
+<h2 id="sb-setup-title">{{t "Сертификат Secure Boot OMB"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dlg-tabs" role="tablist">
+<button type="button" role="tab" class="is-active" aria-selected="true" data-sb-tab="gen">{{t "Сгенерировать в OMB"}}</button>
+<button type="button" role="tab" aria-selected="false" data-sb-tab="csr">{{t "CSR для УЦ"}}</button>
+<button type="button" role="tab" aria-selected="false" data-sb-tab="import">{{t "Импортировать пару"}}</button>
+</div>
+
+<div data-sb-panel="gen" role="tabpanel">
+<form method="post" action="/secure-boot/generate">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-gen-cn">{{t "Имя сертификата (Common Name)"}}</label>
+<input id="sb-gen-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
+<label class="field-label" for="sb-gen-org">{{t "Организация (O, необязательно)"}}</label>
+<input id="sb-gen-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
+<label class="field-label" for="sb-gen-years">{{t "Срок действия, лет"}}</label>
+<select id="sb-gen-years" name="valid_years">
+<option value="10" selected>{{t "10 лет (рекомендуется)"}}</option>
+<option value="5">{{t "5 лет"}}</option>
+<option value="20">{{t "20 лет"}}</option>
+</select>
+<p class="hint">{{t "Сгенерируется ключ RSA-3072 (хранится зашифрованным в БД). Загрузчики TFTP подпишутся автоматически без удаления подписей Microsoft."}}</p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary">{{t "Выпустить и подписать EFI"}}</button>
+</div>
+</form>
+</div>
+
+<div data-sb-panel="csr" role="tabpanel" hidden>
+<form method="post" action="/secure-boot/csr">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-csr-cn">{{t "Шаг 1 · Создать запрос CSR (RSA-3072)"}}</label>
+<input id="sb-csr-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
+<label class="field-label" for="sb-csr-org">{{t "Организация (O, необязательно)"}}</label>
+<input id="sb-csr-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
+<div class="user-dialog-actions">
+<button type="submit" class="btn">{{t "Создать CSR"}}</button>
+</div>
+</form>
+<hr class="card-divider">
+<form method="post" action="/secure-boot/csr/complete" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-csr-cert">{{t "Шаг 2 · Загрузить подписанный сертификат (.cer / .crt / .pem)"}}</label>
+<input id="sb-csr-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
+<p class="hint">{{t "Закрытый ключ не покидает сервер OMB. После загрузки сертификата от корпоративного УЦ проверяется совпадение открытого ключа и выполняется подпись EFI."}}</p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary">{{t "Загрузить и подписать EFI"}}</button>
+</div>
+</form>
+</div>
+
+<div data-sb-panel="import" role="tabpanel" hidden>
+<form method="post" action="/secure-boot/import" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-imp-cert">{{t "Сертификат (.cer / .crt / .pem)"}}</label>
+<input id="sb-imp-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
+<label class="field-label" for="sb-imp-key">{{t "Закрытый ключ RSA (.key / .pem, без пароля)"}}</label>
+<input id="sb-imp-key" type="file" name="key_file" accept=".key,.pem,.der" required>
+<p class="hint">{{t "Поддерживаются ключи RSA 2048/3072/4096 бит. После импорта ключ шифруется через SecretBox и сразу подписывает загрузчики TFTP."}}</p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary">{{t "Импортировать и подписать EFI"}}</button>
+</div>
+</form>
+</div>
+</dialog>
+
+<dialog id="sb-disable-dialog" class="user-dialog" aria-labelledby="sb-disable-title">
+<div class="user-dialog-head">
+<h2 id="sb-disable-title">{{t "Отключить подпись OMB"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<p class="hint">{{t "Оригинальные загрузчики TFTP с подписями Microsoft будут восстановлены из резервной копии, а текущий сертификат OMB перейдёт в архив."}}</p>
+<form method="post" action="/secure-boot/disable">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-danger">{{t "Отключить подпись OMB"}}</button>
+</div>
+</form>
+</dialog>
+{{end}}
+{{end}}
+
+<script defer src="/assets/secure-boot.js"></script>
+{{template "bottom" .}}
+{{end}}

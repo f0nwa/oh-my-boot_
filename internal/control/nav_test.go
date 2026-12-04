@@ -87,7 +87,7 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 	}
 	observer := navigation("observer", "/account")
 	system := observer[len(observer)-1]
-	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 4 || system.Items[1].Path != "/storages" || !system.Active {
+	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 5 || system.Items[1].Path != "/storages" || system.Items[3].Path != "/secure-boot" || !system.Active {
 		t.Fatalf("observer system section=%+v", system)
 	}
 	// Machines top-level section with subnav tabs and machine card highlighting.

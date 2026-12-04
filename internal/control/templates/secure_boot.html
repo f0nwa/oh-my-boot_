@@ -198,7 +198,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-gen-cn">{{t "Имя сертификата (Common Name)"}}</label>
 <input id="sb-gen-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
-<label class="field-label" for="sb-gen-org">{{t "Организация (O, необязательно)"}}</label>
+<label class="field-label" for="sb-gen-org">{{t "Организация (необязательно)"}}</label>
 <input id="sb-gen-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
 <label class="field-label" for="sb-gen-years">{{t "Срок действия, лет"}}</label>
 <select id="sb-gen-years" name="valid_years">
@@ -219,7 +219,7 @@ UEFI CA 3rd:     disabled (not required — OMB certificate is active)
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-csr-cn">{{t "Шаг 1 · Создать запрос CSR (RSA-3072)"}}</label>
 <input id="sb-csr-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
-<label class="field-label" for="sb-csr-org">{{t "Организация (O, необязательно)"}}</label>
+<label class="field-label" for="sb-csr-org">{{t "Организация (необязательно)"}}</label>
 <input id="sb-csr-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
 <div class="user-dialog-actions">
 <button type="submit" class="btn">{{t "Создать CSR"}}</button>

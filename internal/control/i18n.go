@@ -3206,7 +3206,7 @@ var englishMessages = map[string]string{
 	"Сгенерировать в OMB":                             "Generate in OMB",
 	"CSR для УЦ":                                      "CSR for CA",
 	"Имя сертификата (Common Name)":                   "Certificate name (Common Name)",
-	"Организация (O, необязательно)":                  "Organization (O, optional)",
+	"Организация (необязательно)":                     "Organization (optional)",
 	"Например: ACME Corp IT":                          "Example: ACME Corp IT",
 	"Срок действия, лет":                              "Validity, years",
 	"10 лет (рекомендуется)":                          "10 years (recommended)",

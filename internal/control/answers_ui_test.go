@@ -133,7 +133,7 @@ func TestAnswerFilesCommonColumns(t *testing.T) {
 		data.UbuntuAutoinstalls = []UbuntuAutoinstallSummary{{ID: 41, Title: "Ubuntu shared", State: "validated", DiskMode: "interactive", Author: "ubuntu-creator", CreatedAt: time.Date(2026, 11, 2, 8, 15, 0, 0, time.UTC)}}
 		data.WindowsAnswerVariants[0].CreatedAt = time.Date(2026, 11, 1, 7, 30, 0, 0, time.UTC)
 		body := renderPage("answers", data)
-		tables := regexp.MustCompile(`(?s)<table class="answers-table"[^>]*>(.*?)</table>`).FindAllStringSubmatch(body, -1)
+		tables := regexp.MustCompile(`(?s)<table class="answers-table[^"]*"[^>]*>(.*?)</table>`).FindAllStringSubmatch(body, -1)
 		if len(tables) != 2 {
 			t.Fatalf("%s: got %d answer tables, want two", lang, len(tables))
 		}

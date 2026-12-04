@@ -132,7 +132,7 @@ func TestImageMigrateUI(t *testing.T) {
 	if strings.Contains(pathCellHTML, "image-migrating-status") || strings.Contains(pathCellHTML, "progress-bar-micro") {
 		t.Fatalf("path-cell must not contain migration progress indicator: %s", pathCellHTML)
 	}
-	statusCellIdx := strings.Index(migRowHTML, `class="image-status-cell"`)
+	statusCellIdx := strings.Index(migRowHTML, `class="image-status-cell col-mid"`)
 	if statusCellIdx < 0 {
 		t.Fatalf("expected image-status-cell in migrating row")
 	}

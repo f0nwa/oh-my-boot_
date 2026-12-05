@@ -21,7 +21,6 @@ import (
 	"omb/internal/images"
 	"omb/internal/network"
 	"omb/internal/secureboot"
-	"omb/internal/ueficausb"
 )
 
 type BootStatus struct {
@@ -959,59 +958,6 @@ func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot
 		return nil, err
 	}
 	return &rec, nil
-}
-
-// BuildUEFICAUSB has the Agent build (or find in its cache) the
-// "enable the Microsoft UEFI CA key" USB stick archive of a profile.
-func (c *AgentClient) BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {
-	body, err := json.Marshal(agent.UEFICAUSBRequest{ProfileID: profileID, Loader: loader})
-	if err != nil {
-		return ueficausb.Result{}, err
-	}
-	var result ueficausb.Result
-	client := *c.http
-	client.Timeout = 0
-	err = localCall(ctx, &client, http.MethodPost, "/uefica-usb/build", body, &result)
-	return result, err
-}
-
-// CachedUEFICAUSB looks up the current source without starting a build.
-func (c *AgentClient) CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {
-	query := url.Values{"profile_id": {strconv.FormatInt(profileID, 10)}, "loader": {loader}}
-	var result ueficausb.Result
-	err := localCall(ctx, c.http, http.MethodGet, "/uefica-usb/cache?"+query.Encode(), nil, &result)
-	if err == nil && result.Key == "" {
-		err = ueficausb.ErrMissing
-	}
-	return result, err
-}
-
-// UEFICAUSBArchives lists the stick archives the Agent has built.
-func (c *AgentClient) UEFICAUSBArchives(ctx context.Context) ([]ueficausb.Archive, error) {
-	var list []ueficausb.Archive
-	err := localCall(ctx, c.http, http.MethodGet, "/uefica-usb/archives", nil, &list)
-	return list, err
-}
-
-// OpenUEFICAUSB streams a built archive. The client has no overall timeout:
-// a download over a slow link may take long; ctx cancels it.
-func (c *AgentClient) OpenUEFICAUSB(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	client := *c.http
-	client.Timeout = 0
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/uefica-usb/file/"+url.PathEscape(key), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	if res.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
-		res.Body.Close()
-		return nil, 0, fmt.Errorf("local API /uefica-usb/file: %d %s", res.StatusCode, string(message))
-	}
-	return res.Body, res.ContentLength, nil
 }
 
 func (c *BootClient) UbuntuSource(ctx context.Context) (autoinstall.SourceCatalog, error) {

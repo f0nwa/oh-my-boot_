@@ -154,11 +154,6 @@ stage_repo_payload() {
         chmod 0755 "$payload/bin/$bin"
     done
 
-    printf 'Building windows/amd64 helper omb-sbcheck.exe...\n'
-    mkdir -p "$payload/winbin"
-    (cd "$repo" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$payload/winbin/omb-sbcheck.exe" "./cmd/omb-sbcheck")
-    chmod 0644 "$payload/winbin/omb-sbcheck.exe"
-
     cp "$repo"/deploy/systemd/omb-*.service "$repo/deploy/systemd/omb-update.socket" "$payload/deploy/systemd/"
     cp "$repo"/deploy/boot-assets/windows-profiles/omb-setup.cmd.in \
        "$repo"/deploy/boot-assets/windows-profiles/winpeshl.ini \

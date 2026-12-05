@@ -104,7 +104,6 @@ func TestBuildStorageSpaceDeduplicatesDriverWIMsAndIncludesOrphans(t *testing.T)
 			4: 412,
 		},
 		DriverPackagesBytes: 520,
-		UEFICAUSBBytes:      440,
 	}
 	view := buildStorageSpaceView(storageSpaceInput{
 		Catalog: catalog,
@@ -129,7 +128,7 @@ func TestBuildStorageSpaceDeduplicatesDriverWIMsAndIncludesOrphans(t *testing.T)
 		},
 	})
 
-	wantTotalOMB := int64(580 + 111 + 680 + 10 + 10 + 412 + 520 + 440)
+	wantTotalOMB := int64(580 + 111 + 680 + 10 + 10 + 412 + 520)
 	if view.TotalOMBBytes != wantTotalOMB {
 		t.Fatalf("TotalOMBBytes = %d, want %d", view.TotalOMBBytes, wantTotalOMB)
 	}
@@ -224,8 +223,7 @@ func TestArtifactDriversSummaryCountsAndSharePct(t *testing.T) {
 			WindowsDriverWIMs:    map[string]int64{wimKey: 600},
 			WindowsDriverConfigs: map[int64]int64{10: 50},
 			DriverPackagesBytes:  200,
-			UbuntuSources:        map[int64]int64{3: 150},
-			UEFICAUSBBytes:       400,
+			UbuntuSources:       map[int64]int64{3: 150},
 		},
 		WindowsProfiles: []WindowsProfile{
 			{WindowsProfileSource: WindowsProfileSource{StorageID: 5, Path: "win11.iso", Title: "Windows 11 26H2"}, ID: 1},
@@ -254,7 +252,7 @@ func TestArtifactDriversSummaryCountsAndSharePct(t *testing.T) {
 		},
 	})
 
-	if view.ArtifactCounts != (artifactCategoryCounts{Total: 6, BootWIM: 2, Drivers: 2, Ubuntu: 1, Cache: 1, Orphan: 1}) {
+	if view.ArtifactCounts != (artifactCategoryCounts{Total: 5, BootWIM: 2, Drivers: 2, Ubuntu: 1, Cache: 0, Orphan: 1}) {
 		t.Fatalf("unexpected ArtifactCounts: %+v", view.ArtifactCounts)
 	}
 	var foundDrv, foundPkg bool

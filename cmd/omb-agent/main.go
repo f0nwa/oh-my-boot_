@@ -16,7 +16,6 @@ import (
 	"omb/internal/boot"
 	"omb/internal/localstorage"
 	"omb/internal/peercred"
-	"omb/internal/ueficausb"
 )
 
 func main() {
@@ -118,13 +117,6 @@ func main() {
 		TFTPRoot: agent.DefaultSecureBootTFTPRoot,
 		StateDir: filepath.Join(filepath.Dir(*state), "secure-boot"),
 	}
-	usbBuilder := &ueficausb.Builder{
-		MediaRoot:    "/mnt/omb-iso/profiles",
-		CacheRoot:    "/var/lib/omb/agent/uefica-usb",
-		Runner:       agent.ExecDriverCommandRunner{},
-		FreeBytes:    agent.FreeBytes,
-		CertProvider: agent.NewSecureBootCertProvider(secureBoot.StateDir),
-	}
 	diskUsage := &agent.DiskUsageCollector{
 		Roots: agent.DiskUsageRoots{
 			WindowsProfiles:      windows.AssetRoot,
@@ -134,7 +126,6 @@ func main() {
 			WindowsAnswers:       windows.AnswerRoot,
 			UbuntuSources:        filepath.Join(ubuntu.AssetRoot, "ubuntu-sources"),
 			Drivers:              driverManager.Root,
-			UEFICAUSB:            usbBuilder.CacheRoot,
 		},
 	}
 	_ = os.MkdirAll("/etc/samba/omb-custom.d", 0o755)
@@ -171,7 +162,7 @@ func main() {
 	if err := applier.ReconcileNAT(context.Background()); err != nil {
 		log.Printf("oh my boot_: reconcile PXE NAT: %v", err)
 	}
-	handler := agent.HandlerWithNFS(agent.HandlerWithUEFICAUSB(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), usbBuilder), nfs)
+	handler := agent.HandlerWithNFS(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)
 	handler = agent.HandlerWithOSDrivers(handler, osDrivers)

@@ -9,7 +9,6 @@ import (
 
 	"omb/internal/agent"
 	"omb/internal/images"
-	"omb/internal/ueficausb"
 )
 
 // These probes sit at the database/service boundary. An unrelated failed
@@ -110,7 +109,7 @@ func TestAnswersLibraryIndependentOfImagesAndRecovery(t *testing.T) {
 }
 
 func TestLibraryPagesSkipUnrelatedAnswerAndMetadataFailures(t *testing.T) {
-	for _, path := range []string{"/storages", "/system", "/usb", "/"} {
+	for _, path := range []string{"/storages", "/system", "/"} {
 		t.Run(path, func(t *testing.T) {
 			base := newDraftStore(t, "observer", nil)
 			if path == "/" {
@@ -120,8 +119,7 @@ func TestLibraryPagesSkipUnrelatedAnswerAndMetadataFailures(t *testing.T) {
 			store := &libraryProbeStore{draftStore: base, calls: map[string]int{}, unrelatedErr: errors.New("unrelated database query failed")}
 			api := &libraryProbeImages{fakeImagesAPI: fakeImagesAPI{catalog: images.Catalog{Storages: []images.Storage{{ID: 5, Name: "NAS", State: "unavailable", Error: "NAS offline"}}}}}
 			recovery := &libraryProbeRecovery{fakeRecoveryAPI: fakeRecoveryAPI{status: agent.RecoveryStatus{LastError: "SMB reconnect failed"}}}
-			usb := &fakeUEFICAUSB{archives: []ueficausb.Archive{{ProfileID: base.profiles[0].ID, Loader: "2011", Size: 613436355}}}
-			s := &Server{Store: store, Images: api, StorageRecovery: recovery, UEFICAUSB: usb}
+			s := &Server{Store: store, Images: api, StorageRecovery: recovery}
 			body := libraryGet(t, s, path)
 			for _, key := range []string{"answers", "authors", "image names", "image inspections"} {
 				if store.calls[key] != 0 {
@@ -141,9 +139,6 @@ func TestLibraryPagesSkipUnrelatedAnswerAndMetadataFailures(t *testing.T) {
 				}
 			}
 			wantCatalog, wantRecovery, wantAutoinstalls := 1, 1, 0
-			if path == "/usb" {
-				wantCatalog, wantRecovery = 0, 0
-			}
 			if path == "/" {
 				wantAutoinstalls = 1
 			} // machine menu names, outside library data
@@ -154,12 +149,6 @@ func TestLibraryPagesSkipUnrelatedAnswerAndMetadataFailures(t *testing.T) {
 			case "/storages", "/system":
 				if !strings.Contains(body, "NAS") || strings.Contains(body, "Не удалось прочитать скрипты Windows") {
 					t.Errorf("storage content suppressed by unrelated failure: %.500s", body)
-				}
-			case "/usb":
-				for _, want := range []string{base.profiles[0].Title, "585,0 МБ", "Скачать архив"} {
-					if !strings.Contains(body, want) {
-						t.Errorf("USB missing %q", want)
-					}
 				}
 			case "/":
 				for _, want := range []string{"NAS offline", "profile unavailable", "WinPE build failed", "SMB reconnect failed"} {

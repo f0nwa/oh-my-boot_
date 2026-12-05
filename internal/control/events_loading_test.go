@@ -23,6 +23,23 @@ type loadingMenuStore struct {
 	reads atomic.Int32
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func ueficaAgentClient(t *testing.T, handler http.Handler) *AgentClient {
+	t.Helper()
+	return &AgentClient{
+		http: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, r)
+				return rec.Result(), nil
+			}),
+		},
+	}
+}
+
 func (s *loadingMenuStore) MenuVersions(context.Context) ([]MenuVersion, error) {
 	s.reads.Add(1)
 	return nil, nil

@@ -319,7 +319,6 @@ func isArtifactMutationPath(path string) bool {
 		"/windows/install-image/",
 		"/winpe-drivers/",
 		"/ubuntu-iso/",
-		"/uefica-usb/",
 		"/windows-answer/",
 		"/apply",
 	} {

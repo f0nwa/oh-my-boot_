@@ -509,16 +509,6 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 			})
 		}
 
-		uefiBytes := report.UEFICAUSBBytes
-		if uefiBytes > 0 {
-			view.Artifacts = append(view.Artifacts, serverArtifactRow{
-				Category: artifactCategoryCache,
-				Title:    "Кэш флешки UEFI CA",
-				Links:    []artifactLink{{Label: "USB-носители", Href: "/usb", IsSection: true}},
-				Bytes:    uefiBytes,
-			})
-		}
-
 		sort.SliceStable(view.Artifacts, func(i, j int) bool {
 			if view.Artifacts[i].Bytes != view.Artifacts[j].Bytes {
 				return view.Artifacts[i].Bytes > view.Artifacts[j].Bytes
@@ -545,7 +535,7 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 		view.ArtifactCounts = counts
 
 		driverAndPkgBytes := driverWIMsBytes + driverPkgBytes
-		totalOMB := profileWIMBytes + driverAndPkgBytes + ubuntuBytes + uefiBytes
+		totalOMB := profileWIMBytes + driverAndPkgBytes + ubuntuBytes
 		view.TotalOMBBytes = totalOMB
 
 		var fsTotal, fsFree int64
@@ -571,11 +561,9 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				DriverPackagesCount: in.DriverPackagesCount,
 				UbuntuBytes:         ubuntuBytes,
 				UbuntuCount:         ubuntuCount,
-				UEFICABytes:         uefiBytes,
 				ProfileWIMPct:       fmtPct(profileWIMBytes, denom),
 				DriverPct:           fmtPct(driverAndPkgBytes, denom),
 				UbuntuPct:           fmtPct(ubuntuBytes, denom),
-				UEFICAPct:           fmtPct(uefiBytes, denom),
 				OSOtherPct:          fmtPct(osOther, denom),
 				MultiFS:             len(report.Filesystems) > 1,
 			})

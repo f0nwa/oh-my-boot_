@@ -236,11 +236,6 @@ class OfflineDebTestCase(unittest.TestCase):
             path.write_bytes(AMD64_ELF_PREFIX + extra)
             path.chmod(0o755)
 
-        sbcheck_path = payload / "winbin" / "omb-sbcheck.exe"
-        sbcheck_path.parent.mkdir(parents=True, exist_ok=True)
-        sbcheck_path.write_bytes(b"MZ" + b"sbcheck-pe-payload")
-        sbcheck_path.chmod(0o644)
-
         for unit in UNITS:
             path = payload / "deploy/systemd" / unit
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -821,56 +816,6 @@ class OfflineDebTestCase(unittest.TestCase):
             self.assertIn("purge)", postrm_txt)
             self.assertIn("smb.conf.distribution", postrm_txt)
             self.assertIn("mountpoint -q", postrm_txt)
-
-    def test_bundles_and_validates_omb_sbcheck_exe(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            payload, license_file = self.make_payload(root)
-            repo = root / "repo"
-
-            build = self.run_cli(
-                "build", str(payload), str(repo),
-                "--version", "0.2.16~dev.1",
-                "--channel", "dev",
-                "--commit", COMMIT_SHA,
-                "--license", str(license_file),
-                "--sign-key", str(self.private_key),
-            )
-            self.assertEqual(build.returncode, 0, msg=build.stderr)
-            deb_path = repo / "omb_0.2.16~dev.1_amd64.deb"
-
-            extracted = root / "extracted"
-            self.extract_deb(deb_path, extracted)
-            packaged_exe = extracted / "usr/lib/omb/omb-sbcheck.exe"
-            self.assertTrue(packaged_exe.is_file(), msg="missing usr/lib/omb/omb-sbcheck.exe in .deb")
-            self.assertTrue(packaged_exe.read_bytes().startswith(b"MZ"))
-            self.assertEqual(packaged_exe.stat().st_mode & 0o777, 0o644)
-
-            # Non-PE binary must be rejected.
-            (payload / "winbin/omb-sbcheck.exe").write_bytes(b"not-a-pe")
-            bad_pe = self.run_cli(
-                "build", str(payload), str(root / "repo-bad-pe"),
-                "--version", "0.2.16~dev.1",
-                "--channel", "dev",
-                "--commit", COMMIT_SHA,
-                "--license", str(license_file),
-                "--sign-key", str(self.private_key),
-            )
-            self.assertNotEqual(bad_pe.returncode, 0)
-            self.assertIn("Windows PE", bad_pe.stderr)
-
-            # Missing omb-sbcheck.exe must be rejected.
-            (payload / "winbin/omb-sbcheck.exe").unlink()
-            missing = self.run_cli(
-                "build", str(payload), str(root / "repo-missing"),
-                "--version", "0.2.16~dev.1",
-                "--channel", "dev",
-                "--commit", COMMIT_SHA,
-                "--license", str(license_file),
-                "--sign-key", str(self.private_key),
-            )
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("omb-sbcheck.exe", missing.stderr)
 
 
 if __name__ == "__main__":

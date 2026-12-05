@@ -43,17 +43,14 @@ For domain-joined Windows fleets, the repository provides `scripts/windows/Enabl
 
 Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (unsupported model/WMI), `3` (missing or wrong BIOS password), `4` (failed to suspend BitLocker), `1` (general error).
 
-## Method 2. UEFI CA USB stick for non-domain machines
+## Method 2. USB certificate stick (`/usb`)
 
-If a laptop is not domain-joined or has no Windows installed yet, open [Library → USB media](/usb).
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, use the lightweight certificate kit in [Library → USB media](/usb) (~6 KB, with no WinPE images or server cache):
 
-Operators and administrators can build a new archive. Observers can download an archive that has already been built.
-
-1. Select a prepared Windows profile (its WinPE `boot.wim` is used).
-2. Choose the USB stick's own bootloader: **PCA 2011** (for most existing hardware) or **UEFI CA 2023** (if firmware has revoked the PCA 2011 loader). This selects the signature of `bootx64.efi` on the USB stick so it can boot with Secure Boot enabled, rather than the key enrolled into BIOS.
-3. Download the generated archive `omb-uefica-<profile>-<2011|2023>.zip` (~600 MB) and extract it to the root of a standard FAT32 USB flash drive.
-
-Boot from the USB stick and press Y to confirm. Enter the BIOS password if WinPE asks for it. If the setting changes, the machine reboots after 10 seconds. If the setting was already enabled or an error occurred, WinPE shows the result and offers a manual reboot. Select network boot after restarting.
+1. Configure your custom certificate under [System → Certificates](/certificates).
+2. Open [Library → USB media](/usb) and download `omb-usb-cert-<sha256>.zip` (contains `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`) or individual `.cer`/`.esl` files.
+3. Format a USB stick as **FAT32** (**MBR** or **GPT** — instructions for **Windows**, **macOS**, and **Linux** are shown directly on `/usb`) and extract the archive to its root.
+4. Append `omb-secureboot.cer` to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
 
 ## Method 3. Custom OMB Secure Boot certificate
 
@@ -61,9 +58,8 @@ If enabling the third-party **Microsoft UEFI CA** is not permitted in your envir
 
 1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
 2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.
-3. Download the public certificate (`.cer`, `.pem`, or `.esl`) and append it to the target machines' UEFI `db` database.
-4. While a custom certificate is active, the [WinPE USB stick](/usb) archive automatically bundles `omb-secureboot.cer`, `omb-secureboot.esl`, and `omb-sbcheck.exe`, which checks whether the OMB certificate is already enrolled in UEFI `db` before offering to enable the third-party CA. The USB stick does not write your certificate into `db` automatically — `omb-secureboot.cer` is placed in the root of the stick so you can append it manually in BIOS, and with factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE is not permitted even if Secure Boot is temporarily disabled.
-5. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
+3. Download the lightweight USB kit from [Library → USB media](/usb) (or `/certificates`) and append `omb-secureboot.cer` to the target machines' UEFI `db` database via BIOS Setup.
+4. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
 
 ```bash
 sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
@@ -71,7 +67,7 @@ sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 
 ### Re-issuing, re-signing, and certificate archive
 
-- When re-issuing a certificate (generating a new one, completing a CSR, or importing a pair), all managed TFTP bootloaders are automatically re-signed over the clean stock originals (old OMB signatures do not accumulate), and the [WinPE USB stick](/usb) cache is refreshed automatically. Laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`.
+- When re-issuing a certificate (generating a new one, completing a CSR, or importing a pair), all managed TFTP bootloaders are automatically re-signed over the clean stock originals (old OMB signatures do not accumulate). Laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`.
 - Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package.
 - Previous certificates are kept in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to a previous certificate with automatic bootloader re-signing, or permanently delete the entry.
 

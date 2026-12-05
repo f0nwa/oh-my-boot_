@@ -22,7 +22,6 @@ var taskLaneTimeouts = map[string]time.Duration{
 	"network":          5 * time.Minute,
 	"storage_recovery": 5 * time.Minute,
 	"storage":          3 * time.Minute,
-	"usb":              20 * time.Minute,
 	"drivers":          10 * time.Minute,
 	"batch":            15 * time.Minute,
 }

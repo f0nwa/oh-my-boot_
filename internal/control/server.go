@@ -18,7 +18,6 @@ import (
 	"omb/internal/agent"
 	"omb/internal/drivers"
 	"omb/internal/images"
-	"omb/internal/ueficausb"
 	"omb/internal/update"
 )
 
@@ -169,14 +168,6 @@ type DriverConfigAPI interface {
 	CheckDriverConfig(context.Context, agent.DriverBuildCheck) error
 }
 
-// UEFICAUSBAPI builds and streams the "enable the Microsoft UEFI CA key" USB stick archive.
-type UEFICAUSBAPI interface {
-	BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
-	CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
-	OpenUEFICAUSB(ctx context.Context, key string) (io.ReadCloser, int64, error)
-	UEFICAUSBArchives(ctx context.Context) ([]ueficausb.Archive, error)
-}
-
 type AssetCleanupAPI interface {
 	RemoveDriverPackage(context.Context, string) error
 	RemoveWindowsProfile(context.Context, int64) error
@@ -222,7 +213,6 @@ type Server struct {
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
 	ControlPort       ControlPortAPI
-	UEFICAUSB         UEFICAUSBAPI
 	SecureBoot        SecureBootAgentAPI
 	LocalSMB          LocalSMBAPI
 	SFTPServer        *LocalSFTPServer
@@ -463,8 +453,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
-	mux.HandleFunc("POST /usb/uefica", s.protect("images", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
-	mux.HandleFunc("GET /usb/uefica/download", s.protect("view", s.ueficaUSBCachedDownload))
+	mux.HandleFunc("GET /usb/cert-kit.zip", s.protect("view", s.usbCertKit))
 	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
 	mux.HandleFunc("POST /ubuntu-autoinstall/upload", s.protect("images", withPageErrors(s.answersPage, s.ubuntuAutoinstallUpload)))

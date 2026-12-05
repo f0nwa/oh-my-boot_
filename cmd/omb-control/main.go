@@ -124,7 +124,6 @@ func main() {
 		StorageRecovery:   agentClient,
 		SystemTime:        agentClient,
 		ControlPort:       agentClient,
-		UEFICAUSB:         agentClient,
 		LocalSMB:          agentClient,
 		SFTPServer:        sftpServer,
 		Secrets:           secretBox,

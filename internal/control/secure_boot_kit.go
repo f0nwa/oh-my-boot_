@@ -277,6 +277,14 @@ BIOS enrollment quick reference:
       BIOS -> Security -> Secure Boot -> Key Management / Custom Mode -> db -> Append -> omb-secureboot.cer
   - HP (EliteBook / ProBook):
       BIOS -> Advanced -> Secure Boot Configuration -> Import Custom Secure Boot keys / Append db -> omb-secureboot.cer
+  - ASUS / MSI / other UEFI:
+      Security / Boot -> Secure Boot -> Key Management -> Custom -> Authorized Signatures (db) -> Append -> omb-secureboot.cer
+
+USB stick preparation (FAT32, MBR or GPT):
+  Format the USB stick as FAT32 (UEFI Setup reads FAT32) and extract all files to its root:
+  - Windows: Explorer -> Format -> FAT32 (or diskpart: clean -> convert gpt/mbr -> create partition primary size=1024 -> format fs=fat32 quick)
+  - macOS:   Disk Utility -> Erase -> MS-DOS (FAT), GUID/MBR (or: diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN)
+  - Linux:   mkfs.vfat -F 32 -n OMBUSB /dev/sdX1 and unpack to the root of the mounted volume.
 
 Verification:
   Run as Administrator:

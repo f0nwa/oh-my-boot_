@@ -1,0 +1,92 @@
+package control
+
+import (
+	"io/fs"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestDesignSystemCSSVariablesDefined(t *testing.T) {
+	data, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(data)
+
+	defRe := regexp.MustCompile(`(--[a-zA-Z0-9_-]+)\s*:`)
+	defined := map[string]bool{
+		// Runtime CSS variable set by operations.js on the popover element.
+		"--ops-space": true,
+	}
+	for _, m := range defRe.FindAllStringSubmatch(css, -1) {
+		defined[m[1]] = true
+	}
+
+	useRe := regexp.MustCompile(`var\((--[a-zA-Z0-9_-]+)`)
+	for _, m := range useRe.FindAllStringSubmatch(css, -1) {
+		if !defined[m[1]] {
+			t.Errorf("style.css references undefined CSS variable %q", m[1])
+		}
+	}
+
+	// Semantic success surface tokens must exist in light, dark, and system-dark themes.
+	for _, token := range []string{"--ok-bg:", "--ok-line:", "--on-ok:"} {
+		if count := strings.Count(css, token); count < 3 {
+			t.Errorf("expected token %q in light, dark and system-dark blocks (3+), found %d", token, count)
+		}
+	}
+}
+
+func TestDesignSystemCountersAndChipsUnified(t *testing.T) {
+	data, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(data)
+
+	// .chip-ok must be defined only once (no conflicting dark/light duplicate).
+	if count := strings.Count(css, "\n.chip-ok{"); count != 1 {
+		t.Errorf("expected exactly 1 top-level .chip-ok rule, found %d", count)
+	}
+
+	// No round 999px pills on counters, tab badges, nav badges, or ops filter buttons.
+	for _, forbidden := range []string{
+		".drivers-tab .tab-count{",
+		".ops-filters .btn{border-radius:999px}",
+		":root:not([data-theme=dark]) .chip-ok",
+		":root:not([data-theme=dark]) .btn-ok",
+		":root:not([data-theme=dark]) .badge-resolved",
+	} {
+		if strings.Contains(css, forbidden) {
+			t.Errorf("style.css still contains legacy inconsistent rule %q", forbidden)
+		}
+	}
+
+	for _, want := range []string{
+		".nav-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:4px;",
+		".tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:4px;",
+		".tab-count-bad{background:var(--bad-bg);border-color:var(--bad-line);color:var(--bad)}",
+		".chan-pill{display:inline-flex;align-items:center;gap:5px;font:600 10.5px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:4px;",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing unified design-system rule %q", want)
+		}
+	}
+}
+
+func TestDesignSystemNoUndefinedDotClassesInTemplates(t *testing.T) {
+	entries, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		t.Fatalf("glob templates: %v", err)
+	}
+	for _, name := range entries {
+		b, err := templateFS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if strings.Contains(string(b), "dot-bad") {
+			t.Errorf("%s uses undefined class dot-bad (must use dot-error)", name)
+		}
+	}
+}

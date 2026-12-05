@@ -77,6 +77,8 @@ sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 
 ### Добавление сертификата на ноутбуки (Dell, Lenovo, HP)
 
+При заводских ключах `PK`/`KEK` добавить свой сертификат `omb-secureboot.cer` в `db` можно **только через меню BIOS**: включённый или отключённый Secure Boot не снимает защиту `db` от записи из WinPE или Windows. Отключение Secure Boot позволяет лишь запустить саму флешку `/usb`, если прошивка отклоняет оба её загрузчика (`PCA 2011` и `UEFI CA 2023`) либо в `db` отсутствуют ключи Microsoft (например, чтобы включить WMI-опцию Microsoft UEFI CA), а также позволяет грузиться по PXE без каких-либо сертификатов, если оставить Secure Boot выключенным.
+
 Заводские ключи Windows должны остаться в `db` — всегда выбирайте **Append** (добавить), а не **Replace** (заменить). Перед изменением сохраните текущие переменные `PK`/`KEK`/`db`/`dbx` скриптом `Check-OMB-SecureBoot.ps1 -Backup` из скачанного комплекта ZIP и убедитесь, что у вас есть ключ восстановления BitLocker.
 
 - **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.

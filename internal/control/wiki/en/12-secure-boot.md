@@ -77,6 +77,8 @@ sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 
 ### Enrolling the certificate on laptops (Dell, Lenovo, HP)
 
+With factory `PK`/`KEK` keys enrolled, `omb-secureboot.cer` can **only** be added to `db` through the BIOS setup menu: whether Secure Boot is enabled or disabled does not remove the write protection on `db` from WinPE or Windows. Disabling Secure Boot only helps if you need to boot the `/usb` stick itself when the firmware rejects both `PCA 2011` and `UEFI CA 2023` (or lacks Microsoft keys in `db`, e.g. to toggle the Microsoft UEFI CA WMI option), or to boot via PXE without any certificates if Secure Boot is left off.
+
 Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.
 
 - **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.

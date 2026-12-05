@@ -51,6 +51,7 @@ func (s *Server) menuPage(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	data.CanClearMenuHistory, data.MenuClearConfirmSHA = menuClearMeta(versions)
 	profiles, answers, configs, err := s.menuSources(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -173,7 +174,123 @@ func (s *Server) menuVersions(w http.ResponseWriter, r *http.Request) {
 			data.ActiveVersion = version.ID
 		}
 	}
+	data.CanClearMenuHistory, data.MenuClearConfirmSHA = menuClearMeta(versions)
 	render(w, "menu_versions_table", data)
+}
+
+func menuClearMeta(versions []MenuVersion) (bool, string) {
+	canClear := len(versions) > 1 || (len(versions) == 1 && versions[0].ID != 1)
+	var targetSHA string
+	for _, v := range versions {
+		if v.Active {
+			targetSHA = v.SHA256
+			break
+		}
+	}
+	if targetSHA == "" && len(versions) > 0 {
+		targetSHA = versions[0].SHA256
+	}
+	return canClear, secureBootConfirmPrefix(targetSHA)
+}
+
+type menuHistoryClearStore interface {
+	ClearMenuHistory(ctx context.Context, restampedScript, restampedSHA256 string) (MenuVersion, int64, error)
+}
+
+func (s *Server) menuVersionsClear(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	clearer, ok := s.Store.(menuHistoryClearStore)
+	if !ok {
+		http.Error(w, "Очистка истории версий меню недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.lockIdleMenuDraft() {
+		http.Error(w, errMenuPublishing.Error(), http.StatusConflict)
+		return
+	}
+	defer s.draftMu.Unlock()
+
+	s.menuMu.Lock()
+	defer s.menuMu.Unlock()
+
+	ctx := r.Context()
+	versions, err := s.Store.MenuVersions(ctx)
+	if err != nil {
+		http.Error(w, "Не удалось прочитать версии меню", http.StatusServiceUnavailable)
+		return
+	}
+	canClear, targetSHA := menuClearMeta(versions)
+	if !canClear {
+		http.Error(w, "История версий меню уже очищена", http.StatusBadRequest)
+		return
+	}
+	if status, msg := s.verifyAdminDangerConfirm(r, info, "menu.history.clear", targetSHA, "Неверный отпечаток активного меню для подтверждения"); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
+
+	var active MenuVersion
+	for _, v := range versions {
+		if v.Active {
+			active = v
+			break
+		}
+	}
+
+	var (
+		restampedScript string
+		restampedSHA    string
+		previous        []byte
+		bootRepublished bool
+	)
+	if active.ID > 0 {
+		restampedScript = stampMenuVersion(active.Script, 1)
+		sum := sha256.Sum256([]byte(restampedScript))
+		restampedSHA = hex.EncodeToString(sum[:])
+		if restampedScript != active.Script {
+			if s.Boot == nil {
+				http.Error(w, "Boot недоступен", http.StatusServiceUnavailable)
+				return
+			}
+			previous, err = s.Boot.CurrentMenu(ctx)
+			if err != nil {
+				http.Error(w, "Не удалось получить текущее меню", http.StatusServiceUnavailable)
+				return
+			}
+			hash, pubErr := s.Boot.Publish(ctx, []byte(restampedScript))
+			if pubErr != nil {
+				checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				state, checkErr := s.Boot.Status(checkCtx)
+				cancel()
+				if checkErr != nil || state.SHA256 != restampedSHA {
+					_ = s.Store.Audit(ctx, info.User.ID, "menu.history.clear", "error", "boot publish")
+					http.Error(w, "Не удалось обновить активное меню на Boot", http.StatusServiceUnavailable)
+					return
+				}
+				hash = state.SHA256
+			}
+			if hash != restampedSHA {
+				http.Error(w, "Контрольная сумма Boot не совпала", http.StatusBadGateway)
+				return
+			}
+			bootRepublished = true
+		}
+	}
+
+	_, deletedCount, err := clearer.ClearMenuHistory(ctx, restampedScript, restampedSHA)
+	if err != nil {
+		if bootRepublished {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = s.restoreMenuScript(rollbackCtx, previous)
+			cancel()
+		}
+		_ = s.Store.Audit(ctx, info.User.ID, "menu.history.clear", "error", "database write")
+		http.Error(w, "Не удалось очистить историю версий меню", http.StatusInternalServerError)
+		return
+	}
+
+	_ = s.Store.Audit(ctx, info.User.ID, "menu.history.clear", "ok", fmt.Sprintf("deleted=%d", deletedCount))
+	http.Redirect(w, r, "/menu?message="+url.QueryEscape("История версий меню очищена; счётчик сброшен на #1"), http.StatusSeeOther)
 }
 
 func menuDraftRows(draft MenuDraft, profiles []WindowsProfile, answers []WindowsAnswerVariant, configs []DriverConfig, sources InstallationMenuSources) []menuDraftRow {

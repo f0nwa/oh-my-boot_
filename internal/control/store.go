@@ -600,6 +600,130 @@ func (s Store) saveActiveMenu(ctx context.Context, authorID int64, m MenuVersion
 	return err
 }
 
+// ClearMenuHistory removes all non-active menu versions, renumbers the active
+// version (if any) to ID 1 with the supplied re-stamped script/SHA-256, and
+// resets the identity sequence so the next publication continues from 2 (or 1
+// when no active version exists).
+func (s Store) ClearMenuHistory(ctx context.Context, restampedScript, restampedSHA256 string) (MenuVersion, int64, error) {
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return MenuVersion{}, 0, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `LOCK TABLE menu_versions IN EXCLUSIVE MODE`); err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	var totalCount int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM menu_versions`).Scan(&totalCount); err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	var (
+		activeID              int64
+		createdAt             time.Time
+		authorID              *int64
+		authorName            string
+		title                 string
+		diagLabel             string
+		diagMessage           string
+		script                string
+		sha256Hex             string
+		diagnosticsOn         bool
+		localTimeout          int
+		localTimer            bool
+		look                  string
+		defaultInstallationID int64
+		legacyUbuntuSourceID  *int64
+	)
+	err = tx.QueryRow(ctx, `SELECT id, created_at, author_id, author_name, title, diagnostic_label, diagnostic_message, script, sha256, diagnostics_on, local_timeout, local_timer, look, default_installation_id, legacy_ubuntu_source_id
+ FROM menu_versions WHERE active LIMIT 1`).Scan(
+		&activeID, &createdAt, &authorID, &authorName, &title, &diagLabel, &diagMessage,
+		&script, &sha256Hex, &diagnosticsOn, &localTimeout, &localTimer, &look,
+		&defaultInstallationID, &legacyUbuntuSourceID,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('menu_versions', 'id'), 1, false)`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		return MenuVersion{}, totalCount, nil
+	}
+	if err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	if restampedScript != "" && restampedSHA256 != "" {
+		script = restampedScript
+		sha256Hex = restampedSHA256
+	}
+
+	if activeID == 1 {
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions WHERE id <> 1`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE menu_versions SET script=$1, sha256=$2 WHERE id=1`, script, sha256Hex); err != nil {
+			return MenuVersion{}, 0, err
+		}
+	} else {
+		itemRows, err := tx.Query(ctx, `SELECT installation_id, position, title, folder, components FROM menu_version_items WHERE version_id=$1 ORDER BY position`, activeID)
+		if err != nil {
+			return MenuVersion{}, 0, err
+		}
+		var items []MenuVersionItem
+		for itemRows.Next() {
+			var it MenuVersionItem
+			if err := itemRows.Scan(&it.InstallationID, &it.Position, &it.Title, &it.Folder, &it.Components); err != nil {
+				itemRows.Close()
+				return MenuVersion{}, 0, err
+			}
+			items = append(items, it)
+		}
+		if err := itemRows.Err(); err != nil {
+			itemRows.Close()
+			return MenuVersion{}, 0, err
+		}
+		itemRows.Close()
+
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO menu_versions (id, created_at, author_id, author_name, title, diagnostic_label, diagnostic_message, script, sha256, active, diagnostics_on, local_timeout, local_timer, look, default_installation_id, legacy_ubuntu_source_id)
+ OVERRIDING SYSTEM VALUE VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, $10, $11, $12, $13, $14)`,
+			createdAt, authorID, authorName, title, diagLabel, diagMessage, script, sha256Hex,
+			diagnosticsOn, localTimeout, localTimer, look, defaultInstallationID, legacyUbuntuSourceID,
+		); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		for _, it := range items {
+			if _, err := tx.Exec(ctx, `INSERT INTO menu_version_items (version_id, installation_id, position, title, folder, components) VALUES (1, $1, $2, $3, $4, $5)`,
+				it.InstallationID, it.Position, it.Title, it.Folder, it.Components,
+			); err != nil {
+				return MenuVersion{}, 0, err
+			}
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('menu_versions', 'id'), 1, true)`); err != nil {
+		return MenuVersion{}, 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MenuVersion{}, 0, err
+	}
+	deleted := max(totalCount-1, 0)
+	return MenuVersion{
+		ID: 1, At: createdAt, Author: authorName, Title: title, Label: diagLabel, Message: diagMessage,
+		Script: script, SHA256: sha256Hex, Active: true, NoDiagnostics: !diagnosticsOn,
+		LocalTimeout: localTimeout, NoLocalTimer: !localTimer, Look: look,
+		DefaultInstallationID: defaultInstallationID,
+	}, deleted, nil
+}
+
 // SetUserLanguage stores the interface language chosen by a user.
 func (s Store) SetUserLanguage(ctx context.Context, id int64, language string) error {
 	if language != langRU && language != langEN {

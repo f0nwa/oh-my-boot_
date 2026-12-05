@@ -422,6 +422,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /network/apply", s.protect("network", s.networkApply))
 	mux.HandleFunc("GET /menu", s.protect("view", s.menuPage))
 	mux.HandleFunc("GET /menu/versions", s.protect("view", s.menuVersions))
+	mux.HandleFunc("POST /menu/versions/clear", s.protect("admin", withPageErrors(s.menuPage, s.menuVersionsClear)))
 	mux.HandleFunc("POST /menu/publish", s.protect("menu", withPageErrors(s.menuPage, s.menuPublish)))
 	mux.HandleFunc("POST /menu/rollback", s.protect("menu", withPageErrors(s.menuPage, s.menuRollback)))
 	mux.HandleFunc("POST /menu/local-timer", s.protect("menu", withPageErrors(s.menuPage, s.menuLocalTimer)))

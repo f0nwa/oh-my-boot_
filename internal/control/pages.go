@@ -357,6 +357,8 @@ type pageData struct {
 	HasNetwork            bool
 	Versions              []menuVersionRow
 	VersionsCount         int
+	CanClearMenuHistory   bool
+	MenuClearConfirmSHA   string
 	Draft                 MenuDraft
 	DraftRows             []menuDraftRow
 	Changes               []MenuChange

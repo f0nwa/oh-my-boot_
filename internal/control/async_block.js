@@ -77,6 +77,20 @@
         el.removeAttribute('data-loading');
         el.dataset.loaded = 'true';
         el.innerHTML = html;
+        if (el.id === 'menu-versions-content') {
+          var tableWrap = el.querySelector('[data-can-clear]');
+          var clearOpenBtn = document.querySelector('[data-menu-history-clear-open]');
+          if (tableWrap && clearOpenBtn) {
+            clearOpenBtn.hidden = tableWrap.getAttribute('data-can-clear') !== '1';
+          }
+          var sha = tableWrap ? tableWrap.getAttribute('data-clear-sha') : '';
+          if (sha) {
+            var shaEl = document.querySelector('[data-menu-clear-sha]');
+            if (shaEl) shaEl.textContent = sha;
+            var shaInput = document.querySelector('#menu-history-clear-dialog [name="confirm_sha256"]');
+            if (shaInput) shaInput.placeholder = sha;
+          }
+        }
         if (typeof window.initInfiniteScroll === 'function') {
           window.initInfiniteScroll();
         }
@@ -198,6 +212,23 @@
     loadAsyncBlock(el);
   });
 
+  function syncMenuClearForm(form) {
+    if (!form) return;
+    var chk = form.querySelector('[data-menu-clear-check]');
+    var input = form.querySelector('[data-menu-clear-input]');
+    var submit = form.querySelector('[data-menu-clear-submit]');
+    if (!submit) return;
+    submit.disabled = !(chk && chk.checked && input && input.value.trim().length > 0);
+  }
+  document.addEventListener('input', function (ev) {
+    var form = ev.target && ev.target.closest ? ev.target.closest('[data-menu-clear-form]') : null;
+    if (form) syncMenuClearForm(form);
+  });
+  document.addEventListener('change', function (ev) {
+    var form = ev.target && ev.target.closest ? ev.target.closest('[data-menu-clear-form]') : null;
+    if (form) syncMenuClearForm(form);
+  });
+
   // Делегированный обработчик открытия диалога версий меню и закрытия диалогов
   document.addEventListener('click', function (ev) {
     var downDlg = backdropDownDialog;
@@ -213,6 +244,25 @@
         if (!rollbackDialog.open) {
           if (typeof rollbackDialog.showModal === 'function') rollbackDialog.showModal();
           else rollbackDialog.setAttribute('open', '');
+        }
+      }
+      return;
+    }
+
+    var clearBtn = ev.target.closest('[data-menu-history-clear-open]');
+    if (clearBtn) {
+      var clearDialog = document.getElementById('menu-history-clear-dialog');
+      if (clearDialog) {
+        var clearChk = clearDialog.querySelector('[data-menu-clear-check]');
+        var clearInput = clearDialog.querySelector('[data-menu-clear-input]');
+        var clearSubmit = clearDialog.querySelector('[data-menu-clear-submit]');
+        if (clearChk) clearChk.checked = false;
+        if (clearInput) clearInput.value = '';
+        if (clearSubmit) clearSubmit.disabled = true;
+        enableLightDismiss(clearDialog);
+        if (!clearDialog.open) {
+          if (typeof clearDialog.showModal === 'function') clearDialog.showModal();
+          else clearDialog.setAttribute('open', '');
         }
       }
       return;

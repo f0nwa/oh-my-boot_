@@ -943,6 +943,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 .user-dialog-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .user-dialog-head h2{margin:0}
 .menu-versions-dialog{width:min(860px,calc(100vw - 32px))}
+.menu-versions-head-actions{display:flex;align-items:center;gap:8px}
 .menu-versions-dialog th,.menu-versions-dialog td{padding:10px 8px}
 .menu-versions-dialog td:nth-child(4){white-space:nowrap}
 .driver-upload-dialog{width:min(650px,calc(100vw - 32px))}

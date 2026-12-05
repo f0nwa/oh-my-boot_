@@ -232,6 +232,10 @@ func secureBootConfirmPrefix(sha string) string {
 }
 
 func (s *Server) verifySecureBootDangerConfirm(r *http.Request, info requestContext, action, targetSHA string) (int, string) {
+	return s.verifyAdminDangerConfirm(r, info, action, targetSHA, "Неверный отпечаток сертификата для подтверждения")
+}
+
+func (s *Server) verifyAdminDangerConfirm(r *http.Request, info requestContext, action, targetSHA, shaMismatchMsg string) (int, string) {
 	if strings.TrimSpace(r.FormValue("confirm_ack")) != "1" {
 		_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "confirm_ack missing")
 		return http.StatusBadRequest, "Подтвердите осознание последствий операции"
@@ -242,7 +246,7 @@ func (s *Server) verifySecureBootDangerConfirm(r *http.Request, info requestCont
 		got := strings.ToLower(strings.TrimSpace(r.FormValue("confirm_sha256")))
 		if want == "" || got != want {
 			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong confirm_sha256")
-			return http.StatusForbidden, "Неверный отпечаток сертификата для подтверждения"
+			return http.StatusForbidden, shaMismatchMsg
 		}
 		return 0, ""
 	case AuthSourceLDAP:

@@ -3310,7 +3310,7 @@ var englishMessages = map[string]string{
 	"Введите пароль администратора для подтверждения": "Enter the administrator password to confirm",
 	"Проверка пароля недоступна":                      "Password verification is unavailable",
 	"Неверный пароль администратора":                  "Invalid administrator password",
-	"Подготовка флешки с собственным сертификатом Secure Boot OMB и пошаговые инструкции по добавлению ключа в UEFI db для разных платформ — без отключения Secure Boot и без 600 МБ образов WinPE на сервере.": "Preparing a USB stick with your own OMB Secure Boot certificate and step-by-step instructions for enrolling the key into UEFI db across platforms — without disabling Secure Boot or storing 600 MB WinPE images on the server.",
+	"Подготовка флешки с собственным сертификатом Secure Boot OMB и пошаговые инструкции по добавлению ключа в UEFI db для разных платформ.": "Preparing a USB stick with your own OMB Secure Boot certificate and step-by-step instructions for enrolling the key into UEFI db across platforms.",
 	"Сертификат OMB для записи на флешку":             "OMB certificate for the USB stick",
 	"Назначение":                                      "Purpose",
 	"Добавляется вручную в UEFI db через меню BIOS (Append). Флешка не загружается как ОС — она нужна только как носитель файла omb-secureboot.cer (или .esl).": "Added manually to UEFI db via BIOS Setup (Append). The USB stick is not booted as an OS — it simply carries omb-secureboot.cer (or .esl).",

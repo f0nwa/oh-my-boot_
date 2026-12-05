@@ -19,28 +19,10 @@
     });
   }
 
-  function updateGuardForm(form) {
-    if (!form) return;
-    var check = form.querySelector('[data-sb-guard-check]');
-    var secret = form.querySelector('[data-sb-guard-secret]');
-    var submit = form.querySelector('[data-sb-guard-submit]');
-    if (!submit) return;
-    var okCheck = !check || check.checked;
-    var val = secret ? secret.value.trim() : '';
-    var expect = secret ? (secret.getAttribute('data-expect') || '').trim() : '';
-    var okSecret = expect ? val.toLowerCase() === expect.toLowerCase() : val.length > 0;
-    submit.disabled = !(okCheck && okSecret);
-  }
-
-  function resetGuardDialog(dialog) {
-    if (!dialog) return;
-    dialog.querySelectorAll('[data-sb-guard-form]').forEach(function (form) {
-      var check = form.querySelector('[data-sb-guard-check]');
-      var secret = form.querySelector('[data-sb-guard-secret]');
-      if (check) check.checked = false;
-      if (secret) secret.value = '';
-      updateGuardForm(form);
-    });
+  function resetConfirm(dialog) {
+    if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.reset === 'function') {
+      window.OMBAdminConfirm.reset(dialog);
+    }
   }
 
   function openArchiveDialog(dialog, formAttr, subjectAttr, shaAttr, prefixAttr, expectAttr, actionSuffix, trigger) {
@@ -70,26 +52,16 @@
       expectEl.setAttribute('data-expect', prefix);
       expectEl.setAttribute('placeholder', prefix);
     }
-    resetGuardDialog(dialog);
+    resetConfirm(dialog);
     dialog.showModal();
   }
-
-  document.addEventListener('input', function (event) {
-    var form = event.target.closest('[data-sb-guard-form]');
-    if (form) updateGuardForm(form);
-  });
-
-  document.addEventListener('change', function (event) {
-    var form = event.target.closest('[data-sb-guard-form]');
-    if (form) updateGuardForm(form);
-  });
 
   document.addEventListener('click', function (event) {
     var openBtn = event.target.closest('[data-sb-open]');
     if (openBtn && setupDialog && typeof setupDialog.showModal === 'function') {
       event.preventDefault();
       selectTab(openBtn.getAttribute('data-sb-open') || 'gen');
-      resetGuardDialog(setupDialog);
+      resetConfirm(setupDialog);
       setupDialog.showModal();
       return;
     }
@@ -104,7 +76,7 @@
     var disableBtn = event.target.closest('[data-sb-disable-open]');
     if (disableBtn && disableDialog && typeof disableDialog.showModal === 'function') {
       event.preventDefault();
-      resetGuardDialog(disableDialog);
+      resetConfirm(disableDialog);
       disableDialog.showModal();
       return;
     }

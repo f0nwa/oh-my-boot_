@@ -957,7 +957,7 @@ func TestSecureBootDangerConfirmationLocalAdmin(t *testing.T) {
 		t.Fatalf("GET /certificates: status=%d", pageRes.Code)
 	}
 	body := pageRes.Body.String()
-	for _, want := range []string{`name="confirm_ack"`, `name="admin_password"`, `data-sb-guard-submit disabled`, `Заменить сертификат Secure Boot OMB`} {
+	for _, want := range []string{`name="confirm_ack"`, `name="admin_password"`, `data-admin-confirm-submit disabled`, `Заменить сертификат Secure Boot OMB`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /certificates active page missing %q", want)
 		}

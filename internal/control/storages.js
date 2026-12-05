@@ -676,6 +676,9 @@
       if (deletePathEl) {
         deletePathEl.textContent = deletePath;
       }
+      if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.setExpected === 'function') {
+        window.OMBAdminConfirm.setExpected(deleteDialog, deleteName);
+      }
       deleteDialog.showModal();
       return;
     }

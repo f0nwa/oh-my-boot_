@@ -140,6 +140,13 @@ func (s *Server) imagesNFSRemove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Хранилище не найдено", http.StatusNotFound)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, requestInfo(r), adminConfirmOptions{
+		Action:        "nfs.remove",
+		KeycloakToken: storage.Name,
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 	if storage.State == "scanning" {
 		http.Error(w, "Дождитесь завершения сканирования", http.StatusConflict)
 		return

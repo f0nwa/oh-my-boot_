@@ -1881,6 +1881,8 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .sb-danger-desc{margin:0;font-size:12px;color:var(--text-2);line-height:1.45}
 .sb-danger-desc strong{color:var(--text);font-weight:600}
 .sb-danger-sha{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;background:var(--chip);border:1px solid var(--line-strong);font:11.5px/1.4 var(--mono);color:var(--text)}
+.admin-confirm-warn{margin-top:4px;padding:12px 14px;border-radius:8px;border:1px solid var(--draft-line);background:var(--draft-bg);display:flex;flex-direction:column;gap:10px}
+.admin-confirm-warn .admin-confirm-title{margin:0;font-size:12.5px;font-weight:600;color:var(--accent-ink)}
 .user-dialog label.sb-danger-check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;font-size:12.5px;font-weight:400;color:var(--text);cursor:pointer;line-height:1.4;margin:0}
 .user-dialog label.sb-danger-check input[type=checkbox]{width:16px;height:16px;flex:none;margin:1px 0 0;accent-color:var(--bad);cursor:pointer}
 .usb-step-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px}

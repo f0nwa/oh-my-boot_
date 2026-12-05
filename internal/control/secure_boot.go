@@ -1,7 +1,6 @@
 package control
 
 import (
-	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
@@ -68,10 +67,6 @@ type secureBootView struct {
 	ShortSHA       string
 	Files          []secureBootFileRow
 	Archived       []secureBootArchiveRow
-}
-
-type localPasswordVerifier interface {
-	VerifyLocalPasswordByID(ctx context.Context, userID int64, password string) error
 }
 
 func (s *Server) secureBootAgent() SecureBootAgentAPI {
@@ -233,50 +228,6 @@ func secureBootConfirmPrefix(sha string) string {
 
 func (s *Server) verifySecureBootDangerConfirm(r *http.Request, info requestContext, action, targetSHA string) (int, string) {
 	return s.verifyAdminDangerConfirm(r, info, action, targetSHA, "Неверный отпечаток сертификата для подтверждения")
-}
-
-func (s *Server) verifyAdminDangerConfirm(r *http.Request, info requestContext, action, targetSHA, shaMismatchMsg string) (int, string) {
-	if strings.TrimSpace(r.FormValue("confirm_ack")) != "1" {
-		_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "confirm_ack missing")
-		return http.StatusBadRequest, "Подтвердите осознание последствий операции"
-	}
-	switch info.User.AuthSource {
-	case AuthSourceKeycloak:
-		want := secureBootConfirmPrefix(targetSHA)
-		got := strings.ToLower(strings.TrimSpace(r.FormValue("confirm_sha256")))
-		if want == "" || got != want {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong confirm_sha256")
-			return http.StatusForbidden, shaMismatchMsg
-		}
-		return 0, ""
-	case AuthSourceLDAP:
-		pw := r.FormValue("admin_password")
-		if pw == "" {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "empty password")
-			return http.StatusForbidden, "Введите пароль администратора для подтверждения"
-		}
-		ident, err := s.authenticateLDAP(r.Context(), info.User.Username, pw)
-		if err != nil || !Allowed(ident.Role, "admin") {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong ldap password")
-			return http.StatusForbidden, "Неверный пароль администратора"
-		}
-		return 0, ""
-	default:
-		pw := r.FormValue("admin_password")
-		if pw == "" {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "empty password")
-			return http.StatusForbidden, "Введите пароль администратора для подтверждения"
-		}
-		verifier, ok := s.Store.(localPasswordVerifier)
-		if !ok {
-			return http.StatusServiceUnavailable, "Проверка пароля недоступна"
-		}
-		if err := verifier.VerifyLocalPasswordByID(r.Context(), info.User.ID, pw); err != nil {
-			_ = s.Store.Audit(r.Context(), info.User.ID, action, "error", "wrong password")
-			return http.StatusForbidden, "Неверный пароль администратора"
-		}
-		return 0, ""
-	}
 }
 
 func buildSecureBootFileRows(files []agent.SecureBootFileStatus, activeSHA string) []secureBootFileRow {

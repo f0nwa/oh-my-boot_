@@ -4,15 +4,25 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"omb/internal/agent"
 )
 
+const testAdminConfirmPassword = "test-admin-password"
+
 type authOnlyStore struct {
 	Storage
 	user User
+}
+
+func (a authOnlyStore) VerifyLocalPasswordByID(_ context.Context, userID int64, password string) error {
+	if userID != a.user.ID || password != testAdminConfirmPassword {
+		return os.ErrPermission
+	}
+	return nil
 }
 
 func (a authOnlyStore) LatestAnswerChecks(context.Context) ([]AnswerCheck, error) { return nil, nil }

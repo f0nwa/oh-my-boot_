@@ -41,17 +41,9 @@
       <div class="integration-actions">
         <button type="button" class="btn" data-ldap-config-open>{{t "Настроить…"}}</button>
         {{if .Integrations.LDAP.Enabled}}
-        <form method="post" action="/integrations/ldap/toggle">
-          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-          <input type="hidden" name="enabled" value="0">
-          <button type="submit" class="btn btn-danger">{{t "Отключить"}}</button>
-        </form>
+        <button type="button" class="btn btn-danger" data-integration-toggle-open data-action="/integrations/ldap/toggle" data-enabled="0" data-kind="danger" data-token="LDAP" data-title="{{t "Отключить интеграцию LDAP?"}}" data-desc="{{t "Все активные сессии доменных пользователей LDAP будут немедленно завершены."}}" data-btn="{{t "Отключить"}}">{{t "Отключить"}}</button>
         {{else if .Integrations.LDAP.Config.ServerURL}}
-        <form method="post" action="/integrations/ldap/toggle">
-          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-          <input type="hidden" name="enabled" value="1">
-          <button type="submit" class="btn btn-primary">{{t "Включить"}}</button>
-        </form>
+        <button type="button" class="btn btn-primary" data-integration-toggle-open data-action="/integrations/ldap/toggle" data-enabled="1" data-kind="warn" data-token="LDAP" data-title="{{t "Включить интеграцию LDAP?"}}" data-desc="{{t "Пользователи из настроенных групп Active Directory / LDAP смогут входить в панель OMB."}}" data-btn="{{t "Включить"}}">{{t "Включить"}}</button>
         {{end}}
       </div>
     </div>
@@ -86,17 +78,9 @@
       <div class="integration-actions">
         <button type="button" class="btn" data-keycloak-config-open>{{t "Настроить…"}}</button>
         {{if .Integrations.Keycloak.Enabled}}
-        <form method="post" action="/integrations/keycloak/toggle">
-          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-          <input type="hidden" name="enabled" value="0">
-          <button type="submit" class="btn btn-danger">{{t "Отключить"}}</button>
-        </form>
+        <button type="button" class="btn btn-danger" data-integration-toggle-open data-action="/integrations/keycloak/toggle" data-enabled="0" data-kind="danger" data-token="KEYCLOAK" data-title="{{t "Отключить интеграцию Keycloak?"}}" data-desc="{{t "Все активные сессии пользователей Keycloak будут немедленно завершены."}}" data-btn="{{t "Отключить"}}">{{t "Отключить"}}</button>
         {{else if .Integrations.Keycloak.Config.IssuerURL}}
-        <form method="post" action="/integrations/keycloak/toggle">
-          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-          <input type="hidden" name="enabled" value="1">
-          <button type="submit" class="btn btn-primary">{{t "Включить"}}</button>
-        </form>
+        <button type="button" class="btn btn-primary" data-integration-toggle-open data-action="/integrations/keycloak/toggle" data-enabled="1" data-kind="warn" data-token="KEYCLOAK" data-title="{{t "Включить интеграцию Keycloak?"}}" data-desc="{{t "Пользователи из настроенного клиента Keycloak смогут входить в панель OMB."}}" data-btn="{{t "Включить"}}">{{t "Включить"}}</button>
         {{end}}
       </div>
     </div>
@@ -151,6 +135,15 @@
         </div>
         <div id="ldap-test-result" class="integration-test-result" hidden></div>
       </div>
+      <div class="admin-confirm-warn">
+        <p class="admin-confirm-title">{{t "Подтверждение изменения внешней аутентификации"}}</p>
+        <p class="sb-danger-desc">{{t "Изменение параметров LDAP влияет на вход и роли доменных пользователей."}}</p>
+        {{if eq .Info.User.AuthSource "keycloak"}}
+        <label>{{t "Введите слово подтверждения"}} <span class="sb-danger-sha">LDAP</span><input type="text" name="confirm_token" class="mono" placeholder="LDAP" autocomplete="off" data-admin-confirm-secret data-expect="LDAP" required></label>
+        {{else}}
+        <label>{{t "Пароль администратора"}} ({{.Info.User.Username}})<input type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required></label>
+        {{end}}
+      </div>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn" data-dialog-close>{{t "Закрыть"}}</button>
@@ -192,6 +185,15 @@
         <button type="button" class="btn" id="keycloak-test-btn" data-testing-label="{{t "Проверка…"}}">{{t "Проверить OIDC Discovery и Admin API"}}</button>
         <div id="keycloak-test-result" class="integration-test-result" hidden></div>
       </div>
+      <div class="admin-confirm-warn">
+        <p class="admin-confirm-title">{{t "Подтверждение изменения внешней аутентификации"}}</p>
+        <p class="sb-danger-desc">{{t "Изменение параметров Keycloak влияет на вход и роли пользователей OIDC."}}</p>
+        {{if eq .Info.User.AuthSource "keycloak"}}
+        <label>{{t "Введите слово подтверждения"}} <span class="sb-danger-sha">KEYCLOAK</span><input type="text" name="confirm_token" class="mono" placeholder="KEYCLOAK" autocomplete="off" data-admin-confirm-secret data-expect="KEYCLOAK" required></label>
+        {{else}}
+        <label>{{t "Пароль администратора"}} ({{.Info.User.Username}})<input type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required></label>
+        {{end}}
+      </div>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn" data-dialog-close>{{t "Закрыть"}}</button>
@@ -199,6 +201,29 @@
         <button type="submit" class="btn" name="enable_now" value="0" data-integration-save disabled>{{t "Сохранить"}}</button>
         <button type="submit" class="btn btn-primary" name="enable_now" value="1" data-integration-save disabled>{{t "Сохранить и включить"}}</button>
       </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="integration-toggle-dialog" class="user-dialog" aria-labelledby="integration-toggle-title">
+  <div class="user-dialog-head">
+    <h2 id="integration-toggle-title"></h2>
+    <button type="button" class="btn btn-ghost" data-dialog-close aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <form id="integration-toggle-form" method="post" action="" data-admin-confirm-form>
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <input type="hidden" name="enabled" value="" id="integration-toggle-enabled">
+    <div id="integration-toggle-zone" class="sb-danger-zone">
+      <p id="integration-toggle-desc" class="sb-danger-desc"></p>
+      {{if eq .Info.User.AuthSource "keycloak"}}
+      <label>{{t "Введите слово подтверждения"}} <span class="sb-danger-sha" data-admin-confirm-expected-label></span><input type="text" name="confirm_token" class="mono" autocomplete="off" data-admin-confirm-secret data-dynamic-expect required></label>
+      {{else}}
+      <label>{{t "Пароль администратора"}} ({{.Info.User.Username}})<input type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required></label>
+      {{end}}
+    </div>
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-dialog-close>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger" id="integration-toggle-submit" data-admin-confirm-submit disabled></button>
     </div>
   </form>
 </dialog>

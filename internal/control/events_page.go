@@ -308,6 +308,13 @@ func (s *Server) systemEventsClear(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Хранилище системных событий недоступно", http.StatusServiceUnavailable)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "system_events.clear",
+		KeycloakToken: "CLEAR",
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 	scope := strings.TrimSpace(r.FormValue("scope"))
 	var deleted int64
 	var err error

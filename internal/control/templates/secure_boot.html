@@ -215,7 +215,7 @@
 </div>
 
 <div data-sb-panel="gen" role="tabpanel">
-<form method="post" action="/certificates/secure-boot/generate"{{if $sb.HasActive}} data-sb-guard-form{{end}}>
+<form method="post" action="/certificates/secure-boot/generate"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-gen-cn">{{t "Имя сертификата (Common Name)"}}</label>
 <input id="sb-gen-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
@@ -232,20 +232,20 @@
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
 <p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-gen-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
-<input id="sb-gen-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-sb-guard-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+<input id="sb-gen-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
 {{else}}
 <label class="field-label" for="sb-gen-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-gen-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-gen-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 {{end}}
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 {{if $sb.HasActive}}
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
 {{else}}
 <button type="submit" class="btn btn-primary">{{t "Выпустить и подписать EFI"}}</button>
 {{end}}
@@ -265,7 +265,7 @@
 </div>
 </form>
 <hr class="card-divider">
-<form method="post" action="/certificates/secure-boot/csr/complete" enctype="multipart/form-data"{{if $sb.HasActive}} data-sb-guard-form{{end}}>
+<form method="post" action="/certificates/secure-boot/csr/complete" enctype="multipart/form-data"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-csr-cert">{{t "Шаг 2 · Загрузить подписанный сертификат (.cer / .crt / .pem)"}}</label>
 <input id="sb-csr-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
@@ -274,20 +274,20 @@
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
 <p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-csr-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
-<input id="sb-csr-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-sb-guard-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+<input id="sb-csr-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
 {{else}}
 <label class="field-label" for="sb-csr-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-csr-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-csr-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 {{end}}
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 {{if $sb.HasActive}}
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
 {{else}}
 <button type="submit" class="btn btn-primary">{{t "Загрузить и подписать EFI"}}</button>
 {{end}}
@@ -296,7 +296,7 @@
 </div>
 
 <div data-sb-panel="import" role="tabpanel" hidden>
-<form method="post" action="/certificates/secure-boot/import" enctype="multipart/form-data"{{if $sb.HasActive}} data-sb-guard-form{{end}}>
+<form method="post" action="/certificates/secure-boot/import" enctype="multipart/form-data"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <label class="field-label" for="sb-imp-cert">{{t "Сертификат (.cer / .crt / .pem)"}}</label>
 <input id="sb-imp-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
@@ -307,20 +307,20 @@
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
 <p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-imp-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
-<input id="sb-imp-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-sb-guard-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+<input id="sb-imp-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
 {{else}}
 <label class="field-label" for="sb-imp-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-imp-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-imp-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 {{end}}
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 {{if $sb.HasActive}}
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
 {{else}}
 <button type="submit" class="btn btn-primary">{{t "Импортировать и подписать EFI"}}</button>
 {{end}}
@@ -335,23 +335,23 @@
 <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
 </div>
 <p class="hint">{{t "Оригинальные загрузчики TFTP с подписями Microsoft будут восстановлены из резервной копии, а текущий сертификат OMB перейдёт в архив."}}</p>
-<form method="post" action="/certificates/secure-boot/disable" data-sb-guard-form>
+<form method="post" action="/certificates/secure-boot/disable" data-admin-confirm-form>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Внимание: подпись OMB будет снята с загрузчиков"}}</p>
 <p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перестанет использоваться."}} <strong>{{t "Ноутбуки без стороннего Microsoft 3rd-party UEFI CA перестанут загружаться по PXE"}}</strong> {{t "при включённом Secure Boot."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю, что машины, зависящие от сертификата OMB, перестанут загружаться по Secure Boot"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что машины, зависящие от сертификата OMB, перестанут загружаться по Secure Boot"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-dis-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
-<input id="sb-dis-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-sb-guard-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+<input id="sb-dis-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
 {{else}}
 <label class="field-label" for="sb-dis-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-dis-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-dis-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Отключить подпись OMB"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Отключить подпись OMB"}}</button>
 </div>
 </form>
 </dialog>
@@ -365,23 +365,23 @@
 <div class="mono" data-sb-restore-subject></div>
 <div class="mono muted sb-small" data-sb-restore-sha></div>
 </div>
-<form method="post" action="" data-sb-restore-form data-sb-guard-form>
+<form method="post" action="" data-sb-restore-form data-admin-confirm-form>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Активный сертификат на TFTP будет заменён"}}</p>
 <p class="sb-danger-desc">{{t "Выбранный сертификат снова станет активным, текущий активный перейдёт в архив, а загрузчики UEFI в TFTP будут автоматически переподписаны поверх заводских эталонов."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю, что активный сертификат на сервере TFTP будет заменён архивным"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что активный сертификат на сервере TFTP будет заменён архивным"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-rst-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha" data-sb-restore-prefix></span></label>
-<input id="sb-rst-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-sb-guard-secret data-sb-restore-expect required>
+<input id="sb-rst-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-admin-confirm-secret data-sb-restore-expect required>
 {{else}}
 <label class="field-label" for="sb-rst-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-rst-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-rst-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Откатить и переподписать"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Откатить и переподписать"}}</button>
 </div>
 </form>
 </dialog>
@@ -395,23 +395,23 @@
 <div class="mono" data-sb-delete-subject></div>
 <div class="mono muted sb-small" data-sb-delete-sha></div>
 </div>
-<form method="post" action="" data-sb-delete-form data-sb-guard-form>
+<form method="post" action="" data-sb-delete-form data-admin-confirm-form>
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <div class="sb-danger-zone">
 <p class="sb-danger-title">{{t "Необратимое удаление закрытого ключа"}}</p>
 <p class="sb-danger-desc">{{t "Запись архивного сертификата и его зашифрованный закрытый ключ будут безвозвратно удалены из базы данных. Вернуться к этому сертификату позже будет невозможно."}}</p>
-<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-sb-guard-check required><span>{{t "Понимаю, что ключ удаляется безвозвратно"}}</span></label>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что ключ удаляется безвозвратно"}}</span></label>
 {{if eq $sb.ConfirmMode "sha256"}}
 <label class="field-label" for="sb-del-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha" data-sb-delete-prefix></span></label>
-<input id="sb-del-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-sb-guard-secret data-sb-delete-expect required>
+<input id="sb-del-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-admin-confirm-secret data-sb-delete-expect required>
 {{else}}
 <label class="field-label" for="sb-del-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
-<input id="sb-del-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-sb-guard-secret required>
+<input id="sb-del-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
 {{end}}
 </div>
 <div class="user-dialog-actions">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
-<button type="submit" class="btn btn-danger" data-sb-guard-submit disabled>{{t "Удалить навсегда"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Удалить навсегда"}}</button>
 </div>
 </form>
 </dialog>

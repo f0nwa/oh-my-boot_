@@ -366,6 +366,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /certificates/secure-boot/archive/{id}/activate", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootArchiveActivate)))
 	mux.HandleFunc("POST /certificates/secure-boot/archive/{id}/delete", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootArchiveDelete)))
 	mux.HandleFunc("GET /assets/secure-boot.js", secureBootScript)
+	mux.HandleFunc("GET /assets/admin-confirm.js", adminConfirmScript)
 	mux.HandleFunc("GET /search", s.protect("view", s.searchPage))
 	mux.HandleFunc("GET /assets/search.js", searchScript)
 	mux.HandleFunc("GET /wiki", s.protect("view", s.wikiHome))

@@ -195,8 +195,9 @@ func (s *nfsTestStore) Audit(_ context.Context, _ int64, action, result, target 
 
 func nfsForm() url.Values {
 	return url.Values{
-		"server":      {"192.168.10.10"},
-		"export_path": {"/export/iso"},
+		"server":         {"192.168.10.10"},
+		"export_path":    {"/export/iso"},
+		"admin_password": {testAdminConfirmPassword},
 		"version":     {"4.1"},
 		"name":        {"Test NFS"},
 		"csrf":        {CSRFToken("test-token")},

@@ -442,6 +442,13 @@ func (s *Server) maintenanceEnable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Режим обслуживания недоступен", http.StatusServiceUnavailable)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, requestInfo(r), adminConfirmOptions{
+		Action:        "maintenance.enable",
+		KeycloakToken: "MAINTENANCE",
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 	scope := strings.TrimSpace(r.PostFormValue("scope"))
 	if scope != "storage" && scope != "image" {
 		http.Error(w, "Неверная область обслуживания", http.StatusBadRequest)

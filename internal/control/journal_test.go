@@ -72,7 +72,7 @@ func TestJournalRetentionAndClearFromTheJournalPage(t *testing.T) {
 	if !strings.Contains(page, `<option value="30" selected>Старше 30 дней</option>`) || !strings.Contains(page, `action="/events/clear"`) {
 		t.Fatalf("page: %s", page)
 	}
-	if res := menuPost(t, s, "/events/clear", url.Values{}); res.Code != http.StatusSeeOther || len(store.events) != 0 {
+	if res := menuPost(t, s, "/events/clear", url.Values{"admin_password": {testAdminConfirmPassword}}); res.Code != http.StatusSeeOther || len(store.events) != 0 {
 		t.Fatalf("clear: %d, %d left", res.Code, len(store.events))
 	}
 	if cleared := s.journalClearedAt(context.Background()); cleared.IsZero() {

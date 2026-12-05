@@ -165,7 +165,7 @@ func TestStoragesPageUsesRowMenuAndRetryModalWithNoDetails(t *testing.T) {
 			`id="nfs-retry-dialog"`,
 			`id="storage-delete-dialog"`,
 			`id="storage-delete-form"`,
-			`class="storage-delete-warning"`,
+			`class="sb-danger-zone"`,
 			`192.168.10.20:/volume1/iso`,
 			`src="/assets/row-menu.js"`,
 		} {
@@ -325,8 +325,8 @@ func TestStoragesDeleteConfirmationModal(t *testing.T) {
 		{
 			lang:        langRU,
 			wantTitle:   "Удалить хранилище",
-			wantWarn:    "Внимание",
-			wantDesc:    "Связанные образы ISO будут удалены из библиотеки OMB. Если образы используются активными загрузками Windows, сервер заблокирует удаление.",
+			wantWarn:    "Связанные образы ISO будут удалены из библиотеки OMB",
+			wantDesc:    "Если образы используются активными загрузками Windows, сервер заблокирует удаление.",
 			wantHint:    "Исходные файлы на сервере останутся без изменений.",
 			wantConfirm: "Подтвердить удаление",
 			wantCancel:  "Отмена",
@@ -334,8 +334,8 @@ func TestStoragesDeleteConfirmationModal(t *testing.T) {
 		{
 			lang:        langEN,
 			wantTitle:   "Delete storage",
-			wantWarn:    "Warning",
-			wantDesc:    "Linked ISO images will be removed from the OMB library. If the images are used by active Windows boot entries, the server will block deletion.",
+			wantWarn:    "Linked ISO images will be removed from the OMB library",
+			wantDesc:    "If images are used by active Windows boot entries, the server will block removal.",
 			wantHint:    "Original files on the server will remain unchanged.",
 			wantConfirm: "Confirm deletion",
 			wantCancel:  "Cancel",

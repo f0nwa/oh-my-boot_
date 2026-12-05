@@ -153,6 +153,13 @@ func (s *Server) integrationLDAPSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "integrations.ldap.save",
+		KeycloakToken: "LDAP",
+	}); status != 0 {
+		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
 	prevRec, prevCfg, prevSec, _ := s.loadLDAPConfigAndSecrets(r.Context())
 	cfg, sec := parseLDAPForm(r, prevCfg, prevSec)
 	if err := validateLDAPConfig(cfg, sec); err != nil {
@@ -279,6 +286,13 @@ func (s *Server) integrationLDAPToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "integrations.ldap.toggle",
+		KeycloakToken: "LDAP",
+	}); status != 0 {
+		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
 	enable := r.FormValue("enabled") == "1"
 	if enable {
 		_, cfg, sec, err := s.loadLDAPConfigAndSecrets(r.Context())
@@ -334,6 +348,13 @@ func (s *Server) integrationKeycloakSave(w http.ResponseWriter, r *http.Request)
 	es := s.externalAuthStore()
 	if es == nil {
 		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		return
+	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "integrations.keycloak.save",
+		KeycloakToken: "KEYCLOAK",
+	}); status != 0 {
+		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
 		return
 	}
 	prevRec, prevCfg, prevSec, _ := s.loadKeycloakConfigAndSecrets(r.Context())
@@ -455,6 +476,13 @@ func (s *Server) integrationKeycloakToggle(w http.ResponseWriter, r *http.Reques
 	es := s.externalAuthStore()
 	if es == nil {
 		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		return
+	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "integrations.keycloak.toggle",
+		KeycloakToken: "KEYCLOAK",
+	}); status != 0 {
+		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
 		return
 	}
 	enable := r.FormValue("enabled") == "1"

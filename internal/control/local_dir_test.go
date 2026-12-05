@@ -247,7 +247,7 @@ func TestLocalDirCreateAndRemoveFlow(t *testing.T) {
 	}
 
 	// Remove storage
-	rmForm := url.Values{"csrf": {csrf}}
+	rmForm := url.Values{"csrf": {csrf}, "admin_password": {testAdminConfirmPassword}}
 	req = httptest.NewRequest(http.MethodPost, "/images/local-dir/12/remove", strings.NewReader(rmForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})

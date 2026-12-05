@@ -36,6 +36,9 @@
           ? (activeEl.dataset.busyText || '').replace('%d', String(count))
           : (activeEl.dataset.idleText || '');
       }
+      if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.reset === 'function') {
+        window.OMBAdminConfirm.reset(dlg);
+      }
       showDialog(dlg);
       return;
     }

@@ -126,6 +126,13 @@ func (s *Server) imagesLocalDirRemove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Хранилище не найдено", http.StatusNotFound)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, requestInfo(r), adminConfirmOptions{
+		Action:        "local_dir.remove",
+		KeycloakToken: storage.Name,
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 	if storage.State == "scanning" {
 		http.Error(w, "Дождитесь завершения сканирования", http.StatusConflict)
 		return

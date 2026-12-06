@@ -653,3 +653,39 @@ func TestDriverPackageMetadataInInstallationFormAndSearch(t *testing.T) {
 		t.Fatalf("search response missing package title: %s", srec.Body.String())
 	}
 }
+
+func TestDriversTableHidesReadyState(t *testing.T) {
+	s, store := newInstallServer(t)
+	store.user.Role = "admin"
+	store.configs = []DriverConfig{
+		{ID: 1, ProfileID: 17, Title: "Ready WinPE", State: "ready"},
+		{ID: 2, ProfileID: 17, Title: "Failed WinPE", State: "error", Error: "wimlib failed"},
+	}
+	body := libraryGet(t, s, "/drivers")
+
+	// Ready config hides "Готова" in the table cell before its dialog, but keeps it in the dialog header.
+	readyIdx := strings.Index(body, `id="driver-config-1"`)
+	readyDlgIdx := strings.Index(body, `id="driver-config-dialog-1"`)
+	if readyIdx < 0 || readyDlgIdx < 0 || readyDlgIdx <= readyIdx {
+		t.Fatalf("missing ready config row or dialog in /drivers")
+	}
+	readyCellPrefix := body[readyIdx:readyDlgIdx]
+	if strings.Contains(readyCellPrefix, "Готова") {
+		t.Fatalf("did not expect Готова in ready config table cell:\n%s", readyCellPrefix)
+	}
+	readyDlgEnd := strings.Index(body[readyDlgIdx:], `</dialog>`)
+	if readyDlgEnd < 0 || !strings.Contains(body[readyDlgIdx:readyDlgIdx+readyDlgEnd], "Готова") {
+		t.Fatalf("expected Готова inside ready config dialog header")
+	}
+
+	// Non-ready config shows its state in the table cell.
+	errIdx := strings.Index(body, `id="driver-config-2"`)
+	errDlgIdx := strings.Index(body, `id="driver-config-dialog-2"`)
+	if errIdx < 0 || errDlgIdx < 0 || errDlgIdx <= errIdx {
+		t.Fatalf("missing error config row or dialog in /drivers")
+	}
+	errCellPrefix := body[errIdx:errDlgIdx]
+	if !strings.Contains(errCellPrefix, "Ошибка подготовки") || !strings.Contains(errCellPrefix, "wimlib failed") {
+		t.Fatalf("expected error state and message in error config table cell:\n%s", errCellPrefix)
+	}
+}

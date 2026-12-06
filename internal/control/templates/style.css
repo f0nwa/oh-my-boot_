@@ -957,10 +957,12 @@ tr.is-migrating td{background:var(--draft-bg)}
 /* Menu changes and version history */
 .changes-card{margin-top:20px;padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
 .changes-head{font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px}
-.user-dialog-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.user-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
 .user-dialog-head h2{margin:0}
+.user-dialog-head button,.user-dialog-head .btn{margin-top:0;flex:none}
 .menu-versions-dialog{width:min(860px,calc(100vw - 32px))}
 .menu-versions-head-actions{display:flex;align-items:center;gap:8px}
+.menu-versions-head-actions .btn-ghost{min-height:28px;min-width:28px;padding:0 6px}
 .menu-versions-dialog th,.menu-versions-dialog td{padding:10px 8px}
 .menu-versions-dialog td:nth-child(4){white-space:nowrap}
 .driver-upload-dialog{width:min(650px,calc(100vw - 32px))}

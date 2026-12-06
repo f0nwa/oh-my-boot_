@@ -46,7 +46,7 @@ var navLayout = []struct {
 		{label: "Правила по префиксу MAC", path: "/machine-rules", action: "view"},
 	}},
 	{"Меню", []navEntry{{label: "Меню загрузки", path: "/menu", action: "view"}}},
-	{"Библиотека", []navEntry{{label: "Загрузки", path: "/installations", action: "view"}, {label: "Образы", path: "/images", action: "view"}, {label: "Драйверы", path: "/drivers", action: "view"}, {label: "Скрипты установки", path: "/answers", action: "view", also: []string{"/ubuntu-autoinstall"}}, {label: "USB-носители", path: "/usb", action: "view"}}},
+	{"Библиотека", []navEntry{{label: "Загрузки", path: "/installations", action: "view"}, {label: "Образы", path: "/images", action: "view"}, {label: "Драйверы", path: "/drivers", action: "view"}, {label: "Скрипты установки", path: "/answers", action: "view", also: []string{"/ubuntu-autoinstall"}}, {label: "Пост-скрипты", path: "/scripts", action: "view"}, {label: "USB-носители", path: "/usb", action: "view"}}},
 	{"Журнал", []navEntry{{label: "Журнал", path: "/events", action: "view", exclude: []string{"/events/machines"}}}},
 	{"Система", []navEntry{{label: "Обзор", path: "/system", action: "view"}, {label: "Хранилища", path: "/storages", action: "view"}, {label: "Сеть", path: "/network", action: "view"}, {label: "Сертификаты", path: "/certificates", action: "view"}, {label: "Пользователи", path: "/users", action: "users"}, {label: "Интеграции", path: "/integrations", action: "admin"}, {label: "Аудит", path: "/audit", action: "users"}, {label: "Личный кабинет", path: "/account", action: "view"}}},
 }

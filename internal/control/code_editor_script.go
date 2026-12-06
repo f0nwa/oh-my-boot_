@@ -67,8 +67,16 @@ func codeEditorI18NJSON(lang string) string {
 		"cm_match_case":  t("учёт регистра"),
 		"cm_by_word":     t("целое слово"),
 		"cm_regexp":      t("рег. выражение"),
-		"cm_replace_one": t("заменить"),
-		"cm_replace_all": t("заменить все"),
+		"cm_replace_one":          t("заменить"),
+		"cm_replace_all":          t("заменить все"),
+		"name":                    t("Имя"),
+		"script_name_placeholder": t("Название скрипта"),
+		"new_post_script":         t("Новый пост-скрипт"),
+		"ps_prefix":               t("Пост-скрипт"),
+		"ps_uptodate":             t("актуален"),
+		"ps_has_update":           t("Есть обновление"),
+		"ps_local":                t("изменён локально"),
+		"ps_empty":                t("Пост-скрипты не найдены."),
 	}
 	b, _ := json.Marshal(dict)
 	return string(b)

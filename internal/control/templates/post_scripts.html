@@ -1,0 +1,199 @@
+{{define "post_scripts"}}{{template "top" .}}{{$p := .PostScripts}}
+<div class="page-head">
+  <div>
+    <h1>{{t "Пост-скрипты"}}</h1>
+    <p class="lead">{{t "Переиспользуемые скрипты Windows (.reg, .ps1, .cmd, .vbs) и Ubuntu (.sh) для файлов ответов."}}</p>
+  </div>
+  {{if $p.CanEdit}}
+  <div class="page-head-actions">
+    <label class="btn ce-file-btn"><input type="file" class="sr-only" accept=".ps1,.cmd,.bat,.reg,.vbs,.sh,.txt" id="ps-upload-new">{{t "Загрузить файл"}}</label>
+    <button type="button" class="btn btn-primary" data-ps-new>+ {{t "Новый пост-скрипт"}}</button>
+  </div>
+  {{end}}
+</div>
+
+{{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
+{{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+
+<div class="toolbar">
+  <div class="filters">
+    <a href="/scripts{{if $p.Query}}?q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "all"}} class="active"{{end}}>{{t "Все"}} <span class="mono">{{$p.TotalAll}}</span></a>
+    <a href="/scripts?show=windows{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "windows"}} class="active"{{end}}>Windows <span class="mono">{{$p.TotalWindows}}</span></a>
+    <a href="/scripts?show=ubuntu{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "ubuntu"}} class="active"{{end}}>Ubuntu <span class="mono">{{$p.TotalUbuntu}}</span></a>
+    <a href="/scripts?show=outdated{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "outdated"}} class="active"{{end}}>{{t "Есть обновления"}} <span class="mono">{{$p.TotalOutdated}}</span></a>
+  </div>
+  <form method="get" action="/scripts" class="search-form">
+    {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
+    <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, описанию, тексту…"}}" aria-label="{{t "Поиск"}}">
+  </form>
+</div>
+
+{{if $p.Rows}}
+<div class="table-wrap">
+  <table class="lib-table">
+    <thead>
+      <tr>
+        <th>{{t "Скрипт"}}</th>
+        <th class="col-mid">{{t "ОС / Тип"}}</th>
+        <th class="col-mid">{{t "Этап"}}</th>
+        <th class="col-mid">{{t "Где используется"}}</th>
+        <th class="col-mid">{{t "Обновлён"}}</th>
+        <th class="col-right">{{t "Действия"}}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range $p.Rows}}
+      <tr>
+        <td>
+          <div class="ps-name-main">{{.Name}}</div>
+          <div class="ps-name-meta">{{if .Description}}{{.Description}} · {{end}}<span class="mono">{{.Lines}} {{t "строк"}} · {{.Bytes}} {{t "Б"}}</span></div>
+          <textarea hidden data-ps-content="{{.ID}}">{{.Content}}</textarea>
+        </td>
+        <td class="col-mid nowrap">
+          <span class="chip">{{.OSLabel}}</span>
+          <span class="chip mono">.{{.ScriptType}}</span>
+        </td>
+        <td class="col-mid">{{t .PhaseLabel}}</td>
+        <td class="col-mid">
+          {{if .Usages}}
+          <div class="ps-use-links">
+            {{range .Usages}}<a class="artifact-link-pill" href="{{.EditHref}}">#{{.AnswerID}} {{.Title}}</a>{{end}}
+          </div>
+          {{if .OutdatedCount}}<div class="ps-outdated-meta">{{t "Устарел в"}}: {{.OutdatedCount}}</div>{{end}}
+          {{else}}
+          <span class="muted">{{t "Не используется"}}</span>
+          {{end}}
+        </td>
+        <td class="col-mid nowrap mono">{{.UpdatedAtText}}</td>
+        <td class="col-right">
+          <div class="row-actions-group">
+            {{if and $p.CanEdit .OutdatedCount}}
+            <button type="button" class="btn btn-sm" data-open-dialog="ps-sync-dialog-{{.ID}}">{{t "Обновить"}} ({{.OutdatedCount}})</button>
+            {{end}}
+            <button type="button" class="btn btn-sm"
+              data-ps-edit="{{.ID}}"
+              data-ps-os="{{.OSKind}}"
+              data-ps-name="{{.Name}}"
+              data-ps-desc="{{.Description}}"
+              data-ps-type="{{.ScriptType}}"
+              data-ps-phase="{{.Phase}}"
+              data-ps-readonly="{{if $p.CanEdit}}0{{else}}1{{end}}">{{if $p.CanEdit}}{{t "Редактор"}}{{else}}{{t "Просмотр"}}{{end}}</button>
+            <button type="button" class="btn btn-sm row-menu-trigger" popovertarget="ps-menu-{{.ID}}" aria-label="{{t "Действия"}}">☰</button>
+            <div id="ps-menu-{{.ID}}" class="row-menu-popover" popover>
+              <button type="button" class="row-menu-item" data-ps-download="{{.ID}}" data-ps-name="{{.Name}}" data-ps-type="{{.ScriptType}}">{{t "Скачать"}}</button>
+              {{if $p.CanDelete}}
+              <button type="button" class="row-menu-item row-menu-danger" data-open-dialog="ps-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>
+              {{end}}
+            </div>
+          </div>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<div class="card empty">
+  <p>{{if or $p.Query (ne $p.Show "all")}}{{t "По фильтру ничего не найдено."}}{{else}}{{t "Пост-скриптов пока нет. Создайте первый или сохраните готовый скрипт из редактора файла ответов."}}{{end}}</p>
+</div>
+{{end}}
+
+{{range $p.Rows}}
+{{if and $p.CanEdit .OutdatedCount}}
+<dialog id="ps-sync-dialog-{{.ID}}" class="user-dialog" aria-labelledby="ps-sync-title-{{.ID}}">
+  <div class="user-dialog-head">
+    <h2 id="ps-sync-title-{{.ID}}">{{t "Обновить в файлах ответов"}}</h2>
+    <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <p class="muted">{{t "Выберите файлы ответов, в которые нужно перенести актуальную версию пост-скрипта"}} <strong>{{.Name}}</strong> <span class="chip mono">.{{.ScriptType}}</span>:</p>
+  <form method="post" action="/scripts/{{.ID}}/sync">
+    <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
+    <div class="ps-sync-list">
+      {{range .Usages}}{{if .Outdated}}
+      <label class="ps-sync-row">
+        <input type="checkbox" name="target" value="{{.TargetKey}}"{{if .DefaultCheck}} checked{{end}}>
+        <span class="ps-sync-body">
+          <span class="ps-sync-title">#{{.AnswerID}} {{.Title}}
+            <span class="chip">{{if eq .AnswerKind "windows"}}Windows{{else}}Ubuntu{{end}}</span>
+            {{if .InMenu}}<span class="chip chip-accent">{{t "В меню"}}</span>{{end}}
+            {{if .LocalEdits}}<span class="chip chip-accent">{{t "изменён локально"}}</span>{{end}}
+          </span>
+          <span class="ps-sync-sub">{{if .LocalEdits}}{{t "В этом файле текст правили вручную — галочка снята, чтобы не затереть правки."}}{{else}}{{t "Копия совпадает с прежней версией библиотеки — безопасно обновить."}}{{end}}</span>
+        </span>
+      </label>
+      {{end}}{{end}}
+    </div>
+    <p class="hint">{{t "Для файлов, используемых в опубликованном меню, текущее меню продолжит работать с прежней версией до публикации черновика."}}</p>
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-primary">{{t "Обновить выбранные"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+{{if $p.CanDelete}}
+<dialog id="ps-delete-dialog-{{.ID}}" class="user-dialog" aria-labelledby="ps-del-title-{{.ID}}">
+  <div class="user-dialog-head">
+    <h2 id="ps-del-title-{{.ID}}">{{t "Удалить пост-скрипт?"}}</h2>
+    <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <p>{{t "Пост-скрипт"}} <strong>{{.Name}}</strong> {{t "будет удалён из библиотеки. Копии, уже добавленные в файлы ответов, сохранятся без изменений."}}</p>
+  <form method="post" action="/scripts/{{.ID}}/delete">
+    <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger">{{t "Удалить"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+{{end}}
+
+<dialog id="ps-editor-dialog" class="code-editor-dialog" data-ce-i18n="{{codeEditorI18N}}">
+  <form method="post" action="/scripts/save" id="ps-editor-form" class="ce-shell">
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <input type="hidden" name="id" id="ps-ed-id" value="">
+    <textarea hidden name="content" id="ps-ed-content"></textarea>
+    <div class="ce-head">
+      <div class="ce-head-left">
+        <span class="ce-title" id="ps-ed-heading">{{t "Новый пост-скрипт"}}</span>
+      </div>
+      <div class="ce-head-right">
+        <button type="button" class="btn btn-ghost btn-sm" id="ps-ed-cancel">{{t "Отмена"}}</button>
+        <button type="submit" class="btn btn-primary btn-sm" id="ps-ed-save">{{t "Сохранить"}}</button>
+      </div>
+    </div>
+    <div class="ce-toolbar">
+      <div class="ce-toolbar-group">
+        <label class="ce-field">{{t "Название"}} <input type="text" name="name" id="ps-ed-name" required maxlength="120" class="ps-ed-name-input" placeholder="{{t "Например: Отключить поиск Bing"}}"></label>
+        <label class="ce-field">{{t "ОС"}} <select name="os_kind" id="ps-ed-os"><option value="windows">Windows</option><option value="ubuntu">Ubuntu</option></select></label>
+        <label class="ce-field" id="ps-ed-phase-wrap">{{t "Когда"}} <select name="phase" id="ps-ed-phase"><option value="System">{{t "При установке, от системы"}}</option><option value="FirstLogon">{{t "При первом входе"}}</option><option value="UserOnce">{{t "При первом входе каждого пользователя"}}</option><option value="DefaultUser">{{t "В профиль по умолчанию"}}</option></select></label>
+        <label class="ce-field" id="ps-ed-type-wrap">{{t "Тип"}} <select name="script_type" id="ps-ed-type"><option value="Ps1">.Ps1</option><option value="Cmd">.Cmd</option><option value="Reg">.Reg</option><option value="Vbs">.Vbs</option></select></label>
+      </div>
+      <div class="ce-toolbar-group">
+        <label class="btn btn-sm ce-file-btn"><input type="file" class="sr-only" accept=".ps1,.cmd,.bat,.reg,.vbs,.sh,.txt" id="ps-ed-upload">{{t "Загрузить файл"}}</label>
+        <button type="button" class="btn btn-sm" id="ps-ed-wrap">{{t "Перенос строк"}}</button>
+        <button type="button" class="btn btn-sm" id="ps-ed-search">{{t "Поиск"}}</button>
+      </div>
+    </div>
+    <div class="ce-toolbar ps-desc-toolbar">
+      <label class="ce-field ps-desc-field">{{t "Описание (необязательно)"}} <input type="text" name="description" id="ps-ed-desc" maxlength="400" placeholder="{{t "Короткое пояснение: что делает скрипт"}}"></label>
+    </div>
+    <div class="ce-body"><div class="ce-mount" id="ps-ed-mount"></div></div>
+    <div class="ce-status">
+      <div class="ce-status-group">
+        <span class="mono" id="ps-ed-pos"></span>
+        <span class="mono" id="ps-ed-size"></span>
+      </div>
+      <div class="ce-status-group ce-shortcuts">
+        <span><kbd>Ctrl+F</kbd> {{t "поиск"}}</span>
+        <span><kbd>Ctrl+Enter</kbd> {{t "сохранить"}}</span>
+        <span><kbd>Esc</kbd> {{t "закрыть"}}</span>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<script defer src="/assets/codemirror.bundle.js"></script>
+<script defer src="/assets/post-scripts.js"></script>
+{{template "bottom" .}}{{end}}

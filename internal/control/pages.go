@@ -316,6 +316,7 @@ type pageData struct {
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
+	PostScripts           *postScriptsPageData
 	Info                  requestContext
 	CSRF                  string
 	Lang                  string

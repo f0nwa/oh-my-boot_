@@ -71,6 +71,7 @@ func (s Store) DeleteWindowsAnswer(ctx context.Context, id int64) error {
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM post_script_links WHERE answer_kind='windows' AND answer_id=$1`, id)
 	return nil
 }
 

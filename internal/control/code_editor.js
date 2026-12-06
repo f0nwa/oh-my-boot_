@@ -152,6 +152,18 @@
   var tbRight = document.createElement('div');
   tbRight.className = 'ce-toolbar-group';
 
+  var nameWrap = document.createElement('label');
+  nameWrap.className = 'ce-field';
+  var nameLbl = document.createElement('span');
+  nameLbl.textContent = tr('name', 'Name');
+  var nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.maxLength = 120;
+  nameInput.className = 'ce-name-input';
+  nameInput.placeholder = tr('script_name_placeholder', 'Script name');
+  nameWrap.appendChild(nameLbl);
+  nameWrap.appendChild(nameInput);
+
   var phaseWrap = document.createElement('label');
   phaseWrap.className = 'ce-field';
   var phaseLbl = document.createElement('span');
@@ -190,6 +202,7 @@
   downloadBtn.className = 'btn btn-sm';
   downloadBtn.textContent = tr('download', 'Download');
 
+  tbLeft.appendChild(nameWrap);
   tbLeft.appendChild(phaseWrap);
   tbLeft.appendChild(typeWrap);
   tbLeft.appendChild(langChip);
@@ -281,9 +294,10 @@
 
   function isItemDirty(item) {
     if (item.isNew) {
-      return item.doc !== '' || item.removed;
+      return item.doc !== '' || item.name !== '' || item.removed;
     }
     return item.doc !== item.origDoc ||
+      item.name !== item.origName ||
       item.phase !== item.origPhase ||
       item.type !== item.origType ||
       item.removed !== item.origRemoved;
@@ -355,7 +369,7 @@
       b.appendChild(num);
 
       var lbl = document.createElement('span');
-      lbl.textContent = phaseText(item.phase);
+      lbl.textContent = (item.name && item.name.trim()) ? item.name.trim() : phaseText(item.phase);
       b.appendChild(lbl);
 
       var ext = document.createElement('span');
@@ -388,6 +402,7 @@
     var item = activeItem();
     if (!item || !session) return;
     var isScripts = session.mode === 'scripts';
+    nameWrap.hidden = !isScripts;
     phaseWrap.hidden = !isScripts;
     typeWrap.hidden = !isScripts;
     removeBtn.hidden = !isScripts || session.readOnly;
@@ -396,6 +411,8 @@
     applyBtn.hidden = session.readOnly;
 
     if (isScripts) {
+      nameInput.value = item.name || '';
+      nameInput.readOnly = session.readOnly;
       phaseSel.value = item.phase;
       phaseSel.disabled = session.readOnly;
       typeSel.value = item.type;
@@ -438,6 +455,8 @@
     var item = {
       row: null,
       isNew: true,
+      name: '',
+      origName: '',
       doc: '',
       origDoc: '',
       phase: defaultPhase,
@@ -535,10 +554,12 @@
           }
         }
         if (!row) return;
+        var nm = row.querySelector('input[name$=".Name"]');
         var ta = row.querySelector('textarea[name$=".Content"]');
         var ph = row.querySelector('select[name$=".Phase"]');
         var tp = row.querySelector('select[name$=".Type"]');
         var rm = row.querySelector('input[type="checkbox"][name$=".remove"]');
+        if (nm) nm.value = item.name || '';
         if (ta) { ta.value = item.doc; lastTouched = ta; }
         if (ph) ph.value = item.phase;
         if (tp) tp.value = item.type;
@@ -546,6 +567,7 @@
       });
       if (lastTouched) dispatchFormEvents(lastTouched);
       updateAllRowMeta(table);
+      document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
     } else if (session.textarea) {
       var item = session.items[0];
       session.textarea.value = item.doc;
@@ -555,6 +577,13 @@
   }
 
   // Toolbar event handlers
+  nameInput.addEventListener('input', function () {
+    var item = activeItem();
+    if (!item) return;
+    item.name = nameInput.value;
+    syncDirtyUI();
+  });
+
   phaseSel.addEventListener('change', function () {
     var item = activeItem();
     if (!item) return;
@@ -715,11 +744,13 @@
 
     var readOnly = false;
     var items = rows.map(function (r) {
+      var nm = r.querySelector('input[name$=".Name"]');
       var ta = r.querySelector('textarea[name$=".Content"]');
       var ph = r.querySelector('select[name$=".Phase"]');
       var tp = r.querySelector('select[name$=".Type"]');
       var rm = r.querySelector('input[type="checkbox"][name$=".remove"]');
       if (ta && (ta.readOnly || ta.disabled)) readOnly = true;
+      var nameVal = nm ? nm.value : '';
       var val = ta ? ta.value : '';
       var phase = ph ? ph.value : 'System';
       var type = tp ? tp.value : 'Ps1';
@@ -727,6 +758,8 @@
       return {
         row: r,
         isNew: false,
+        name: nameVal,
+        origName: nameVal,
         doc: val,
         origDoc: val,
         phase: phase,

@@ -41,6 +41,12 @@ type ubuntuAutoinstallEditorView struct {
 	UpdatedBy                                                            string
 	UpdatedAt                                                            time.Time
 	MenuCount                                                            int
+	PostScriptID                                                         int64
+	PostScriptName                                                       string
+	PostScriptSyncedSHA                                                  string
+	PostScriptHasUpdate                                                  bool
+	PostScriptLatestSHA                                                  string
+	PostScriptLatestContent                                              string
 }
 
 func parseUbuntuEditID(r *http.Request) int64 {
@@ -91,6 +97,7 @@ func (s *Server) ubuntuAutoinstallNew(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) renderUbuntuAutoinstall(w http.ResponseWriter, r *http.Request, view *ubuntuAutoinstallEditorView) {
 	s.prepareUbuntuView(r, view)
+	s.populateUbuntuPostScriptView(r, view)
 	w.Header().Set("Cache-Control", "no-store")
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -258,6 +265,8 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.update", "ok", strconv.FormatInt(updated.ID, 10))
+		psID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("post_script_id")), 10, 64)
+		s.syncUbuntuAnswerPostScriptLinks(r.Context(), updated.ID, psID, strings.TrimSpace(r.FormValue("post_script_synced_sha")), payload.Values.PostInstallScript)
 		s.InvalidateResourceAuthorsCache()
 		msg := fmt.Sprintf("Скрипт #%d «%s» обновлён", updated.ID, updated.Title)
 		http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)
@@ -274,6 +283,8 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.create", "ok", strconv.FormatInt(file.ID, 10))
+	psID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("post_script_id")), 10, 64)
+	s.syncUbuntuAnswerPostScriptLinks(r.Context(), file.ID, psID, strings.TrimSpace(r.FormValue("post_script_synced_sha")), payload.Values.PostInstallScript)
 	s.InvalidateResourceAuthorsCache()
 	http.Redirect(w, r, "/ubuntu-autoinstall/"+strconv.FormatInt(file.ID, 10), http.StatusSeeOther)
 }

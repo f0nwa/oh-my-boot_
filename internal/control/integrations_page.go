@@ -146,29 +146,41 @@ func parseLDAPForm(r *http.Request, prevCfg LDAPConfig, prevSec LDAPSecrets) (LD
 	return cfg, sec
 }
 
+func writeIntegrationError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if requestWantsJSON(r) {
+		lang := languageFromRequest(r)
+		if info, ok := r.Context().Value(ctxKey{}).(requestContext); ok && info.User.Language != "" {
+			lang = normalizeLanguage(info.User.Language)
+		}
+		writeJSONError(w, status, translate(lang, msg))
+		return
+	}
+	http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
 func (s *Server) integrationLDAPSave(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	es := s.externalAuthStore()
 	if es == nil {
-		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Хранилище интеграций недоступно")
 		return
 	}
 	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
 		Action:        "integrations.ldap.save",
 		KeycloakToken: "LDAP",
 	}); status != 0 {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		writeIntegrationError(w, r, status, msg)
 		return
 	}
 	prevRec, prevCfg, prevSec, _ := s.loadLDAPConfigAndSecrets(r.Context())
 	cfg, sec := parseLDAPForm(r, prevCfg, prevSec)
 	if err := validateLDAPConfig(cfg, sec); err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	box, err := s.ensureSecretBox()
 	if err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Ошибка ключа шифрования секретов: "+err.Error()), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Ошибка ключа шифрования секретов: "+err.Error())
 		return
 	}
 	secRaw, err := json.Marshal(sec)
@@ -283,33 +295,33 @@ func (s *Server) integrationLDAPToggle(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	es := s.externalAuthStore()
 	if es == nil {
-		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Хранилище интеграций недоступно")
 		return
 	}
 	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
 		Action:        "integrations.ldap.toggle",
 		KeycloakToken: "LDAP",
 	}); status != 0 {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		writeIntegrationError(w, r, status, msg)
 		return
 	}
 	enable := r.FormValue("enabled") == "1"
 	if enable {
 		_, cfg, sec, err := s.loadLDAPConfigAndSecrets(r.Context())
 		if err != nil {
-			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Сначала настройте LDAP"), http.StatusSeeOther)
+			writeIntegrationError(w, r, http.StatusBadRequest, "Сначала настройте LDAP")
 			return
 		}
 		detail, err := testLDAPConnection(r.Context(), cfg, sec, "")
 		if err != nil {
 			_ = es.SetAuthIntegrationTestResult(r.Context(), AuthSourceLDAP, false, err.Error())
-			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Проверка LDAP не пройдена: "+err.Error()), http.StatusSeeOther)
+			writeIntegrationError(w, r, http.StatusBadGateway, "Проверка LDAP не пройдена: "+err.Error())
 			return
 		}
 		_ = es.SetAuthIntegrationTestResult(r.Context(), AuthSourceLDAP, true, detail)
 	}
 	if err := es.SetAuthIntegrationEnabled(r.Context(), AuthSourceLDAP, enable); err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Не удалось изменить состояние LDAP"), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Не удалось изменить состояние LDAP")
 		return
 	}
 	if !enable {
@@ -347,25 +359,25 @@ func (s *Server) integrationKeycloakSave(w http.ResponseWriter, r *http.Request)
 	info := requestInfo(r)
 	es := s.externalAuthStore()
 	if es == nil {
-		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Хранилище интеграций недоступно")
 		return
 	}
 	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
 		Action:        "integrations.keycloak.save",
 		KeycloakToken: "KEYCLOAK",
 	}); status != 0 {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		writeIntegrationError(w, r, status, msg)
 		return
 	}
 	prevRec, prevCfg, prevSec, _ := s.loadKeycloakConfigAndSecrets(r.Context())
 	cfg, sec := parseKeycloakForm(r, prevSec)
 	if err := validateKeycloakConfig(cfg, sec); err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	box, err := s.ensureSecretBox()
 	if err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Ошибка ключа шифрования секретов: "+err.Error()), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Ошибка ключа шифрования секретов: "+err.Error())
 		return
 	}
 	secRaw, err := json.Marshal(sec)
@@ -475,33 +487,33 @@ func (s *Server) integrationKeycloakToggle(w http.ResponseWriter, r *http.Reques
 	info := requestInfo(r)
 	es := s.externalAuthStore()
 	if es == nil {
-		http.Error(w, "Хранилище интеграций недоступно", http.StatusInternalServerError)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Хранилище интеграций недоступно")
 		return
 	}
 	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
 		Action:        "integrations.keycloak.toggle",
 		KeycloakToken: "KEYCLOAK",
 	}); status != 0 {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape(msg), http.StatusSeeOther)
+		writeIntegrationError(w, r, status, msg)
 		return
 	}
 	enable := r.FormValue("enabled") == "1"
 	if enable {
 		_, cfg, sec, err := s.loadKeycloakConfigAndSecrets(r.Context())
 		if err != nil {
-			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Сначала настройте Keycloak"), http.StatusSeeOther)
+			writeIntegrationError(w, r, http.StatusBadRequest, "Сначала настройте Keycloak")
 			return
 		}
 		detail, err := testKeycloakConnection(r.Context(), cfg, sec)
 		if err != nil {
 			_ = es.SetAuthIntegrationTestResult(r.Context(), AuthSourceKeycloak, false, err.Error())
-			http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Проверка Keycloak не пройдена: "+err.Error()), http.StatusSeeOther)
+			writeIntegrationError(w, r, http.StatusBadGateway, "Проверка Keycloak не пройдена: "+err.Error())
 			return
 		}
 		_ = es.SetAuthIntegrationTestResult(r.Context(), AuthSourceKeycloak, true, detail)
 	}
 	if err := es.SetAuthIntegrationEnabled(r.Context(), AuthSourceKeycloak, enable); err != nil {
-		http.Redirect(w, r, "/integrations?error="+url.QueryEscape("Не удалось изменить состояние Keycloak"), http.StatusSeeOther)
+		writeIntegrationError(w, r, http.StatusInternalServerError, "Не удалось изменить состояние Keycloak")
 		return
 	}
 	if !enable {

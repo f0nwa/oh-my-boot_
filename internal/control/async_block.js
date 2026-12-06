@@ -85,10 +85,15 @@
           }
           var sha = tableWrap ? tableWrap.getAttribute('data-clear-sha') : '';
           if (sha) {
-            var shaEl = document.querySelector('[data-menu-clear-sha]');
-            if (shaEl) shaEl.textContent = sha;
-            var shaInput = document.querySelector('#menu-history-clear-dialog [name="confirm_sha256"]');
-            if (shaInput) shaInput.placeholder = sha;
+            var clearDlg = document.getElementById('menu-history-clear-dialog');
+            if (clearDlg && window.OMBAdminConfirm && typeof window.OMBAdminConfirm.setExpected === 'function') {
+              window.OMBAdminConfirm.setExpected(clearDlg, sha);
+            } else {
+              var shaEl = document.querySelector('[data-menu-clear-sha]');
+              if (shaEl) shaEl.textContent = sha;
+              var shaInput = document.querySelector('#menu-history-clear-dialog [name="confirm_sha256"]');
+              if (shaInput) shaInput.placeholder = sha;
+            }
           }
         }
         if (typeof window.initInfiniteScroll === 'function') {
@@ -212,23 +217,6 @@
     loadAsyncBlock(el);
   });
 
-  function syncMenuClearForm(form) {
-    if (!form) return;
-    var chk = form.querySelector('[data-menu-clear-check]');
-    var input = form.querySelector('[data-menu-clear-input]');
-    var submit = form.querySelector('[data-menu-clear-submit]');
-    if (!submit) return;
-    submit.disabled = !(chk && chk.checked && input && input.value.trim().length > 0);
-  }
-  document.addEventListener('input', function (ev) {
-    var form = ev.target && ev.target.closest ? ev.target.closest('[data-menu-clear-form]') : null;
-    if (form) syncMenuClearForm(form);
-  });
-  document.addEventListener('change', function (ev) {
-    var form = ev.target && ev.target.closest ? ev.target.closest('[data-menu-clear-form]') : null;
-    if (form) syncMenuClearForm(form);
-  });
-
   // Делегированный обработчик открытия диалога версий меню и закрытия диалогов
   document.addEventListener('click', function (ev) {
     var downDlg = backdropDownDialog;
@@ -253,12 +241,9 @@
     if (clearBtn) {
       var clearDialog = document.getElementById('menu-history-clear-dialog');
       if (clearDialog) {
-        var clearChk = clearDialog.querySelector('[data-menu-clear-check]');
-        var clearInput = clearDialog.querySelector('[data-menu-clear-input]');
-        var clearSubmit = clearDialog.querySelector('[data-menu-clear-submit]');
-        if (clearChk) clearChk.checked = false;
-        if (clearInput) clearInput.value = '';
-        if (clearSubmit) clearSubmit.disabled = true;
+        if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.reset === 'function') {
+          window.OMBAdminConfirm.reset(clearDialog);
+        }
         enableLightDismiss(clearDialog);
         if (!clearDialog.open) {
           if (typeof clearDialog.showModal === 'function') clearDialog.showModal();

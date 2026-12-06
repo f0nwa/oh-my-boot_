@@ -270,9 +270,10 @@ func TestMenuVersionsClearUI(t *testing.T) {
 		`data-menu-history-clear-open`,
 		`id="menu-history-clear-dialog"`,
 		`action="/menu/versions/clear"`,
+		`data-admin-confirm-form`,
 		`name="confirm_ack"`,
 		`name="admin_password"`,
-		`data-menu-clear-submit`,
+		`data-admin-confirm-submit`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("admin menu page missing %q", want)

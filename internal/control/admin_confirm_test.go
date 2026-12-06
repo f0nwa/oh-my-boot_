@@ -1,6 +1,8 @@
 package control
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -107,5 +109,106 @@ func TestVerifyAdminConfirmModesAndLevels(t *testing.T) {
 	}
 	if errCount != 4 {
 		t.Fatalf("expected 4 error audit entries, got %d (%+v)", errCount, store.audits)
+	}
+}
+
+func TestWithPageErrorsReturnsJSONWhenRequested(t *testing.T) {
+	pageCalled := false
+	page := func(w http.ResponseWriter, r *http.Request) {
+		pageCalled = true
+		_, _ = w.Write([]byte("<html>page</html>"))
+	}
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "Неверный пароль администратора", http.StatusForbidden)
+	}
+	wrapped := withPageErrors(page, handler)
+
+	// Russian user with Accept: application/json -> 403 JSON, page not rendered.
+	reqRU := httptest.NewRequest(http.MethodPost, "/menu/versions/clear", nil)
+	reqRU.Header.Set("Accept", "application/json")
+	reqRU = reqRU.WithContext(context.WithValue(reqRU.Context(), ctxKey{}, requestContext{
+		User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU},
+	}))
+	recRU := httptest.NewRecorder()
+	wrapped(recRU, reqRU)
+	if recRU.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", recRU.Code)
+	}
+	if pageCalled {
+		t.Fatalf("page handler must not be called when Accept: application/json")
+	}
+	if ct := recRU.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Fatalf("expected JSON content-type, got %q", ct)
+	}
+	var bodyRU struct {
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(recRU.Body.Bytes(), &bodyRU); err != nil {
+		t.Fatalf("decode JSON: %v (%s)", err, recRU.Body.String())
+	}
+	if bodyRU.OK || bodyRU.Detail != "Неверный пароль администратора" {
+		t.Fatalf("unexpected RU JSON body: %+v", bodyRU)
+	}
+
+	// English user with Accept: application/json -> translated message.
+	reqEN := httptest.NewRequest(http.MethodPost, "/menu/versions/clear", nil)
+	reqEN.Header.Set("Accept", "application/json")
+	reqEN = reqEN.WithContext(context.WithValue(reqEN.Context(), ctxKey{}, requestContext{
+		User: User{ID: 1, Username: "admin", Role: "admin", Language: langEN},
+	}))
+	recEN := httptest.NewRecorder()
+	wrapped(recEN, reqEN)
+	var bodyEN struct {
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(recEN.Body.Bytes(), &bodyEN); err != nil {
+		t.Fatalf("decode EN JSON: %v", err)
+	}
+	if bodyEN.Detail != "Invalid administrator password" {
+		t.Fatalf("expected translated EN detail, got %q", bodyEN.Detail)
+	}
+
+	// Regular HTML form submission still renders page.
+	reqHTML := httptest.NewRequest(http.MethodPost, "/menu/versions/clear", nil)
+	reqHTML.Header.Set("Accept", "text/html")
+	recHTML := httptest.NewRecorder()
+	wrapped(recHTML, reqHTML)
+	if !pageCalled || recHTML.Code != http.StatusForbidden {
+		t.Fatalf("expected HTML page render with 403, pageCalled=%v code=%d", pageCalled, recHTML.Code)
+	}
+}
+
+func TestWriteIntegrationErrorJSONAndRedirect(t *testing.T) {
+	reqJSON := httptest.NewRequest(http.MethodPost, "/integrations/ldap/save", nil)
+	reqJSON.Header.Set("Accept", "application/json")
+	reqJSON = reqJSON.WithContext(context.WithValue(reqJSON.Context(), ctxKey{}, requestContext{
+		User: User{ID: 1, Username: "admin", Role: "admin", Language: langEN},
+	}))
+	recJSON := httptest.NewRecorder()
+	writeIntegrationError(recJSON, reqJSON, http.StatusForbidden, "Неверный пароль администратора")
+	if recJSON.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", recJSON.Code)
+	}
+	var body struct {
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(recJSON.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	if body.OK || body.Detail != "Invalid administrator password" {
+		t.Fatalf("unexpected JSON: %+v", body)
+	}
+
+	reqHTML := httptest.NewRequest(http.MethodPost, "/integrations/ldap/save", nil)
+	recHTML := httptest.NewRecorder()
+	writeIntegrationError(recHTML, reqHTML, http.StatusForbidden, "Неверный пароль администратора")
+	if recHTML.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect for HTML, got %d", recHTML.Code)
+	}
+	if loc := recHTML.Header().Get("Location"); !strings.HasPrefix(loc, "/integrations?error=") {
+		t.Fatalf("unexpected redirect location: %q", loc)
 	}
 }

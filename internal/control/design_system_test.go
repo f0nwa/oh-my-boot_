@@ -64,6 +64,9 @@ func TestDesignSystemCountersAndChipsUnified(t *testing.T) {
 	}
 
 	for _, want := range []string{
+		".mono{font-family:var(--mono)}",
+		"pre,code{font-family:var(--mono);font-size:12px}",
+		"td.mono{font-size:12px}",
 		".nav-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:4px;",
 		".tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:4px;",
 		".tab-count-bad{background:var(--bad-bg);border-color:var(--bad-line);color:var(--bad)}",

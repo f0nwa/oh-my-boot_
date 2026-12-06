@@ -147,7 +147,7 @@
 </dialog>
 
 <dialog id="user-reset-2fa-dialog" class="user-dialog" aria-labelledby="user-reset-2fa-title">
-<div class="user-dialog-head"><h2 id="user-reset-2fa-title">{{t "Сбросить 2FA для"}} <span id="reset-2fa-modal-user" class="mono"></span>?</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<div class="user-dialog-head"><h2 id="user-reset-2fa-title">{{t "Сбросить 2FA для"}} <span id="reset-2fa-modal-user"></span>?</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
 <p class="hint">{{t "Ключ TOTP и оставшиеся резервные коды будут удалены, активные сеансы пользователя завершены. Если политика требует 2FA, пользователь настроит её заново при следующем входе."}}</p>
 <form method="post" action="/users/reset-2fa">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
@@ -160,7 +160,7 @@
 </dialog>
 
 <dialog id="user-expiry-dialog" class="user-dialog" aria-labelledby="user-expiry-title">
-<div class="user-dialog-head"><h2 id="user-expiry-title">{{t "Срок действия пароля"}} <span id="expiry-modal-user" class="mono"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<div class="user-dialog-head"><h2 id="user-expiry-title">{{t "Срок действия пароля"}} <span id="expiry-modal-user"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
 <p class="hint">{{t "Пароль изменён:"}} <span id="expiry-modal-changed" class="mono"></span></p>
 <form method="post" action="/users/user-password-policy">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
@@ -200,7 +200,7 @@
 </dialog>
 
 <dialog id="user-password-dialog" class="user-dialog">
-<h2>{{t "Сменить пароль"}} <span id="pw-modal-user" class="mono"></span></h2>
+<h2>{{t "Сменить пароль"}} <span id="pw-modal-user"></span></h2>
 <form method="post" action="/users/reset-password">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <input type="hidden" name="id" id="pw-modal-id">
@@ -215,7 +215,7 @@
 </dialog>
 
 <dialog id="user-delete-dialog" class="user-dialog user-delete-dialog" aria-labelledby="user-delete-title">
-<div class="user-dialog-head"><h2 id="user-delete-title">{{t "Удалить пользователя"}} <span id="delete-modal-user" class="mono"></span>?</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<div class="user-dialog-head"><h2 id="user-delete-title">{{t "Удалить пользователя"}} <span id="delete-modal-user"></span>?</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
 <p class="hint">{{t "Учётная запись будет удалена, а активные сеансы пользователя на всех устройствах немедленно завершатся. История его действий в журнале аудита сохранится."}}</p>
 <form method="post" action="/users/delete">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
@@ -228,7 +228,7 @@
 </dialog>
 
 <dialog id="user-fs-access-dialog" class="user-dialog" aria-labelledby="user-fs-title">
-<div class="user-dialog-head"><h2 id="user-fs-title">{{t "Доступ SMB / SFTP"}}: <span id="user-fs-modal-name" class="mono"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<div class="user-dialog-head"><h2 id="user-fs-title">{{t "Доступ SMB / SFTP"}}: <span id="user-fs-modal-name"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
 <p class="hint">{{t "Индивидуальный доступ к локальному хранилищу образов /var/lib/omb/images/iso. Используется отдельный пароль (в базе и Samba хранятся только необратимые хэши)."}}</p>
 <form id="user-fs-form" method="post" action="/users/file-access">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">

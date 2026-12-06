@@ -1184,6 +1184,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 .change-pw-form button.btn-primary{width:100%;min-height:40px;margin-top:8px}
 .card .page-head button.card-head-action{margin:0;padding:0;min-height:0;border:0;background:transparent;font-size:12px;font-weight:400;color:var(--text-2);text-decoration:underline;text-underline-offset:2px}
 .card .page-head button.card-head-action:hover{background:transparent;color:var(--text)}
+.system-time-dialog{width:min(560px,calc(100vw - 32px))}
 .time-sync-val{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .time-sync-val .dot{margin-right:4px}
 .time-clock-chip{padding:3px 8px;border-radius:6px;background:var(--chip);border:1px solid var(--line);font-size:12px;color:var(--text);white-space:nowrap}

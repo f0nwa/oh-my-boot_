@@ -28,6 +28,7 @@ func downloadSearchScript(w http.ResponseWriter, _ *http.Request) {
 // installationRow shows an installation, its shared source and its menu placement.
 type installationRow struct {
 	Key, Title, Image, Drivers, Answer string
+	ShowKey                            bool
 	Author, AnswerAuthor, ImageAuthor  string
 	AnswerSHA, DriverSHA               string
 	AnswerID                           int64
@@ -483,6 +484,10 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 	runningID := prepareStatus.RunningInstallationID()
 	data.InstallCounts = map[string]int{}
 	allRows := s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources)
+	titles := map[string]int{}
+	for _, row := range allRows {
+		titles[row.Title]++
+	}
 	if hs := s.installationHistoryStore(); hs != nil && len(allRows) > 0 {
 		ids := make([]int64, 0, len(allRows))
 		for _, row := range allRows {
@@ -503,6 +508,7 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, row := range allRows {
+		row.ShowKey = titles[row.Title] > 1
 		if row.ID > 0 {
 			if queuedIDs[row.ID] && (row.Status == "needs_prepare" || row.Status == "needs_build" || row.Status == "error" || row.Status == "unavailable") {
 				row.Status = "queued"

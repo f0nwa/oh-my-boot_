@@ -103,7 +103,7 @@
 <label for="ai-ssh_keys">{{t "Публичные SSH-ключи — по одному в строке"}}</label><textarea id="ai-ssh_keys" class="mono" name="ssh_keys" rows="5">{{.KeysText}}</textarea>
 </fieldset>
 <fieldset class="step ed-section" data-ai-panel="finish"{{if ne .Section "finish"}} hidden{{end}}><legend>{{t "Завершение установки"}}</legend>
-<label for="ai-post_install_script">{{t "Скрипт в установленной системе от root"}}</label><textarea id="ai-post_install_script" class="mono" name="post_install_script" rows="12">{{.Form.PostInstallScript}}</textarea>
+<div class="ed-code-head"><label for="ai-post_install_script">{{t "Скрипт в установленной системе от root"}}</label><button type="button" class="btn btn-sm ed-code-open" data-code-editor-open data-target="#ai-post_install_script" data-lang="shell" data-title="{{t "Скрипт в установленной системе от root"}}" data-filename="post-install.sh" data-max-bytes="16384" data-jsonly hidden><svg class="ce-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>{{t "Во весь экран"}}</button></div><textarea id="ai-post_install_script" class="mono" name="post_install_script" rows="12">{{.Form.PostInstallScript}}</textarea>
 <p class="hint">{{t "До 16 КиБ. Выполняется до первого запуска через /bin/sh; ошибка останавливает установку."}}</p>
 <label for="ai-shutdown">{{t "После установки"}}</label><select id="ai-shutdown" name="shutdown"><option value=""{{if eq .Form.Shutdown ""}} selected{{end}}>{{t "Как в Ubuntu — перезагрузка"}}</option><option value="reboot"{{if eq .Form.Shutdown "reboot"}} selected{{end}}>{{t "Перезагрузить компьютер"}}</option><option value="poweroff"{{if eq .Form.Shutdown "poweroff"}} selected{{end}}>{{t "Выключить компьютер"}}</option></select>
 </fieldset>
@@ -117,5 +117,8 @@
 </div></aside>
 </form>
 <div id="ai-download">{{if .CanSave}}<form id="ai-preview-download" method="post" action="/ubuntu-autoinstall/preview/download"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="preview_token" value="{{.Token}}"><button class="btn">{{t "Скачать user-data"}}</button></form>{{end}}</div>
+<dialog id="code-editor-dialog" class="code-editor-dialog" data-ce-i18n="{{codeEditorI18N}}"></dialog>
 <script defer src="/assets/ubuntu_autoinstall_editor.js"></script>
+<script defer src="/assets/codemirror.bundle.js"></script>
+<script defer src="/assets/code-editor.js"></script>
 {{end}}{{end}}{{end}}{{template "bottom" .}}{{end}}

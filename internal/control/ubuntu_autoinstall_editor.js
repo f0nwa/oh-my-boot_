@@ -99,6 +99,7 @@
     document.getElementById('ai-serial-disk-warning').hidden = mode !== 'serial';
   }
   updateDiskWarnings();
+  form.querySelectorAll('[data-jsonly]').forEach(el => { el.hidden = false; });
   form.addEventListener('input', () => { updateDiskWarnings(); invalidatePreview(); timer = setTimeout(preview, 350); });
   form.addEventListener('change', () => { updateDiskWarnings(); invalidatePreview(); timer = setTimeout(preview, 350); });
   form.addEventListener('submit', event => {

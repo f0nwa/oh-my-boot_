@@ -83,6 +83,7 @@ Optional external components outside the default path:
 | **cschneegans/unattend-generator** | Commit `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../../internal/unattend/LICENSE-unattend-generator.txt) | Go port of the `autounattend.xml` generator and its `resource/` directory |
 | **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../../internal/oui/LICENSE-oui-data) | NIC vendor lookup by MAC address prefix |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../../internal/control/templates/fonts) | Local web UI fonts (embedded in `omb-control`) |
+| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../../tools/code-editor-bundle) | Fullscreen code/script editor for Windows and Ubuntu answer file editors (pre-bundled IIFE embedded in `omb-control`) |
 | **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../../testdata/autoinstall/SUBIQUITY-LICENSE) | Reference Ubuntu Autoinstall JSON Schema for tests and validation scripts |
 
 ## 5. Build and Verification Tools Only
@@ -91,7 +92,7 @@ These tools are used only on developer machines or in CI and are **not required*
 
 - **`.NET 8 SDK`** — regenerating `internal/unattend` golden fixtures via [`scripts/unattend-golden.sh`](../../scripts/unattend-golden.sh).
 - **`Docker` and `dpkg-dev`** — building and verifying air-gapped `.deb` bundles and local APT repositories for Ubuntu 24.04 and 26.04.
-- **`Node.js`** — syntax checking client scripts (`node --check internal/control/*.js`) and running browser UI scripts (`scripts/*.cjs`).
+- **`Node.js` and `esbuild 0.25.1`** — syntax checking client scripts (`node --check internal/control/*.js`), running browser UI scripts (`scripts/*.cjs`), and rebuilding the local CodeMirror 6 bundle ([`tools/code-editor-bundle/build.sh`](../../tools/code-editor-bundle/build.sh); not needed for `go build`).
 - **`PowerShell` / `Pester`** — testing [`Enable-MicrosoftUefiCA.ps1`](../../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Test file](../../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Dependency Update Policy

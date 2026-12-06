@@ -490,6 +490,7 @@ func parsePages(lang string) *template.Template {
 		"roleLabel":          roleLabel,
 		"roleDescription":    roleDescription,
 		"t":                  func(text string) string { return translate(lang, text) },
+		"codeEditorI18N":     func() string { return codeEditorI18NJSON(lang) },
 		"lang":               func() string { return lang },
 		"theme":              normalizeTheme,
 		"nav":                navigationWithBadges,

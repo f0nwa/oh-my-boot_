@@ -74,7 +74,7 @@
       else if (el.tagName === 'SELECT') el.selectedIndex = 0;
       else el.value = '';
     });
-    row.querySelectorAll('[data-loaded]').forEach(function (el) { el.textContent = ''; });
+    row.querySelectorAll('[data-loaded],[data-script-meta]').forEach(function (el) { el.textContent = ''; });
     row.querySelectorAll('input[type=file]').forEach(function (el) { el.value = ''; });
     last.parentNode.appendChild(row);
     return row;
@@ -199,5 +199,6 @@
   form.addEventListener('change', function (e) { if (e.target.matches('[data-variant]')) syncVariants(); schedule(); });
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+  window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
 })();

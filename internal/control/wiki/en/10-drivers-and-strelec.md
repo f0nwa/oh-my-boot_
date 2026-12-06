@@ -59,8 +59,18 @@ OMB automatically detects Strelec x64 (`SSTR`) service ISOs during ISO inspectio
 In addition to WinPE drivers (network and storage during boot), OMB can automatically inject target Windows OS drivers (chipset, video, Wi-Fi, audio, touchpad) matched by hardware model — without Windows ADK, without PowerShell in WinPE, and preserving Secure Boot:
 
 1. Open [Library → Drivers](/drivers?tab=os) → **OS Drivers (by model)** tab.
-2. Upload driver packs (up to 4 GB each) in any way:
+2. Upload driver packs (up to 4 GB each via the Web UI) in any way:
    - via the Web UI (**Upload OS drivers** — ZIP archive or folder);
-   - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — copy unpacked model folders and click **Rescan**.
-3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines.
-4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).
+   - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storage) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
+
+### Folder Rules and Rescan Discovery
+
+- **Top-level folder names (`slug`):** only ASCII letters, digits, `_`, `-`, and `.` are allowed (up to 120 characters; names starting with `.` are rejected). Folders containing spaces, non-ASCII characters, or symlinks are skipped during rescanning.
+- **Subfolder layout:** drivers and `.inf` files may be nested in any subfolder structure — everything is indexed recursively.
+- **Defaults on first discovery:**
+  - the `_common` folder is automatically marked as **For all models (`_common`)**;
+  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Gen4` → `ThinkPad T14 Gen4`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
+- **Subsequent rescans:** refresh `.inf` counts, file counts, and sizes (keeping your custom title, description, and model patterns), while folders deleted over SMB or SFTP are automatically removed from the Web UI list.
+
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
+4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).

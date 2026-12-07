@@ -3078,6 +3078,7 @@ var englishMessages = map[string]string{
 	"Папка _common применяется ко всем машинам. Остальные папки сопоставляются по шаблонам модели SMBIOS (с поддержкой *). Внутри WinPE каталог доступен как Y:\\os-drivers\\.": "The _common folder applies to all machines. Other folders match SMBIOS model patterns (with * wildcard). Inside WinPE the folder is available as Y:\\os-drivers\\.",
 	"выключен в Хранилищах": "disabled in Storage",
 	"Пакеты драйверов ОС": "OS driver packs",
+	"Модели SMBIOS": "SMBIOS models",
 	"Веб": "Web",
 	"Для всех моделей (_common)": "All models (_common)",
 	"Модели не заданы": "No models assigned",

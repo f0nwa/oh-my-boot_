@@ -1,6 +1,7 @@
 package control
 
 import (
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,89 @@ func TestSFTPSanitizePathVirtualOSDrivers(t *testing.T) {
 	if err := os.Symlink("/etc", linkPath); err == nil {
 		if _, _, st := srv.sanitizePath("/os-drivers/evil/passwd"); st == sftpStatusOK {
 			t.Fatal("expected symlink inside /os-drivers to be rejected")
+		}
+	}
+}
+
+func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
+	packs := []OSDriverPack{
+		{
+			ID:         1,
+			Slug:       "_common",
+			Title:      "Общие драйверы (_common)",
+			SourceKind: "fs",
+			IsCommon:   true,
+			Author:     "admin",
+		},
+		{
+			ID:            2,
+			Slug:          "Dell_Latitude_5440",
+			Title:         "Dell Latitude 5440",
+			Description:   "Чипсет и сеть",
+			SourceKind:    "web",
+			ModelPatterns: []string{"Latitude 5440", "0B8A*"},
+			INFCount:      34,
+			FileCount:     742,
+			SizeBytes:     1500000000,
+			Author:        "operator",
+		},
+	}
+
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{
+			lang: "ru",
+			want: []string{
+				`data-os-driver-table`,
+				`class="lib-table os-drivers-table"`,
+				`<th>Пакет</th>`,
+				`<th>Модели SMBIOS</th>`,
+				`<th class="col-mid">Состав</th>`,
+				`<th class="col-mid">Источник</th>`,
+				`<th class="col-mid">Автор</th>`,
+				`data-os-driver-row`,
+				`Y:\os-drivers\_common`,
+				`Y:\os-drivers\Dell_Latitude_5440`,
+				`<span class="chip">SMB / SFTP</span>`,
+				`<span class="chip">Веб</span>`,
+				`<td class="col-mid nowrap">operator</td>`,
+				`id="os-driver-delete-dialog-2"`,
+			},
+		},
+		{
+			lang: "en",
+			want: []string{
+				`<th>Package</th>`,
+				`<th>SMBIOS models</th>`,
+				`<th class="col-mid">Contents</th>`,
+				`<th class="col-mid">Source</th>`,
+				`<th class="col-mid">Author</th>`,
+				`<span class="chip">SMB / SFTP</span>`,
+				`<span class="chip">Web</span>`,
+			},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "drivers", pageData{
+			Info: requestContext{
+				User: User{ID: 1, Username: "admin", Role: "admin", Language: tc.lang},
+				CSRF: "tok",
+				Path: "/drivers",
+			},
+			ActiveTab:        "os",
+			OSDriversSMBHost: "omb.example.invalid",
+			OSDriverPacks:    packs,
+		})
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("lang=%s: missing %q in drivers?tab=os HTML", tc.lang, want)
+			}
+		}
+		if strings.Contains(body, "os-pack-card") {
+			t.Errorf("lang=%s: unexpected legacy os-pack-card markup", tc.lang)
 		}
 	}
 }

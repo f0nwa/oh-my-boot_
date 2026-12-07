@@ -29,35 +29,35 @@
 <h2>{{t "Пакеты драйверов ОС"}}</h2>
 {{if .OSDriverPacks}}
 <div class="toolbar"><form class="search" data-os-driver-search><label for="os-driver-q" class="sr-only">{{t "Поиск"}}</label><input id="os-driver-q" type="search" placeholder="{{t "Название, папка, модель SMBIOS или автор"}}" autocomplete="off"></form></div>
-<div class="os-packs-list">
+<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr><th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Автор"}}</th>{{if ne .Info.User.Role "observer"}}<th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th>{{end}}</tr></thead><tbody>
 {{range .OSDriverPacks}}
-<div class="card os-pack-card" data-os-driver-card>
-<div class="os-pack-row">
-<div class="os-pack-body">
-<div class="os-pack-title-row">
-<strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong>
-<span class="chip mono">Y:\os-drivers\{{.Slug}}</span>
-<span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span>
-</div>
-{{if .Description}}<p class="driver-package-desc">{{.Description}}</p>{{end}}
-<div class="chips os-model-chips">
-{{if .IsCommon}}<span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span>{{else if .ModelPatterns}}{{range .ModelPatterns}}<span class="chip mono">{{.}}</span>{{end}}{{else}}<span class="chip muted">{{t "Модели не заданы"}}</span>{{end}}
-</div>
-<div class="chips mt-6">
-<span class="chip">{{.INFCount}} INF</span>
-<span class="chip">{{.FileCount}} {{t "файлов"}}</span>
-<span class="chip mono">{{size .SizeBytes}}</span>
-{{if .Author}}<span class="chip">{{t "Автор загрузки:"}} {{.Author}}</span>{{end}}
-</div>
-</div>
+<tr data-os-driver-row>
+<td>
+{{if ne $.Info.User.Role "observer"}}<button type="button" class="image-name-link os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</button>{{else}}<strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong>{{end}}
+<small class="driver-meta mono">Y:\os-drivers\{{.Slug}}</small>
+{{if .Description}}<small class="driver-meta">{{.Description}}</small>{{end}}
+</td>
+<td>
+<div class="chips">{{if .IsCommon}}<span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span>{{else if .ModelPatterns}}{{range .ModelPatterns}}<span class="chip mono">{{.}}</span>{{end}}{{else}}<span class="muted">{{t "Модели не заданы"}}</span>{{end}}</div>
+</td>
+<td class="col-mid nowrap">
+<span class="mono iso-size-main{{if not .SizeBytes}} muted{{end}}">{{size .SizeBytes}}</span>
+<small class="driver-meta">{{.INFCount}} INF · {{.FileCount}} {{t "файлов"}}</small>
+</td>
+<td class="col-mid nowrap"><span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></td>
+<td class="col-mid nowrap">{{if .Author}}{{.Author}}{{else}}<span class="muted">—</span>{{end}}</td>
 {{if ne $.Info.User.Role "observer"}}
+<td class="driver-actions nowrap">
 <div class="os-pack-actions">
-<button type="button" class="btn os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{t "Модели и свойства"}}</button>
-{{if eq $.Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>{{end}}
+<button type="button" class="btn btn-sm os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{t "Модели и свойства"}}</button>
+{{if eq $.Info.User.Role "admin"}}<button type="button" class="btn btn-sm btn-danger-outline" data-dialog-open="os-driver-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>{{end}}
 </div>
+</td>
 {{end}}
-</div>
-{{if eq $.Info.User.Role "admin"}}
+</tr>
+{{end}}
+</tbody></table></div>
+{{if eq .Info.User.Role "admin"}}{{range .OSDriverPacks}}
 <dialog id="os-driver-delete-dialog-{{.ID}}" class="user-dialog">
 <h2>{{t "Удалить пакет драйверов ОС"}}</h2>
 <p><strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong> <span class="chip mono">{{.Slug}}</span></p>
@@ -67,10 +67,7 @@
 <form method="post" action="/drivers/os/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form>
 </div>
 </dialog>
-{{end}}
-</div>
-{{end}}
-</div>
+{{end}}{{end}}
 <p id="os-driver-empty" class="muted" hidden>{{t "Ничего не найдено."}}</p>
 {{else}}
 <p class="muted">{{t "Пакетов драйверов ОС пока нет. Загрузите ZIP-архив или папку через кнопку выше либо скопируйте папки моделей по SMB/SFTP и нажмите «Пересканировать»."}}</p>

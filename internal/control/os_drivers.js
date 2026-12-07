@@ -250,6 +250,7 @@
   // Client-side multi-token live search for OS driver packs.
   var osSearchForm = document.querySelector('[data-os-driver-search]');
   var osSearchInput = document.getElementById('os-driver-q');
+  var osTableWrap = document.querySelector('[data-os-driver-table]');
   var osEmpty = document.getElementById('os-driver-empty');
   if (osSearchForm) {
     osSearchForm.addEventListener('submit', function (ev) { ev.preventDefault(); });
@@ -257,15 +258,16 @@
   if (osSearchInput) {
     osSearchInput.addEventListener('input', function () {
       var tokens = osSearchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      var cards = document.querySelectorAll('[data-os-driver-card]');
+      var rows = document.querySelectorAll('[data-os-driver-row]');
       var visible = 0;
-      cards.forEach(function (card) {
-        var text = (card.textContent || '').toLowerCase();
+      rows.forEach(function (row) {
+        var text = (row.textContent || '').toLowerCase();
         var match = tokens.length === 0 || tokens.every(function (tok) { return text.indexOf(tok) !== -1; });
-        card.hidden = !match;
+        row.hidden = !match;
         if (match) visible++;
       });
-      if (osEmpty) osEmpty.hidden = visible > 0 || cards.length === 0;
+      if (osTableWrap) osTableWrap.hidden = visible === 0 && rows.length > 0;
+      if (osEmpty) osEmpty.hidden = visible > 0 || rows.length === 0;
     });
   }
 

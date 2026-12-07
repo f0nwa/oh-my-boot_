@@ -42,7 +42,7 @@ func NewService(dir string, installer Installer) (*Service, error) {
 	case "checking":
 		status.State, status.Reason = "rejected", "interrupted"
 	case "installing":
-		status = s.finish(status, installer.Committed(status.Release))
+		status = s.finish(status, installer.Committed(status.Release), "")
 	}
 	if status != s.status {
 		if err := s.save(status); err != nil {
@@ -168,15 +168,15 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxArchiveBytes)
-	release, code, reason := s.stageArchive(r.Context(), r.Body)
+	release, code, reason, detail := s.stageArchive(r.Context(), r.Body)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next.State, next.Reason, next.Release = "ready", reason, release
+	next.State, next.Reason, next.Detail, next.Release = "ready", reason, detail, release
 	if code != 200 {
 		next.State = "rejected"
 	}
 	if err := s.save(next); err != nil {
-		next.State, next.Reason, code = "failed", "service_error", 500
+		next.State, next.Reason, next.Detail, code = "failed", "service_error", "", 500
 		s.status = next
 	}
 	respond(w, code, s.status)
@@ -204,7 +204,7 @@ func (s *Service) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := s.status
-	next.State, next.Phase = "installing", "preflight"
+	next.State, next.Phase, next.Detail = "installing", "preflight", ""
 	if err := s.save(next); err != nil {
 		respond(w, 500, Status{State: "failed", Reason: "service_error"})
 		return
@@ -227,7 +227,7 @@ func (s *Service) apply(status Status) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status = s.finish(status, err == nil)
+	status = s.finish(status, err == nil, ErrorDetail(err))
 	if err := s.save(status); err != nil {
 		s.status = status
 	}
@@ -236,18 +236,19 @@ func (s *Service) apply(status Status) {
 	}
 }
 
-func (s *Service) finish(status Status, installed bool) Status {
+func (s *Service) finish(status Status, installed bool, detail string) Status {
 	pending, err := s.installer.Pending()
 	status.Reason = ""
+	status.Detail = ""
 	switch {
 	case pending || err != nil:
-		status.State, status.Reason = "recovery_required", "pending"
+		status.State, status.Reason, status.Detail = "recovery_required", "pending", detail
 	case installed:
 		status.State = "installed"
 	case status.Phase == "rolled_back":
-		status.State = "rolled_back"
+		status.State, status.Detail = "rolled_back", detail
 	default:
-		status.State, status.Reason = "failed", "installation_failed"
+		status.State, status.Reason, status.Detail = "failed", "installation_failed", detail
 	}
 	status.Phase = ""
 	return status

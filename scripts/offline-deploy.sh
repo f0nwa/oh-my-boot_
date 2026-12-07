@@ -400,6 +400,8 @@ migrate_var_lib_omb_layout() {
         dst="/var/lib/omb/$name"
         if [[ -d "$src" && ! -L "$src" && ! -e "$dst" ]]; then
             mv "$src" "$dst"
+        elif [[ -L "$src" && -d "$dst" ]]; then
+            rm -f "$src"
         fi
     done
 
@@ -463,48 +465,85 @@ EOF
     fi
 }
 
+control_cert_pinned_pubkey() {
+    local cert_file=$1 pin
+    [[ -r "$cert_file" ]] || return 1
+    command -v openssl >/dev/null 2>&1 || return 1
+    pin=$(openssl x509 -in "$cert_file" -pubkey -noout 2>/dev/null |
+        openssl pkey -pubin -outform der 2>/dev/null |
+        openssl dgst -sha256 -binary 2>/dev/null |
+        openssl base64 2>/dev/null || true)
+    [[ -n "$pin" ]] || return 1
+    printf 'sha256//%s\n' "$pin"
+}
+
+control_https_check() {
+    local listen_addr=$1 cert_file=$2 pin
+    pin=$(control_cert_pinned_pubkey "$cert_file" || true)
+    if [[ -n "$pin" ]]; then
+        curl --noproxy '*' -fsS --max-time 3 -k --pinnedpubkey "$pin" \
+            -o /dev/null "https://$listen_addr/login" 2>/dev/null
+    else
+        curl --noproxy '*' -fsS --max-time 3 --cacert "$cert_file" \
+            -o /dev/null "https://$listen_addr/login" 2>/dev/null
+    fi
+}
+
 health() {
-    local try ok listen_addr cert_dir
+    local try ok listen_addr cert_dir failed_check=""
     listen_addr=$(control_listen_addr "$address")
     cert_dir=$(control_cert_dir)
     for try in {1..20}; do
         ok=true
+        failed_check=""
         if [[ -z ${scope_services:-} ]] || has_service control; then
-            if ! systemctl is-active --quiet omb-control.service ||
-                ! curl --noproxy '*' -fsS --max-time 3 --cacert "$cert_dir/control.crt" \
-                    -o /dev/null "https://$listen_addr/login" 2>/dev/null; then
+            if ! systemctl is-active --quiet omb-control.service; then
                 ok=false
+                failed_check="omb-control.service is not active"
+            elif ! control_https_check "$listen_addr" "$cert_dir/control.crt"; then
+                ok=false
+                failed_check="omb-control HTTPS check failed (https://$listen_addr/login)"
             fi
         fi
         if $ok && has_service images; then
-            if ! systemctl is-active --quiet omb-images.service ||
-                ! curl --noproxy '*' -fsS --max-time 3 --unix-socket /run/omb-images/images.sock \
-                    -o /dev/null http://localhost/catalog 2>/dev/null; then
+            if ! systemctl is-active --quiet omb-images.service; then
                 ok=false
+                failed_check="omb-images.service is not active"
+            elif ! curl --noproxy '*' -fsS --max-time 3 --unix-socket /run/omb-images/images.sock \
+                -o /dev/null http://localhost/catalog 2>/dev/null; then
+                ok=false
+                failed_check="omb-images /catalog check failed"
             fi
         fi
         if $ok && has_service boot; then
-            if ! systemctl is-active --quiet omb-boot.service ||
-                ! boot_menu >/dev/null 2>&1; then
+            if ! systemctl is-active --quiet omb-boot.service; then
                 ok=false
+                failed_check="omb-boot.service is not active"
+            elif ! boot_menu >/dev/null 2>&1; then
+                ok=false
+                failed_check="omb-boot /boot/menu.ipxe check failed"
             fi
         fi
         if $ok && has_service agent; then
-            if ! systemctl is-active --quiet omb-agent.service ||
-                ! curl --noproxy '*' -fsS --max-time 3 --unix-socket /run/omb/agent.sock \
-                    -o /dev/null http://localhost/status 2>/dev/null; then
+            if ! systemctl is-active --quiet omb-agent.service; then
                 ok=false
+                failed_check="omb-agent.service is not active"
+            elif ! curl --noproxy '*' -fsS --max-time 3 --unix-socket /run/omb/agent.sock \
+                -o /dev/null http://localhost/status 2>/dev/null; then
+                ok=false
+                failed_check="omb-agent /status check failed"
             fi
         fi
         if $ok && has_service dnsmasq && [[ ${dnsmasq_was_active:-0} == 1 ]]; then
             if ! systemctl is-active --quiet omb-dnsmasq.service; then
                 ok=false
+                failed_check="omb-dnsmasq.service is not active"
             fi
         fi
         if $ok; then return 0; fi
         sleep 1
     done
-    echo "Service health check failed (services: ${scope_services:-control})." >&2
+    echo "Service health check failed: ${failed_check:-unknown} (services: ${scope_services:-control})." >&2
     return 1
 }
 

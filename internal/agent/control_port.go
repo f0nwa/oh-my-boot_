@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log"
@@ -148,17 +150,27 @@ func (m *ControlPortManager) probeHealth(ctx context.Context, host string, port 
 	if err != nil {
 		return fmt.Errorf("read control.crt: %w", err)
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(crtPEM) {
+	block, _ := pem.Decode(crtPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
 		return fmt.Errorf("parse control.crt")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse control.crt: %w", err)
 	}
 	client := &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
-			Proxy:           nil,
+			Proxy: nil,
 			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    pool,
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: true, // Pin the exact leaf certificate from control.crt so DNS-only corporate certs pass local IP health checks.
+				VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+					if len(rawCerts) == 0 || !bytes.Equal(rawCerts[0], leaf.Raw) {
+						return errors.New("server certificate does not match control.crt")
+					}
+					return nil
+				},
 			},
 		},
 	}

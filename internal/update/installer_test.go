@@ -42,7 +42,7 @@ func TestLocalInstallerCapturesStderrDetail(t *testing.T) {
 	script := filepath.Join(dir, "offline-deploy.sh")
 	body := "#!/bin/sh\n" +
 		"echo 'some noise' >&2\n" +
-		"echo 'Service health check failed: omb-control HTTPS check failed (https://192.0.2.60:8443/login) (services: control).' >&2\n" +
+		"echo 'Service health check failed: omb-control HTTPS check failed (https://192.0.2.10:8443/login) (services: control).' >&2\n" +
 		"exit 1\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -50,10 +50,10 @@ func TestLocalInstallerCapturesStderrDetail(t *testing.T) {
 	inst := LocalInstaller{
 		Script:        script,
 		PublicKey:     filepath.Join(dir, "pub.pem"),
-		Address:       "192.0.2.60",
+		Address:       "192.0.2.10",
 		DeploymentDir: dir,
 	}
-	want := "Service health check failed: omb-control HTTPS check failed (https://192.0.2.60:8443/login) (services: control)."
+	want := "Service health check failed: omb-control HTTPS check failed (https://192.0.2.10:8443/login) (services: control)."
 	if _, err := inst.Check(context.Background(), filepath.Join(dir, "repo")); ErrorDetail(err) != want {
 		t.Fatalf("Check ErrorDetail = %q, want %q", ErrorDetail(err), want)
 	}

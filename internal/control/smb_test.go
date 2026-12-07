@@ -275,7 +275,7 @@ func TestStoragesPageDisplaysSMBAccountAndRetryAttributes(t *testing.T) {
 		catalog: images.Catalog{
 			Storages: []images.Storage{
 				{ID: 7, Name: "NAS-ISO", Kind: "smb", Key: "0123456789abcdef0123456789abcdef", Server: "192.0.2.54", Share: "ISO", State: "ready", Uploads: true},
-				{ID: 8, Name: "NAS-Corp", Kind: "smb", Key: "fedcba9876543210fedcba9876543210", Server: "192.0.2.10", Share: "share", Subpath: "iso", State: "ready", Uploads: true},
+				{ID: 8, Name: "NAS-Archive", Kind: "smb", Key: "fedcba9876543210fedcba9876543210", Server: "192.0.2.10", Share: "share", Subpath: "iso", State: "ready", Uploads: true},
 			},
 		},
 	}

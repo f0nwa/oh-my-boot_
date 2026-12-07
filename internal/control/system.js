@@ -292,6 +292,9 @@
     if (out.state === "rejected" && rejectionReasons.includes(out.reason)) text = label(out.reason);
     if (out.state === "installing" && out.phase) text = label(out.phase) || text;
     if (reconnecting) text = label("reconnect");
+    else if (out.detail && ["failed", "rolled_back", "rejected", "recovery_required"].includes(out.state)) {
+      text = text + " " + out.detail;
+    }
     return text;
   }
 

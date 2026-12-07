@@ -24,6 +24,7 @@ type Status struct {
 	State      string     `json:"state"`
 	Phase      string     `json:"phase,omitempty"`
 	Reason     string     `json:"reason,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
 	Release    Release    `json:"release"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }

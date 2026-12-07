@@ -658,4 +658,21 @@ test "$(compute_update_scope "$work/old-boot" "$work/new-with-updater" "$work/no
     test "$got" = 'ARGS:/tmp/repo-2404|/tmp/key.pem|24.04'
 )
 
+# 18. control_https_check pins public key from control.crt so DNS-only corporate certs pass local IP health checks.
+(
+    cert_file="$work/dns-only.crt"
+    key_file="$work/dns-only.key"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+        -subj '/CN=omb.example.invalid' \
+        -addext 'subjectAltName=DNS:omb.example.invalid' \
+        -keyout "$key_file" -out "$cert_file" >/dev/null 2>&1
+    pin=$(control_cert_pinned_pubkey "$cert_file")
+    [[ "$pin" == sha256//* ]]
+    curl() { printf '%s\n' "$*" > "$work/curl-args"; return 0; }
+    control_https_check '192.0.2.60:8443' "$cert_file"
+    got=$(cat "$work/curl-args")
+    [[ "$got" == *"-k --pinnedpubkey $pin"* ]]
+    [[ "$got" == *"https://192.0.2.60:8443/login"* ]]
+)
+
 echo 'All offline-deploy unit tests passed.'

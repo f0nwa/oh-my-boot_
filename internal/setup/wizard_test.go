@@ -254,6 +254,33 @@ func TestWizardNoColorOmitsANSI(t *testing.T) {
 	}
 }
 
+func TestUIColorUsesAdaptiveAttributesNotHardcodedWhite(t *testing.T) {
+	var out bytes.Buffer
+	ui := NewUI(&out, "ru", true, "v0.2.17")
+	ui.Header("v0.2.17")
+	ui.StepTitle(1, 5, "Сеть")
+	ui.OK("Интерфейс", "eth0", "192.0.2.10/24")
+	ui.ReadyBanner(Options{
+		ManagementIP: "192.0.2.10",
+		WebPort:      8443,
+		PXEInterface: "eth1",
+		DHCPMode:     "proxy",
+		PXESubnet:    "198.51.100.0/24",
+	})
+	got := out.String()
+	for _, forbidden := range []string{"\x1b[1;97m", "\x1b[97m", "\x1b[37m"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("colored UI output must not use hardcoded light-terminal-invisible sequence %q, got:\n%q", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "\x1b[1m") {
+		t.Errorf("expected adaptive bold sequence \\x1b[1m in colored UI output")
+	}
+	if !strings.Contains(got, "\x1b[2m") {
+		t.Errorf("expected adaptive dim sequence \\x1b[2m in colored UI output")
+	}
+}
+
 func TestNonInteractiveFlagValidation(t *testing.T) {
 	ifaces := testIfaces2NIC()
 

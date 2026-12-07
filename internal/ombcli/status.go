@@ -130,7 +130,7 @@ func (a *App) Status(ctx context.Context) error {
 
 	a.PrintHeader(a.t("статус сервера", "server status"))
 
-	verText := a.white(report.Version)
+	verText := a.bold(report.Version)
 	if report.Commit != "" {
 		short := report.Commit
 		if len(short) > 10 {
@@ -150,7 +150,7 @@ func (a *App) Status(ctx context.Context) error {
 	a.printKV(a.t("Канал:", "Channel:"), chVal)
 	a.printKV(a.t("Режим установки:", "Install mode:"), report.InstallMode)
 	if report.DataDir != "" {
-		a.printKV(a.t("Каталог данных:", "Data directory:"), a.white(report.DataDir))
+		a.printKV(a.t("Каталог данных:", "Data directory:"), a.bold(report.DataDir))
 	}
 
 	_, webPort := a.controlListenHostPort()
@@ -168,7 +168,7 @@ func (a *App) Status(ctx context.Context) error {
 	}
 	a.printKV(a.t("Файрвол:", "Firewall:"), fwVal)
 
-	fmt.Fprintf(a.out(), "\n  %s\n", a.white(a.t("Службы:", "Services:")))
+	fmt.Fprintf(a.out(), "\n  %s\n", a.bold(a.t("Службы:", "Services:")))
 	for _, svc := range report.Services {
 		var icon, stateText string
 		switch svc.State {

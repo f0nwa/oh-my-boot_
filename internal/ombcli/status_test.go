@@ -201,6 +201,40 @@ func TestStatusUFWActiveAndInactive(t *testing.T) {
 	}
 }
 
+func TestStatusColorUsesAdaptiveAttributesNotHardcodedWhite(t *testing.T) {
+	runner := &mockRunner{
+		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			if spec.Name == "systemctl" {
+				return []byte("active\n"), nil
+			}
+			return nil, errors.New("not installed")
+		},
+	}
+	var out bytes.Buffer
+	app := &App{
+		RootDir: t.TempDir(),
+		Lang:    "ru",
+		Out:     &out,
+		Color:   true,
+		Runner:  runner,
+	}
+	if err := app.Status(context.Background()); err != nil {
+		t.Fatalf("Status failed: %v", err)
+	}
+	got := out.String()
+	for _, forbidden := range []string{"\x1b[1;97m", "\x1b[97m", "\x1b[37m"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("colored omb status output must not use hardcoded white/light-gray sequence %q, got:\n%q", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "\x1b[1m") {
+		t.Errorf("expected adaptive bold sequence \\x1b[1m in colored omb status output")
+	}
+	if !strings.Contains(got, "\x1b[2m") {
+		t.Errorf("expected adaptive dim sequence \\x1b[2m in colored omb status output")
+	}
+}
+
 func TestDefaultRepoFromReleaseJSON(t *testing.T) {
 	root := t.TempDir()
 	app := &App{RootDir: root}

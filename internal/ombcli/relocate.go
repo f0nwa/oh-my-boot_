@@ -112,7 +112,7 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) (retErr er
 	}
 
 	a.PrintHeader(a.t("перенос каталога данных", "relocate data directory"))
-	a.printKV(a.t("Целевой каталог:", "Target directory:"), a.white(targetDir))
+	a.printKV(a.t("Целевой каталог:", "Target directory:"), a.bold(targetDir))
 	a.printKV(a.t("Раздел:", "Mount point:"), fmt.Sprintf("%s (%s)", mountPoint, mountEntry.FSType))
 	a.printKV(a.t("Объём данных:", "Data size:"), fmt.Sprintf("%.2f GiB (%d %s)", float64(totalBytes)/(1<<30), totalFiles, a.t("файлов", "files")))
 	a.printKV(a.t("Свободно на диске:", "Available space:"), fmt.Sprintf("%.2f GiB", float64(freeBytes)/(1<<30)))
@@ -394,7 +394,7 @@ func (a *App) relocateStatus(ctx context.Context, statePath string) error {
 		a.printKV(a.t("Каталог данных:", "Data directory:"), a.t("системный диск (по умолчанию)", "system disk (default)"))
 		return nil
 	}
-	a.printKV(a.t("Каталог данных:", "Data directory:"), a.white(st.DataDir))
+	a.printKV(a.t("Каталог данных:", "Data directory:"), a.bold(st.DataDir))
 	if st.MountPoint != "" {
 		a.printKV(a.t("Раздел:", "Mount point:"), fmt.Sprintf("%s (%s)", st.MountPoint, st.FSType))
 	}

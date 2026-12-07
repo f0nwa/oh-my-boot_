@@ -62,7 +62,7 @@ func (a *App) Channel(ctx context.Context, opts ChannelOptions) error {
 			chStyled = a.amber("dev")
 		}
 		a.printKV(a.t("Канал:", "Channel:"), chStyled)
-		a.printKV(a.t("Версия:", "Version:"), a.white(version))
+		a.printKV(a.t("Версия:", "Version:"), a.bold(version))
 		a.printKV(a.t("Режим установки:", "Install mode:"), installMode)
 		fmt.Fprintf(a.out(), "%s\n", a.dim(ruleLine))
 		return nil
@@ -106,7 +106,7 @@ func (a *App) Channel(ctx context.Context, opts ChannelOptions) error {
 		))
 		fmt.Fprintf(a.out(), "  %s %s\n",
 			a.muted(a.t("Следующий шаг:", "Next step:")),
-			a.white("sudo bash offline-deploy.sh update --allow-channel-switch <repo> <public-key> <management-ip>"),
+			a.bold("sudo bash offline-deploy.sh update --allow-channel-switch <repo> <public-key> <management-ip>"),
 		)
 		return nil
 	}
@@ -114,7 +114,7 @@ func (a *App) Channel(ctx context.Context, opts ChannelOptions) error {
 	if opts.NoUpdate {
 		fmt.Fprintf(a.out(), "  %s %s\n",
 			a.muted(a.t("Чтобы установить пакет из новой ветки, выполните:", "To install a package from the new channel, run:")),
-			a.white("sudo omb update"),
+			a.bold("sudo omb update"),
 		)
 		return nil
 	}
@@ -144,7 +144,7 @@ func (a *App) Channel(ctx context.Context, opts ChannelOptions) error {
 	if !runUpdate {
 		fmt.Fprintf(a.out(), "  %s %s\n",
 			a.muted(a.t("Вы можете выполнить обновление позже командой:", "You can run the update later with:")),
-			a.white("sudo omb update"),
+			a.bold("sudo omb update"),
 		)
 		return nil
 	}

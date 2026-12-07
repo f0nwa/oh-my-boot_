@@ -143,7 +143,7 @@ func RunWizard(
 
 	// Step 0: Language selection
 	if opts.Lang != "ru" && opts.Lang != "en" {
-		fmt.Fprintf(out, "%s %s\n", ui.amberBold("▸"), ui.white("Language / Язык интерфейса мастера"))
+		fmt.Fprintf(out, "%s %s\n", ui.amberBold("▸"), ui.bold("Language / Язык интерфейса мастера"))
 		ui.OptionLine(1, "Русский", "(также будет выбран для учётной записи admin)", false)
 		ui.OptionLine(2, "English", "(will also be set for the admin account)", false)
 		fmt.Fprintln(out)
@@ -176,7 +176,7 @@ func RunWizard(
 	if len(ifaces) > 0 {
 		fmt.Fprintf(out, "  %s\n", ui.t("Найдены сетевые интерфейсы:", "Detected network interfaces:"))
 		for i, nic := range ifaces {
-			label := fmt.Sprintf("%-7s %s/%d", ui.white(nic.Name), nic.IP.String(), nic.Prefix.Bits())
+			label := fmt.Sprintf("%-7s %s/%d", ui.bold(nic.Name), nic.IP.String(), nic.Prefix.Bits())
 			note := ""
 			if i == 0 {
 				note = "(" + ui.t("по умолчанию", "default") + ")"
@@ -324,7 +324,7 @@ func RunWizard(
 	} else {
 		for i, nic := range ordered {
 			isMgmt := nic.IP == mgmtAddr
-			label := fmt.Sprintf("%-7s %s/%d", ui.white(nic.Name), nic.IP.String(), nic.Prefix.Bits())
+			label := fmt.Sprintf("%-7s %s/%d", ui.bold(nic.Name), nic.IP.String(), nic.Prefix.Bits())
 			note := ""
 			highlight := false
 			if singleNIC {
@@ -396,8 +396,8 @@ func RunWizard(
 			proxySuffix = ""
 		}
 
-		ui.OptionLine(1, ui.white("Proxy DHCP"), "— "+ui.t("IP-адреса уже выдаёт внешний DHCP-сервер", "existing DHCP server assigns IP addresses")+proxySuffix, false)
-		ui.OptionLine(2, ui.white("Full DHCP "), "— "+ui.t("OMB сам выдаёт IP и опции PXE (изолированная сеть)", "OMB assigns IP addresses and PXE options (isolated VLAN)"), false)
+		ui.OptionLine(1, ui.bold("Proxy DHCP"), "— "+ui.t("IP-адреса уже выдаёт внешний DHCP-сервер", "existing DHCP server assigns IP addresses")+proxySuffix, false)
+		ui.OptionLine(2, ui.bold("Full DHCP "), "— "+ui.t("OMB сам выдаёт IP и опции PXE (изолированная сеть)", "OMB assigns IP addresses and PXE options (isolated VLAN)"), false)
 		ui.OptionLine(3, ui.t("Пропустить", "Skip"), "— "+ui.t("включить DHCP позже в веб-панели", "enable DHCP later in web panel"), false)
 		fmt.Fprintln(out)
 
@@ -478,7 +478,7 @@ func RunWizard(
 				fmt.Fprintf(out, "  %s\n", ui.t("Обнаружены дополнительные диски для хранения данных OMB (ISO, WinPE, драйверы, Ubuntu):", "Additional mounted disks detected for OMB data (ISO, WinPE, drivers, Ubuntu):"))
 				for i, d := range extra {
 					label := fmt.Sprintf("%-14s %-6s %s %.1f GiB / %.1f GiB",
-						ui.white(d.MountPoint), d.FSType, ui.t("свободно", "free"),
+						ui.bold(d.MountPoint), d.FSType, ui.t("свободно", "free"),
 						float64(d.FreeBytes)/(1<<30), float64(d.TotalBytes)/(1<<30))
 					note := ""
 					if i == 0 {

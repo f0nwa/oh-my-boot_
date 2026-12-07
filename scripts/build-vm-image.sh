@@ -132,11 +132,15 @@ chmod 0755 "$MNT_DIR/usr/sbin/policy-rc.d"
 
 cp "$DEB_PATH" "$MNT_DIR/tmp/omb.deb"
 
-echo "==> Installing omb package and qemu-guest-agent inside VM image..."
+echo "==> Installing omb package, qemu-guest-agent and nls_utf8 kernel modules inside VM image..."
 chroot "$MNT_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pipefail -c '
     apt-get update
     apt-get install -y --no-install-recommends qemu-guest-agent /tmp/omb.deb
     rm -f /tmp/omb.deb
+    KVER="$(dpkg-query -W -f="${Package}\n" "linux-image-[0-9]*" 2>/dev/null | sed "s/^linux-image-//" | sort -V | tail -n1)"
+    if [[ -n "$KVER" ]] && apt-cache show "linux-modules-extra-${KVER}" >/dev/null 2>&1; then
+        apt-get install -y --no-install-recommends "linux-modules-extra-${KVER}"
+    fi
     systemctl enable qemu-guest-agent.service || true
     apt-get clean
     rm -rf /var/lib/apt/lists/*

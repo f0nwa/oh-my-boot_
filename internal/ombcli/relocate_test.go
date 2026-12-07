@@ -195,3 +195,75 @@ func TestRelocateDataRejectsNonEmptyOrInsufficientSpaceOrPendingUpdate(t *testin
 		t.Fatal("expected error when PENDING marker exists")
 	}
 }
+
+func TestCopyTreePreservesOwnershipForDirsFilesAndSymlinks(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "data.bin"), []byte("payload"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("data.bin", filepath.Join(src, "sub", "link.bin")); err != nil {
+		t.Fatal(err)
+	}
+
+	chowned := map[string]bool{}
+	err := copyTreeWithChown(src, dst, func(path string, uid, gid int) error {
+		rel, relErr := filepath.Rel(dst, path)
+		if relErr != nil {
+			return relErr
+		}
+		chowned[filepath.ToSlash(rel)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("copyTreeWithChown: %v", err)
+	}
+	for _, want := range []string{".", "sub", "sub/data.bin", "sub/link.bin"} {
+		if !chowned[want] {
+			t.Fatalf("expected lchown for %q, got %v", want, chowned)
+		}
+	}
+}
+
+func TestRelocateDataRecalculatesSizeAfterStoppingServices(t *testing.T) {
+	root := t.TempDir()
+	seedFakeOMBData(t, root)
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	extraWritten := false
+	var out bytes.Buffer
+	app := &App{
+		RootDir:  root,
+		StateDir: filepath.Join(root, "var/lib/omb/deployment"),
+		Lang:     "en",
+		Out:      &out,
+		ErrOut:   &out,
+		Euid:     func() int { return 0 },
+		Now:      func() time.Time { return time.Date(2026, 12, 7, 18, 30, 0, 0, time.UTC) },
+		Runner: relocateRunnerFunc(func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			// Simulate a file finishing upload right as omb-control is being stopped.
+			if !extraWritten && spec.Name == "systemctl" && len(spec.Args) >= 2 && spec.Args[0] == "stop" {
+				extraWritten = true
+				_ = os.WriteFile(filepath.Join(root, "var/lib/omb/images/iso/late.iso"), []byte("late-upload"), 0o644)
+			}
+			return nil, nil
+		}),
+		ReadMounts: func() ([]localstorage.MountEntry, error) {
+			return localstorage.ParseProcMounts("/dev/sda3 / ext4 rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\n"), nil
+		},
+		FreeSpace:   func(string) (uint64, error) { return 200 << 30, nil },
+		HealthCheck: func(context.Context, string) error { return nil },
+	}
+
+	if err := app.RelocateData(context.Background(), RelocateOptions{TargetDir: "/data/omb", Yes: true}); err != nil {
+		t.Fatalf("RelocateData should succeed when file appears before services stop: %v\noutput:\n%s", err, out.String())
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "data/omb/iso/late.iso")); err != nil || string(raw) != "late-upload" {
+		t.Fatalf("late file missing in relocated data: err=%v raw=%q", err, string(raw))
+	}
+}

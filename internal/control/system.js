@@ -272,6 +272,13 @@
   const status = byID("status");
   const cardStatus = byID("card-status");
   const confirm = byID("confirm");
+  const consoleBox = byID("console");
+  const logBody = byID("log");
+  const logBadge = byID("log-badge");
+  const logCount = byID("log-count");
+  const logToggle = byID("log-toggle");
+  const logCopy = byID("log-copy");
+  const showLastBtn = byID("show-last");
   const csrf = form.elements.csrf.value;
   let state = { state: "idle" };
   let pending = false;
@@ -280,6 +287,14 @@
   let reloadPending = false;
   let observedInstall = "";
   let generation = 0;
+  let logID = "";
+  let logOffset = 0;
+  let logLines = [];
+  let logFetching = false;
+  let logCollapsed = false;
+  let showLastLog = false;
+  let reconnectLine = null;
+  let pollTimer = null;
   const rejectionReasons = ["invalid_archive", "verification_failed", "too_large"];
   const maxArchiveBytes = 1024 ** 3;
 
@@ -302,6 +317,160 @@
     return "v" + version.replace("~dev.", "-dev.");
   }
 
+  function resetLogView() {
+    logID = "";
+    logOffset = 0;
+    logLines = [];
+    reconnectLine = null;
+    if (logBody) logBody.textContent = "";
+    updateLogMeta();
+  }
+
+  function appendLogElement(ts, kind, text) {
+    if (!logBody) return;
+    const row = document.createElement("div");
+    row.className = "omb-update-line" +
+      (kind === "phase" ? " omb-update-line-phase"
+        : kind === "err" ? " omb-update-line-err"
+        : kind === "ok" ? " omb-update-line-ok"
+        : kind === "dim" ? " omb-update-line-dim"
+        : "");
+    const tsSpan = document.createElement("span");
+    tsSpan.className = "omb-update-line-ts";
+    tsSpan.textContent = ts || "";
+    const textSpan = document.createElement("span");
+    textSpan.textContent = kind === "phase" ? "▸ " + text : text;
+    row.appendChild(tsSpan);
+    row.appendChild(textSpan);
+    logBody.appendChild(row);
+    return row;
+  }
+
+  function setReconnectLine(visible) {
+    if (!logBody) return;
+    if (visible) {
+      if (!reconnectLine) {
+        const atBottom = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight < 36;
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        reconnectLine = appendLogElement(ts, "dim", label("reconnect") || "");
+        if (atBottom) logBody.scrollTop = logBody.scrollHeight;
+      }
+      return;
+    }
+    if (reconnectLine) {
+      reconnectLine.remove();
+      reconnectLine = null;
+    }
+  }
+
+  function updateLogMeta() {
+    if (logCount) {
+      logCount.textContent = logLines.length > 0 ? (logLines.length + " " + (label("log-lines") || "")) : "";
+    }
+    if (logCopy) {
+      logCopy.disabled = logLines.length === 0;
+    }
+    if (logBadge) {
+      let badgeKey = "";
+      let badgeCls = "pill";
+      if (state.state === "checking" || state.state === "installing") {
+        badgeKey = "log-running";
+        badgeCls = "pill pill-accent";
+      } else if (state.state === "installed" || state.state === "ready") {
+        badgeKey = "log-done";
+        badgeCls = "pill pill-ok";
+      } else if (state.state === "rolled_back") {
+        badgeKey = "log-rolled-back";
+        badgeCls = "pill pill-bad";
+      } else if (["rejected", "failed", "recovery_required"].includes(state.state)) {
+        badgeKey = "log-error";
+        badgeCls = "pill pill-bad";
+      }
+      logBadge.hidden = !badgeKey;
+      if (badgeKey) {
+        logBadge.className = badgeCls;
+        logBadge.textContent = label(badgeKey) || "";
+      }
+    }
+    if (consoleBox && logBody && logToggle) {
+      consoleBox.classList.toggle("is-collapsed", logCollapsed);
+      logBody.hidden = logCollapsed;
+      logToggle.setAttribute("aria-expanded", logCollapsed ? "false" : "true");
+      logToggle.textContent = label(logCollapsed ? "log-expand" : "log-collapse") || "";
+    }
+  }
+
+  async function fetchLog() {
+    if (logFetching || !dialog.open || !consoleBox) return;
+    const expectedID = state.id || "";
+    const serverBytes = state.log_bytes || 0;
+    if (expectedID && expectedID !== logID && logID !== "") {
+      resetLogView();
+    }
+    if (serverBytes === 0 && logLines.length === 0 && state.state !== "checking" && state.state !== "installing") {
+      return;
+    }
+    if (serverBytes > 0 && serverBytes <= logOffset && expectedID === logID) {
+      return;
+    }
+    logFetching = true;
+    try {
+      const res = await fetch("/api/system/update/log?offset=" + encodeURIComponent(String(logOffset)), {
+        headers: { Accept: "application/json" },
+        redirect: "error"
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data.next_offset !== "number") return;
+      if (data.reset || (data.id && logID && data.id !== logID)) {
+        resetLogView();
+      }
+      if (data.id) logID = data.id;
+      if (data.chunk) {
+        setReconnectLine(false);
+        const atBottom = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight < 36;
+        const parts = data.chunk.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          const raw = parts[i];
+          if (!raw) continue;
+          const firstTab = raw.indexOf("\t");
+          const secondTab = firstTab >= 0 ? raw.indexOf("\t", firstTab + 1) : -1;
+          let ts = "", kind = "info", text = raw;
+          if (firstTab >= 0 && secondTab >= 0) {
+            ts = raw.slice(0, firstTab);
+            kind = raw.slice(firstTab + 1, secondTab);
+            text = raw.slice(secondTab + 1);
+          }
+          logLines.push({ ts, kind, text });
+          appendLogElement(ts, kind, text);
+        }
+        if (atBottom && !logCollapsed) {
+          logBody.scrollTop = logBody.scrollHeight;
+        }
+      }
+      logOffset = data.next_offset;
+      updateLogMeta();
+      if (data.next_offset < data.size) {
+        window.setTimeout(fetchLog, 50);
+      }
+    } catch {
+      // Ignore transient log poll errors during omb-control restart.
+    } finally {
+      logFetching = false;
+    }
+  }
+
+  function schedulePoll() {
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    const active = state.state === "checking" || state.state === "installing";
+    const interval = dialog.open && active ? 1000 : 2500;
+    pollTimer = window.setTimeout(refresh, interval);
+  }
+
   function render(reconnecting = false) {
     const installing = state.state === "installing";
     const active = state.state === "checking" || installing;
@@ -311,6 +480,11 @@
     const recover = state.state === "recovery_required";
     const release = state.release || {};
     const message = changeMessage(state, reconnecting);
+    const hasLog = logLines.length > 0 || (state.log_bytes || 0) > 0;
+    const autoConsole = active || ready || recover || completed ||
+      ["rejected", "failed", "rolled_back"].includes(state.state);
+    const showConsole = Boolean(consoleBox) && ((autoConsole && (active || hasLog)) || (showLastLog && hasLog));
+
     cardStatus.hidden = state.state === "idle" || state.state === "installed";
     if (!cardStatus.hidden && cardStatus.textContent !== message) cardStatus.textContent = message;
     if (status.textContent !== message) status.textContent = message;
@@ -326,6 +500,15 @@
     install.disabled = pending || !ready;
     byID("background").hidden = !installing;
     byID("recovery").hidden = !recover;
+    if (consoleBox) {
+      consoleBox.hidden = !showConsole;
+      dialog.classList.toggle("has-console", showConsole);
+      setReconnectLine(reconnecting && showConsole);
+      updateLogMeta();
+    }
+    if (showLastBtn) {
+      showLastBtn.hidden = form.hidden || showConsole || !hasLog;
+    }
     if (ready && release.current && release.target) {
       byID("transition").textContent = displayVersion(release.current) + " → " + displayVersion(release.target) +
         " · " + release.channel;
@@ -352,7 +535,10 @@
   }
 
   async function refresh() {
-    if (pending || polling || document.hidden || reloadPending) return;
+    if (pending || polling || document.hidden || reloadPending) {
+      schedulePoll();
+      return;
+    }
     polling = true;
     const expected = generation;
     try {
@@ -376,10 +562,12 @@
       }
       state = next;
       render();
+      if (dialog.open) fetchLog();
     } catch {
       if (state.state === "installing") render(true);
     } finally {
       polling = false;
+      schedulePoll();
     }
   }
 
@@ -387,6 +575,11 @@
     const prior = state;
     generation++;
     pending = true;
+    if (path === "/system/update/upload") {
+      resetLogView();
+      logCollapsed = false;
+      showLastLog = false;
+    }
     state = { ...state, state: optimisticState };
     render();
     try {
@@ -400,11 +593,14 @@
       pending = false;
       if (state.state === "unavailable" && prior.state === "ready") state = prior;
       render();
+      if (dialog.open) fetchLog();
       if (state.state === "installing") refresh();
+      else schedulePoll();
     }
   }
 
   trigger.addEventListener("click", () => {
+    showLastLog = false;
     dialog.showModal();
     render();
     if (form.hidden) byID("title").focus();
@@ -412,9 +608,51 @@
   });
   dialog.addEventListener("close", () => {
     observedInstall = "";
+    showLastLog = false;
     if (reloadPending) window.location.reload();
     else render();
   });
+  if (logToggle) {
+    logToggle.addEventListener("click", () => {
+      logCollapsed = !logCollapsed;
+      updateLogMeta();
+      if (!logCollapsed && logBody) {
+        logBody.scrollTop = logBody.scrollHeight;
+      }
+    });
+  }
+  if (logCopy) {
+    logCopy.addEventListener("click", () => {
+      if (logLines.length === 0) return;
+      const text = logLines.map((l) => (l.ts ? l.ts + " " : "") + l.text).join("\n");
+      const done = () => {
+        logCopy.textContent = label("log-copied") || "";
+        window.setTimeout(() => {
+          logCopy.textContent = label("log-copy") || "";
+        }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch {}
+        ta.remove();
+        done();
+      }
+    });
+  }
+  if (showLastBtn) {
+    showLastBtn.addEventListener("click", () => {
+      showLastLog = true;
+      logCollapsed = false;
+      render();
+      fetchLog();
+    });
+  }
   file.addEventListener("change", () => {
     file.setCustomValidity("");
     render();
@@ -449,7 +687,6 @@
     byID("title").focus();
   });
   document.addEventListener("visibilitychange", refresh);
-  window.setInterval(refresh, 2500);
   refresh();
 })();
 

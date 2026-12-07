@@ -477,6 +477,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /system/web-port", s.protect("network", s.systemWebPortUpdate))
 	mux.HandleFunc("GET /api/system/metrics", s.protect("view", s.systemMetricsAPI))
 	mux.HandleFunc("GET /api/system/update", s.protect("admin", s.systemUpdateStatus))
+	mux.HandleFunc("GET /api/system/update/log", s.protect("admin", s.systemUpdateLog))
 	mux.HandleFunc(updateUploadRoute, s.protect("admin", s.systemUpdateUpload))
 	mux.HandleFunc(updateInstallRoute, s.protect("admin", s.systemUpdateInstall))
 	mux.HandleFunc("POST /answers/{id}/inspect", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerInspect)))

@@ -1632,10 +1632,26 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 
 .omb-update-dialog:modal{overscroll-behavior:contain}
 .omb-update-dialog::backdrop{overflow:hidden;overscroll-behavior:contain}
+.omb-update-dialog.has-console{width:min(700px,calc(100vw - 32px));max-width:700px}
 .omb-update-dialog .user-dialog-actions{flex-wrap:wrap}
 .omb-update-status{padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
-.omb-update-status[data-tone=ok]{color:var(--ok)}
+.omb-update-status[data-tone=ok]{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
 .omb-update-status[data-tone=error]{color:var(--bad-text);background:var(--bad-bg);border-color:var(--bad-line)}
+.omb-update-console{border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);margin:0 0 14px;overflow:hidden}
+.omb-update-console-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+.omb-update-console.is-collapsed .omb-update-console-head{border-bottom:0}
+.omb-update-console-title{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--text-2)}
+.omb-update-console-meta{font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.omb-update-console-actions{display:flex;align-items:center;gap:6px}
+.omb-update-console-actions button{margin-top:0}
+.omb-update-log{margin:0;padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.55;height:250px;overflow-y:auto;overflow-x:auto;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.omb-update-line{display:flex;gap:10px;padding:1px 4px;border-radius:4px}
+.omb-update-line-ts{color:var(--faint);flex:0 0 auto;font-variant-numeric:tabular-nums;user-select:none}
+.omb-update-line-phase{color:var(--accent-ink);background:var(--draft-bg);font-weight:500;margin-top:4px}
+.omb-update-line-phase:first-child{margin-top:0}
+.omb-update-line-err{color:var(--bad-text);background:var(--bad-bg)}
+.omb-update-line-ok{color:var(--ok)}
+.omb-update-line-dim{color:var(--muted)}
 
 
 /* After-install segmented controls, overrides, and local-boot status banner */

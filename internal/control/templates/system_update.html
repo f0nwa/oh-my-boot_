@@ -19,7 +19,16 @@
   data-apply="{{t "Устанавливаем пакет и применяем миграции…"}}"
   data-verify="{{t "Проверяем службы и PXE-меню…"}}"
   data-rollback="{{t "Возвращаем предыдущую версию…"}}"
-  data-open-update="{{t "Открыть обновление…"}}">
+  data-open-update="{{t "Открыть обновление…"}}"
+  data-log-collapse="{{t "Свернуть лог"}}"
+  data-log-expand="{{t "Развернуть лог"}}"
+  data-log-copy="{{t "Скопировать лог"}}"
+  data-log-copied="{{t "Скопировано"}}"
+  data-log-lines="{{t "строк"}}"
+  data-log-running="{{t "выполняется"}}"
+  data-log-done="{{t "готово"}}"
+  data-log-error="{{t "ошибка"}}"
+  data-log-rolled-back="{{t "откат выполнен"}}">
   <div class="user-dialog-head">
     <div>
       <h2 id="omb-update-title" tabindex="-1">{{t "Офлайн-обновление"}}</h2>
@@ -28,12 +37,27 @@
     <form method="dialog"><button type="submit" class="btn">{{t "Закрыть"}}</button></form>
   </div>
   <p id="omb-update-status" class="omb-update-status" role="status" hidden></p>
+  <section id="omb-update-console" class="omb-update-console" aria-label="{{t "Консоль обновления"}}" hidden>
+    <div class="omb-update-console-head">
+      <div class="omb-update-console-title">
+        <span>{{t "Консоль обновления"}}</span>
+        <span id="omb-update-log-badge" class="pill" hidden></span>
+        <span id="omb-update-log-count" class="omb-update-console-meta"></span>
+      </div>
+      <div class="omb-update-console-actions">
+        <button type="button" class="btn btn-sm" id="omb-update-log-toggle" aria-expanded="true">{{t "Свернуть лог"}}</button>
+        <button type="button" class="btn btn-sm" id="omb-update-log-copy">{{t "Скопировать лог"}}</button>
+      </div>
+    </div>
+    <div id="omb-update-log" class="omb-update-log" role="log" aria-live="polite"></div>
+  </section>
   <form id="omb-update-form" method="post" action="/system/update/upload">
     <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
     <label for="omb-update-file">{{t "Архив обновления"}}</label>
     <input type="file" id="omb-update-file" name="release" accept=".tar.gz" aria-describedby="omb-update-file-help" required autofocus>
     <p id="omb-update-file-help" class="hint">{{t "Выберите подписанный архив выпуска (.tar.gz)."}} {{t "Максимум 1 ГиБ."}}</p>
     <div class="user-dialog-actions">
+      <button type="button" class="btn" id="omb-update-show-last" hidden>{{t "Журнал последнего обновления"}}</button>
       <button type="submit" class="btn btn-primary" id="omb-update-upload" disabled>{{t "Загрузить и проверить"}}</button>
     </div>
   </form>

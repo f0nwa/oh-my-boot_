@@ -6,11 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const (
@@ -89,15 +89,46 @@ type LocalInstaller struct {
 	DeploymentDir string
 }
 
-func (i LocalInstaller) Check(ctx context.Context, repo string) (Release, error) {
+func (i LocalInstaller) Check(ctx context.Context, repo string, onLine func(kind, text string)) (Release, error) {
 	cmd := exec.CommandContext(ctx, i.Script, "check-update", repo, i.PublicKey, i.Address)
-	stderr := &tailBuffer{max: maxStderrCapture}
-	cmd.Stderr = io.MultiWriter(os.Stderr, stderr)
-	out, err := cmd.Output()
+	cmd.Env = append(os.Environ(),
+		"OMB_UPDATE_PROGRESS=1",
+		"OMB_UPDATE_LOG_STDERR=1",
+	)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	errPipe, err := cmd.StderrPipe()
 	if err != nil {
-		return Release{}, &CommandError{Err: err, Detail: lastErrorLine(stderr.buf.String())}
+		return Release{}, err
 	}
-	fields := strings.Split(strings.TrimSpace(string(out)), "\t")
+	if err := cmd.Start(); err != nil {
+		return Release{}, err
+	}
+	stderr := &tailBuffer{max: maxStderrCapture}
+	scanner := bufio.NewScanner(errPipe)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if msg, ok := strings.CutPrefix(line, "OMB_UPDATE_LOG="); ok {
+			if onLine != nil {
+				onLine("info", msg)
+			}
+			continue
+		}
+		fmt.Fprintln(os.Stderr, line)
+		_, _ = stderr.Write([]byte(line + "\n"))
+		if onLine != nil {
+			onLine("err", line)
+		}
+	}
+	if scanner.Err() != nil {
+		_ = errPipe.Close()
+	}
+	waitErr := errors.Join(scanner.Err(), cmd.Wait())
+	if waitErr != nil {
+		return Release{}, &CommandError{Err: waitErr, Detail: lastErrorLine(stderr.buf.String())}
+	}
+	fields := strings.Split(strings.TrimSpace(stdout.String()), "\t")
 	if len(fields) != 6 {
 		return Release{}, errors.New("unexpected preflight output")
 	}
@@ -107,39 +138,77 @@ func (i LocalInstaller) Check(ctx context.Context, repo string) (Release, error)
 	}, nil
 }
 
-func (i LocalInstaller) Apply(repo string, release Release, progress func(string)) error {
+func (i LocalInstaller) Apply(repo string, release Release, progress func(string), onLine func(kind, text string)) error {
 	cmd := exec.Command(i.Script, "update", repo, i.PublicKey, i.Address)
 	cmd.Env = append(os.Environ(),
 		"OMB_UPDATE_PROGRESS=1",
 		"OMB_UPDATE_EXPECT_CURRENT_VERSION="+release.Current,
 		"OMB_UPDATE_EXPECT_CURRENT_COMMIT="+release.CurrentCommit,
 	)
-	stderr := &tailBuffer{max: maxStderrCapture}
-	cmd.Stderr = io.MultiWriter(os.Stderr, stderr)
-	out, err := cmd.StdoutPipe()
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	errPipe, err := cmd.StderrPipe()
 	if err != nil {
 		return err
 	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	scanner := bufio.NewScanner(out)
+
+	stderr := &tailBuffer{max: maxStderrCapture}
+	var errScanErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sc := bufio.NewScanner(errPipe)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			fmt.Fprintln(os.Stderr, line)
+			_, _ = stderr.Write([]byte(line + "\n"))
+			if onLine != nil {
+				onLine("err", line)
+			}
+		}
+		errScanErr = sc.Err()
+		if errScanErr != nil {
+			_ = errPipe.Close()
+		}
+	}()
+
+	scanner := bufio.NewScanner(outPipe)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if phase, ok := strings.CutPrefix(line, "OMB_UPDATE_PHASE="); ok {
 			switch phase {
 			case "backup", "apply", "verify", "rollback", "rolled_back":
-				progress(phase)
+				if progress != nil {
+					progress(phase)
+				}
 			}
-		} else {
-			fmt.Fprintln(os.Stdout, line)
+			continue
+		}
+		if msg, ok := strings.CutPrefix(line, "OMB_UPDATE_LOG="); ok {
+			fmt.Fprintln(os.Stdout, msg)
+			if onLine != nil {
+				onLine("info", msg)
+			}
+			continue
+		}
+		fmt.Fprintln(os.Stdout, line)
+		if onLine != nil {
+			onLine("info", line)
 		}
 	}
 	if scanner.Err() != nil {
-		_ = out.Close()
+		_ = outPipe.Close()
 	}
-	waitErr := errors.Join(scanner.Err(), cmd.Wait())
+	wg.Wait()
+	waitErr := errors.Join(scanner.Err(), errScanErr, cmd.Wait())
 	if waitErr != nil {
 		return &CommandError{Err: waitErr, Detail: lastErrorLine(stderr.buf.String())}
 	}

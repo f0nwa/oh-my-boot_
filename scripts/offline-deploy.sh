@@ -292,11 +292,18 @@ apply_migration() {
 
 apply_pending_migrations() {
     local migrations_dir=$1 pending_file=$2
-    local database id relpath sha256
+    local database id relpath sha256 count=0
     while IFS=$'\t' read -r database id relpath sha256; do
         [[ -n "$database" ]] || continue
+        update_log "Applying SQL migration $database/$id..."
         apply_migration "$database" "$id" "$migrations_dir/$relpath" "$sha256"
+        ((count += 1))
     done < "$pending_file"
+    if (( count == 0 )); then
+        update_log 'No pending SQL migrations.'
+    else
+        update_log "Applied $count SQL migration(s)."
+    fi
 }
 
 has_service() { [[ ",${scope_services:-}," == *",$1,"* ]]; }
@@ -752,16 +759,22 @@ restore_snapshot() {
     previous_version=$(package_identity "$backup/omb.deb" "$prior") || return 1
 
     # PENDING also covers an interrupted rollback. Restore can resume after the DB rename.
+    update_log "Rolling back to $previous_version from $backup..."
     write_state PENDING "$backup" || return 1
+    update_log 'Stopping OMB services for rollback...'
     stop_services || return 1
     if ! installed_package_matches "$previous_version" "$prior" "$backup/omb.deb"; then
+        update_log "Reinstalling previous package omb $previous_version..."
         install_packages '' "$backup/omb.deb" --allow-downgrades --reinstall || return 1
         installed_package_matches "$previous_version" "$prior" "$backup/omb.deb" || return 1
     fi
     systemctl daemon-reload || return 1
+    update_log 'Restoring databases from backup snapshot...'
     swap_databases || return 1
     reset_failed_services || return 1
+    update_log 'Starting restored OMB services...'
     start_services || return 1
+    update_log 'Checking health of restored services...'
     health || return 1
     if [[ -f "$backup/menu.ipxe" ]]; then
         boot_menu > "$work/menu-after-rollback" || return 1
@@ -790,11 +803,14 @@ restore_snapshot() {
 prepare_upgrade() {
     local repo=$1 key=$2
     local pkg_meta pkg_path ubuntu old_sha kind field1
+    update_log 'Checking deployment lock state and package database...'
     assert_no_pending "$state"
     check_address
     [[ -z $(dpkg --audit) ]] || fail 'The host package database needs attention before the update.'
 
     ubuntu=$(detect_update_target)
+    update_log "Host OS verified: Ubuntu $ubuntu amd64."
+    update_log 'Verifying signed repository manifest and package checksum...'
     pkg_meta=$(resolve_repo_package "$repo" "$key" "$ubuntu")
     IFS=$'\t' read -r pkg_path pkg_sha new_version to target_channel <<< "$pkg_meta"
     stage_deb "$pkg_path" "$pkg_sha" "$work/new.deb"
@@ -807,6 +823,7 @@ prepare_upgrade() {
     old_sha=$(cat "$state/PACKAGE_SHA256")
     from=$(cat "$state/COMMIT")
     prior_channel=$(installed_channel)
+    update_log "Checking release transition: $old_version ($prior_channel) -> $new_version ($target_channel)."
     [[ ${OMB_UPDATE_EXPECT_CURRENT_VERSION:-$old_version} == "$old_version" &&
        ${OMB_UPDATE_EXPECT_CURRENT_COMMIT:-$from} == "$from" ]] ||
         fail 'The installed release changed after verification. Upload and check the archive again.'
@@ -821,6 +838,7 @@ prepare_upgrade() {
     installed_package_matches "$old_version" "$from" "$state/current.deb" ||
         fail 'The installed package does not match current.deb.'
 
+    update_log 'Inspecting package diff, SQL migrations, and update scope...'
     dpkg-deb -x "$state/current.deb" "$work/old-package"
     dpkg-deb -x "$work/new.deb" "$work/new-package"
 
@@ -836,6 +854,7 @@ prepare_upgrade() {
             DATABASES) scope_databases=$field1 ;;
         esac
     done < "$work/scope"
+    update_log "Planned update scope: services=${scope_services:-none}; databases=$scope_databases."
 }
 
 detect_update_target() (
@@ -860,6 +879,16 @@ update_progress() {
     fi
 }
 
+update_log() {
+    if [[ ${OMB_UPDATE_PROGRESS:-} == 1 ]]; then
+        if [[ ${OMB_UPDATE_LOG_STDERR:-} == 1 ]]; then
+            printf 'OMB_UPDATE_LOG=%s\n' "$1" >&2
+        else
+            printf 'OMB_UPDATE_LOG=%s\n' "$1"
+        fi
+    fi
+}
+
 upgrade() {
     local suffix
     prepare_upgrade "$1" "$2"
@@ -871,13 +900,16 @@ upgrade() {
     if has_service dnsmasq && systemctl is-active --quiet omb-dnsmasq.service; then
         dnsmasq_was_active=1
     fi
+    update_log 'Running pre-update health check...'
     health
 
     update_progress backup
     if [[ ! -d "$backups" ]]; then install -d -m 0700 "$backups"; fi
+    update_log 'Checking free disk space for backup...'
     check_backup_space
     backup=$(mktemp -d "$backups/offline.XXXXXXXX")
     suffix=$(printf '%s' "${backup##*.}" | tr '[:upper:]' '[:lower:]')
+    update_log "Creating rollback snapshot in $backup..."
     printf '%s %s %s %s %s %s\n' "$from" "$to" "$suffix" "$scope_services" "$scope_databases" "$dnsmasq_was_active" \
         > "$backup/metadata"
     printf '%s\n' "$prior_channel" > "$backup/channel"
@@ -889,8 +921,10 @@ upgrade() {
     boot_menu > "$backup/menu.ipxe"
     write_state PENDING "$backup"
     upgrade_paused=true
+    update_log 'Stopping OMB services...'
     stop_services
 
+    update_log 'Backing up service configuration...'
     if has_service control; then
         local cert_dir
         cert_dir=$(control_cert_dir)
@@ -904,22 +938,29 @@ upgrade() {
         install -m 0600 "$etc_omb_dir/boot.env" "$backup/"
     fi
     if has_database omb_control; then
+        update_log 'Backing up database omb_control...'
         snapshot_users omb_control > "$backup/users.json"
         backup_database omb_control omb-control "$restored_control" "$backup/control.dump"
     fi
     if has_database omb_images; then
+        update_log 'Backing up database omb_images...'
         snapshot_catalog omb_images > "$backup/catalog.sha256"
         backup_database omb_images omb-images "$restored_images" "$backup/images.dump"
     fi
     if has_database omb_boot; then
+        update_log 'Backing up database omb_boot...'
         snapshot_boot omb_boot > "$backup/boot.sha256"
         backup_database omb_boot omb-boot "$restored_boot" "$backup/boot.dump"
     fi
+    update_log 'Verifying backup snapshot...'
     verify_restored_data || fail 'Restored data differs from the backup source.'
     : > "$backup/READY"
+    update_log "Rollback snapshot ready: $backup"
 
     update_progress apply
+    update_log "Installing package omb $new_version via apt-get..."
     install_packages '' "$work/new.deb"
+    update_log 'Verifying installed package files...'
     installed_package_matches "$new_version" "$to" "$work/new.deb" || fail 'The updated package failed verification.'
     migrate_var_lib_omb_layout
     systemctl daemon-reload
@@ -927,8 +968,11 @@ upgrade() {
     apply_pending_migrations /usr/share/omb/migrations "$work/pending-migrations"
 
     update_progress verify
+    update_log 'Starting OMB services...'
     start_services
+    update_log 'Running post-update health check...'
     health
+    update_log 'Verifying users and published PXE menu...'
     if has_database omb_control; then
         snapshot_users omb_control > "$work/users-after"
         cmp -s "$backup/users.json" "$work/users-after" || fail 'User rows changed during the update.'

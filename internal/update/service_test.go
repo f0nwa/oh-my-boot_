@@ -21,8 +21,16 @@ type testInstaller struct {
 	committed bool
 }
 
-func (i *testInstaller) Check(context.Context, string) (Release, error) { return i.check() }
-func (i *testInstaller) Apply(_ string, _ Release, progress func(string)) error {
+func (i *testInstaller) Check(_ context.Context, _ string, onLine func(string, string)) (Release, error) {
+	if onLine != nil {
+		onLine("info", "checking repo")
+	}
+	return i.check()
+}
+func (i *testInstaller) Apply(_ string, _ Release, progress func(string), onLine func(string, string)) error {
+	if onLine != nil {
+		onLine("info", "applying update")
+	}
 	return i.apply(progress)
 }
 func (i *testInstaller) Pending() (bool, error) { return i.pending, nil }
@@ -90,6 +98,25 @@ func TestUpdateServiceInstallAndRestart(t *testing.T) {
 	if completed.FinishedAt == nil || completed.FinishedAt.Before(completedAfter) || completed.FinishedAt.After(time.Now()) {
 		t.Fatalf("installed finish time = %v", completed.FinishedAt)
 	}
+	if completed.LogBytes == 0 {
+		t.Fatalf("expected non-zero LogBytes after install")
+	}
+	logReq := httptest.NewRequest("GET", "/log?offset=0", nil)
+	logRec := httptest.NewRecorder()
+	svc.ServeHTTP(logRec, logReq)
+	if logRec.Code != 200 {
+		t.Fatalf("GET /log: status %d", logRec.Code)
+	}
+	var chunk LogChunk
+	if err := json.Unmarshal(logRec.Body.Bytes(), &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if chunk.ID != ready.ID || chunk.Size != completed.LogBytes || chunk.NextOffset != chunk.Size {
+		t.Fatalf("unexpected log chunk metadata: %+v", chunk)
+	}
+	if !bytes.Contains([]byte(chunk.Chunk), []byte("checking repo")) || !bytes.Contains([]byte(chunk.Chunk), []byte("applying update")) {
+		t.Fatalf("log chunk missing expected lines: %q", chunk.Chunk)
+	}
 	if !svc.BeginRestart() {
 		t.Fatal("updater cannot restart after installation")
 	}
@@ -149,8 +176,13 @@ func TestUpdateServiceFailures(t *testing.T) {
 			t.Fatal(got)
 		}
 		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) != 1 {
+		if err != nil || len(entries) > 2 {
 			t.Fatalf("leftovers: %v, %v", entries, err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != statusFilename && entry.Name() != logFilename {
+				t.Fatalf("unexpected leftover file: %s", entry.Name())
+			}
 		}
 	})
 }

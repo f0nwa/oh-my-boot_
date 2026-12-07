@@ -111,19 +111,29 @@ func (s *Service) stageArchive(ctx context.Context, source io.Reader) (Release, 
 		log.Printf("make update repository: %v", err)
 		return Release{}, 500, "service_error", ""
 	}
+	s.log.Append("info", "Extracting update archive...")
 	if err := extractUpdate(source, repo, maxExpandedBytes); err != nil {
 		log.Printf("extract update archive: %v", err)
+		s.log.Append("err", err.Error())
 		code, reason := archiveFailure(err)
 		return Release{}, code, reason, ""
 	}
-	release, err := s.installer.Check(ctx, repo)
+	s.log.Append("info", "Archive extracted. Running preflight checks...")
+	release, err := s.installer.Check(ctx, repo, s.log.Append)
 	if err != nil {
 		log.Printf("preflight OMB update: %v", err)
+		if detail := ErrorDetail(err); detail != "" {
+			s.log.Append("err", "Preflight failed: "+detail)
+		} else {
+			s.log.Append("err", "Preflight failed: "+err.Error())
+		}
 		return Release{}, 422, "verification_failed", ErrorDetail(err)
 	}
 	if err := os.Rename(dir, stage); err != nil {
 		log.Printf("publish update stage: %v", err)
+		s.log.Append("err", "Failed to publish update stage: "+err.Error())
 		return Release{}, 500, "service_error", ""
 	}
+	s.log.Append("ok", fmt.Sprintf("Archive verified: %s -> %s (%s).", release.Current, release.Target, release.Channel))
 	return release, 200, "", ""
 }

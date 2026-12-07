@@ -261,6 +261,64 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(rec)
 	})
+	mux.HandleFunc("GET /install-reports/{mac}/list", func(w http.ResponseWriter, r *http.Request) {
+		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		if !ok {
+			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			return
+		}
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			http.NotFound(w, r)
+			return
+		}
+		limit := maxInstallReportsPerMAC
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 && n <= maxInstallReportsPerMAC {
+				limit = n
+			}
+		}
+		list, err := dataStore.ListInstallReports(r.Context(), mac, limit)
+		if err != nil {
+			http.Error(w, "failed to list install reports", http.StatusInternalServerError)
+			return
+		}
+		if list == nil {
+			list = []InstallReportSummary{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(list)
+	})
+	mux.HandleFunc("GET /install-reports/{mac}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		if !ok {
+			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "invalid report id", http.StatusBadRequest)
+			return
+		}
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			http.NotFound(w, r)
+			return
+		}
+		rec, found, err := dataStore.GetInstallReport(r.Context(), mac, id)
+		if err != nil {
+			http.Error(w, "failed to load install report", http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(rec)
+	})
 	mux.HandleFunc("GET /transfers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(transfers.List())

@@ -960,6 +960,61 @@ func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot
 	return &rec, nil
 }
 
+// ListInstallReports fetches the saved installation report summaries (newest first)
+// for a machine MAC from omb-boot.
+func (c *BootClient) ListInstallReports(ctx context.Context, mac string) ([]boot.InstallReportSummary, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac)+"/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/list: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.InstallReportSummary
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// InstallReportByID fetches one saved structured installation report by MAC and ID
+// from omb-boot. Returns (nil, nil) when not found.
+func (c *BootClient) InstallReportByID(ctx context.Context, mac string, id int64) (*boot.InstallReportRecord, error) {
+	if id <= 0 {
+		return nil, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://unix/install-reports/%s/%d", url.PathEscape(mac), id), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/{id}: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var rec boot.InstallReportRecord
+	if err := json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
 func (c *BootClient) UbuntuSource(ctx context.Context) (autoinstall.SourceCatalog, error) {
 	var catalog autoinstall.SourceCatalog
 	err := localCall(ctx, c.http, http.MethodGet, "/ubuntu/source", nil, &catalog)

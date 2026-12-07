@@ -313,6 +313,7 @@ type pageData struct {
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport  *boot.InstallReportRecord
+	MachineInstallReports []boot.InstallReportSummary
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan

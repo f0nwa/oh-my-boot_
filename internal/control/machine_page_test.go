@@ -2,10 +2,12 @@ package control
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +319,177 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	s.machineInstallReportJSON(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("missing report status = %d, want 404", rec404.Code)
+	}
+}
+
+func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
+	mac := "bc:24:11:52:02:38"
+	otherMAC := "bc:24:11:52:02:39"
+	pub, err := boot.NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStore := boot.NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokStore)
+
+	t1 := time.Date(2026, 12, 7, 0, 0, 19, 0, time.UTC)
+	t2 := time.Date(2026, 12, 7, 2, 18, 11, 0, time.UTC)
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:            mac,
+		InstallationID: 12,
+		OSKind:         boot.InstallReportOSWindows,
+		Hostname:       "DESKTOP-OLD",
+		CreatedAt:      t1,
+		Detail: boot.InstallReportDetail{
+			ProblemDevices: []boot.InstallReportProblemDevice{
+				{Name: "PCI Device", Class: "Unknown", Status: "Error", InstanceID: `PCI\VEN_1AF4&DEV_1002`},
+			},
+			SetupErrLog: "2026-12-07 Error old",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
+	s := &Server{Boot: bootClient}
+
+	// Single report: history sidebar must stay hidden.
+	singleRep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	if err != nil || singleRep == nil {
+		t.Fatalf("LatestInstallReport err=%v rep=%v", err, singleRep)
+	}
+	singleList, err := bootClient.ListInstallReports(t.Context(), mac)
+	if err != nil || len(singleList) != 1 {
+		t.Fatalf("ListInstallReports single err=%v len=%d", err, len(singleList))
+	}
+	dataSingle := samplePageData(langRU)
+	dataSingle.MACFilter = mac
+	dataSingle.MachineInstallReport = singleRep
+	dataSingle.MachineInstallReports = singleList
+	bodySingle := renderPage("machine", dataSingle)
+	if strings.Contains(bodySingle, "install-report-history") {
+		t.Fatal("single report must not render history sidebar")
+	}
+
+	// Add second report and verify master-detail history UI + endpoints.
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:            mac,
+		InstallationID: 12,
+		OSKind:         boot.InstallReportOSWindows,
+		Hostname:       "WIN11-NEW",
+		CreatedAt:      t2,
+		Detail: boot.InstallReportDetail{
+			Drivers: []boot.InstallReportDriver{
+				{InfName: "oem0.inf", DeviceName: "VirtIO Net", Class: "Net", Provider: "Red Hat", Version: "100.96"},
+				{InfName: "oem1.inf", DeviceName: "VirtIO Balloon", Class: "System", Provider: "Red Hat", Version: "100.96"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	latest, err := bootClient.LatestInstallReport(t.Context(), mac)
+	if err != nil || latest == nil {
+		t.Fatalf("LatestInstallReport(2) err=%v rep=%v", err, latest)
+	}
+	list, err := bootClient.ListInstallReports(t.Context(), mac)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("ListInstallReports(2) err=%v len=%d", err, len(list))
+	}
+	if list[0].Hostname != "WIN11-NEW" || list[0].DriversCount != 2 || list[0].ProblemCount != 0 || list[0].HasSetupErr {
+		t.Fatalf("unexpected newest summary: %+v", list[0])
+	}
+	if list[1].Hostname != "DESKTOP-OLD" || list[1].DriversCount != 0 || list[1].ProblemCount != 1 || !list[1].HasSetupErr {
+		t.Fatalf("unexpected older summary: %+v", list[1])
+	}
+
+	dataRU := samplePageData(langRU)
+	dataRU.MACFilter = mac
+	dataRU.MachineInstallReport = latest
+	dataRU.MachineInstallReports = list
+	bodyRU := renderPage("machine", dataRU)
+	for _, want := range []string{
+		"install-report-dialog-has-history",
+		"install-report-history",
+		"История отчётов",
+		"WIN11-NEW",
+		"DESKTOP-OLD",
+		"последний",
+		"OEM: 2",
+		"пробл.: 1",
+		"setuperr",
+	} {
+		if !strings.Contains(bodyRU, want) {
+			t.Fatalf("RU history machine page missing %q", want)
+		}
+	}
+
+	dataEN := samplePageData(langEN)
+	dataEN.MACFilter = mac
+	dataEN.MachineInstallReport = latest
+	dataEN.MachineInstallReports = list
+	bodyEN := renderPage("machine", dataEN)
+	for _, want := range []string{
+		"Report history",
+		"History",
+		"latest",
+		"issues: 1",
+		"no issues",
+	} {
+		if !strings.Contains(bodyEN, want) {
+			t.Fatalf("EN history machine page missing %q", want)
+		}
+	}
+
+	// GET /events/machines/{mac}/install-reports/{id} returns older report.
+	oldID := list[1].ID
+	recByID := httptest.NewRecorder()
+	reqByID := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-reports/%d", mac, oldID), nil)
+	reqByID.SetPathValue("mac", mac)
+	reqByID.SetPathValue("id", strconv.FormatInt(oldID, 10))
+	s.machineInstallReportByID(recByID, reqByID)
+	if recByID.Code != http.StatusOK {
+		t.Fatalf("machineInstallReportByID status = %d body=%q", recByID.Code, recByID.Body.String())
+	}
+	var payload machineInstallReportPayload
+	if err := json.Unmarshal(recByID.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if payload.ID != oldID || payload.Hostname != "DESKTOP-OLD" || payload.OSLabel != "Windows" || len(payload.Detail.ProblemDevices) != 1 {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	wantDownloadURL := fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, oldID)
+	if payload.DownloadURL != wantDownloadURL {
+		t.Fatalf("download_url = %q, want %q", payload.DownloadURL, wantDownloadURL)
+	}
+
+	// Wrong MAC for existing report ID must return 404.
+	recWrongMAC := httptest.NewRecorder()
+	reqWrongMAC := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-reports/%d", otherMAC, oldID), nil)
+	reqWrongMAC.SetPathValue("mac", otherMAC)
+	reqWrongMAC.SetPathValue("id", strconv.FormatInt(oldID, 10))
+	s.machineInstallReportByID(recWrongMAC, reqWrongMAC)
+	if recWrongMAC.Code != http.StatusNotFound {
+		t.Fatalf("wrong MAC status = %d, want 404", recWrongMAC.Code)
+	}
+
+	// Download JSON by ?id=N returns the selected historical report.
+	recDL := httptest.NewRecorder()
+	reqDL := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, oldID), nil)
+	reqDL.SetPathValue("mac", mac)
+	s.machineInstallReportJSON(recDL, reqDL)
+	if recDL.Code != http.StatusOK {
+		t.Fatalf("install-report.json?id status = %d body=%q", recDL.Code, recDL.Body.String())
+	}
+	wantFilename := fmt.Sprintf("omb-install-report-%s-%d.json", strings.ReplaceAll(mac, ":", "-"), oldID)
+	if !strings.Contains(recDL.Header().Get("Content-Disposition"), wantFilename) {
+		t.Fatalf("unexpected Content-Disposition: %q, want %q", recDL.Header().Get("Content-Disposition"), wantFilename)
+	}
+	var dl boot.InstallReportRecord
+	if err := json.Unmarshal(recDL.Body.Bytes(), &dl); err != nil {
+		t.Fatalf("decode downloaded historical report: %v", err)
+	}
+	if dl.ID != oldID || dl.Hostname != "DESKTOP-OLD" {
+		t.Fatalf("unexpected downloaded historical report: %+v", dl)
 	}
 }

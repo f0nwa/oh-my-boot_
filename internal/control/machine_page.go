@@ -750,6 +750,11 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		if rep, err := s.Boot.LatestInstallReport(r.Context(), mac); err == nil {
 			data.MachineInstallReport = rep
 		}
+		if data.MachineInstallReport != nil {
+			if list, err := s.Boot.ListInstallReports(r.Context(), mac); err == nil {
+				data.MachineInstallReports = list
+			}
+		}
 	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
@@ -844,8 +849,71 @@ func (s *Server) machineDelete(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/events?message="+url.QueryEscape(message), http.StatusSeeOther)
 }
 
-// machineInstallReportJSON downloads the latest structured OS installation report
-// for a machine as a formatted JSON attachment.
+func installReportOSLabel(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "windows":
+		return "Windows"
+	case "ubuntu":
+		return "Ubuntu"
+	default:
+		return strings.TrimSpace(kind)
+	}
+}
+
+type machineInstallReportPayload struct {
+	ID               int64                    `json:"id"`
+	MAC              string                   `json:"mac"`
+	OSKind           string                   `json:"os_kind"`
+	OSLabel          string                   `json:"os_label"`
+	Hostname         string                   `json:"hostname"`
+	CreatedAtDisplay string                   `json:"created_at_display"`
+	DownloadURL      string                   `json:"download_url"`
+	Detail           boot.InstallReportDetail `json:"detail"`
+}
+
+// machineInstallReportByID returns a single saved OS installation report as
+// JSON for switching between historical reports inside the machine dialog.
+func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(r.PathValue("mac"))
+	if !macAddress.MatchString(mac) {
+		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
+		return
+	}
+	if s.Boot == nil {
+		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	rep, err := s.Boot.InstallReportByID(r.Context(), mac, id)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
+		return
+	}
+	if rep == nil {
+		http.NotFound(w, r)
+		return
+	}
+	payload := machineInstallReportPayload{
+		ID:               rep.ID,
+		MAC:              rep.MAC,
+		OSKind:           rep.OSKind,
+		OSLabel:          installReportOSLabel(rep.OSKind),
+		Hostname:         rep.Hostname,
+		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
+		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
+		Detail:           rep.Detail,
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// machineInstallReportJSON downloads a structured OS installation report
+// (latest by default, or specific ?id=N) for a machine as a formatted JSON attachment.
 func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request) {
 	mac := strings.ToLower(r.PathValue("mac"))
 	if !macAddress.MatchString(mac) {
@@ -856,7 +924,21 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
 	}
-	rep, err := s.Boot.LatestInstallReport(r.Context(), mac)
+	var (
+		rep      *boot.InstallReportRecord
+		err      error
+		reportID int64
+	)
+	if rawID := strings.TrimSpace(r.URL.Query().Get("id")); rawID != "" {
+		reportID, err = strconv.ParseInt(rawID, 10, 64)
+		if err != nil || reportID <= 0 {
+			http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
+			return
+		}
+		rep, err = s.Boot.InstallReportByID(r.Context(), mac, reportID)
+	} else {
+		rep, err = s.Boot.LatestInstallReport(r.Context(), mac)
+	}
 	if err != nil {
 		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
 		return
@@ -872,6 +954,9 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 	}
 	out = append(out, '\n')
 	filename := "omb-install-report-" + strings.ReplaceAll(mac, ":", "-") + ".json"
+	if reportID > 0 {
+		filename = fmt.Sprintf("omb-install-report-%s-%d.json", strings.ReplaceAll(mac, ":", "-"), reportID)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))

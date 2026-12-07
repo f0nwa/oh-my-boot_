@@ -64,11 +64,27 @@ type InstallReportRecord struct {
 	Detail         InstallReportDetail `json:"detail"`
 }
 
+// InstallReportSummary is a lightweight header for listing a machine's saved
+// installation reports without transferring full driver/log payloads.
+type InstallReportSummary struct {
+	ID             int64     `json:"id"`
+	MAC            string    `json:"mac"`
+	InstallationID int64     `json:"installation_id,omitempty"`
+	OSKind         string    `json:"os_kind"`
+	Hostname       string    `json:"hostname,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	DriversCount   int       `json:"drivers_count"`
+	ProblemCount   int       `json:"problem_count"`
+	HasSetupErr    bool      `json:"has_setup_err"`
+}
+
 // InstallReportDataStore optionally persists structured installation reports
 // alongside single-use tokens.
 type InstallReportDataStore interface {
 	SaveInstallReport(ctx context.Context, rec InstallReportRecord) error
 	LatestInstallReport(ctx context.Context, mac string) (InstallReportRecord, bool, error)
+	ListInstallReports(ctx context.Context, mac string, limit int) ([]InstallReportSummary, error)
+	GetInstallReport(ctx context.Context, mac string, id int64) (InstallReportRecord, bool, error)
 }
 
 // InstallReportToken tracks a single-use installation completion token issued
@@ -394,6 +410,54 @@ func (m *MemoryInstallReportTokenStore) LatestInstallReport(_ context.Context, m
 	return list[len(list)-1], true, nil
 }
 
+func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, mac string, limit int) ([]InstallReportSummary, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return nil, nil
+	}
+	if limit <= 0 || limit > maxInstallReportsPerMAC {
+		limit = maxInstallReportsPerMAC
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.reports[norm]
+	if len(list) == 0 {
+		return nil, nil
+	}
+	n := min(len(list), limit)
+	out := make([]InstallReportSummary, 0, n)
+	for i := len(list) - 1; i >= 0 && len(out) < n; i-- {
+		rec := list[i]
+		out = append(out, InstallReportSummary{
+			ID:             rec.ID,
+			MAC:            rec.MAC,
+			InstallationID: rec.InstallationID,
+			OSKind:         rec.OSKind,
+			Hostname:       rec.Hostname,
+			CreatedAt:      rec.CreatedAt,
+			DriversCount:   len(rec.Detail.Drivers),
+			ProblemCount:   len(rec.Detail.ProblemDevices),
+			HasSetupErr:    strings.TrimSpace(rec.Detail.SetupErrLog) != "",
+		})
+	}
+	return out, nil
+}
+
+func (m *MemoryInstallReportTokenStore) GetInstallReport(_ context.Context, mac string, id int64) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok || id <= 0 {
+		return InstallReportRecord{}, false, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.reports[norm] {
+		if rec.ID == id {
+			return rec, true, nil
+		}
+	}
+	return InstallReportRecord{}, false, nil
+}
+
 func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportRecord) error {
 	clean, err := validateInstallReportRecord(rec)
 	if err != nil {
@@ -443,6 +507,77 @@ func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (Ins
 		 ORDER BY created_at DESC, id DESC
 		 LIMIT 1`,
 		norm,
+	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.CreatedAt, &rawJSON)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstallReportRecord{}, false, nil
+	}
+	if err != nil {
+		return InstallReportRecord{}, false, err
+	}
+	if len(rawJSON) > 0 {
+		_ = json.Unmarshal(rawJSON, &rec.Detail)
+	}
+	return rec, true, nil
+}
+
+func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit int) ([]InstallReportSummary, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return nil, nil
+	}
+	if limit <= 0 || limit > maxInstallReportsPerMAC {
+		limit = maxInstallReportsPerMAC
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	rows, err := s.Pool.Query(ctx,
+		`SELECT id, mac, installation_id, os_kind, hostname, created_at,
+		        CASE WHEN jsonb_typeof(report_json->'drivers') = 'array'
+		             THEN jsonb_array_length(report_json->'drivers') ELSE 0 END,
+		        CASE WHEN jsonb_typeof(report_json->'problem_devices') = 'array'
+		             THEN jsonb_array_length(report_json->'problem_devices') ELSE 0 END,
+		        COALESCE(NULLIF(BTRIM(report_json->>'setuperr_log'), '') IS NOT NULL, FALSE)
+		   FROM install_reports
+		  WHERE mac = $1
+		  ORDER BY created_at DESC, id DESC
+		  LIMIT $2`,
+		norm, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InstallReportSummary
+	for rows.Next() {
+		var item InstallReportSummary
+		if err := rows.Scan(
+			&item.ID, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.CreatedAt,
+			&item.DriversCount, &item.ProblemCount, &item.HasSetupErr,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s PostgresStore) GetInstallReport(ctx context.Context, mac string, id int64) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok || id <= 0 {
+		return InstallReportRecord{}, false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var rec InstallReportRecord
+	var rawJSON []byte
+	err := s.Pool.QueryRow(ctx,
+		`SELECT id, mac, installation_id, os_kind, hostname, created_at, report_json
+		   FROM install_reports
+		  WHERE mac = $1 AND id = $2`,
+		norm, id,
 	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.CreatedAt, &rawJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportRecord{}, false, nil

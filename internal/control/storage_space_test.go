@@ -252,7 +252,7 @@ func TestArtifactDriversSummaryCountsAndSharePct(t *testing.T) {
 		},
 	})
 
-	if view.ArtifactCounts != (artifactCategoryCounts{Total: 5, BootWIM: 2, Drivers: 2, Ubuntu: 1, Cache: 0, Orphan: 1}) {
+	if view.ArtifactCounts != (artifactCategoryCounts{Total: 5, BootWIM: 2, Drivers: 2, Ubuntu: 1, Orphan: 1}) {
 		t.Fatalf("unexpected ArtifactCounts: %+v", view.ArtifactCounts)
 	}
 	var foundDrv, foundPkg bool

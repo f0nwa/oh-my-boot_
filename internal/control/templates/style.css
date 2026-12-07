@@ -817,7 +817,6 @@ td .mono.muted{color:var(--muted)}
 .seg-omb{background:var(--accent)}
 .seg-drv{background:#3B82F6}
 .seg-ubuntu{background:#10B981}
-.seg-cache{background:#8B5CF6}
 .seg-folder{background:#64748B}
 .seg-rest{background:var(--line-strong)}
 .disk-legend{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:10px;font-size:12px;color:var(--muted)}

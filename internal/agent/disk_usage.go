@@ -37,7 +37,6 @@ type DiskUsageReport struct {
 	WindowsAnswersBytes  int64             `json:"windows_answers_bytes"`
 	UbuntuSources        map[int64]int64   `json:"ubuntu_sources"`
 	DriverPackagesBytes  int64             `json:"driver_packages_bytes"`
-	UEFICAUSBBytes       int64             `json:"uefica_usb_bytes"`
 	CollectedAt          time.Time         `json:"collected_at"`
 }
 
@@ -50,7 +49,6 @@ type DiskUsageRoots struct {
 	WindowsAnswers       string
 	UbuntuSources        string
 	Drivers              string
-	UEFICAUSB            string
 }
 
 // DiskUsageCollector computes local artifact usage with short-lived caching.
@@ -107,7 +105,6 @@ func (c *DiskUsageCollector) Collect(ctx context.Context) (DiskUsageReport, erro
 		WindowsAnswersBytes:  collectDirBytes(ctx, c.Roots.WindowsAnswers),
 		UbuntuSources:        collectNumericChildBytes(ctx, c.Roots.UbuntuSources),
 		DriverPackagesBytes:  collectDirBytes(ctx, c.Roots.Drivers),
-		UEFICAUSBBytes:       collectDirBytes(ctx, c.Roots.UEFICAUSB),
 		CollectedAt:          now,
 	}
 	if err := ctx.Err(); err != nil {
@@ -132,7 +129,6 @@ func (c *DiskUsageCollector) collectFilesystems() []LocalFilesystem {
 		c.Roots.WindowsDriverWIMs,
 		c.Roots.UbuntuSources,
 		c.Roots.Drivers,
-		c.Roots.UEFICAUSB,
 		c.Roots.WindowsDriverConfigs,
 		c.Roots.WindowsAnswers,
 	}

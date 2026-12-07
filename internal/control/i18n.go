@@ -166,7 +166,6 @@ var englishMessages = map[string]string{
 	"Соберите архив USB заново": "Build the USB archive again",
 	"Сборка USB запущена в фоне": "USB archive build started in the background",
 	"Архив USB готов": "USB archive is ready",
-	"Сборка USB UEFI CA": "Build a UEFI CA USB drive",
 	"Не удалось проверить архив USB": "Could not check the USB archive",
 	"Настройки PXE-сети уже применяются": "PXE network settings are already being applied",
 	"Применение настроек PXE-сети": "Apply PXE network settings",
@@ -2043,7 +2042,6 @@ var englishMessages = map[string]string{
 	"Название, файл, тип, хранилище или автор":       "Title, file, type, storage or author",
 	"Пакеты драйверов WinPE":                         "WinPE driver packages",
 	"Файлы ответов Windows (XML)":                    "Windows answer files (XML)",
-	"Кэш флешки UEFI CA":                             "UEFI CA USB cache",
 	"Сведения о локальном диске временно недоступны": "Local disk details are temporarily unavailable",
 
 	"Рассчитан на":               "Designed for",

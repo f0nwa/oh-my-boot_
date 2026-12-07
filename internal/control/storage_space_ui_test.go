@@ -120,7 +120,6 @@ func TestStoragesPageRendersLocalDiskStorageBreakdownAndArtifacts(t *testing.T) 
 			WindowsDriverWIMs:   map[string]int64{wimKey: 680 << 20},
 			UbuntuSources:       map[int64]int64{4: 412 << 20},
 			DriverPackagesBytes: 520 << 20,
-			UEFICAUSBBytes:      440 << 20,
 		},
 	})
 
@@ -141,6 +140,9 @@ func TestStoragesPageRendersLocalDiskStorageBreakdownAndArtifacts(t *testing.T) 
 		if !strings.Contains(body, want) {
 			t.Fatalf("/storages lacks %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, "UEFI CA USB") {
+		t.Fatalf("/storages must not render removed UEFI CA USB legend:\n%s", body)
 	}
 
 	// Ensure observer receives filter links and no new <details> blocks exist inside the space cards.
@@ -180,7 +182,6 @@ func TestSystemOverviewRendersUpdatedStoragesCard(t *testing.T) {
 		report: agent.DiskUsageReport{
 			Filesystems:     []agent.LocalFilesystem{{ID: "d1", MountSample: "/srv/omb/tftp", TotalBytes: 48 << 30, FreeBytes: 18 << 30}},
 			WindowsProfiles: map[int64]int64{17: 580 << 20},
-			UEFICAUSBBytes:  440 << 20,
 		},
 	})
 	body := libraryGet(t, s, "/system")
@@ -188,6 +189,9 @@ func TestSystemOverviewRendersUpdatedStoragesCard(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/system lacks %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, "Ubuntu, USB)") {
+		t.Fatalf("/system must not mention removed USB cache:\n%s", body)
 	}
 }
 
@@ -201,7 +205,6 @@ func TestStorageSpacePagesEnglishTranslation(t *testing.T) {
 			WindowsDriverWIMs:   map[string]int64{wimKey: 680 << 20},
 			UbuntuSources:       map[int64]int64{4: 412 << 20},
 			DriverPackagesBytes: 520 << 20,
-			UEFICAUSBBytes:      440 << 20,
 		},
 	})
 	for _, path := range []string{"/storages", "/system"} {

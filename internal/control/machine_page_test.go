@@ -500,3 +500,61 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 		t.Fatalf("unexpected downloaded historical report: %+v", dl)
 	}
 }
+
+func TestInstallReportBenignSetupErrNoiseIsClean(t *testing.T) {
+	benign := "2026-12-06 23:56:51, Error                 [setup.exe] System disks found\n"
+	if boot.HasSignificantSetupErr("") {
+		t.Fatal("empty log must not be significant")
+	}
+	if boot.HasSignificantSetupErr(benign) {
+		t.Fatal("benign System disks found line must not be treated as error")
+	}
+	if !boot.HasSignificantSetupErr(benign + "2026-12-06 23:57:01, Error [0x060431] IBS Failed to inject driver") {
+		t.Fatal("real error alongside benign line must be treated as error")
+	}
+
+	mac := "bc:24:11:52:02:40"
+	pub, err := boot.NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStore := boot.NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokStore)
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:      mac,
+		OSKind:   boot.InstallReportOSWindows,
+		Hostname: "WIN11-CLEAN",
+		Detail:   boot.InstallReportDetail{SetupErrLog: benign},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
+	list, err := bootClient.ListInstallReports(t.Context(), mac)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListInstallReports err=%v len=%d", err, len(list))
+	}
+	if list[0].HasSetupErr {
+		t.Fatalf("benign setuperr.log must have HasSetupErr=false: %+v", list[0])
+	}
+	rep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	if err != nil || rep == nil {
+		t.Fatalf("LatestInstallReport err=%v rep=%v", err, rep)
+	}
+	data := samplePageData(langRU)
+	data.MACFilter = mac
+	data.MachineInstallReport = rep
+	data.MachineInstallReports = list
+	body := renderPage("machine", data)
+	for _, want := range []string{
+		"setuperr.log: чисто",
+		"Значимых ошибок установки не обнаружено",
+		"[setup.exe] System disks found",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("benign setuperr.log page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "setuperr.log: есть ошибки") {
+		t.Fatal("benign setuperr.log must not show error badge")
+	}
+}

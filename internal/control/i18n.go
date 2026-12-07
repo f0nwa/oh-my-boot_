@@ -3118,6 +3118,7 @@ var englishMessages = map[string]string{
 	"Поставщик": "Provider",
 	"Сторонние OEM-драйверы не обнаружены (использованы встроенные драйверы Windows).":                  "No third-party OEM drivers found (built-in Windows drivers are used).",
 	"Файл C:\\Windows\\Panther\\setuperr.log пуст (ошибок установки Windows не зафиксировано).":         "C:\\Windows\\Panther\\setuperr.log is empty (no Windows Setup errors recorded).",
+	"Значимых ошибок установки не обнаружено — в журнале только известные служебные сообщения Windows Setup.": "No significant setup errors found — the log contains only known benign Windows Setup messages.",
 	"Передано по одноразовому HTTP-токену, задача OMBReport удалена.":                                   "Sent via one-time HTTP token; OMBReport task removed.",
 	"Хранятся до 20 последних отчётов на машину, задача OMBReport удалена.":                             "Up to 20 latest reports are kept per machine; OMBReport task removed.",
 	"История отчётов":                                                                                   "Report history",

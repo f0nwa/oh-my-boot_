@@ -53,6 +53,40 @@ type InstallReportDetail struct {
 	SetupErrLog    string                       `json:"setuperr_log,omitempty"`
 }
 
+var benignSetupErrSubstrings = []string{
+	"[setup.exe] System disks found",
+}
+
+// HasSignificantSetupErr reports whether raw setuperr.log text contains at
+// least one non-empty line other than known benign Windows Setup noise
+// (for example, Windows 11 24H2/26H2 logging "[setup.exe] System disks found"
+// at Error level on every clean installation).
+func HasSignificantSetupErr(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		benign := false
+		for _, sub := range benignSetupErrSubstrings {
+			if strings.Contains(trimmed, sub) {
+				benign = true
+				break
+			}
+		}
+		if !benign {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSignificantSetupErr reports whether the report's setuperr.log contains
+// real setup errors beyond known benign Windows Setup messages.
+func (d InstallReportDetail) HasSignificantSetupErr() bool {
+	return HasSignificantSetupErr(d.SetupErrLog)
+}
+
 // InstallReportRecord is a persisted installation report for a machine MAC.
 type InstallReportRecord struct {
 	ID             int64               `json:"id"`
@@ -437,7 +471,7 @@ func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, ma
 			CreatedAt:      rec.CreatedAt,
 			DriversCount:   len(rec.Detail.Drivers),
 			ProblemCount:   len(rec.Detail.ProblemDevices),
-			HasSetupErr:    strings.TrimSpace(rec.Detail.SetupErrLog) != "",
+			HasSetupErr:    rec.Detail.HasSignificantSetupErr(),
 		})
 	}
 	return out, nil
@@ -536,7 +570,7 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 		             THEN jsonb_array_length(report_json->'drivers') ELSE 0 END,
 		        CASE WHEN jsonb_typeof(report_json->'problem_devices') = 'array'
 		             THEN jsonb_array_length(report_json->'problem_devices') ELSE 0 END,
-		        COALESCE(NULLIF(BTRIM(report_json->>'setuperr_log'), '') IS NOT NULL, FALSE)
+		        COALESCE(report_json->>'setuperr_log', '')
 		   FROM install_reports
 		  WHERE mac = $1
 		  ORDER BY created_at DESC, id DESC
@@ -550,12 +584,14 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 	var out []InstallReportSummary
 	for rows.Next() {
 		var item InstallReportSummary
+		var setupErrLog string
 		if err := rows.Scan(
 			&item.ID, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.CreatedAt,
-			&item.DriversCount, &item.ProblemCount, &item.HasSetupErr,
+			&item.DriversCount, &item.ProblemCount, &setupErrLog,
 		); err != nil {
 			return nil, err
 		}
+		item.HasSetupErr = HasSignificantSetupErr(setupErrLog)
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {

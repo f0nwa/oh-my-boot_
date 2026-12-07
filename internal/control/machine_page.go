@@ -873,6 +873,7 @@ type machineInstallReportPayload struct {
 	Hostname         string                   `json:"hostname"`
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
+	HasSetupErr      bool                     `json:"has_setup_err"`
 	Detail           boot.InstallReportDetail `json:"detail"`
 }
 
@@ -910,6 +911,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		Hostname:         rep.Hostname,
 		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
 		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
+		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

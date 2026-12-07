@@ -98,6 +98,7 @@
         noProblems: reportPanel.getAttribute('data-i18n-no-problems') || '',
         noDrivers: reportPanel.getAttribute('data-i18n-no-drivers') || '',
         emptyLog: reportPanel.getAttribute('data-i18n-empty-log') || '',
+        benignLog: reportPanel.getAttribute('data-i18n-benign-log') || '',
         device: reportPanel.getAttribute('data-i18n-device') || 'Device',
         cls: reportPanel.getAttribute('data-i18n-class') || 'Class',
         status: reportPanel.getAttribute('data-i18n-status') || 'Status',
@@ -135,7 +136,7 @@
         return span;
       }
 
-      function renderKPIs(drivers, problems, logText) {
+      function renderKPIs(drivers, problems, hasSetupErr) {
         if (!kpisEl) return;
         kpisEl.replaceChildren();
         kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.oem + ' ' + drivers.length));
@@ -144,7 +145,7 @@
         } else {
           kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.allOk));
         }
-        if (logText) {
+        if (hasSetupErr) {
           kpisEl.appendChild(pillWithDot('pill-bad', 'dot-error', 'setuperr.log: ' + i18n.hasErr));
         } else {
           kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', 'setuperr.log: ' + i18n.clean));
@@ -216,10 +217,15 @@
         driversPanel.appendChild(wrap);
       }
 
-      function renderLog(logText) {
+      function renderLog(logText, hasSetupErr) {
         logPanel.replaceChildren();
-        if (logText) {
+        if (hasSetupErr) {
           logPanel.appendChild(el('pre', 'install-report-log', logText));
+        } else if (logText) {
+          if (i18n.benignLog) {
+            logPanel.appendChild(el('p', 'hint', i18n.benignLog));
+          }
+          logPanel.appendChild(el('pre', 'install-report-log muted', logText));
         } else {
           logPanel.appendChild(el('pre', 'install-report-log muted', i18n.emptyLog));
         }
@@ -259,6 +265,7 @@
         var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
         var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
         var logText = detail.setuperr_log || '';
+        var hasSetupErr = Boolean(data.has_setup_err);
 
         clearError();
         if (headingEl) {
@@ -270,7 +277,7 @@
           if (data.os_label) parts.push(data.os_label);
           metaEl.textContent = parts.join(' · ');
         }
-        renderKPIs(drivers, problems, logText);
+        renderKPIs(drivers, problems, hasSetupErr);
         if (problemsCountEl) {
           problemsCountEl.textContent = String(problems.length);
           problemsCountEl.className = 'tab-count' + (problems.length ? ' tab-count-bad' : '');
@@ -283,7 +290,7 @@
         }
         renderProblems(problems);
         renderDrivers(drivers);
-        renderLog(logText);
+        renderLog(logText, hasSetupErr);
         switchReportTab(activeTab);
       }
 

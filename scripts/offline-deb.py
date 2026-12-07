@@ -456,6 +456,31 @@ def stage_package_tree(
         stage_file(key_path, package, "usr/share/omb/release-public.pem")
 
 
+PREINST_SCRIPT = """#!/bin/sh
+set -e
+
+case "$1" in
+    install|upgrade)
+        os_release="${OMB_OS_RELEASE:-/etc/os-release}"
+        os_id=""
+        os_version_id=""
+        if [ -r "$os_release" ]; then
+            os_id=$(sed -n 's/^ID=//p' "$os_release" | head -n 1 | tr -d "\\"'")
+            os_version_id=$(sed -n 's/^VERSION_ID=//p' "$os_release" | head -n 1 | tr -d "\\"'")
+        fi
+        if [ "$os_id" != "ubuntu" ] || { [ "$os_version_id" != "24.04" ] && [ "$os_version_id" != "26.04" ]; }; then
+            if [ "${OMB_FORCE_OS:-0}" = "1" ]; then
+                echo "omb: warning: unsupported OS (${os_id:-unknown} ${os_version_id:-unknown}), continuing because OMB_FORCE_OS=1" >&2
+            else
+                echo "omb: unsupported OS: ${os_id:-unknown} ${os_version_id:-unknown}. Supported: Ubuntu 24.04 or 26.04 amd64 (set OMB_FORCE_OS=1 to override)." >&2
+                exit 1
+            fi
+        fi
+        ;;
+esac
+exit 0
+"""
+
 POSTINST_SCRIPT = """#!/bin/sh
 set -e
 
@@ -656,6 +681,9 @@ def build_package(
         " Server binaries, systemd units and inputs for OMB site provisioning.\n",
         encoding="utf-8",
     )
+    preinst = control / "preinst"
+    preinst.write_text(PREINST_SCRIPT, encoding="utf-8")
+    preinst.chmod(0o755)
     postinst = control / "postinst"
     postinst.write_text(POSTINST_SCRIPT, encoding="utf-8")
     postinst.chmod(0o755)

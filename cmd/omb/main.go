@@ -194,6 +194,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		debPath := fs.String("deb", "", "path to a local omb_*_amd64.deb file for offline/manual update")
 		checksums := fs.String("checksums", "", "path to SHA256SUMS for --deb (defaults to SHA256SUMS next to the .deb)")
 		yes := fs.Bool("yes", false, "skip confirmation prompt")
+		forceOS := fs.Bool("force-os", false, "allow update on OS versions other than Ubuntu 24.04 / 26.04")
 		if err := fs.Parse(reorderArgs(rest, map[string]bool{
 			"lang": true, "channel": true, "version": true, "repo": true, "deb": true, "checksums": true,
 		})); err != nil {
@@ -218,6 +219,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			DebPath:   *debPath,
 			Checksums: *checksums,
 			Yes:       *yes,
+			ForceOS:   *forceOS,
 		}); err != nil {
 			app.PrintError(err.Error())
 			return 1

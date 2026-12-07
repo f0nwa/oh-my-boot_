@@ -326,8 +326,12 @@ else
 fi
 
 # 5. Install .deb via apt-get
-DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update
-DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends "$deb_file"
+apt_env=(DEBIAN_FRONTEND=noninteractive)
+if [[ "$force_os" == "true" ]]; then
+    apt_env+=(OMB_FORCE_OS=1)
+fi
+env "${apt_env[@]}" apt-get -o DPkg::Lock::Timeout=60 update
+env "${apt_env[@]}" apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends "$deb_file"
 
 # 6. Hand off to omb-setup
 [[ -x "$OMB_SETUP_BIN" ]] || die "omb-setup binary not found or not executable: $OMB_SETUP_BIN"

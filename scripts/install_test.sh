@@ -49,7 +49,7 @@ EOF
 
     cat >"$dir/bin/apt-get" <<EOF
 #!/usr/bin/env bash
-printf 'DEBIAN_FRONTEND=%s apt-get' "\${DEBIAN_FRONTEND:-}" >>"$dir/logs/apt-get.log"
+printf 'OMB_FORCE_OS=%s DEBIAN_FRONTEND=%s apt-get' "\${OMB_FORCE_OS:-}" "\${DEBIAN_FRONTEND:-}" >>"$dir/logs/apt-get.log"
 for arg in "\$@"; do
     printf ' %s' "\$arg" >>"$dir/logs/apt-get.log"
 done
@@ -188,7 +188,7 @@ fi
 grep -Fq -- "--force-os" "$t4/out" || fail "t4: error message should mention --force-os"
 test ! -e "$t4/logs/apt-get.log" || fail "t4: apt-get must not run on rejected OS"
 run_installer "$t4" "$t4/os-release" --force-os --deb "$t4/omb_0.2.0_amd64.deb"
-grep -Fq "apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends" "$t4/logs/apt-get.log" || fail "t4: --force-os should allow Ubuntu 22.04"
+grep -Fq "OMB_FORCE_OS=1 DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends" "$t4/logs/apt-get.log" || fail "t4: --force-os should pass OMB_FORCE_OS=1 to apt-get"
 
 # 5. Rejects Debian without --force-os, accepts with --force-os
 t5="$work/t5"

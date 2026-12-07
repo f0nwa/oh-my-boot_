@@ -803,7 +803,7 @@ class OfflineDebTestCase(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            for name in ("prerm", "postrm"):
+            for name in ("preinst", "prerm", "postrm"):
                 script_path = ctrl_dir / name
                 self.assertTrue(script_path.is_file(), msg=f"missing DEBIAN/{name}")
                 self.assertTrue(script_path.stat().st_mode & 0o100, msg=f"DEBIAN/{name} not executable")
@@ -816,6 +816,35 @@ class OfflineDebTestCase(unittest.TestCase):
             self.assertIn("purge)", postrm_txt)
             self.assertIn("smb.conf.distribution", postrm_txt)
             self.assertIn("mountpoint -q", postrm_txt)
+
+            # Verify DEBIAN/preinst OS guard behavior across supported/unsupported OSes and OMB_FORCE_OS=1.
+            preinst_path = ctrl_dir / "preinst"
+            for os_id, ver, action, force, want_ok in [
+                ("ubuntu", "24.04", "install", "0", True),
+                ("ubuntu", "26.04", "upgrade", "0", True),
+                ("ubuntu", "22.04", "install", "0", False),
+                ("debian", "12", "upgrade", "0", False),
+                ("ubuntu", "22.04", "install", "1", True),
+                ("debian", "12", "abort-upgrade", "0", True),
+            ]:
+                os_rel = root / f"os-release-{os_id}-{ver}-{action}-{force}"
+                os_rel.write_text(f'ID={os_id}\nVERSION_ID="{ver}"\n', encoding="utf-8")
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "OMB_OS_RELEASE": str(os_rel),
+                    "OMB_FORCE_OS": force,
+                }
+                res = subprocess.run(
+                    ["sh", str(preinst_path), action],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                if want_ok:
+                    self.assertEqual(res.returncode, 0, msg=f"preinst failed for {os_id} {ver} {action} force={force}: {res.stderr}")
+                else:
+                    self.assertNotEqual(res.returncode, 0, msg=f"preinst unexpectedly passed for {os_id} {ver} {action}")
+                    self.assertIn("OMB_FORCE_OS=1", res.stderr)
 
 
 if __name__ == "__main__":

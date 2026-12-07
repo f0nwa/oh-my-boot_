@@ -245,7 +245,7 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
 	s := &Server{Boot: bootClient}
 
-	// Render RU card and dialog.
+	// Render RU inline report panel.
 	data := samplePageData(langRU)
 	data.MACFilter = mac
 	rep, err := bootClient.LatestInstallReport(t.Context(), mac)
@@ -255,13 +255,12 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	data.MachineInstallReport = rep
 	bodyRU := renderPage("machine", data)
 	for _, want := range []string{
-		`class="card install-report-card"`,
-		"Последний отчёт об установке ОС",
+		`id="machine-install-report-panel"`,
+		"История отчётов",
 		"DESKTOP-T14G4",
 		"Драйверов OEM: 1",
 		"Без драйвера / с ошибкой: 1",
 		"setuperr.log: есть ошибки",
-		`id="machine-install-report-dialog"`,
 		"PCI Encryption Controller",
 		"oem1.inf",
 		"2026-12-04 Error CBS",
@@ -274,18 +273,21 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	if strings.Contains(bodyRU, "<details") {
 		t.Fatal("install report UI must not use <details>")
 	}
+	if strings.Contains(bodyRU, `id="machine-install-report-dialog"`) {
+		t.Fatal("install report UI must be rendered inline, not in a modal dialog")
+	}
 
-	// Render EN card and dialog.
+	// Render EN inline report panel.
 	dataEN := samplePageData(langEN)
 	dataEN.MACFilter = mac
 	dataEN.MachineInstallReport = rep
 	bodyEN := renderPage("machine", dataEN)
 	for _, want := range []string{
-		"Latest OS installation report",
+		"Report history",
+		"OS installation report",
 		"OEM drivers: 1",
 		"Missing driver / error: 1",
 		"setuperr.log: has errors",
-		"Open report",
 		"Download JSON",
 	} {
 		if !strings.Contains(bodyEN, want) {
@@ -353,7 +355,7 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
 	s := &Server{Boot: bootClient}
 
-	// Single report: history sidebar must stay hidden.
+	// Only reports (no boot sessions): reports split shown without redundant tab bar.
 	singleRep, err := bootClient.LatestInstallReport(t.Context(), mac)
 	if err != nil || singleRep == nil {
 		t.Fatalf("LatestInstallReport err=%v rep=%v", err, singleRep)
@@ -367,11 +369,14 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 	dataSingle.MachineInstallReport = singleRep
 	dataSingle.MachineInstallReports = singleList
 	bodySingle := renderPage("machine", dataSingle)
-	if strings.Contains(bodySingle, "install-report-history") {
-		t.Fatal("single report must not render history sidebar")
+	if strings.Contains(bodySingle, "machine-history-tabs") {
+		t.Fatal("page without boot sessions must not render redundant switcher tabs")
+	}
+	if !strings.Contains(bodySingle, `id="machine-install-report-panel"`) {
+		t.Fatal("page with only reports must still render install report panel")
 	}
 
-	// Add second report and verify master-detail history UI + endpoints.
+	// Add second report + boot session and verify top switcher tabs + inline history split + endpoints.
 	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
 		MAC:            mac,
 		InstallationID: 12,
@@ -403,15 +408,20 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 		t.Fatalf("unexpected older summary: %+v", list[1])
 	}
 
+	sampleSessions := []bootSession{{Start: t2, Outcome: "install_complete", Choice: "Windows 11"}}
+
 	dataRU := samplePageData(langRU)
 	dataRU.MACFilter = mac
+	dataRU.Sessions = sampleSessions
 	dataRU.MachineInstallReport = latest
 	dataRU.MachineInstallReports = list
+	dataRU.MachineTab = "reports"
 	bodyRU := renderPage("machine", dataRU)
 	for _, want := range []string{
-		"install-report-dialog-has-history",
-		"install-report-history",
+		"machine-history-tabs",
+		"История запусков",
 		"История отчётов",
+		"install-report-history-list",
 		"WIN11-NEW",
 		"DESKTOP-OLD",
 		"последний",
@@ -426,12 +436,14 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 
 	dataEN := samplePageData(langEN)
 	dataEN.MACFilter = mac
+	dataEN.Sessions = sampleSessions
 	dataEN.MachineInstallReport = latest
 	dataEN.MachineInstallReports = list
+	dataEN.MachineTab = "reports"
 	bodyEN := renderPage("machine", dataEN)
 	for _, want := range []string{
+		"Boot history",
 		"Report history",
-		"History",
 		"latest",
 		"issues: 1",
 		"no issues",

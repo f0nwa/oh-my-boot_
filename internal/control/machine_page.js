@@ -21,12 +21,37 @@
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
-  setupDialog('[data-install-report-open]', 'machine-install-report-dialog');
 
-  var reportDlg = document.getElementById('machine-install-report-dialog');
-  if (reportDlg) {
-    var reportTabs = reportDlg.querySelectorAll('[data-report-tab]');
-    var reportPanels = reportDlg.querySelectorAll('[data-report-panel]');
+  var machineTabs = document.querySelectorAll('[data-machine-tab]');
+  var machinePanels = document.querySelectorAll('[data-machine-panel]');
+  if (machineTabs.length && machinePanels.length) {
+    machineTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        var target = tab.getAttribute('data-machine-tab');
+        machineTabs.forEach(function(t) {
+          var active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        machinePanels.forEach(function(panel) {
+          panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+        });
+        if (window.history && typeof window.history.replaceState === 'function') {
+          try {
+            var u = new URL(window.location.href);
+            if (target === 'reports') u.searchParams.set('tab', 'reports');
+            else u.searchParams.delete('tab');
+            window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+          } catch (_) {}
+        }
+      });
+    });
+  }
+
+  var reportPanel = document.getElementById('machine-install-report-panel');
+  if (reportPanel) {
+    var reportTabs = reportPanel.querySelectorAll('[data-report-tab]');
+    var reportSubPanels = reportPanel.querySelectorAll('[data-report-panel]');
     var activeTab = 'problems';
 
     function switchReportTab(target) {
@@ -36,7 +61,7 @@
         t.classList.toggle('is-active', active);
         t.setAttribute('aria-selected', active ? 'true' : 'false');
       });
-      reportPanels.forEach(function(panel) {
+      reportSubPanels.forEach(function(panel) {
         panel.hidden = panel.getAttribute('data-report-panel') !== target;
       });
     }
@@ -47,37 +72,44 @@
       });
     });
 
-    var historyItems = reportDlg.querySelectorAll('.install-report-history-item[data-report-id]');
-    if (historyItems.length > 0) {
-      var mac = reportDlg.getAttribute('data-mac') || '';
-      var currentId = reportDlg.getAttribute('data-current-report-id') || '';
-      var headingEl = reportDlg.querySelector('[data-report-heading]');
-      var metaEl = reportDlg.querySelector('[data-report-meta]');
-      var downloadEl = reportDlg.querySelector('[data-report-download]');
-      var problemsCountEl = reportDlg.querySelector('[data-report-count="problems"]');
-      var driversCountEl = reportDlg.querySelector('[data-report-count="drivers"]');
-      var problemsPanel = reportDlg.querySelector('[data-report-panel="problems"]');
-      var driversPanel = reportDlg.querySelector('[data-report-panel="drivers"]');
-      var logPanel = reportDlg.querySelector('[data-report-panel="log"]');
+    var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
+    if (historyItems.length > 1) {
+      var mac = reportPanel.getAttribute('data-mac') || '';
+      var currentId = reportPanel.getAttribute('data-current-report-id') || '';
+      var headingEl = reportPanel.querySelector('[data-report-heading]');
+      var metaEl = reportPanel.querySelector('[data-report-meta]');
+      var kpisEl = reportPanel.querySelector('[data-report-kpis]');
+      var errorSlot = reportPanel.querySelector('[data-report-error]');
+      var downloadEl = reportPanel.querySelector('[data-report-download]');
+      var problemsCountEl = reportPanel.querySelector('[data-report-count="problems"]');
+      var driversCountEl = reportPanel.querySelector('[data-report-count="drivers"]');
+      var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
+      var driversPanel = reportPanel.querySelector('[data-report-panel="drivers"]');
+      var logPanel = reportPanel.querySelector('[data-report-panel="log"]');
 
       var i18n = {
-        title: reportDlg.getAttribute('data-i18n-title') || 'OS installation report',
-        problemsHint: reportDlg.getAttribute('data-i18n-problems-hint') || '',
-        noProblems: reportDlg.getAttribute('data-i18n-no-problems') || '',
-        noDrivers: reportDlg.getAttribute('data-i18n-no-drivers') || '',
-        emptyLog: reportDlg.getAttribute('data-i18n-empty-log') || '',
-        device: reportDlg.getAttribute('data-i18n-device') || 'Device',
-        cls: reportDlg.getAttribute('data-i18n-class') || 'Class',
-        status: reportDlg.getAttribute('data-i18n-status') || 'Status',
-        provider: reportDlg.getAttribute('data-i18n-provider') || 'Provider',
-        version: reportDlg.getAttribute('data-i18n-version') || 'Version',
-        loading: reportDlg.getAttribute('data-i18n-loading') || 'Loading…',
-        error: reportDlg.getAttribute('data-i18n-error') || 'Failed to load report.',
-        retry: reportDlg.getAttribute('data-i18n-retry') || 'Retry'
+        title: reportPanel.getAttribute('data-i18n-title') || 'OS installation report',
+        oem: reportPanel.getAttribute('data-i18n-oem') || 'OEM drivers:',
+        problemsKpi: reportPanel.getAttribute('data-i18n-problems-kpi') || 'Missing driver / error:',
+        allOk: reportPanel.getAttribute('data-i18n-all-ok') || 'All devices recognized',
+        hasErr: reportPanel.getAttribute('data-i18n-has-err') || 'has errors',
+        clean: reportPanel.getAttribute('data-i18n-clean') || 'clean',
+        problemsHint: reportPanel.getAttribute('data-i18n-problems-hint') || '',
+        noProblems: reportPanel.getAttribute('data-i18n-no-problems') || '',
+        noDrivers: reportPanel.getAttribute('data-i18n-no-drivers') || '',
+        emptyLog: reportPanel.getAttribute('data-i18n-empty-log') || '',
+        device: reportPanel.getAttribute('data-i18n-device') || 'Device',
+        cls: reportPanel.getAttribute('data-i18n-class') || 'Class',
+        status: reportPanel.getAttribute('data-i18n-status') || 'Status',
+        provider: reportPanel.getAttribute('data-i18n-provider') || 'Provider',
+        version: reportPanel.getAttribute('data-i18n-version') || 'Version',
+        error: reportPanel.getAttribute('data-i18n-error') || 'Failed to load report.',
+        retry: reportPanel.getAttribute('data-i18n-retry') || 'Retry'
       };
 
       var reportCache = {};
       var fetchCtrl = null;
+      var loadingTimer = null;
 
       function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -94,6 +126,29 @@
           td.appendChild(el('span', 'muted', '—'));
         }
         return td;
+      }
+
+      function pillWithDot(pillClass, dotClass, text) {
+        var span = el('span', 'pill ' + pillClass);
+        span.appendChild(el('span', 'dot ' + dotClass));
+        span.appendChild(document.createTextNode(text));
+        return span;
+      }
+
+      function renderKPIs(drivers, problems, logText) {
+        if (!kpisEl) return;
+        kpisEl.replaceChildren();
+        kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.oem + ' ' + drivers.length));
+        if (problems.length) {
+          kpisEl.appendChild(pillWithDot('pill-accent', 'dot-accent', i18n.problemsKpi + ' ' + problems.length));
+        } else {
+          kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.allOk));
+        }
+        if (logText) {
+          kpisEl.appendChild(pillWithDot('pill-bad', 'dot-error', 'setuperr.log: ' + i18n.hasErr));
+        } else {
+          kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', 'setuperr.log: ' + i18n.clean));
+        }
       }
 
       function renderProblems(problems) {
@@ -170,12 +225,42 @@
         }
       }
 
+      function clearError() {
+        if (!errorSlot) return;
+        errorSlot.hidden = true;
+        errorSlot.replaceChildren();
+      }
+
+      function showError(id) {
+        if (!errorSlot) return;
+        var box = el('div', 'install-report-error-box');
+        box.appendChild(el('span', 'error', i18n.error));
+        var retryBtn = el('button', 'btn btn-sm', i18n.retry);
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', function() {
+          loadReport(id, true);
+        });
+        box.appendChild(retryBtn);
+        errorSlot.replaceChildren(box);
+        errorSlot.hidden = false;
+      }
+
+      function clearLoadingState() {
+        if (loadingTimer) {
+          clearTimeout(loadingTimer);
+          loadingTimer = null;
+        }
+        reportPanel.classList.remove('is-loading');
+        reportPanel.removeAttribute('aria-busy');
+      }
+
       function renderPayload(data) {
         var detail = data.detail || {};
         var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
         var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
         var logText = detail.setuperr_log || '';
 
+        clearError();
         if (headingEl) {
           headingEl.textContent = data.hostname ? (i18n.title + ' · ' + data.hostname) : i18n.title;
         }
@@ -185,6 +270,7 @@
           if (data.os_label) parts.push(data.os_label);
           metaEl.textContent = parts.join(' · ');
         }
+        renderKPIs(drivers, problems, logText);
         if (problemsCountEl) {
           problemsCountEl.textContent = String(problems.length);
           problemsCountEl.className = 'tab-count' + (problems.length ? ' tab-count-bad' : '');
@@ -210,36 +296,12 @@
         });
       }
 
-      function showLoading() {
-        var target = reportDlg.querySelector('[data-report-panel="' + activeTab + '"]');
-        if (target) {
-          target.replaceChildren(el('p', 'muted', i18n.loading));
-        }
-      }
-
-      function showError(id) {
-        var target = reportDlg.querySelector('[data-report-panel="' + activeTab + '"]');
-        if (!target) return;
-        var box = el('div', 'install-report-error-box');
-        box.appendChild(el('span', 'error', i18n.error));
-        var retryBtn = el('button', 'btn btn-sm', i18n.retry);
-        retryBtn.type = 'button';
-        retryBtn.addEventListener('click', function() {
-          loadReport(id, true);
-        });
-        box.appendChild(retryBtn);
-        target.replaceChildren(box);
-      }
-
       function loadReport(id, force) {
         var key = String(id);
-        if (!force && key === currentId && reportCache[key]) {
-          renderPayload(reportCache[key]);
-          return;
-        }
         setActiveHistoryButton(key);
         currentId = key;
         if (!force && reportCache[key]) {
+          clearLoadingState();
           renderPayload(reportCache[key]);
           return;
         }
@@ -247,7 +309,12 @@
           fetchCtrl.abort();
         }
         fetchCtrl = typeof AbortController === 'function' ? new AbortController() : null;
-        showLoading();
+        clearError();
+        if (loadingTimer) clearTimeout(loadingTimer);
+        loadingTimer = setTimeout(function() {
+          reportPanel.classList.add('is-loading');
+          reportPanel.setAttribute('aria-busy', 'true');
+        }, 120);
         var url = '/events/machines/' + encodeURIComponent(mac) + '/install-reports/' + encodeURIComponent(key);
         fetch(url, {
           headers: { 'Accept': 'application/json' },
@@ -260,12 +327,14 @@
           .then(function(data) {
             reportCache[key] = data;
             if (currentId === key) {
+              clearLoadingState();
               renderPayload(data);
             }
           })
           .catch(function(err) {
             if (err && err.name === 'AbortError') return;
             if (currentId === key) {
+              clearLoadingState();
               showError(key);
             }
           });
@@ -279,11 +348,12 @@
         });
       });
 
-      reportDlg.addEventListener('close', function() {
+      window.addEventListener('pagehide', function() {
         if (fetchCtrl) {
           fetchCtrl.abort();
           fetchCtrl = null;
         }
+        clearLoadingState();
       });
     }
   }

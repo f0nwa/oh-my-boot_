@@ -763,6 +763,11 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("boot")); err == nil && n >= 0 && n < len(data.Sessions) {
 		data.SessionIndex = n
 	}
+	if data.MachineInstallReport != nil && (r.URL.Query().Get("tab") == "reports" || len(data.Sessions) == 0) {
+		data.MachineTab = "reports"
+	} else {
+		data.MachineTab = "boots"
+	}
 	render(w, "machine", data)
 }
 

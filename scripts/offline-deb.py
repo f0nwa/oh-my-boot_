@@ -456,6 +456,62 @@ def stage_package_tree(
         stage_file(key_path, package, "usr/share/omb/release-public.pem")
 
 
+POSTINST_SCRIPT = """#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        # Idempotently migrate legacy /var/lib/omb-* directories (pre-0.2.15) under /var/lib/omb/.
+        # Leave compatibility symlinks for control, deployment and update when migrating so an
+        # in-flight v0.2.14 offline-deploy.sh / omb-update process can finish verification and state writes.
+        need_migrate=0
+        for name in agent boot control deployment dhcp images ubuntu-registry update; do
+            src="/var/lib/omb-$name"
+            dst="/var/lib/omb/$name"
+            if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ]; then
+                need_migrate=1
+                break
+            fi
+        done
+
+        if [ "$need_migrate" -eq 1 ]; then
+            install -d -m 0755 -o root -g root /var/lib/omb
+            chown root:root /var/lib/omb
+            chmod 0755 /var/lib/omb
+
+            for name in agent boot control deployment dhcp images ubuntu-registry update; do
+                src="/var/lib/omb-$name"
+                dst="/var/lib/omb/$name"
+                if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ]; then
+                    mv "$src" "$dst"
+                    case "$name" in
+                        control|deployment|update)
+                            ln -s "$dst" "$src"
+                            ;;
+                    esac
+                fi
+            done
+
+            if [ -d /var/lib/omb/windows-driver-configs ]; then
+                chown root:omb-control /var/lib/omb/windows-driver-configs 2>/dev/null || true
+                chmod 0750 /var/lib/omb/windows-driver-configs 2>/dev/null || true
+            fi
+
+            if [ -f /etc/omb/dnsmasq.conf ] && grep -q '/var/lib/omb-dhcp/' /etc/omb/dnsmasq.conf; then
+                sed -i 's|/var/lib/omb-dhcp/|/var/lib/omb/dhcp/|g' /etc/omb/dnsmasq.conf
+            fi
+            if [ -f /etc/samba/smb.conf ] && grep -q '/var/lib/omb-images/' /etc/samba/smb.conf; then
+                sed -i 's|/var/lib/omb-images/|/var/lib/omb/images/|g' /etc/samba/smb.conf
+                if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet smbd.service; then
+                    systemctl reload smbd.service >/dev/null 2>&1 || true
+                fi
+            fi
+        fi
+        ;;
+esac
+exit 0
+"""
+
 PRERM_SCRIPT = """#!/bin/sh
 set -e
 
@@ -600,6 +656,9 @@ def build_package(
         " Server binaries, systemd units and inputs for OMB site provisioning.\n",
         encoding="utf-8",
     )
+    postinst = control / "postinst"
+    postinst.write_text(POSTINST_SCRIPT, encoding="utf-8")
+    postinst.chmod(0o755)
     prerm = control / "prerm"
     prerm.write_text(PRERM_SCRIPT, encoding="utf-8")
     prerm.chmod(0o755)

@@ -520,7 +520,11 @@ func (e *operationExternalState) setUpdate(status update.Status, now time.Time) 
 			Actions:           []OperationAction{{Kind: "link", Label: "Система", Href: "/system"}},
 		}
 	}
-	op.State, op.Stage, op.StageLabel, op.Error = state, status.State, status.Phase, status.Reason
+	errText := status.Detail
+	if errText == "" {
+		errText = status.Reason
+	}
+	op.State, op.Stage, op.StageLabel, op.Error = state, status.State, status.Phase, errText
 	op.Object, op.Detail = "", status.Release.Target
 	if operationRank(op) == 2 {
 		op.Object, op.Detail = op.Detail, ""

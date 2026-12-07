@@ -94,36 +94,36 @@ func extractUpdate(source io.Reader, repo string, expandedLimit int64) error {
 	return nil
 }
 
-func (s *Service) stageArchive(ctx context.Context, source io.Reader) (Release, int, string) {
+func (s *Service) stageArchive(ctx context.Context, source io.Reader) (Release, int, string, string) {
 	stage := filepath.Join(s.dir, "stage")
 	if err := os.RemoveAll(stage); err != nil {
 		log.Printf("remove previous update stage: %v", err)
-		return Release{}, 500, "service_error"
+		return Release{}, 500, "service_error", ""
 	}
 	dir, err := os.MkdirTemp(s.dir, "upload-")
 	if err != nil {
 		log.Printf("make update stage: %v", err)
-		return Release{}, 500, "service_error"
+		return Release{}, 500, "service_error", ""
 	}
 	defer os.RemoveAll(dir)
 	repo := filepath.Join(dir, "apt-repo")
 	if err := os.Mkdir(repo, 0700); err != nil {
 		log.Printf("make update repository: %v", err)
-		return Release{}, 500, "service_error"
+		return Release{}, 500, "service_error", ""
 	}
 	if err := extractUpdate(source, repo, maxExpandedBytes); err != nil {
 		log.Printf("extract update archive: %v", err)
 		code, reason := archiveFailure(err)
-		return Release{}, code, reason
+		return Release{}, code, reason, ""
 	}
 	release, err := s.installer.Check(ctx, repo)
 	if err != nil {
 		log.Printf("preflight OMB update: %v", err)
-		return Release{}, 422, "verification_failed"
+		return Release{}, 422, "verification_failed", ErrorDetail(err)
 	}
 	if err := os.Rename(dir, stage); err != nil {
 		log.Printf("publish update stage: %v", err)
-		return Release{}, 500, "service_error"
+		return Release{}, 500, "service_error", ""
 	}
-	return release, 200, ""
+	return release, 200, "", ""
 }

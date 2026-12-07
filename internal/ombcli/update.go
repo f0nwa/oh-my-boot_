@@ -2,12 +2,14 @@ package ombcli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -846,9 +848,13 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read control.crt: %w", err)
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(crtPEM) {
+	block, _ := pem.Decode(crtPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
 		return fmt.Errorf("parse control.crt")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse control.crt: %w", err)
 	}
 
 	httpsClient := &http.Client{
@@ -856,8 +862,14 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 		Transport: &http.Transport{
 			Proxy: nil,
 			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    pool,
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: true, // Pin the exact leaf certificate from control.crt so DNS-only corporate certs pass local IP health checks.
+				VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+					if len(rawCerts) == 0 || !bytes.Equal(rawCerts[0], leaf.Raw) {
+						return errors.New("server certificate does not match control.crt")
+					}
+					return nil
+				},
 			},
 		},
 	}

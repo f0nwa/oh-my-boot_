@@ -258,9 +258,9 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 		`id="machine-install-report-panel"`,
 		"История отчётов",
 		"DESKTOP-T14G4",
-		"Драйверов OEM: 1",
-		"Без драйвера / с ошибкой: 1",
-		"setuperr.log: есть ошибки",
+		"Проблемные устройства",
+		"Установленные OEM-драйверы",
+		`class="dot dot-error" data-report-log-dot`,
 		"PCI Encryption Controller",
 		"oem1.inf",
 		"2026-12-04 Error CBS",
@@ -276,6 +276,9 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	if strings.Contains(bodyRU, `id="machine-install-report-dialog"`) {
 		t.Fatal("install report UI must be rendered inline, not in a modal dialog")
 	}
+	if strings.Contains(bodyRU, "install-report-kpis") {
+		t.Fatal("install report UI must not duplicate tab counts with KPI chips")
+	}
 
 	// Render EN inline report panel.
 	dataEN := samplePageData(langEN)
@@ -285,9 +288,8 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	for _, want := range []string{
 		"Report history",
 		"OS installation report",
-		"OEM drivers: 1",
-		"Missing driver / error: 1",
-		"setuperr.log: has errors",
+		"Problem devices",
+		"Installed OEM drivers",
 		"Download JSON",
 	} {
 		if !strings.Contains(bodyEN, want) {
@@ -546,7 +548,7 @@ func TestInstallReportBenignSetupErrNoiseIsClean(t *testing.T) {
 	data.MachineInstallReports = list
 	body := renderPage("machine", data)
 	for _, want := range []string{
-		"setuperr.log: чисто",
+		`class="dot dot-ok" data-report-log-dot`,
 		"Значимых ошибок установки не обнаружено",
 		"[setup.exe] System disks found",
 	} {
@@ -554,7 +556,7 @@ func TestInstallReportBenignSetupErrNoiseIsClean(t *testing.T) {
 			t.Fatalf("benign setuperr.log page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "setuperr.log: есть ошибки") {
-		t.Fatal("benign setuperr.log must not show error badge")
+	if strings.Contains(body, `class="dot dot-error" data-report-log-dot`) {
+		t.Fatal("benign setuperr.log must not show error dot on setuperr.log tab")
 	}
 }

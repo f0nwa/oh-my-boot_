@@ -78,22 +78,17 @@
       var currentId = reportPanel.getAttribute('data-current-report-id') || '';
       var headingEl = reportPanel.querySelector('[data-report-heading]');
       var metaEl = reportPanel.querySelector('[data-report-meta]');
-      var kpisEl = reportPanel.querySelector('[data-report-kpis]');
       var errorSlot = reportPanel.querySelector('[data-report-error]');
       var downloadEl = reportPanel.querySelector('[data-report-download]');
       var problemsCountEl = reportPanel.querySelector('[data-report-count="problems"]');
       var driversCountEl = reportPanel.querySelector('[data-report-count="drivers"]');
+      var logDotEl = reportPanel.querySelector('[data-report-log-dot]');
       var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
       var driversPanel = reportPanel.querySelector('[data-report-panel="drivers"]');
       var logPanel = reportPanel.querySelector('[data-report-panel="log"]');
 
       var i18n = {
         title: reportPanel.getAttribute('data-i18n-title') || 'OS installation report',
-        oem: reportPanel.getAttribute('data-i18n-oem') || 'OEM drivers:',
-        problemsKpi: reportPanel.getAttribute('data-i18n-problems-kpi') || 'Missing driver / error:',
-        allOk: reportPanel.getAttribute('data-i18n-all-ok') || 'All devices recognized',
-        hasErr: reportPanel.getAttribute('data-i18n-has-err') || 'has errors',
-        clean: reportPanel.getAttribute('data-i18n-clean') || 'clean',
         problemsHint: reportPanel.getAttribute('data-i18n-problems-hint') || '',
         noProblems: reportPanel.getAttribute('data-i18n-no-problems') || '',
         noDrivers: reportPanel.getAttribute('data-i18n-no-drivers') || '',
@@ -127,29 +122,6 @@
           td.appendChild(el('span', 'muted', '—'));
         }
         return td;
-      }
-
-      function pillWithDot(pillClass, dotClass, text) {
-        var span = el('span', 'pill ' + pillClass);
-        span.appendChild(el('span', 'dot ' + dotClass));
-        span.appendChild(document.createTextNode(text));
-        return span;
-      }
-
-      function renderKPIs(drivers, problems, hasSetupErr) {
-        if (!kpisEl) return;
-        kpisEl.replaceChildren();
-        kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.oem + ' ' + drivers.length));
-        if (problems.length) {
-          kpisEl.appendChild(pillWithDot('pill-accent', 'dot-accent', i18n.problemsKpi + ' ' + problems.length));
-        } else {
-          kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', i18n.allOk));
-        }
-        if (hasSetupErr) {
-          kpisEl.appendChild(pillWithDot('pill-bad', 'dot-error', 'setuperr.log: ' + i18n.hasErr));
-        } else {
-          kpisEl.appendChild(pillWithDot('pill-ok', 'dot-ok', 'setuperr.log: ' + i18n.clean));
-        }
       }
 
       function renderProblems(problems) {
@@ -277,13 +249,15 @@
           if (data.os_label) parts.push(data.os_label);
           metaEl.textContent = parts.join(' · ');
         }
-        renderKPIs(drivers, problems, hasSetupErr);
         if (problemsCountEl) {
           problemsCountEl.textContent = String(problems.length);
           problemsCountEl.className = 'tab-count' + (problems.length ? ' tab-count-bad' : '');
         }
         if (driversCountEl) {
           driversCountEl.textContent = String(drivers.length);
+        }
+        if (logDotEl) {
+          logDotEl.className = 'dot ' + (hasSetupErr ? 'dot-error' : 'dot-ok');
         }
         if (downloadEl && data.download_url) {
           downloadEl.setAttribute('href', data.download_url);

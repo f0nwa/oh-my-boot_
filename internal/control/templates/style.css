@@ -1807,7 +1807,6 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .install-report-detail-head h2{margin:0;font-size:16px;font-weight:600}
 .install-report-detail-head .hint{margin:3px 0 0}
 .install-report-detail-head .btn{margin-top:0}
-.install-report-kpis{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .install-report-error-slot{margin:0 0 12px}
 .install-report-error-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;border:1px solid var(--bad-line);background:var(--bad-bg)}
 .install-report-error-box .btn{margin-top:0}

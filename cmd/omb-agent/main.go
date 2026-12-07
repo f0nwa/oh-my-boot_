@@ -50,6 +50,11 @@ func main() {
 		ImagesGID:      imagesUser.Gid,
 		Systemctl:      agent.SMBCommandSystemctl{},
 	}
+	if updated, err := smb.EnsureIOCharsetUTF8(context.Background()); err != nil {
+		log.Printf("oh my boot_: ensure SMB iocharset=utf8: %v", err)
+	} else if updated > 0 {
+		log.Printf("oh my boot_: added iocharset=utf8 to %d SMB mount unit(s)", updated)
+	}
 	nfs := &agent.NFSManager{
 		ConfigDir:  "/etc/omb/nfs",
 		UnitDir:    "/etc/systemd/system",

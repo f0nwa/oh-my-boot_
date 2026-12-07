@@ -48,7 +48,7 @@ func TestSMBMountWritesProtectedCredentialsAndNoPasswordInUnitOrCommands(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(unit), req.Password) || !strings.Contains(string(unit), "ro,nosuid,nodev,noexec") || !strings.Contains(string(unit), "What=//192.168.10.10/Downloads/iso\n") || strings.Contains(string(unit), "prefixpath=") {
+	if strings.Contains(string(unit), req.Password) || !strings.Contains(string(unit), "ro,nosuid,nodev,noexec") || !strings.Contains(string(unit), ",iocharset=utf8\n") || !strings.Contains(string(unit), "What=//192.168.10.10/Downloads/iso\n") || strings.Contains(string(unit), "prefixpath=") {
 		t.Fatalf("unsafe or incomplete mount unit: %s", unit)
 	}
 	for _, args := range runner.calls {
@@ -82,7 +82,7 @@ func TestSMBUploadMountUsesExistingCredentialsWithoutChangingReadMount(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(unit), "rw,nosuid,nodev,noexec") || !strings.Contains(string(unit), "What=//192.168.10.10/Downloads/iso\n") || strings.Contains(string(unit), req.Password) {
+	if !strings.Contains(string(unit), "rw,nosuid,nodev,noexec") || !strings.Contains(string(unit), ",iocharset=utf8\n") || !strings.Contains(string(unit), "What=//192.168.10.10/Downloads/iso\n") || strings.Contains(string(unit), req.Password) {
 		t.Fatalf("upload mount options or credentials unsafe: %s", unit)
 	}
 }
@@ -288,5 +288,64 @@ func TestSMBWriteProbeWritesReadsAndRemovesTemporaryFile(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("write probe left files: %+v", entries)
+	}
+}
+
+func TestSMBEnsureIOCharsetUTF8MigratesLegacyUnitsIdempotently(t *testing.T) {
+	runner := &fakeSMBSystemctl{}
+	manager := testSMBManager(t, runner)
+	if err := os.MkdirAll(manager.CredentialsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(manager.UnitDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	key := "0123456789abcdef0123456789abcdef"
+	credPath := filepath.Join(manager.CredentialsDir, key+".cred")
+	if err := os.WriteFile(credPath, []byte("username=reader\npassword=secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	readTarget := filepath.Join(manager.MountRoot, key)
+	uploadTarget := filepath.Join(manager.UploadRoot, key)
+	readUnitPath := filepath.Join(manager.UnitDir, smbUnitName(readTarget))
+	uploadUnitPath := filepath.Join(manager.UnitDir, smbUnitName(uploadTarget))
+
+	legacyRead := "[Unit]\nDescription=Legacy RO\n\n[Mount]\nWhat=//10.0.0.1/ISO\nWhere=" + readTarget + "\nType=cifs\nOptions=credentials=" + credPath + ",ro,nosuid,nodev,noexec,uid=123,gid=456,file_mode=0440,dir_mode=0550\n\n[Install]\nWantedBy=multi-user.target\n"
+	legacyUpload := "[Unit]\nDescription=Legacy RW\n\n[Mount]\nWhat=//10.0.0.1/ISO\nWhere=" + uploadTarget + "\nType=cifs\nOptions=credentials=" + credPath + ",rw,nosuid,nodev,noexec,uid=123,gid=456,file_mode=0640,dir_mode=0750\n\n[Install]\nWantedBy=multi-user.target\n"
+	if err := os.WriteFile(readUnitPath, []byte(legacyRead), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uploadUnitPath, []byte(legacyUpload), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := manager.EnsureIOCharsetUTF8(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureIOCharsetUTF8: %v", err)
+	}
+	if updated != 2 {
+		t.Fatalf("updated = %d, want 2", updated)
+	}
+	for _, path := range []string{readUnitPath, uploadUnitPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), ",iocharset=utf8\n") {
+			t.Fatalf("unit %s missing iocharset=utf8:\n%s", path, data)
+		}
+	}
+	if len(runner.calls) != 1 || strings.Join(runner.calls[0], " ") != "daemon-reload" {
+		t.Fatalf("expected only daemon-reload without remounting active shares, got %v", runner.calls)
+	}
+
+	// Second run is a no-op.
+	runner.calls = nil
+	updated, err = manager.EnsureIOCharsetUTF8(context.Background())
+	if err != nil {
+		t.Fatalf("second EnsureIOCharsetUTF8: %v", err)
+	}
+	if updated != 0 || len(runner.calls) != 0 {
+		t.Fatalf("expected idempotent no-op, got updated=%d calls=%v", updated, runner.calls)
 	}
 }

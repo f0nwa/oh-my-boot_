@@ -2,10 +2,12 @@ package images
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -190,5 +192,75 @@ func TestCatalogReturnsImageKind(t *testing.T) {
 		if gotKinds[path] != want {
 			t.Errorf("JSON kind for %q = %q, want %q", path, gotKinds[path], want)
 		}
+	}
+}
+
+func TestIsSkippableWalkErrorClassifiesEntryVsStorageErrors(t *testing.T) {
+	for _, err := range []error{
+		os.ErrNotExist,
+		os.ErrPermission,
+		fmt.Errorf("readdirent: %w", syscall.ENOENT),
+		fmt.Errorf("readdirent: %w", syscall.EACCES),
+		fmt.Errorf("open: %w", syscall.EILSEQ),
+		fmt.Errorf("open: %w", syscall.ENAMETOOLONG),
+	} {
+		if !isSkippableWalkError(err) {
+			t.Errorf("expected %v to be skippable", err)
+		}
+	}
+	for _, err := range []error{
+		fmt.Errorf("readdirent: %w", syscall.EIO),
+		fmt.Errorf("stat: %w", syscall.ESTALE),
+		fmt.Errorf("open: %w", syscall.ENOTCONN),
+		fmt.Errorf("open: %w", syscall.ETIMEDOUT),
+	} {
+		if isSkippableWalkError(err) {
+			t.Errorf("expected transport/storage error %v NOT to be skippable", err)
+		}
+	}
+}
+
+func TestScanSkipsUnreadableSubdirAndIndexesCyrillicPaths(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 0000")
+	}
+	root := realTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "win11.iso"), []byte("iso-data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cyrillicDir := filepath.Join(root, "Драйверы", "Мыши и иные указывающие устройства")
+	if err := os.MkdirAll(cyrillicDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cyrillicDir, "driver.inf"), []byte("inf"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	blockedDir := filepath.Join(root, "restricted")
+	if err := os.Mkdir(blockedDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blockedDir, "hidden.iso"), []byte("hidden"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blockedDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blockedDir, 0755) })
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan failed on unreadable nested subdir: %v", err)
+	}
+	if len(got.Images) != 1 || got.Images[0].Path != "win11.iso" {
+		t.Fatalf("unexpected images: %+v", got.Images)
+	}
+	if got.OtherBytes != 3 {
+		t.Fatalf("other_bytes = %d, want 3", got.OtherBytes)
+	}
+
+	// Root itself being unreadable must still fail the scan.
+	badRoot := filepath.Join(root, "missing-root")
+	if _, err := Scan(badRoot); err == nil {
+		t.Fatal("expected error for missing root")
 	}
 }

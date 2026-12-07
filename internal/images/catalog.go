@@ -1,11 +1,14 @@
 package images
 
 import (
+	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -116,6 +119,17 @@ type ScanResult struct {
 	OtherBytes int64
 }
 
+// isSkippableWalkError reports errors confined to a single nested entry
+// (disappeared file, broken filename charset, restricted ACL on a shared NAS)
+// that should not mark the entire storage unavailable. Root errors and mount or
+// transport failures (EIO, ESTALE, ENOTCONN, EHOSTDOWN, ETIMEDOUT) remain fatal.
+func isSkippableWalkError(err error) bool {
+	return errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, syscall.EILSEQ) ||
+		errors.Is(err, syscall.ENAMETOOLONG)
+}
+
 // Scan inventories regular ISO files and totals other regular files without
 // following symlinks or changing files.
 func Scan(root string) (ScanResult, error) {
@@ -126,6 +140,10 @@ func Scan(root string) (ScanResult, error) {
 	var otherBytes int64
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != root && isSkippableWalkError(walkErr) {
+				log.Printf("omb-images: scan skipping unreadable path %s: %v", path, walkErr)
+				return nil
+			}
 			return walkErr
 		}
 		if entry.IsDir() {
@@ -146,6 +164,10 @@ func Scan(root string) (ScanResult, error) {
 		}
 		fileInfo, err := entry.Info()
 		if err != nil {
+			if isSkippableWalkError(err) {
+				log.Printf("omb-images: scan skipping unreadable file %s: %v", path, err)
+				return nil
+			}
 			return err
 		}
 		if !fileInfo.Mode().IsRegular() {

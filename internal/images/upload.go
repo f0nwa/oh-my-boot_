@@ -12,6 +12,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -169,6 +170,10 @@ func ListFolders(root string) ([]string, error) {
 	folders := []string{""}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != root && isSkippableWalkError(walkErr) {
+				log.Printf("omb-images: list folders skipping unreadable path %s: %v", path, walkErr)
+				return nil
+			}
 			return walkErr
 		}
 		if path == root || !entry.IsDir() {

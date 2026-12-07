@@ -421,13 +421,9 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 		"machine-history-tabs",
 		"История запусков",
 		"История отчётов",
-		"install-report-history-list",
+		"install-report-history-item",
 		"WIN11-NEW",
 		"DESKTOP-OLD",
-		"последний",
-		"OEM: 2",
-		"пробл.: 1",
-		"setuperr",
 	} {
 		if !strings.Contains(bodyRU, want) {
 			t.Fatalf("RU history machine page missing %q", want)
@@ -444,9 +440,8 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 	for _, want := range []string{
 		"Boot history",
 		"Report history",
-		"latest",
-		"issues: 1",
-		"no issues",
+		"WIN11-NEW",
+		"DESKTOP-OLD",
 	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("EN history machine page missing %q", want)

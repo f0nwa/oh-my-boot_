@@ -1448,7 +1448,7 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.loadSystemTime(r.Context(), &data)
-	s.loadWebPort(&data)
+	s.loadWebPort(r, &data)
 	if data.Info.User.Role == "admin" {
 		_, code := s.currentUpdate(r.Context())
 		data.SystemUpdateEnabled = code == http.StatusOK

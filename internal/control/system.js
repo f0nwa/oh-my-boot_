@@ -706,7 +706,7 @@
   if (!form || !input || !submitBtn) return;
 
   var currentPort = parseInt(form.getAttribute("data-current-port") || "0", 10);
-  var host = form.getAttribute("data-host") || window.location.hostname;
+  var host = window.location.hostname || form.getAttribute("data-host") || "";
   var reserved = { 8080: true, 445: true, 2022: true, 5432: true };
   var presets = dlg.querySelectorAll("[data-port-preset]");
   var probeTimer = null;
@@ -716,8 +716,17 @@
     return p === 443 || (p >= 1024 && p <= 65535);
   }
 
+  function formatHostForURL(h) {
+    if (!h) return "";
+    if (h.indexOf(":") !== -1 && h.charAt(0) !== "[") {
+      return "[" + h + "]";
+    }
+    return h;
+  }
+
   function formatURL(p) {
-    return p === 443 ? "https://" + host : "https://" + host + ":" + p;
+    var h = formatHostForURL(host);
+    return p === 443 ? "https://" + h : "https://" + h + ":" + p;
   }
 
   function syncUI() {
@@ -805,8 +814,8 @@
         return data;
       });
     }).then(function (data) {
-      var targetURL = data.url || formatURL(parseInt(input.value, 10));
       var targetPort = data.port || parseInt(input.value, 10);
+      var targetURL = host ? formatURL(targetPort) : (data.url || formatURL(targetPort));
       if (stepForm) stepForm.hidden = true;
       if (stepWait) stepWait.hidden = false;
       if (waitBadge) waitBadge.textContent = ":" + targetPort;

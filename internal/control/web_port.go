@@ -39,11 +39,58 @@ func (s *Server) controlPortAPI() ControlPortAPI {
 	return nil
 }
 
-func (s *Server) loadWebPort(data *pageData) {
+func isValidWebPortHost(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return !ip.IsUnspecified()
+	}
+	hasAlnum := false
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
+			hasAlnum = true
+		case c == '-' || c == '.' || c == '_':
+		default:
+			return false
+		}
+	}
+	return hasAlnum
+}
+
+func requestWebPortHost(hostHeader, fallback string) string {
+	raw := strings.TrimSpace(hostHeader)
+	if raw != "" {
+		h := raw
+		if split, _, err := net.SplitHostPort(raw); err == nil {
+			h = split
+		} else if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+			h = raw[1 : len(raw)-1]
+		}
+		if isValidWebPortHost(h) {
+			return h
+		}
+	}
+	return fallback
+}
+
+func formatWebPortURL(host string, port int) string {
+	if port == 443 {
+		if strings.Contains(host, ":") {
+			return "https://[" + host + "]"
+		}
+		return "https://" + host
+	}
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+func (s *Server) loadWebPort(r *http.Request, data *pageData) {
 	if s.ListenAddr == "" {
 		return
 	}
-	host, portStr, err := net.SplitHostPort(s.ListenAddr)
+	listenHost, portStr, err := net.SplitHostPort(s.ListenAddr)
 	if err != nil {
 		return
 	}
@@ -51,18 +98,18 @@ func (s *Server) loadWebPort(data *pageData) {
 	if err != nil || port < 1 || port > 65535 {
 		return
 	}
-	if host == "" {
-		host = "0.0.0.0"
+	if listenHost == "" {
+		listenHost = "0.0.0.0"
 	}
-	urlStr := "https://" + host
-	if port != 443 {
-		urlStr = fmt.Sprintf("https://%s:%d", host, port)
+	host := listenHost
+	if r != nil {
+		host = requestWebPortHost(r.Host, listenHost)
 	}
 	data.WebPort = &webPortView{
 		Host:    host,
 		Port:    port,
-		Listen:  net.JoinHostPort(host, strconv.Itoa(port)),
-		URL:     urlStr,
+		Listen:  net.JoinHostPort(listenHost, strconv.Itoa(port)),
+		URL:     formatWebPortURL(host, port),
 		CanEdit: s.controlPortAPI() != nil,
 	}
 }
@@ -113,6 +160,11 @@ func (s *Server) systemWebPortUpdate(w http.ResponseWriter, r *http.Request) {
 			writeWebPortError(w, r, http.StatusBadGateway, translate(lang, "Не удалось применить новый порт веб-панели."))
 		}
 		return
+	}
+
+	if host := requestWebPortHost(r.Host, res.Host); host != "" {
+		res.Host = host
+		res.URL = formatWebPortURL(host, res.Port)
 	}
 
 	if s.Store != nil {

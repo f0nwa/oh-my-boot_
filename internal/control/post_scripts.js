@@ -68,6 +68,68 @@
     }
   });
 
+  // Live search on /scripts
+  var psSearchForm = document.querySelector('[data-ps-search]');
+  var psTableArea = document.getElementById('post-scripts-table-area');
+  var psFilters = document.getElementById('post-scripts-filters');
+  if (psSearchForm && psTableArea && window.fetch && window.DOMParser && window.AbortController) {
+    var psSearchInput = psSearchForm.querySelector('input[name="q"]');
+    var psSearchTimer, psSearchPending, psSearchSeq = 0;
+
+    function setPsLoading(on) {
+      psSearchForm.classList.toggle('is-loading', on);
+      psTableArea.classList.toggle('is-loading', on);
+      if (psSearchInput) psSearchInput.setAttribute('aria-busy', on ? 'true' : 'false');
+    }
+
+    function runPsSearch(immediate) {
+      var current = ++psSearchSeq;
+      clearTimeout(psSearchTimer);
+      if (psSearchPending) psSearchPending.abort();
+
+      function exec() {
+        var url = new URL(psSearchForm.action, window.location.href);
+        var params = new URLSearchParams(new FormData(psSearchForm));
+        if (!params.get('q')) params.delete('q');
+        url.search = params.toString();
+        psSearchPending = new AbortController();
+        setPsLoading(true);
+
+        fetch(url, { credentials: 'same-origin', signal: psSearchPending.signal, headers: { 'Accept': 'text/html' } })
+          .then(function (res) {
+            if (!res.ok || res.redirected) throw new Error('search failed');
+            return res.text();
+          })
+          .then(function (html) {
+            if (current !== psSearchSeq) return;
+            var doc = new DOMParser().parseFromString(html, 'text/html');
+            var nextArea = doc.getElementById('post-scripts-table-area');
+            var nextFilters = doc.getElementById('post-scripts-filters');
+            if (nextArea && psTableArea) psTableArea.innerHTML = nextArea.innerHTML;
+            if (nextFilters && psFilters) psFilters.innerHTML = nextFilters.innerHTML;
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, '', url);
+            }
+            setPsLoading(false);
+          })
+          .catch(function () {
+            if (current === psSearchSeq) setPsLoading(false);
+          });
+      }
+
+      if (immediate) exec();
+      else psSearchTimer = setTimeout(exec, 150);
+    }
+
+    if (psSearchInput) {
+      psSearchInput.addEventListener('input', function () { runPsSearch(false); });
+    }
+    psSearchForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      runPsSearch(true);
+    });
+  }
+
   // =========================================================================
   // 1. /scripts page: fullscreen CodeMirror editor + file upload/download
   // =========================================================================

@@ -1023,8 +1023,27 @@ func (s *Server) loadServiceStatus(ctx context.Context, data *pageData) {
 }
 
 func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
-	data := pageData{Info: requestInfo(r)}
-	v, err := s.Store.AuditList(r.Context())
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	data := pageData{Info: requestInfo(r), Query: q}
+	var v []AuditEvent
+	var err error
+	if q != "" {
+		if searcher, ok := s.Store.(interface {
+			AuditSearch(context.Context, string, int) ([]AuditEvent, error)
+		}); ok {
+			v, err = searcher.AuditSearch(r.Context(), q, 200)
+		} else {
+			all, listErr := s.Store.AuditList(r.Context())
+			err = listErr
+			for _, a := range all {
+				if matchQueryTokens(q, a.Actor, a.Action, a.Result, a.Detail) {
+					v = append(v, a)
+				}
+			}
+		}
+	} else {
+		v, err = s.Store.AuditList(r.Context())
+	}
 	if err != nil {
 		data.Message = "Не удалось прочитать аудит"
 	} else {

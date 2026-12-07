@@ -516,8 +516,7 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 				row.Status = "preparing"
 			}
 		}
-		haystack := strings.ToLower(row.Title + " " + row.Key + " " + row.Image + " " + row.Answer + " " + row.Drivers + " " + row.SourcePath + " " + row.StorageName + " " + row.Author + " " + row.LastEditedBy + " " + row.AnswerAuthor + " " + row.ImageAuthor + " " + row.AnswerSHA + " " + row.DriverSHA)
-		if data.Query != "" && !strings.Contains(haystack, strings.ToLower(data.Query)) && !searchMatchSHA(data.Query, row.AnswerSHA) && !searchMatchSHA(data.Query, row.DriverSHA) {
+		if data.Query != "" && !installationMatchesQuery(row, data.Query) {
 			continue
 		}
 		row.Used, row.LastUsed = use[row.Key].Count, use[row.Key].Last
@@ -535,6 +534,55 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Changes = diffMenuDraft(active, draft)
 	render(w, "installations", data)
+}
+
+func installationStatusLabel(status string) string {
+	switch status {
+	case "in_menu":
+		return "В меню"
+	case "pending_add":
+		return "Будет добавлена"
+	case "pending_change":
+		return "Будет изменена"
+	case "pending_remove":
+		return "Будет убрана"
+	case "not_in_menu":
+		return "Не в меню"
+	case "queued":
+		return "В очереди"
+	case "needs_prepare":
+		return "Нужна подготовка"
+	case "preparing":
+		return "Подготавливается"
+	case "needs_build":
+		return "Нужна сборка"
+	case "building":
+		return "Собирается"
+	case "error":
+		return "Ошибка подготовки"
+	default:
+		return "Недоступно"
+	}
+}
+
+func installationMatchesQuery(row installationRow, query string) bool {
+	statusLabel := installationStatusLabel(row.Status)
+	fields := []string{
+		row.Title, row.Key, row.Image, row.Answer, row.Drivers,
+		row.SourcePath, row.StorageName, row.Folder,
+		row.Author, row.LastEditedBy, row.AnswerAuthor, row.ImageAuthor,
+		row.Status, statusLabel, translate(langEN, statusLabel),
+		row.Error, translate(langEN, row.Error),
+		row.StorageWarning, translate(langEN, row.StorageWarning),
+		row.MaintenanceReason,
+	}
+	if row.Maintenance {
+		fields = append(fields, "Обслуживание", translate(langEN, "Обслуживание"))
+	}
+	if row.Folder == "" {
+		fields = append(fields, "главное меню", translate(langEN, "главное меню"))
+	}
+	return matchQueryTokensWith(query, []string{row.AnswerSHA, row.DriverSHA}, nil, fields...)
 }
 
 func sortInstallations(rows []installationRow, sortBy, dir string) {

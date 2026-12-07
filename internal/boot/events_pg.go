@@ -21,6 +21,10 @@ func (s PostgresStore) Recent(limit int) ([]Event, error) {
 }
 
 func (s PostgresStore) RecentPaged(limit int, beforeTime *time.Time, beforeID int64, mac string) ([]Event, error) {
+	return s.RecentPagedQuery(limit, beforeTime, beforeID, mac, "")
+}
+
+func (s PostgresStore) RecentPagedQuery(limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]Event, error) {
 	if limit < 1 || limit > 1000 {
 		limit = 50
 	}
@@ -48,6 +52,12 @@ func (s PostgresStore) RecentPaged(limit int, beforeTime *time.Time, beforeID in
 	if mac != "" {
 		conditions = append(conditions, fmt.Sprintf("mac = $%d", argIdx))
 		args = append(args, mac)
+		argIdx++
+	}
+
+	for _, tok := range strings.Fields(strings.TrimSpace(q)) {
+		conditions = append(conditions, fmt.Sprintf("(kind ILIKE $%d OR path ILIKE $%d OR remote_addr ILIKE $%d OR mac ILIKE $%d)", argIdx, argIdx, argIdx, argIdx))
+		args = append(args, "%"+tok+"%")
 		argIdx++
 	}
 

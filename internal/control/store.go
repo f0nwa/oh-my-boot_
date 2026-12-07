@@ -149,7 +149,29 @@ func (s Store) Audit(ctx context.Context, actorID int64, action, result, detail 
 }
 
 func (s Store) AuditList(ctx context.Context) ([]AuditEvent, error) {
-	rows, err := s.Pool.Query(ctx, "SELECT a.id, a.occurred_at, coalesce(u.username,NULLIF(a.actor_name,''),'system'), a.action, a.result, a.detail FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100")
+	return s.AuditSearch(ctx, "", 100)
+}
+
+func (s Store) AuditSearch(ctx context.Context, query string, limit int) ([]AuditEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var conds []string
+	var args []any
+	add := func(val any) string {
+		args = append(args, val)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	for _, tok := range strings.Fields(strings.TrimSpace(query)) {
+		p := add("%" + tok + "%")
+		conds = append(conds, "(coalesce(u.username,NULLIF(a.actor_name,''),'system') ILIKE "+p+" OR a.action ILIKE "+p+" OR a.result ILIKE "+p+" OR a.detail ILIKE "+p+")")
+	}
+	q := "SELECT a.id, a.occurred_at, coalesce(u.username,NULLIF(a.actor_name,''),'system'), a.action, a.result, a.detail FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id"
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	q += " ORDER BY a.id DESC LIMIT " + add(limit)
+	rows, err := s.Pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1166,9 +1188,8 @@ func (s Store) SystemEventsPaged(ctx context.Context, filter SystemEventFilter, 
 	if filter.Category != "" && filter.Category != "all" {
 		conds = append(conds, "category = "+add(filter.Category))
 	}
-	if q := strings.TrimSpace(filter.Query); q != "" {
-		pat := "%" + q + "%"
-		p := add(pat)
+	for _, tok := range strings.Fields(strings.TrimSpace(filter.Query)) {
+		p := add("%" + tok + "%")
 		conds = append(conds, "(title ILIKE "+p+" OR detail ILIKE "+p+" OR source_key ILIKE "+p+")")
 	}
 	if filter.BeforeTime != nil {

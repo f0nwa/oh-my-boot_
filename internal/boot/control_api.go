@@ -16,6 +16,10 @@ type EventReader interface {
 	RecentPaged(limit int, beforeTime *time.Time, beforeID int64, mac string) ([]Event, error)
 }
 
+type EventSearchReader interface {
+	RecentPagedQuery(limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]Event, error)
+}
+
 // ControlHandler is served only over a permission-restricted Unix socket.
 func ControlHandler(p *Publisher, events EventReader, assets *AutoinstallAssets) http.Handler {
 	return ControlHandlerWithTransfers(p, events, nil, assets)
@@ -386,7 +390,18 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 			beforeID = id
 		}
 		mac := strings.TrimSpace(r.URL.Query().Get("mac"))
-		rows, err := events.RecentPaged(limit, beforeTime, beforeID, mac)
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		var rows []Event
+		var err error
+		if q != "" {
+			if sr, ok := events.(EventSearchReader); ok {
+				rows, err = sr.RecentPagedQuery(limit, beforeTime, beforeID, mac, q)
+			} else {
+				rows, err = events.RecentPaged(limit, beforeTime, beforeID, mac)
+			}
+		} else {
+			rows, err = events.RecentPaged(limit, beforeTime, beforeID, mac)
+		}
 		if err != nil {
 			http.Error(w, "event store unavailable", http.StatusServiceUnavailable)
 			return

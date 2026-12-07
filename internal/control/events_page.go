@@ -201,7 +201,7 @@ func (s *Server) eventsTableData(r *http.Request) pageData {
 		defer cancel()
 		if s.Boot == nil {
 			data.EventError = "Служба Boot недоступна"
-		} else if v, err := s.Boot.EventsPaged(ctx, 50, beforeTime, beforeID, data.MACFilter); err != nil {
+		} else if v, err := s.Boot.EventsPagedQuery(ctx, 50, beforeTime, beforeID, data.MACFilter, data.Query); err != nil {
 			data.EventError = "Журнал временно недоступен"
 		} else {
 			for _, e := range v {
@@ -275,9 +275,16 @@ func (s *Server) eventsTableData(r *http.Request) pageData {
 		}
 		var filtered []agent.DHCPEvent
 		for _, e := range dhcp {
-			if data.MACFilter == "" || e.MAC == data.MACFilter {
-				filtered = append(filtered, e)
+			if data.MACFilter != "" && e.MAC != data.MACFilter {
+				continue
 			}
+			if data.Query != "" {
+				kindLabel := dhcpKindLabel(e.Kind)
+				if !matchQueryTokensWith(data.Query, nil, []string{e.MAC}, e.Kind, kindLabel, translate(langEN, kindLabel), e.MAC, e.IP, e.Detail) {
+					continue
+				}
+			}
+			filtered = append(filtered, e)
 		}
 		total := len(filtered)
 		const limit = 50

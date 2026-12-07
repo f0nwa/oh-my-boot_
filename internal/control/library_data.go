@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,13 +110,21 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 	data.Dir = r.URL.Query().Get("dir")
 	data.ReturnTo = safeAnswersReturnURL(r.URL.RequestURI())
 	if data.Query != "" {
-		q := strings.ToLower(data.Query)
 		filteredWin := []WindowsAnswerVariant{}
 		for _, ans := range data.WindowsAnswerVariants {
 			disk := ans.DiskSummary()
-			chips := strings.Join(ans.Target.Chips(), " ")
-			haystack := strings.ToLower(ans.Title + " " + ans.Description + " " + chips + " " + ans.Author + " " + ans.UpdatedBy + " " + disk.Target + " " + disk.Title() + " " + ans.SHA256)
-			if strings.Contains(haystack, q) || searchMatchSHA(q, ans.SHA256) {
+			fields := []string{
+				ans.Title, ans.Description,
+				fmt.Sprintf("№ %d", ans.ID), strconv.FormatInt(ans.ID, 10),
+				strings.Join(ans.Target.Chips(), " "),
+				ans.Author, ans.UpdatedBy,
+				disk.Target, disk.Title(), translate(langEN, disk.Title()),
+				ans.State, ans.Error,
+			}
+			for _, dl := range data.AnswerFileUsage.Windows[ans.ID].Downloads {
+				fields = append(fields, dl.Title)
+			}
+			if matchQueryTokensWith(data.Query, []string{ans.SHA256}, nil, fields...) {
 				filteredWin = append(filteredWin, ans)
 			}
 		}
@@ -124,8 +133,17 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		filteredUbuntu := []UbuntuAutoinstallSummary{}
 		for _, file := range data.UbuntuAutoinstalls {
 			disk := file.DiskSummary()
-			haystack := strings.ToLower(file.Title + " " + file.Description + " " + file.Author + " " + file.UpdatedBy + " " + disk.Target + " " + disk.Title() + " " + file.SHA256)
-			if strings.Contains(haystack, q) || searchMatchSHA(q, file.SHA256) {
+			fields := []string{
+				file.Title, file.Description,
+				fmt.Sprintf("№ %d", file.ID), strconv.FormatInt(file.ID, 10),
+				file.Author, file.UpdatedBy,
+				disk.Target, disk.Title(), translate(langEN, disk.Title()),
+				file.State,
+			}
+			for _, dl := range data.AnswerFileUsage.Ubuntu[file.ID].Downloads {
+				fields = append(fields, dl.Title)
+			}
+			if matchQueryTokensWith(data.Query, []string{file.SHA256}, nil, fields...) {
 				filteredUbuntu = append(filteredUbuntu, file)
 			}
 		}
@@ -824,22 +842,43 @@ func (s *Server) populateWIMImageTabs(
 	}
 }
 
+func wimStateLabel(state string) string {
+	switch state {
+	case "ready":
+		return "Готов"
+	case "error":
+		return "Ошибка"
+	case "preparing", "pending":
+		return "Подготавливается"
+	case "unavailable":
+		return "Недоступен"
+	default:
+		return "Не проверен"
+	}
+}
+
 func bootWIMMatchesQuery(row bootWIMRow, query string) bool {
-	q := strings.ToLower(query)
-	parts := []string{row.Title, row.Path, row.SourceISOPath, row.StorageName, row.VersionArch, row.State, row.Error}
+	stateLabel := wimStateLabel(row.State)
+	parts := []string{
+		row.Title, row.Path, row.SourceISOPath, row.StorageName,
+		row.VersionArch, row.State, stateLabel, translate(langEN, stateLabel), row.Error,
+	}
 	for _, d := range row.Downloads {
 		parts = append(parts, d.Title)
 	}
-	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
+	return matchQueryTokensWith(query, []string{row.SHA256}, nil, parts...)
 }
 
 func installWIMMatchesQuery(row installWIMRow, query string) bool {
-	q := strings.ToLower(query)
-	parts := []string{row.Title, row.Path, row.InstallFile, row.Editions, row.StorageName, row.VersionArch, row.State, row.Error}
+	stateLabel := wimStateLabel(row.State)
+	parts := []string{
+		row.Title, row.Path, row.InstallFile, row.Editions, row.StorageName,
+		row.VersionArch, row.State, stateLabel, translate(langEN, stateLabel), row.Error,
+	}
 	for _, d := range row.Downloads {
 		parts = append(parts, d.Title)
 	}
-	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
+	return matchQueryTokensWith(query, []string{row.SHA256}, nil, parts...)
 }
 
 func sortImages(rows []imageRow, sortBy, dir string) {
@@ -904,7 +943,6 @@ func sortImages(rows []imageRow, sortBy, dir string) {
 }
 
 func imageMatchesQuery(row imageRow, query string) bool {
-	q := strings.ToLower(query)
 	parts := []string{
 		row.DisplayName,
 		row.Image.Path,
@@ -918,6 +956,7 @@ func imageMatchesQuery(row imageRow, query string) bool {
 		row.AddedVia,
 		translate(langEN, row.AddedVia),
 		row.Problem,
+		row.MaintenanceReason,
 	}
 	if row.StorageUnavailable {
 		parts = append(parts, "Хранилище недоступно", translate(langEN, "Хранилище недоступно"))
@@ -929,5 +968,5 @@ func imageMatchesQuery(row imageRow, query string) bool {
 	for _, d := range row.Downloads {
 		parts = append(parts, d.Title)
 	}
-	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
+	return matchQueryTokensWith(query, []string{row.Image.SHA256}, nil, parts...)
 }

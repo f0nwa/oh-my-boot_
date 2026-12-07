@@ -446,15 +446,81 @@
     });
   });
 
-  const searchInput = document.getElementById('driver-q');
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      const q = searchInput.value.trim().toLowerCase();
-      const rows = document.querySelectorAll('.driver-config-table tr[id^="driver-config-"]');
-      rows.forEach(row => {
-        const text = (row.textContent || '').toLowerCase();
-        row.style.display = (!q || text.includes(q)) ? '' : 'none';
+  // Client-side multi-token live search for WinPE driver packages catalog.
+  const qs = (sel) => (typeof document.querySelector === 'function' ? document.querySelector(sel) : null);
+  const pkgSearchForm = qs('[data-driver-pkg-search]');
+  const pkgSearchInput = document.getElementById('driver-pkg-q');
+  const pkgEmpty = document.getElementById('driver-pkg-empty');
+  if (pkgSearchForm) {
+    pkgSearchForm.addEventListener('submit', (ev) => ev.preventDefault());
+  }
+  if (pkgSearchInput) {
+    const filterPackages = () => {
+      const tokens = pkgSearchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const cards = document.querySelectorAll('[data-driver-pkg-card]');
+      let visible = 0;
+      cards.forEach((card) => {
+        const text = ((card.textContent || '') + ' ' + (card.getAttribute('data-sha') || '')).toLowerCase();
+        const match = tokens.length === 0 || tokens.every((tok) => text.includes(tok));
+        card.hidden = !match;
+        if (match) visible++;
       });
+      if (pkgEmpty) pkgEmpty.hidden = visible > 0 || cards.length === 0;
+    };
+    pkgSearchInput.addEventListener('input', filterPackages);
+  }
+
+  // Server-side live search for WinPE driver configurations (matches server SHA/INF rules).
+  const cfgSearchForm = qs('form.driver-config-search');
+  const cfgArea = document.getElementById('driver-configs-area');
+  const searchInput = document.getElementById('driver-q');
+  if (cfgSearchForm && cfgArea && searchInput && window.fetch && window.DOMParser && window.AbortController) {
+    let cfgTimer, cfgPending, cfgSeq = 0;
+    const setCfgLoading = (on) => {
+      cfgSearchForm.classList.toggle('is-loading', on);
+      cfgArea.classList.toggle('is-loading', on);
+      searchInput.setAttribute('aria-busy', on ? 'true' : 'false');
+    };
+    const runCfgSearch = (immediate) => {
+      const current = ++cfgSeq;
+      clearTimeout(cfgTimer);
+      if (cfgPending) cfgPending.abort();
+      const exec = () => {
+        const url = new URL(cfgSearchForm.action, window.location.href);
+        const params = new URLSearchParams(new FormData(cfgSearchForm));
+        if (!params.get('q')) params.delete('q');
+        url.search = params.toString();
+        cfgPending = new AbortController();
+        setCfgLoading(true);
+        fetch(url, { credentials: 'same-origin', signal: cfgPending.signal, headers: { 'Accept': 'text/html' } })
+          .then((res) => {
+            if (!res.ok || res.redirected) throw new Error('search failed');
+            return res.text();
+          })
+          .then((html) => {
+            if (current !== cfgSeq) return;
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const nextArea = doc.getElementById('driver-configs-area');
+            if (nextArea) {
+              cfgArea.innerHTML = nextArea.innerHTML;
+              document.dispatchEvent(new Event('omb:bulk-sync'));
+            }
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, '', url);
+            }
+            setCfgLoading(false);
+          })
+          .catch(() => {
+            if (current === cfgSeq) setCfgLoading(false);
+          });
+      };
+      if (immediate) exec();
+      else cfgTimer = setTimeout(exec, 150);
+    };
+    searchInput.addEventListener('input', () => runCfgSearch(false));
+    cfgSearchForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      runCfgSearch(true);
     });
   }
 })();

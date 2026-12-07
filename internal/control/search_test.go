@@ -379,3 +379,118 @@ func TestSearchAllIncludesBootAndInstallWIM(t *testing.T) {
 		t.Fatalf("expected ISO-derived boot.wim in EN search results, got %+v", enHits)
 	}
 }
+
+func TestMatchQueryTokensMultiField(t *testing.T) {
+	if !matchQueryTokensWith("dell uefi", nil, nil, "Dell Latitude 5440", "UEFI") {
+		t.Fatal("expected multi-token query to match across fields")
+	}
+	if matchQueryTokensWith("dell bios", nil, nil, "Dell Latitude 5440", "UEFI") {
+		t.Fatal("expected missing token to fail match")
+	}
+	if !matchQueryTokensWith("bc2411 win11", []string{"5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf"}, []string{"bc:24:11:04:2a:ed"}, "WIN11-LAB") {
+		t.Fatal("expected MAC digits + hostname tokens to match")
+	}
+	if !matchQueryTokensWith("5eecca27 win11", []string{"5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf"}, nil, "WIN11-LAB") {
+		t.Fatal("expected SHA + title tokens to match")
+	}
+	if !searchMatch("dell 04-2a-ed", "Dell Latitude", "bc:24:11:04:2a:ed") {
+		t.Fatal("expected searchMatch multi-token with folded MAC to match")
+	}
+}
+
+func TestMachineRowMatchesExtendedFields(t *testing.T) {
+	row := machineListRow{
+		MachineInfo: MachineInfo{
+			MAC:                  "bc:24:11:52:02:33",
+			Name:                 "Lab-01",
+			OSHostname:           "DESKTOP-ABC123",
+			Manufacturer:         "LENOVO",
+			Product:              "21HD0001RT",
+			Version:              "ThinkPad T14 Gen 4",
+			ManufacturerOverride: "Corporate",
+			Firmware:             "UEFI",
+			NetworkDriver:        "snp",
+			LastIP:               "192.168.10.55",
+			Serial:               "PF4ABC12",
+		},
+		Label:         "Corporate 21HD0001RT",
+		LocalBootDisk: true,
+	}
+	for _, q := range []string{
+		"uefi",
+		"ThinkPad T14",
+		"lenovo 192.168",
+		"snponly lab-01",
+		"с диска desktop-abc123",
+		"bc241152 uefi",
+	} {
+		if !row.matches(q) {
+			t.Errorf("expected machine row to match %q", q)
+		}
+	}
+	if row.matches("bios lab-01") {
+		t.Errorf("expected machine row not to match bios")
+	}
+}
+
+func TestInstallationAndImageMatchesExtendedFields(t *testing.T) {
+	inst := installationRow{
+		Title:             "Windows 11 Corp",
+		Key:               "install_7",
+		Folder:            "Рабочие станции",
+		Status:            "error",
+		Error:             "boot.wim missing",
+		Maintenance:       true,
+		MaintenanceReason: "NAS firmware",
+	}
+	for _, q := range []string{
+		"Рабочие станции",
+		"win11 nas"[:0] + "corp nas",
+		"ошибка подготовки boot.wim",
+		"обслуживание firmware",
+	} {
+		if !installationMatchesQuery(inst, q) {
+			t.Errorf("expected installation to match %q", q)
+		}
+	}
+
+	bootRow := bootWIMRow{
+		Title:  "WinPE Custom",
+		State:  "ready",
+		SHA256: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+	}
+	if !bootWIMMatchesQuery(bootRow, "готов abcdef12") {
+		t.Fatal("expected bootWIMRow to match Russian state label + SHA")
+	}
+}
+
+func TestAuditPageSearchFilter(t *testing.T) {
+	s := libraryServer()
+	s.Store = auditSearchMockStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		audits: []AuditEvent{
+			{ID: 2, Actor: "alice", Action: "menu.publish", Result: "ok", Detail: "v12"},
+			{ID: 1, Actor: "bob", Action: "user.create", Result: "ok", Detail: "charlie"},
+		},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/audit?q=alice+publish", nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d", res.Code)
+	}
+	body := res.Body.String()
+	if !strings.Contains(body, "menu.publish") || strings.Contains(body, "user.create") {
+		t.Fatalf("expected filtered audit table, got %s", body)
+	}
+}
+
+type auditSearchMockStore struct {
+	authOnlyStore
+	audits []AuditEvent
+}
+
+func (m auditSearchMockStore) AuditList(context.Context) ([]AuditEvent, error) {
+	return m.audits, nil
+}

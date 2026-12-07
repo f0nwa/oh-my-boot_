@@ -732,6 +732,9 @@ func (c *BootClient) Events(ctx context.Context, limit int) ([]boot.Event, error
 	return c.EventsPaged(ctx, limit, nil, 0, "")
 }
 func (c *BootClient) EventsPaged(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac string) ([]boot.Event, error) {
+	return c.EventsPagedQuery(ctx, limit, beforeTime, beforeID, mac, "")
+}
+func (c *BootClient) EventsPagedQuery(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]boot.Event, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("invalid event limit")
 	}
@@ -745,6 +748,9 @@ func (c *BootClient) EventsPaged(ctx context.Context, limit int, beforeTime *tim
 	}
 	if mac != "" {
 		params.Set("mac", mac)
+	}
+	if q = strings.TrimSpace(q); q != "" {
+		params.Set("q", q)
 	}
 	var v []boot.Event
 	err := localCall(ctx, c.http, "GET", "/events?"+params.Encode(), nil, &v)

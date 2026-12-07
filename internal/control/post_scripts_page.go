@@ -136,7 +136,6 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 		show = "all"
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	ql := strings.ToLower(query)
 
 	data := postScriptsPageData{
 		Info:      info,
@@ -235,17 +234,24 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 		if show == "outdated" && outdatedCount == 0 {
 			continue
 		}
-		if ql != "" {
-			hay := strings.ToLower(ps.Name + " " + ps.Description + " " + ps.ScriptType + " " + ps.Content)
-			if !strings.Contains(hay, ql) {
-				continue
-			}
-		}
-
 		osLabel := "Windows"
 		if ps.OSKind == "ubuntu" {
 			osLabel = "Ubuntu"
 		}
+		phaseLabel := postScriptPhaseLabel(ps.OSKind, ps.Phase)
+		if query != "" {
+			fields := []string{
+				ps.Name, ps.Description, ps.ScriptType, "." + ps.ScriptType,
+				ps.Content, ps.OSKind, osLabel, ps.Phase, phaseLabel, translate(langEN, phaseLabel),
+			}
+			for _, u := range usages {
+				fields = append(fields, u.Title, fmt.Sprintf("#%d", u.AnswerID))
+			}
+			if !matchQueryTokensWith(query, []string{ps.SHA256}, nil, fields...) {
+				continue
+			}
+		}
+
 		lines := strings.Count(ps.Content, "\n") + 1
 		shortSHA := ps.SHA256
 		if len(shortSHA) > 8 {
@@ -259,7 +265,7 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 			Description:   ps.Description,
 			ScriptType:    ps.ScriptType,
 			Phase:         ps.Phase,
-			PhaseLabel:    postScriptPhaseLabel(ps.OSKind, ps.Phase),
+			PhaseLabel:    phaseLabel,
 			Content:       ps.Content,
 			SHA256:        ps.SHA256,
 			ShortSHA:      shortSHA,

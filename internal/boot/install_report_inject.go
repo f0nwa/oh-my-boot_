@@ -47,6 +47,7 @@ func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 		),
 		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'schtasks /Delete /TN OMBReport /F;ri $PSCommandPath -Force -EA 0'"`,
 		`schtasks /Create /F /SC ONSTART /RU SYSTEM /TN OMBReport /TR "powershell -NoP -W Hidden -EP Bypass -File %WINDIR%\Temp\omb-ir.ps1"`,
+		`powershell -NoP -C "try{Set-ScheduledTask -TaskName OMBReport -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)}catch{}"`,
 	}
 	for i, c := range cmds {
 		if len(c) >= maxWindowsRunSyncPathLen {

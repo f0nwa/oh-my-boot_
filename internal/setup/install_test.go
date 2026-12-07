@@ -220,6 +220,7 @@ func TestExecuteDeferredPXE(t *testing.T) {
 		Runner:     runner,
 		Euid:       func() int { return 0 },
 		LookupUser: func(string) bool { return false },
+		PortCheck:  func(bool) error { return nil },
 		HealthCheck: func(_ context.Context, mgmtIP, bootURL string) error {
 			healthCalled = true
 			healthMgmtIP = mgmtIP
@@ -520,6 +521,7 @@ func TestExecuteWritesChannel(t *testing.T) {
 			Runner:      runner,
 			Euid:        func() int { return 0 },
 			LookupUser:  func(string) bool { return false },
+			PortCheck:   func(bool) error { return nil },
 			HealthCheck: func(context.Context, string, string) error { return nil },
 		}
 	}

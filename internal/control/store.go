@@ -811,7 +811,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 
 // Machines returns the book of machines, most recently seen first.
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -819,7 +819,7 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	var out []MachineInfo
 	for rows.Next() {
 		var m MachineInfo
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -837,8 +837,13 @@ func (s Store) SeeMachines(ctx context.Context, seen []MachineSeen) error {
 			at := m.DetectedAt
 			detected = &at
 		}
-		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		var osHostAt *time.Time
+		if !m.OSHostnameAt.IsZero() {
+			at := m.OSHostnameAt
+			osHostAt = &at
+		}
+		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 ON CONFLICT (mac) DO UPDATE SET
  manual=false,
  first_seen=LEAST(machines.first_seen,EXCLUDED.first_seen),
@@ -848,10 +853,13 @@ ON CONFLICT (mac) DO UPDATE SET
  manufacturer=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.manufacturer ELSE machines.manufacturer END,
  product=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.product ELSE machines.product END,
  version=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.version ELSE machines.version END,
- serial=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.serial ELSE machines.serial END,
+ serial=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') AND EXCLUDED.serial<>'' THEN EXCLUDED.serial WHEN machines.serial='' AND EXCLUDED.serial<>'' THEN EXCLUDED.serial ELSE machines.serial END,
  uuid=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.uuid ELSE machines.uuid END,
- detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at)`,
-			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.Serial, m.UUID, detected)
+ detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at),
+ os_hostname=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname ELSE machines.os_hostname END,
+ os_hostname_os=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname_os ELSE machines.os_hostname_os END,
+ os_hostname_at=CASE WHEN EXCLUDED.os_hostname<>'' THEN GREATEST(machines.os_hostname_at,EXCLUDED.os_hostname_at) ELSE machines.os_hostname_at END`,
+			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt)
 	}
 	results := s.Pool.SendBatch(ctx, batch)
 	defer results.Close()

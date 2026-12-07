@@ -560,3 +560,52 @@ func TestInstallReportBenignSetupErrNoiseIsClean(t *testing.T) {
 		t.Fatal("benign setuperr.log must not show error dot on setuperr.log tab")
 	}
 }
+
+func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
+	mac := "bc:24:11:52:02:41"
+	t0 := time.Date(2026, 12, 7, 11, 30, 0, 0, time.UTC)
+	if got := formatInstallCompleteDetail("/boot/install-report?installation=3&os=windows&host=DESKTOP-5440&serial=7XK2JQ3"); got != "Windows · DESKTOP-5440 · S/N 7XK2JQ3" {
+		t.Fatalf("formatInstallCompleteDetail = %q", got)
+	}
+
+	pub, err := boot.NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStore := boot.NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokStore)
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:      mac,
+		OSKind:   boot.InstallReportOSUbuntu,
+		Hostname: "ubuntu-lab-02",
+		Serial:   "VM-LAB-002",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
+	store := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true}},
+		machines: map[string]MachineInfo{
+			mac: {MAC: mac, FirstSeen: t0, LastSeen: t0, Serial: "VM-LAB-002", OSHostname: "ubuntu-lab-02", OSHostnameOS: "ubuntu", OSHostnameAt: &t0},
+		},
+	}
+	s := &Server{Store: store, Boot: bootClient}
+
+	body := libraryGet(t, s, "/events/machines/"+mac+"?tab=reports")
+	for _, want := range []string{
+		`<h1 class="mono-title">ubuntu-lab-02</h1>`,
+		`Имя хоста (ОС)`,
+		`S/N VM-LAB-002`,
+		`Первый запуск Ubuntu подтверждён.`,
+		`data-report-windows hidden`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine page missing %q", want)
+		}
+	}
+
+	jsonBody := libraryGet(t, s, "/events/machines/"+mac+"/install-reports/1")
+	if !strings.Contains(jsonBody, `"serial":"VM-LAB-002"`) || !strings.Contains(jsonBody, `"hostname":"ubuntu-lab-02"`) {
+		t.Fatalf("report by id json missing serial/hostname: %s", jsonBody)
+	}
+}

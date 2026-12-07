@@ -76,7 +76,16 @@ var machineSorts = map[string]func(a, b machineListRow) int{
 	"last":  func(a, b machineListRow) int { return b.LastSeen.Compare(a.LastSeen) },
 	"first": func(a, b machineListRow) int { return b.FirstSeen.Compare(a.FirstSeen) },
 	"mac":   func(a, b machineListRow) int { return strings.Compare(a.MAC, b.MAC) },
-	"name":  func(a, b machineListRow) int { return compareFilled(a.Name, b.Name) },
+	"name": func(a, b machineListRow) int {
+		an, bn := a.Name, b.Name
+		if an == "" {
+			an = a.OSHostname
+		}
+		if bn == "" {
+			bn = b.OSHostname
+		}
+		return compareFilled(an, bn)
+	},
 	"model": func(a, b machineListRow) int {
 		if a.HasModel != b.HasModel {
 			if a.HasModel {
@@ -146,7 +155,7 @@ func (r machineListRow) matches(query string) bool {
 	if q == "" {
 		return true
 	}
-	for _, field := range []string{r.Name, r.MAC, r.Label, r.Maker(), r.Model(), r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Note} {
+	for _, field := range []string{r.Name, r.OSHostname, r.MAC, r.Label, r.Maker(), r.Model(), r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Note} {
 		if strings.Contains(strings.ToLower(field), q) {
 			return true
 		}

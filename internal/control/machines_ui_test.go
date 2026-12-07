@@ -164,7 +164,7 @@ func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 	if !strings.Contains(body, `id="machines-table-area"`) {
 		t.Errorf("expected #machines-table-area wrapper in /machines")
 	}
-	if !strings.Contains(body, `name="q" value="" placeholder="Имя, MAC, модель, серийный номер" autocomplete="off"`) {
+	if !strings.Contains(body, `name="q" value="" placeholder="Имя, имя хоста, MAC, модель, серийный номер" autocomplete="off"`) {
 		t.Errorf("expected autocomplete=off on machines search input")
 	}
 	if !strings.Contains(body, `<span class="search-spinner" aria-hidden="true"></span>`) {

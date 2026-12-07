@@ -96,13 +96,13 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		if !ok {
 			info = MachineInfo{MAC: row.MAC, Rule: rules.match(row.MAC)}
 		}
-		if searchMatch(query, row.MAC, row.IP, info.Name, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
+		if searchMatch(query, row.MAC, row.IP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
 			add(machineSearchResult(row.MAC, row.IP, row.Choice, info))
 		}
 	}
 	// Machines only the book still remembers.
 	for _, info := range book {
-		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
+		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
 			add(machineSearchResult(info.MAC, info.LastIP, "", info))
 		}
 	}
@@ -334,6 +334,12 @@ func machineSearchResult(mac, ip, choice string, info MachineInfo) searchResult 
 	title, parts := mac, []string{}
 	if info.Name != "" {
 		title = info.Name
+		parts = append(parts, mac)
+		if info.OSHostname != "" {
+			parts = append(parts, info.OSHostname)
+		}
+	} else if info.OSHostname != "" {
+		title = info.OSHostname
 		parts = append(parts, mac)
 	}
 	if label := machineLabel(&info, mac); label != "" {

@@ -333,7 +333,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		_, _ = w.Write([]byte("#!ipxe\n"))
 		hq := helloQuery(r.URL.RawQuery)
 		if odm := publisher.OSDrivers(); odm != nil {
-			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"), hq.Get("version"))
+			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"), hq.Get("version"), hq.Get("serial"))
 		}
 		if record != nil {
 			record(Event{Kind: "hello", Path: helloPath(hq), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})

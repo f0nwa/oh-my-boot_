@@ -39,11 +39,12 @@ type OSDriversPolicy struct {
 	Installations map[int64]OSDriversInstallationPolicy `json:"installations,omitempty"`
 }
 
-// HelloIdentity caches the most recent SMBIOS manufacturer/product/version reported via /boot/hello.
+// HelloIdentity caches the most recent SMBIOS manufacturer/product/version/serial reported via /boot/hello.
 type HelloIdentity struct {
 	Manufacturer string
 	Product      string
 	Version      string
+	Serial       string
 	SeenAt       time.Time
 }
 
@@ -119,21 +120,23 @@ func (m *OSDriversManager) Update(p OSDriversPolicy) error {
 	return nil
 }
 
-// RecordHello caches a client's SMBIOS manufacturer/product/version from /boot/hello.
-func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, version string) {
+// RecordHello caches a client's SMBIOS manufacturer/product/version/serial from /boot/hello.
+func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, version, serial string) {
 	if m == nil {
 		return
 	}
 	manufacturer = cleanSMBIOSValue(manufacturer)
 	product = cleanSMBIOSValue(product)
 	version = cleanSMBIOSValue(version)
-	if manufacturer == "" && product == "" && version == "" {
+	serial = cleanSMBIOSValue(serial)
+	if manufacturer == "" && product == "" && version == "" && serial == "" {
 		return
 	}
 	id := HelloIdentity{
 		Manufacturer: manufacturer,
 		Product:      product,
 		Version:      version,
+		Serial:       serial,
 		SeenAt:       time.Now().UTC(),
 	}
 	ip := clientIPKey(remoteAddr)

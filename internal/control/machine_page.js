@@ -86,6 +86,8 @@
       var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
       var driversPanel = reportPanel.querySelector('[data-report-panel="drivers"]');
       var logPanel = reportPanel.querySelector('[data-report-panel="log"]');
+      var windowsBox = reportPanel.querySelector('[data-report-windows]');
+      var ubuntuBox = reportPanel.querySelector('[data-report-ubuntu]');
 
       var i18n = {
         title: reportPanel.getAttribute('data-i18n-title') || 'OS installation report',
@@ -100,7 +102,10 @@
         provider: reportPanel.getAttribute('data-i18n-provider') || 'Provider',
         version: reportPanel.getAttribute('data-i18n-version') || 'Version',
         error: reportPanel.getAttribute('data-i18n-error') || 'Failed to load report.',
-        retry: reportPanel.getAttribute('data-i18n-retry') || 'Retry'
+        retry: reportPanel.getAttribute('data-i18n-retry') || 'Retry',
+        ubuntuSummary: reportPanel.getAttribute('data-i18n-ubuntu-summary') || 'Ubuntu first boot confirmed.',
+        hostnameLabel: reportPanel.getAttribute('data-i18n-hostname-label') || 'Hostname:',
+        serialLabel: reportPanel.getAttribute('data-i18n-serial-label') || 'Serial number:'
       };
 
       var reportCache = {};
@@ -232,12 +237,30 @@
         reportPanel.removeAttribute('aria-busy');
       }
 
+      function renderUbuntuSummary(hostname, serial) {
+        if (!ubuntuBox) return;
+        var p = el('p', 'muted');
+        p.appendChild(document.createTextNode(i18n.ubuntuSummary));
+        if (hostname) {
+          p.appendChild(document.createTextNode(' ' + i18n.hostnameLabel + ' '));
+          p.appendChild(el('span', 'mono', hostname));
+          p.appendChild(document.createTextNode('.'));
+        }
+        if (serial) {
+          p.appendChild(document.createTextNode(' ' + i18n.serialLabel + ' '));
+          p.appendChild(el('span', 'mono', serial));
+          p.appendChild(document.createTextNode('.'));
+        }
+        ubuntuBox.replaceChildren(p);
+      }
+
       function renderPayload(data) {
         var detail = data.detail || {};
         var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
         var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
         var logText = detail.setuperr_log || '';
         var hasSetupErr = Boolean(data.has_setup_err);
+        var isUbuntuOnly = data.os_kind === 'ubuntu' && !problems.length && !drivers.length && !logText;
 
         clearError();
         if (headingEl) {
@@ -245,6 +268,7 @@
         }
         if (metaEl) {
           var parts = [data.mac || mac];
+          if (data.serial) parts.push('S/N ' + data.serial);
           if (data.created_at_display) parts.push(data.created_at_display);
           if (data.os_label) parts.push(data.os_label);
           metaEl.textContent = parts.join(' · ');
@@ -262,10 +286,16 @@
         if (downloadEl && data.download_url) {
           downloadEl.setAttribute('href', data.download_url);
         }
-        renderProblems(problems);
-        renderDrivers(drivers);
-        renderLog(logText, hasSetupErr);
-        switchReportTab(activeTab);
+        if (windowsBox) windowsBox.hidden = isUbuntuOnly;
+        if (ubuntuBox) ubuntuBox.hidden = !isUbuntuOnly;
+        if (isUbuntuOnly) {
+          renderUbuntuSummary(data.hostname || '', data.serial || '');
+        } else {
+          renderProblems(problems);
+          renderDrivers(drivers);
+          renderLog(logText, hasSetupErr);
+          switchReportTab(activeTab);
+        }
       }
 
       function setActiveHistoryButton(id) {

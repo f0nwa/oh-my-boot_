@@ -41,9 +41,12 @@ CREATE TABLE IF NOT EXISTS install_reports (
     installation_id BIGINT NOT NULL DEFAULT 0,
     os_kind TEXT NOT NULL CHECK (os_kind IN ('windows', 'ubuntu')),
     hostname TEXT NOT NULL DEFAULT '',
+    serial TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     report_json JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+ALTER TABLE install_reports ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS install_reports_mac_created_at_idx ON install_reports (mac, created_at DESC, id DESC);
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,6 +95,7 @@ type InstallReportRecord struct {
 	InstallationID int64               `json:"installation_id,omitempty"`
 	OSKind         string              `json:"os_kind"`
 	Hostname       string              `json:"hostname,omitempty"`
+	Serial         string              `json:"serial,omitempty"`
 	CreatedAt      time.Time           `json:"created_at"`
 	Detail         InstallReportDetail `json:"detail"`
 }
@@ -106,10 +108,17 @@ type InstallReportSummary struct {
 	InstallationID int64     `json:"installation_id,omitempty"`
 	OSKind         string    `json:"os_kind"`
 	Hostname       string    `json:"hostname,omitempty"`
+	Serial         string    `json:"serial,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	DriversCount   int       `json:"drivers_count"`
 	ProblemCount   int       `json:"problem_count"`
 	HasSetupErr    bool      `json:"has_setup_err"`
+}
+
+// InstallReportHelloSerialLookup optionally resolves the latest non-empty
+// SMBIOS serial number from persisted /boot/hello events for a MAC.
+type InstallReportHelloSerialLookup interface {
+	LookupRecentHelloSerial(ctx context.Context, mac string) (string, bool, error)
 }
 
 // InstallReportDataStore optionally persists structured installation reports
@@ -393,6 +402,44 @@ func (s PostgresStore) LookupRecentChoiceMAC(ctx context.Context, ip string, sin
 	return norm, true, nil
 }
 
+func (s PostgresStore) LookupRecentHelloSerial(ctx context.Context, mac string) (string, bool, error) {
+	norm, ok := NormalizeMAC(mac)
+	if !ok {
+		return "", false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	rows, err := s.Pool.Query(ctx,
+		`SELECT path FROM boot_events
+		 WHERE kind = 'hello' AND mac = $1
+		 ORDER BY occurred_at DESC, id DESC
+		 LIMIT 10`,
+		norm,
+	)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rawPath string
+		if err := rows.Scan(&rawPath); err != nil {
+			return "", false, err
+		}
+		_, rawQuery, found := strings.Cut(rawPath, "?")
+		if !found {
+			continue
+		}
+		q, err := url.ParseQuery(rawQuery)
+		if err != nil {
+			continue
+		}
+		if serial := sanitizeReportSerial(q.Get("serial")); serial != "" {
+			return serial, true, nil
+		}
+	}
+	return "", false, rows.Err()
+}
+
 func validateInstallReportRecord(rec InstallReportRecord) (InstallReportRecord, error) {
 	mac, ok := NormalizeMAC(rec.MAC)
 	if !ok {
@@ -468,6 +515,7 @@ func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, ma
 			InstallationID: rec.InstallationID,
 			OSKind:         rec.OSKind,
 			Hostname:       rec.Hostname,
+			Serial:         rec.Serial,
 			CreatedAt:      rec.CreatedAt,
 			DriversCount:   len(rec.Detail.Drivers),
 			ProblemCount:   len(rec.Detail.ProblemDevices),
@@ -504,9 +552,9 @@ func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportR
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	_, err = s.Pool.Exec(ctx,
-		`INSERT INTO install_reports (mac, installation_id, os_kind, hostname, created_at, report_json)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		clean.MAC, clean.InstallationID, clean.OSKind, clean.Hostname, clean.CreatedAt, payload,
+		`INSERT INTO install_reports (mac, installation_id, os_kind, hostname, serial, created_at, report_json)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		clean.MAC, clean.InstallationID, clean.OSKind, clean.Hostname, clean.Serial, clean.CreatedAt, payload,
 	)
 	if err != nil {
 		return err
@@ -535,13 +583,13 @@ func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (Ins
 	var rec InstallReportRecord
 	var rawJSON []byte
 	err := s.Pool.QueryRow(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, created_at, report_json
+		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at, report_json
 		 FROM install_reports
 		 WHERE mac = $1
 		 ORDER BY created_at DESC, id DESC
 		 LIMIT 1`,
 		norm,
-	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.CreatedAt, &rawJSON)
+	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportRecord{}, false, nil
 	}
@@ -565,7 +613,7 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	rows, err := s.Pool.Query(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, created_at,
+		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at,
 		        CASE WHEN jsonb_typeof(report_json->'drivers') = 'array'
 		             THEN jsonb_array_length(report_json->'drivers') ELSE 0 END,
 		        CASE WHEN jsonb_typeof(report_json->'problem_devices') = 'array'
@@ -586,7 +634,7 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 		var item InstallReportSummary
 		var setupErrLog string
 		if err := rows.Scan(
-			&item.ID, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.CreatedAt,
+			&item.ID, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.Serial, &item.CreatedAt,
 			&item.DriversCount, &item.ProblemCount, &setupErrLog,
 		); err != nil {
 			return nil, err
@@ -610,11 +658,11 @@ func (s PostgresStore) GetInstallReport(ctx context.Context, mac string, id int6
 	var rec InstallReportRecord
 	var rawJSON []byte
 	err := s.Pool.QueryRow(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, created_at, report_json
+		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at, report_json
 		   FROM install_reports
 		  WHERE mac = $1 AND id = $2`,
 		norm, id,
-	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.CreatedAt, &rawJSON)
+	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportRecord{}, false, nil
 	}

@@ -51,6 +51,8 @@ type installReportRequest struct {
 	Token          string          `json:"token"`
 	Hostname       string          `json:"hostname"`
 	ShortHostname  string          `json:"h"`
+	Serial         string          `json:"serial"`
+	ShortSerial    string          `json:"s"`
 	ShortDrivers   json.RawMessage `json:"d"`
 	Drivers        json.RawMessage `json:"drivers"`
 	ShortProblems  json.RawMessage `json:"u"`
@@ -221,6 +223,16 @@ func sanitizeReportHostname(raw string) string {
 	return b.String()
 }
 
+// sanitizeReportSerial trims, drops SMBIOS/DMI placeholders and keeps safe
+// printable characters up to 128 runes.
+func sanitizeReportSerial(raw string) string {
+	clean := cleanSMBIOSValue(sanitizeReportField(raw, 128))
+	if clean == "" {
+		return ""
+	}
+	return clean
+}
+
 // parseHexRawMAC parses a 12-hex-digit MAC (from iPXE ${net0/mac:hexraw})
 // into lowercase colon form "aa:bb:cc:dd:ee:ff".
 func parseHexRawMAC(raw string) (string, bool) {
@@ -299,7 +311,7 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 	return raw, true
 }
 
-func installReportEventPath(installationID int64, osKind, hostname string) string {
+func installReportEventPath(installationID int64, osKind, hostname, serial string) string {
 	q := url.Values{}
 	if installationID > 0 {
 		q.Set("installation", strconv.FormatInt(installationID, 10))
@@ -310,10 +322,34 @@ func installReportEventPath(installationID int64, osKind, hostname string) strin
 	if hostname != "" {
 		q.Set("host", hostname)
 	}
+	if serial != "" {
+		q.Set("serial", serial)
+	}
 	if encoded := q.Encode(); encoded != "" {
 		return "/boot/install-report?" + encoded
 	}
 	return "/boot/install-report"
+}
+
+func resolveInstallReportSerial(ctx context.Context, publisher *Publisher, store InstallReportTokenStore, mac, remoteAddr, reported string) string {
+	if clean := sanitizeReportSerial(reported); clean != "" {
+		return clean
+	}
+	if publisher != nil {
+		if id, ok := publisher.OSDrivers().LookupHello(mac, remoteAddr); ok {
+			if clean := sanitizeReportSerial(id.Serial); clean != "" {
+				return clean
+			}
+		}
+	}
+	if lookup, ok := store.(InstallReportHelloSerialLookup); ok {
+		if raw, found, err := lookup.LookupRecentHelloSerial(ctx, mac); err == nil && found {
+			if clean := sanitizeReportSerial(raw); clean != "" {
+				return clean
+			}
+		}
+	}
+	return ""
 }
 
 func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerFunc {
@@ -361,6 +397,10 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 		if strings.TrimSpace(rawHost) == "" {
 			rawHost = r.URL.Query().Get("h")
 		}
+		rawSerial := firstNonEmpty(req.Serial, req.ShortSerial)
+		if strings.TrimSpace(rawSerial) == "" {
+			rawSerial = r.URL.Query().Get("s")
+		}
 		tokenHash, ok := HashInstallReportToken(req.Token)
 		if !ok {
 			http.Error(w, "invalid token", http.StatusBadRequest)
@@ -375,13 +415,15 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 		switch result {
 		case InstallReportConsumed:
 			host := sanitizeReportHostname(rawHost)
-			if req.hasDetail() {
+			serial := resolveInstallReportSerial(r.Context(), publisher, store, tok.MAC, r.RemoteAddr, rawSerial)
+			if req.hasDetail() || host != "" || serial != "" {
 				if dataStore, ok := store.(InstallReportDataStore); ok {
 					_ = dataStore.SaveInstallReport(r.Context(), InstallReportRecord{
 						MAC:            tok.MAC,
 						InstallationID: tok.InstallationID,
 						OSKind:         tok.OSKind,
 						Hostname:       host,
+						Serial:         serial,
 						CreatedAt:      now,
 						Detail:         req.sanitizeDetail(),
 					})
@@ -390,7 +432,7 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 			if record != nil {
 				record(Event{
 					Kind:       "install_complete",
-					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host),
+					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host, serial),
 					RemoteAddr: r.RemoteAddr,
 					MAC:        tok.MAC,
 					At:         now,

@@ -275,3 +275,109 @@ func TestInstallReportDetailedPayloadAndControlAPI(t *testing.T) {
 		t.Fatalf("unexpected setuperr_log length=%d suffix ok=%v", len(got.Detail.SetupErrLog), strings.HasSuffix(got.Detail.SetupErrLog, "TAIL_MARKER_123"))
 	}
 }
+
+func TestInstallReportSerialFallbackAndUbuntuPersistence(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager(filepath.Join(dir, "access.json"), "10.30.0.0/24"))
+	pub.SetAfterInstall(NewAfterInstallManager(filepath.Join(dir, "after-install.json")))
+	pub.SetOSDrivers(NewOSDriversManager(filepath.Join(dir, "os-drivers.json")))
+	store := NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(store)
+
+	var recorded []Event
+	handler, err := NewDynamicHandler(dir, pub, func(ev Event) { recorded = append(recorded, ev) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlHandler := ControlHandler(pub, nil, nil)
+
+	// 1. Machine sends /boot/hello with SMBIOS serial.
+	helloReq := httptest.NewRequest(http.MethodGet, "/boot/hello?mac=bc:24:11:52:02:50&manufacturer=Dell+Inc.&product=Latitude+5440&serial=7XK2JQ3&platform=efi", nil)
+	helloReq.RemoteAddr = "10.30.0.150:40000"
+	helloRes := httptest.NewRecorder()
+	handler.ServeHTTP(helloRes, helloReq)
+	if helloRes.Code != http.StatusOK {
+		t.Fatalf("hello status=%d", helloRes.Code)
+	}
+
+	// 2. Windows sends placeholder serial -> falls back to /boot/hello serial.
+	winTok, winHash, err := GenerateInstallReportToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateInstallReportToken(t.Context(), InstallReportToken{
+		TokenHash: winHash, MAC: "bc:24:11:52:02:50", InstallationID: 7, OSKind: InstallReportOSWindows,
+		CreatedAt: now, ExpiresAt: now.Add(InstallReportTokenTTL),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	winReq := httptest.NewRequest(http.MethodPost, "/boot/ir?t="+winTok, strings.NewReader(`{"h":"DESKTOP-5440","s":"Default string","e":""}`))
+	winReq.RemoteAddr = "10.30.0.150:50001"
+	winRes := httptest.NewRecorder()
+	handler.ServeHTTP(winRes, winReq)
+	if winRes.Code != http.StatusOK {
+		t.Fatalf("win POST status=%d body=%q", winRes.Code, winRes.Body.String())
+	}
+
+	// 3. Ubuntu sends hostname + DMI serial -> persisted into install_reports and boot_events.
+	ubuTok, ubuHash, err := GenerateInstallReportToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInstallReportToken(t.Context(), InstallReportToken{
+		TokenHash: ubuHash, MAC: "bc:24:11:52:02:51", InstallationID: 8, OSKind: InstallReportOSUbuntu,
+		CreatedAt: now, ExpiresAt: now.Add(InstallReportTokenTTL),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ubuReq := httptest.NewRequest(http.MethodPost, "/boot/install-report", strings.NewReader(`{"token":"`+ubuTok+`","hostname":"ubuntu-lab-02","serial":"PF4A91K2"}`))
+	ubuReq.RemoteAddr = "10.30.0.151:50002"
+	ubuRes := httptest.NewRecorder()
+	handler.ServeHTTP(ubuRes, ubuReq)
+	if ubuRes.Code != http.StatusOK {
+		t.Fatalf("ubuntu POST status=%d body=%q", ubuRes.Code, ubuRes.Body.String())
+	}
+
+	// Verify both install_complete events include serial.
+	var winPath, ubuPath string
+	for _, ev := range recorded {
+		if ev.Kind == "install_complete" && ev.MAC == "bc:24:11:52:02:50" {
+			winPath = ev.Path
+		}
+		if ev.Kind == "install_complete" && ev.MAC == "bc:24:11:52:02:51" {
+			ubuPath = ev.Path
+		}
+	}
+	if !strings.Contains(winPath, "host=DESKTOP-5440") || !strings.Contains(winPath, "serial=7XK2JQ3") {
+		t.Fatalf("expected win event path with host+hello fallback serial, got %q", winPath)
+	}
+	if !strings.Contains(ubuPath, "host=ubuntu-lab-02") || !strings.Contains(ubuPath, "serial=PF4A91K2") {
+		t.Fatalf("expected ubuntu event path with host+serial, got %q", ubuPath)
+	}
+
+	// Verify Control API exposes serial for both Windows and Ubuntu reports.
+	for _, tc := range []struct {
+		mac, host, serial, osKind string
+	}{
+		{"bc:24:11:52:02:50", "DESKTOP-5440", "7XK2JQ3", InstallReportOSWindows},
+		{"bc:24:11:52:02:51", "ubuntu-lab-02", "PF4A91K2", InstallReportOSUbuntu},
+	} {
+		recRes := httptest.NewRecorder()
+		controlHandler.ServeHTTP(recRes, httptest.NewRequest(http.MethodGet, "/install-reports/"+tc.mac, nil))
+		if recRes.Code != http.StatusOK {
+			t.Fatalf("GET /install-reports/%s status=%d", tc.mac, recRes.Code)
+		}
+		var rec InstallReportRecord
+		if err := json.Unmarshal(recRes.Body.Bytes(), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Hostname != tc.host || rec.Serial != tc.serial || rec.OSKind != tc.osKind {
+			t.Fatalf("report for %s = %+v, want host=%q serial=%q os=%q", tc.mac, rec, tc.host, tc.serial, tc.osKind)
+		}
+	}
+}

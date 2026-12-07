@@ -20,6 +20,7 @@ func TestMachinesCSVExport(t *testing.T) {
 	m := store.machines["bc:24:11:52:02:37"]
 	m.Note = "=HYPERLINK(\"http://x\");\"кавычки\""
 	m.ProductOverride = "Lab VM"
+	m.OSHostname = "WIN-LAB-17"
 	store.machines["bc:24:11:52:02:37"] = m
 	s := &Server{Store: store}
 	req := httptest.NewRequest(http.MethodGet, "/machines.csv", nil)
@@ -39,7 +40,7 @@ func TestMachinesCSVExport(t *testing.T) {
 	if err != nil || len(records) != 4 {
 		t.Fatalf("records=%v err=%v", records, err)
 	}
-	if strings.Join(records[0], "|") != "MAC|Имя|Производитель|Модель|Серийный номер|UUID|Заметка|Впервые|Последний раз" {
+	if strings.Join(records[0], "|") != "MAC|Имя|Имя хоста|Производитель|Модель|Серийный номер|UUID|Заметка|Впервые|Последний раз" {
 		t.Fatalf("header=%v", records[0])
 	}
 	var vm []string
@@ -48,12 +49,12 @@ func TestMachinesCSVExport(t *testing.T) {
 			vm = rec
 		}
 	}
-	if vm == nil || vm[1] != "test-vm-17" || vm[2] != "QEMU" || vm[3] != "Lab VM" || vm[4] != "SN-VM17" || vm[7] != time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") {
+	if vm == nil || vm[1] != "test-vm-17" || vm[2] != "WIN-LAB-17" || vm[3] != "QEMU" || vm[4] != "Lab VM" || vm[5] != "SN-VM17" || vm[8] != time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") {
 		t.Fatalf("row=%q", vm)
 	}
 	// A cell that Excel would run as a formula is kept as text.
-	if vm[6] != "'=HYPERLINK(\"http://x\");\"кавычки\"" {
-		t.Fatalf("note=%q", vm[6])
+	if vm[7] != "'=HYPERLINK(\"http://x\");\"кавычки\"" {
+		t.Fatalf("note=%q", vm[7])
 	}
 	if !bytes.Contains(body, []byte("\r\n")) {
 		t.Fatal("not CRLF")

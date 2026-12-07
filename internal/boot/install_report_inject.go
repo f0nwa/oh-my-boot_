@@ -40,7 +40,7 @@ func injectWindowsInstallReport(xmlData []byte, host, token string) []byte {
 		`powershell -NoP -C "sc $env:WINDIR\Temp\omb-ir.ps1 '$u=@(Get-PnpDevice -PresentOnly -EA 0|?{$_.Status -match ''Err|Unk''}|select -First 64 FriendlyName,Class,Status,InstanceId)'"`,
 		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$d=@(gcim Win32_PnPSignedDriver -EA 0|?{$_.InfName -like ''oem*.inf''}|select -First 200 InfName,DeviceName,DeviceClass,DriverProviderName,DriverVersion)'"`,
 		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$f=$env:WINDIR+''\Panther\setuperr.log'';$e='''';try{if(Test-Path $f){$s=gc $f -Raw -EA 0;if($s -and $s.Length -gt 16384){$s=$s.Substring($s.Length-16384)};$e=[string]$s}}catch{}'"`,
-		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$b=[Text.Encoding]::UTF8.GetBytes((@{h=$env:COMPUTERNAME;d=$d;u=$u;e=$e}|ConvertTo-Json -Depth 3 -Compress))'"`,
+		`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 '$sn=[string](gcim Win32_BIOS -EA 0).SerialNumber;$b=[Text.Encoding]::UTF8.GetBytes((@{h=$env:COMPUTERNAME;s=$sn;d=$d;u=$u;e=$e}|ConvertTo-Json -Depth 3 -Compress))'"`,
 		fmt.Sprintf(
 			`powershell -NoP -C "ac $env:WINDIR\Temp\omb-ir.ps1 'foreach($i in 1..18){try{irm -Method Post -Body $b -TimeoutSec 5 ''http://%s/boot/ir?t=%s'';break}catch{sleep 5}}'"`,
 			host, token,
@@ -66,15 +66,16 @@ func buildUbuntuInstallReportScript(endpoint, token string) string {
 URL='%s'
 TOKEN='%s'
 HOST=$(hostname 2>/dev/null || echo '')
+SERIAL=$(tr -d '\r\n' </sys/class/dmi/id/product_serial 2>/dev/null | tr -cd 'A-Za-z0-9._: -' || echo '')
 i=0
 while [ "$i" -lt 18 ]; do
   if command -v curl >/dev/null 2>&1; then
-    BODY=$(printf '{"token":"%%s","hostname":"%%s"}' "$TOKEN" "$HOST")
+    BODY=$(printf '{"token":"%%s","hostname":"%%s","serial":"%%s"}' "$TOKEN" "$HOST" "$SERIAL")
     if curl -fsS --max-time 5 -H 'Content-Type: application/json' -d "$BODY" "$URL" >/dev/null 2>&1; then
       break
     fi
   elif command -v python3 >/dev/null 2>&1; then
-    if python3 -c "import json,urllib.request,sys; req=urllib.request.Request(sys.argv[1], data=json.dumps({'token':sys.argv[2],'hostname':sys.argv[3]}).encode(), headers={'Content-Type':'application/json'}); urllib.request.urlopen(req, timeout=5)" "$URL" "$TOKEN" "$HOST" >/dev/null 2>&1; then
+    if python3 -c "import json,urllib.request,sys; req=urllib.request.Request(sys.argv[1], data=json.dumps({'token':sys.argv[2],'hostname':sys.argv[3],'serial':sys.argv[4]}).encode(), headers={'Content-Type':'application/json'}); urllib.request.urlopen(req, timeout=5)" "$URL" "$TOKEN" "$HOST" "$SERIAL" >/dev/null 2>&1; then
       break
     fi
   else

@@ -166,3 +166,52 @@ func (b *bookStore) SetMachineNetworkDriver(_ context.Context, mac, driver strin
 	b.machines[mac] = m
 	return nil
 }
+
+func TestMachinesSeenCapturesOSHostnameAndFallbackSerial(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	mac := "bc:24:11:52:02:60"
+	events := []boot.Event{
+		{At: t0, Kind: "menu", MAC: mac, RemoteAddr: "10.30.0.160:1", Path: "/boot/menu.ipxe"},
+		helloEvent(mac, t0.Add(time.Second), "manufacturer=Dell+Inc.&product=Latitude+5440&serial=To+Be+Filled+By+O.E.M."),
+		{At: t0.Add(15 * time.Minute), Kind: "install_complete", MAC: mac, RemoteAddr: "10.30.0.160:2", Path: "/boot/install-report?installation=3&os=windows&host=DESKTOP-5440&serial=7XK2JQ3", Status: 200},
+	}
+	rows := machineRows(events, nil, nil)
+	seen := machinesSeen(rows, events)
+	if len(seen) != 1 {
+		t.Fatalf("seen=%+v", seen)
+	}
+	if seen[0].OSHostname != "DESKTOP-5440" || seen[0].OSHostnameOS != "windows" || !seen[0].OSHostnameAt.Equal(t0.Add(15*time.Minute)) {
+		t.Fatalf("unexpected os hostname in seen: %+v", seen[0])
+	}
+	if seen[0].Serial != "7XK2JQ3" {
+		t.Fatalf("expected fallback serial from install_complete, got %q", seen[0].Serial)
+	}
+
+	// Combined 1B display in /machines:
+	// - Without operator Name: OSHostname is primary link, MAC on second line.
+	// - With operator Name: Name is primary link, "MAC · OSHostname" on second line.
+	macNamed := "bc:24:11:52:02:61"
+	osAt := t0.Add(15 * time.Minute)
+	store := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		machines: map[string]MachineInfo{
+			mac:      {MAC: mac, FirstSeen: t0, LastSeen: osAt, Serial: "7XK2JQ3", OSHostname: "DESKTOP-5440", OSHostnameOS: "windows", OSHostnameAt: &osAt},
+			macNamed: {MAC: macNamed, FirstSeen: t0, LastSeen: osAt, Name: "БУХ-ПК-07", Serial: "PF4A91K2", OSHostname: "NB-DEV-042", OSHostnameOS: "ubuntu", OSHostnameAt: &osAt},
+		},
+	}
+	s := &Server{Store: store}
+	page := libraryGet(t, s, "/machines")
+	for _, want := range []string{
+		`href="/events/machines/` + mac + `" class="mono">DESKTOP-5440</a><br><small class="mono muted">` + mac + `</small>`,
+		`href="/events/machines/` + macNamed + `" class="machine-name-accent">БУХ-ПК-07</a><br><small class="mono muted">` + macNamed + ` · NB-DEV-042</small>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("/machines missing combined 1B markup %q", want)
+		}
+	}
+	// Search by OSHostname finds the machine.
+	filtered := libraryGet(t, s, "/machines?q=DESKTOP-5440")
+	if !strings.Contains(filtered, mac) || strings.Contains(filtered, macNamed) {
+		t.Fatalf("search by OSHostname failed: %s", filtered)
+	}
+}

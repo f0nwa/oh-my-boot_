@@ -46,6 +46,8 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	for _, want := range []string{
 		"Get-PnpDevice -PresentOnly",
 		"gcim Win32_PnPSignedDriver",
+		"gcim Win32_BIOS -EA 0",
+		"s=$sn",
 		"Panther\\setuperr.log",
 		"[Text.Encoding]::UTF8.GetBytes",
 		"foreach($i in 1..18){",
@@ -106,7 +108,7 @@ func TestInjectUbuntuInstallReportAddsSystemdUnit(t *testing.T) {
 		t.Fatalf("decode script: %v", err)
 	}
 	sh := string(decoded)
-	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "curl", "python3", "systemctl disable omb-install-report.service"} {
+	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "curl", "python3", "systemctl disable omb-install-report.service"} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("ubuntu script missing %q:\n%s", want, sh)
 		}

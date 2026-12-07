@@ -38,22 +38,20 @@ func formatInstallCompleteDetail(rawPath string) string {
 		return ""
 	}
 	q := u.Query()
-	osName := ""
+	var parts []string
 	switch strings.ToLower(strings.TrimSpace(q.Get("os"))) {
 	case "windows":
-		osName = "Windows"
+		parts = append(parts, "Windows")
 	case "ubuntu":
-		osName = "Ubuntu"
+		parts = append(parts, "Ubuntu")
 	}
-	host := strings.TrimSpace(q.Get("host"))
-	switch {
-	case osName != "" && host != "":
-		return osName + " · " + host
-	case osName != "":
-		return osName
-	default:
-		return host
+	if host := strings.TrimSpace(q.Get("host")); host != "" {
+		parts = append(parts, host)
 	}
+	if serial := strings.TrimSpace(q.Get("serial")); serial != "" {
+		parts = append(parts, "S/N "+serial)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // bootSessionGap separates two boots of the same machine: a pause this long
@@ -871,6 +869,7 @@ type machineInstallReportPayload struct {
 	OSKind           string                   `json:"os_kind"`
 	OSLabel          string                   `json:"os_label"`
 	Hostname         string                   `json:"hostname"`
+	Serial           string                   `json:"serial"`
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
 	HasSetupErr      bool                     `json:"has_setup_err"`
@@ -909,6 +908,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		OSKind:           rep.OSKind,
 		OSLabel:          installReportOSLabel(rep.OSKind),
 		Hostname:         rep.Hostname,
+		Serial:           rep.Serial,
 		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
 		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),

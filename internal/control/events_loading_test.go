@@ -23,6 +23,23 @@ type loadingMenuStore struct {
 	reads atomic.Int32
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func ueficaAgentClient(t *testing.T, handler http.Handler) *AgentClient {
+	t.Helper()
+	return &AgentClient{
+		http: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, r)
+				return rec.Result(), nil
+			}),
+		},
+	}
+}
+
 func (s *loadingMenuStore) MenuVersions(context.Context) ([]MenuVersion, error) {
 	s.reads.Add(1)
 	return nil, nil
@@ -393,5 +410,37 @@ func TestEventsPaginationPartialErrors(t *testing.T) {
 	s.Handler().ServeHTTP(rrDHCP, reqDHCP)
 	if rrDHCP.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 on dhcp partial error, got %d", rrDHCP.Code)
+	}
+}
+
+func TestEventsServicesOnlyShownOnFailure(t *testing.T) {
+	okAPI := ueficaAgentClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/status":
+			fmt.Fprint(w, `{"sha256":"f7d250ec37b01234","mode":"full","interface":"ens19"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	sOK := &Server{
+		Store: loadingStore("observer"),
+		Boot:  &BootClient{http: okAPI.http},
+		Agent: okAPI,
+	}
+	bodyOK := libraryGet(t, sOK, "/events/services")
+	if strings.TrimSpace(bodyOK) != "" {
+		t.Fatalf("expected empty /events/services when both services are healthy, got %q", bodyOK)
+	}
+
+	sFail := &Server{
+		Store: loadingStore("observer"),
+		Boot:  &BootClient{http: okAPI.http},
+	}
+	bodyFail := libraryGet(t, sFail, "/events/services")
+	for _, want := range []string{"service-strip events-strip", "Boot", "Network Agent", "data-events-retry"} {
+		if !strings.Contains(bodyFail, want) {
+			t.Fatalf("expected %q in /events/services when agent is down, got %q", want, bodyFail)
+		}
 	}
 }

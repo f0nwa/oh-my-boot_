@@ -3,6 +3,12 @@
 
   var smbDialog = document.getElementById('smb-create-dialog');
   var nfsDialog = document.getElementById('nfs-create-dialog');
+  var localDirDialog = document.getElementById('local-dir-create-dialog');
+  var localDirForm = document.getElementById('local-dir-create-form');
+  var localDirPathInput = document.getElementById('local-dir-host-path');
+  var localDirSubmitBtn = localDirDialog && localDirDialog.querySelector('[data-local-dir-submit]');
+  var localDiskPicker = document.getElementById('local-disk-picker');
+  var localDiskCards = document.getElementById('local-disk-cards');
   var retryDialog = document.getElementById('smb-retry-dialog');
   var nfsRetryDialog = document.getElementById('nfs-retry-dialog');
   var renameDialog = document.getElementById('storage-rename-dialog');
@@ -49,6 +55,117 @@
     if (nfsServerInput.validity && !nfsServerInput.validity.valid) isValid = false;
     if (nfsExportPathInput.validity && !nfsExportPathInput.validity.valid) isValid = false;
     nfsSubmitBtn.disabled = !isValid;
+  }
+
+  function formatDiskBytes(bytes) {
+    if (!bytes || bytes <= 0) return '0 B';
+    var units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    var idx = 0;
+    var val = bytes;
+    while (val >= 1024 && idx < units.length - 1) {
+      val = val / 1024;
+      idx++;
+    }
+    return (idx >= 3 ? val.toFixed(1) : Math.round(val)) + ' ' + units[idx];
+  }
+
+  function updateLocalDirSubmit() {
+    if (!localDirSubmitBtn || !localDirPathInput) return;
+    var val = (localDirPathInput.value || '').trim();
+    var isValid = val.length > 1 && val.charAt(0) === '/' && val.indexOf('..') === -1;
+    localDirSubmitBtn.disabled = !isValid;
+  }
+
+  function renderLocalDiskCards(disks) {
+    if (!localDiskCards || !localDiskPicker) return;
+    localDiskCards.innerHTML = '';
+    if (!disks || !disks.length) {
+      var empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = localDiskPicker.dataset.labelEmpty || '';
+      localDiskCards.appendChild(empty);
+      return;
+    }
+    var lblRoot = localDiskPicker.dataset.labelRoot || 'system disk';
+    var lblOf = localDiskPicker.dataset.labelOf || 'of';
+    disks.forEach(function (d, idx) {
+      var card = document.createElement('label');
+      card.className = 'local-disk-card' + (idx === 0 ? ' is-selected' : '');
+      var suggest = d.mount_point === '/' ? '/srv/iso' : (d.mount_point.replace(/\/+$/, '') + '/iso');
+
+      var radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'local_disk_choice';
+      radio.value = d.mount_point;
+      radio.checked = idx === 0;
+
+      var main = document.createElement('div');
+      var top = document.createElement('div');
+      top.className = 'local-disk-card-top';
+      var mp = document.createElement('span');
+      mp.className = 'local-disk-mount';
+      mp.textContent = d.mount_point;
+      top.appendChild(mp);
+      if (d.fs_type) {
+        var fs = document.createElement('span');
+        fs.className = 'local-disk-fs';
+        fs.textContent = d.fs_type;
+        top.appendChild(fs);
+      }
+      if (d.is_root) {
+        var rootTag = document.createElement('span');
+        rootTag.className = 'muted';
+        rootTag.textContent = lblRoot;
+        top.appendChild(rootTag);
+      }
+      main.appendChild(top);
+      if (d.device) {
+        var sub = document.createElement('div');
+        sub.className = 'local-disk-sub mono';
+        sub.textContent = d.device;
+        main.appendChild(sub);
+      }
+
+      var freeEl = document.createElement('div');
+      freeEl.className = 'local-disk-free';
+      freeEl.innerHTML = formatDiskBytes(d.free_bytes) + '<br><span class="muted">' + lblOf + ' ' + formatDiskBytes(d.total_bytes) + '</span>';
+
+      var bar = document.createElement('div');
+      bar.className = 'local-disk-mini-bar';
+      var fill = document.createElement('div');
+      fill.className = 'local-disk-mini-fill';
+      fill.style.width = Math.max(0, Math.min(100, d.used_percent || 0)) + '%';
+      bar.appendChild(fill);
+
+      card.appendChild(radio);
+      card.appendChild(main);
+      card.appendChild(freeEl);
+      card.appendChild(bar);
+      card.addEventListener('click', function () {
+        localDiskCards.querySelectorAll('.local-disk-card').forEach(function (c) { c.classList.remove('is-selected'); });
+        card.classList.add('is-selected');
+        radio.checked = true;
+        if (localDirPathInput) {
+          localDirPathInput.value = suggest;
+          updateLocalDirSubmit();
+        }
+      });
+      localDiskCards.appendChild(card);
+      if (idx === 0 && localDirPathInput && !localDirPathInput.value) {
+        localDirPathInput.value = suggest;
+        updateLocalDirSubmit();
+      }
+    });
+  }
+
+  if (localDirForm && localDirPathInput) {
+    localDirPathInput.addEventListener('input', updateLocalDirSubmit);
+    localDirForm.addEventListener('submit', function (event) {
+      updateLocalDirSubmit();
+      if (localDirSubmitBtn && localDirSubmitBtn.disabled) {
+        event.preventDefault();
+      }
+    });
   }
 
   function updateSmbSubmit() {
@@ -266,7 +383,68 @@
     }
   }
 
+  var activeArtifactFilter = 'all';
+
+  function formatArtifactBytes(bytes) {
+    var isEn = document.documentElement && document.documentElement.lang === 'en';
+    var units = isEn ? ['B', 'KB', 'MB', 'GB', 'TB'] : ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+    if (!bytes || bytes <= 0) return '0 ' + units[0];
+    var v = bytes;
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) {
+      v = v / 1024;
+      i++;
+    }
+    var num = i === 0 ? String(Math.round(v)) : v.toFixed(1);
+    if (!isEn) num = num.replace('.', ',');
+    return num + ' ' + units[i];
+  }
+
+  function applyArtifactFilter(cat) {
+    var filterBar = document.getElementById('artifacts-filters');
+    var tbody = document.getElementById('artifacts-tbody');
+    var summary = document.getElementById('artifacts-summary');
+    if (!filterBar || !tbody) return;
+    var targetCat = cat || 'all';
+    if (targetCat !== 'all' && !filterBar.querySelector('[data-artifact-filter="' + targetCat + '"]')) {
+      targetCat = 'all';
+    }
+    activeArtifactFilter = targetCat;
+    filterBar.querySelectorAll('[data-artifact-filter]').forEach(function (btn) {
+      var isActive = btn.getAttribute('data-artifact-filter') === targetCat;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+    var shown = 0;
+    var sumBytes = 0;
+    tbody.querySelectorAll('tr').forEach(function (row) {
+      var match = targetCat === 'all' ||
+        (targetCat === 'orphan' ? row.getAttribute('data-artifact-orphan') === '1' : row.getAttribute('data-artifact-cat') === targetCat);
+      row.hidden = !match;
+      if (match) {
+        shown++;
+        sumBytes += Number(row.getAttribute('data-artifact-bytes') || 0);
+      }
+    });
+    if (summary) {
+      if (targetCat === 'all') {
+        var tc = summary.getAttribute('data-total-count');
+        var ts = summary.getAttribute('data-total-size');
+        if (tc && ts) summary.textContent = tc + ' · ' + ts;
+      } else {
+        summary.textContent = shown + ' · ' + formatArtifactBytes(sumBytes);
+      }
+    }
+  }
+
   document.addEventListener('click', function (event) {
+    var artFilterBtn = event.target.closest('[data-artifact-filter]');
+    if (artFilterBtn) {
+      event.preventDefault();
+      applyArtifactFilter(artFilterBtn.getAttribute('data-artifact-filter'));
+      return;
+    }
+
     var copyBtn = event.target.closest('[data-copy], [data-copy-target]');
     if (copyBtn) {
       event.preventDefault();
@@ -302,6 +480,28 @@
       }
       recoveryDialog.showModal();
       window.OMB?.pollOperations?.();
+      return;
+    }
+
+    var localDirAddBtn = event.target.closest('[data-local-dir-add]');
+    if (localDirAddBtn && localDirDialog && typeof localDirDialog.showModal === 'function') {
+      event.preventDefault();
+      hideClosestPopover(localDirAddBtn);
+      if (localDirForm) {
+        localDirForm.reset();
+      }
+      if (localDirPathInput) {
+        localDirPathInput.value = '';
+      }
+      updateLocalDirSubmit();
+      if (localDiskCards && localDiskPicker) {
+        localDiskCards.innerHTML = '<p class="hint">' + (localDiskPicker.dataset.labelLoading || '') + '</p>';
+      }
+      localDirDialog.showModal();
+      fetch('/api/storages/local-disks', { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : { disks: [] }; })
+        .then(function (data) { renderLocalDiskCards(data && data.disks ? data.disks : []); })
+        .catch(function () { renderLocalDiskCards([]); });
       return;
     }
 
@@ -465,7 +665,7 @@
       var deleteForm = deleteDialog.querySelector('form');
       if (deleteForm) {
         deleteForm.reset();
-        var prefix = deleteKind === 'nfs' ? '/images/nfs/' : '/images/smb/';
+        var prefix = deleteKind === 'nfs' ? '/images/nfs/' : (deleteKind === 'local_dir' ? '/images/local-dir/' : '/images/smb/');
         deleteForm.action = prefix + encodeURIComponent(deleteId) + '/remove';
       }
       var deleteNameEl = document.getElementById('storage-delete-name') || document.getElementById('smb-delete-name');
@@ -475,6 +675,9 @@
       var deletePathEl = document.getElementById('storage-delete-path') || document.getElementById('smb-delete-path');
       if (deletePathEl) {
         deletePathEl.textContent = deletePath;
+      }
+      if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.setExpected === 'function') {
+        window.OMBAdminConfirm.setExpected(deleteDialog, deleteName);
       }
       deleteDialog.showModal();
       return;
@@ -554,5 +757,11 @@
 
   document.addEventListener('omb:operations', function (event) {
     if (recoveryDialog && recoveryDialog.open) renderHashLive(event.detail.hash_index);
+  });
+
+  document.addEventListener('omb:bulk-sync', function () {
+    if (activeArtifactFilter !== 'all') {
+      applyArtifactFilter(activeArtifactFilter);
+    }
   });
 })();

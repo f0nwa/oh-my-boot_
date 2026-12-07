@@ -3,7 +3,10 @@
 set -euo pipefail
 umask 077
 
-state=/var/lib/omb-deployment
+state=/var/lib/omb/deployment
+if [[ ! -d "$state" && -d /var/lib/omb-deployment ]]; then
+    state=/var/lib/omb-deployment
+fi
 backups=/var/backups/omb
 etc_omb_dir=/etc/omb
 binary_dir=/usr/bin
@@ -180,6 +183,7 @@ UNIT_TO_SVC = {
 HELPER_TO_SVC = {
     "usr/lib/omb/omb-prepare-ubuntu-source": "agent",
     "usr/lib/omb/fetch-ipxe": "agent",
+    "usr/lib/omb/omb-sbcheck.exe": "agent",
 }
 DB_TO_SVC = {
     "omb_control": "control",
@@ -349,14 +353,126 @@ sql() { runuser -u postgres -- psql -Xqw -v ON_ERROR_STOP=1 "$@"; }
 
 boot_menu() { curl --noproxy '*' -fsS --max-time 4 http://127.0.0.1:8080/boot/menu.ipxe; }
 
+control_listen_addr() {
+    local fallback="${1}:8443"
+    local env_file="/etc/omb/control.env"
+    if [[ -r "$env_file" ]]; then
+        local raw
+        raw=$(awk -F= '/^[[:space:]]*OMB_CONTROL_LISTEN[[:space:]]*=/{sub(/^[^=]*=/, ""); gsub(/^[[:space:]"'"'"']+|[[:space:]"'"'"']+$/, ""); print; exit}' "$env_file" 2>/dev/null || true)
+        if [[ -n "$raw" ]]; then
+            if [[ "$raw" == *:* ]]; then
+                printf '%s\n' "$raw"
+            else
+                printf '%s:8443\n' "$raw"
+            fi
+            return 0
+        fi
+    fi
+    printf '%s\n' "$fallback"
+}
+
+control_cert_dir() {
+    if [[ -f /var/lib/omb/control/control.crt ]]; then
+        printf '/var/lib/omb/control\n'
+    else
+        printf '/var/lib/omb-control\n'
+    fi
+}
+
+migrate_var_lib_omb_layout() {
+    systemctl stop omb-update.service 2>/dev/null || true
+    install -d -m 0755 -o root -g root /var/lib/omb
+    chown root:root /var/lib/omb
+    chmod 0755 /var/lib/omb
+
+    # If --data-dir bind mounts exist on old /var/lib/omb-* paths, unmount them before moving directories.
+    local old_unit
+    for old_unit in var-lib-omb\\x2dimages-iso.mount var-lib-omb\\x2dagent-drivers.mount var-lib-omb\\x2dagent-uefica\\x2dusb.mount; do
+        if systemctl list-unit-files "$old_unit" --no-legend 2>/dev/null | grep -q .; then
+            systemctl disable --now "$old_unit" 2>/dev/null || true
+            rm -f "/etc/systemd/system/$old_unit"
+        fi
+    done
+
+    local name src dst
+    for name in agent boot control deployment dhcp images ubuntu-registry update; do
+        src="/var/lib/omb-$name"
+        dst="/var/lib/omb/$name"
+        if [[ -d "$src" && ! -L "$src" && ! -e "$dst" ]]; then
+            mv "$src" "$dst"
+        fi
+    done
+
+    if [[ -d /var/lib/omb/deployment ]]; then
+        state=/var/lib/omb/deployment
+    fi
+
+    if [[ -d /var/lib/omb/windows-driver-configs ]]; then
+        chown root:omb-control /var/lib/omb/windows-driver-configs 2>/dev/null || true
+        chmod 0750 /var/lib/omb/windows-driver-configs 2>/dev/null || true
+    fi
+
+    # Rewrite legacy paths in dnsmasq.conf and smb.conf if present.
+    if [[ -f /etc/omb/dnsmasq.conf ]] && grep -q '/var/lib/omb-dhcp/' /etc/omb/dnsmasq.conf; then
+        sed -i 's|/var/lib/omb-dhcp/|/var/lib/omb/dhcp/|g' /etc/omb/dnsmasq.conf
+    fi
+    if [[ -f /etc/samba/smb.conf ]] && grep -q '/var/lib/omb-images/' /etc/samba/smb.conf; then
+        sed -i 's|/var/lib/omb-images/|/var/lib/omb/images/|g' /etc/samba/smb.conf
+        systemctl reload smbd 2>/dev/null || true
+    fi
+
+    # Recreate --data-dir bind-mount units on the new /var/lib/omb/* paths if configured.
+    if [[ -f /etc/omb/data-root.json ]]; then
+        local data_dir
+        data_dir=$(python3 -c 'import json; print(json.load(open("/etc/omb/data-root.json")).get("data_dir",""))' 2>/dev/null || true)
+        if [[ -n "$data_dir" && -d "$data_dir" ]]; then
+            local pair key tgt unit
+            for pair in "iso:/var/lib/omb/images/iso" "drivers:/var/lib/omb/agent/drivers" "uefica-usb:/var/lib/omb/agent/uefica-usb"; do
+                key=${pair%%:*}
+                tgt=${pair#*:}
+                install -d -m 0755 "$tgt"
+                unit=$(systemd-escape --path --suffix=mount "$tgt")
+                cat > "/etc/systemd/system/$unit" <<EOF
+[Unit]
+Description=OMB data bind mount ($key)
+After=local-fs.target
+
+[Mount]
+What=$data_dir/$key
+Where=$tgt
+Type=none
+Options=bind
+
+[Install]
+WantedBy=multi-user.target
+EOF
+                chmod 0644 "/etc/systemd/system/$unit"
+            done
+            local dropin
+            for dropin in /etc/systemd/system/omb-*.service.d/10-omb-data-mounts.conf; do
+                [[ -f "$dropin" ]] || continue
+                sed -i \
+                    -e 's|var-lib-omb\\x2dimages-iso\.mount|var-lib-omb-images-iso.mount|g' \
+                    -e 's|var-lib-omb\\x2dagent-drivers\.mount|var-lib-omb-agent-drivers.mount|g' \
+                    -e 's|var-lib-omb\\x2dagent-uefica\\x2dusb\.mount|var-lib-omb-agent-uefica\\x2dusb.mount|g' \
+                    "$dropin"
+            done
+            systemctl daemon-reload
+            systemctl enable --now var-lib-omb-images-iso.mount var-lib-omb-agent-drivers.mount 'var-lib-omb-agent-uefica\x2dusb.mount' 2>/dev/null || true
+        fi
+    fi
+}
+
 health() {
-    local try ok
+    local try ok listen_addr cert_dir
+    listen_addr=$(control_listen_addr "$address")
+    cert_dir=$(control_cert_dir)
     for try in {1..20}; do
         ok=true
         if [[ -z ${scope_services:-} ]] || has_service control; then
             if ! systemctl is-active --quiet omb-control.service ||
-                ! curl --noproxy '*' -fsS --max-time 3 --cacert /var/lib/omb-control/control.crt \
-                    -o /dev/null "https://$address:8443/login" 2>/dev/null; then
+                ! curl --noproxy '*' -fsS --max-time 3 --cacert "$cert_dir/control.crt" \
+                    -o /dev/null "https://$listen_addr/login" 2>/dev/null; then
                 ok=false
             fi
         fi
@@ -737,8 +853,10 @@ upgrade() {
     stop_services
 
     if has_service control; then
+        local cert_dir
+        cert_dir=$(control_cert_dir)
         install -m 0600 "$etc_omb_dir/control.env" "$etc_omb_dir/secrets.key" \
-            /var/lib/omb-control/control.crt /var/lib/omb-control/control.key "$backup/"
+            "$cert_dir/control.crt" "$cert_dir/control.key" "$backup/"
     fi
     if has_service images; then
         install -m 0600 "$etc_omb_dir/images.env" "$backup/"
@@ -764,6 +882,7 @@ upgrade() {
     update_progress apply
     install_packages '' "$work/new.deb"
     installed_package_matches "$new_version" "$to" "$work/new.deb" || fail 'The updated package failed verification.'
+    migrate_var_lib_omb_layout
     systemctl daemon-reload
 
     apply_pending_migrations /usr/share/omb/migrations "$work/pending-migrations"

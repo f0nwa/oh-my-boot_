@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -487,5 +488,19 @@ func TestURLDownloadConcurrentSameStorageAndPathConflict(t *testing.T) {
 		if j.State != "done" {
 			t.Fatalf("expected job %s done, got state=%s err=%s", j.Filename, j.State, j.Error)
 		}
+	}
+}
+
+func TestNewURLDownloadHTTPClientSetsTLSMinVersion(t *testing.T) {
+	client := NewURLDownloadHTTPClient(true, 5*time.Second, nil)
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil {
+		t.Fatalf("expected *http.Transport with TLSClientConfig")
+	}
+	if tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("TLS MinVersion = %#x, want %#x", tr.TLSClientConfig.MinVersion, tls.VersionTLS12)
+	}
+	if !tr.TLSClientConfig.InsecureSkipVerify {
+		t.Fatalf("expected InsecureSkipVerify=true when requested")
 	}
 }

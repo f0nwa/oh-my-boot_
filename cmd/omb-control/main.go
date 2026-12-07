@@ -75,8 +75,8 @@ func main() {
 	bootClient := control.NewBootClient(*bootSocket)
 	var server *control.Server
 	sftpServer := control.NewLocalSFTPServer(
-		"/var/lib/omb-images/iso",
-		"/var/lib/omb-control/sftp_host_ed25519_key",
+		"/var/lib/omb/images/iso",
+		"/var/lib/omb/control/sftp_host_ed25519_key",
 		control.SFTPHooks{
 			Authenticate: func(ctx context.Context, username, password string) (control.User, error) {
 				if server != nil {
@@ -103,6 +103,7 @@ func main() {
 			},
 		},
 	)
+	sftpServer.SetOSDriversRoot("/var/lib/omb/os-drivers")
 	server = &control.Server{
 		Store:             store,
 		Boot:              bootClient,
@@ -113,6 +114,7 @@ func main() {
 		BootDrivers:       agentClient,
 		SMB:               agentClient,
 		NFS:               agentClient,
+		LocalMounts:       agentClient,
 		WindowsISO:        agentClient,
 		UbuntuISO:         agentClient,
 		WindowsAnswers:    agentClient,
@@ -121,7 +123,7 @@ func main() {
 		Cleanup:           agentClient,
 		StorageRecovery:   agentClient,
 		SystemTime:        agentClient,
-		UEFICAUSB:         agentClient,
+		ControlPort:       agentClient,
 		LocalSMB:          agentClient,
 		SFTPServer:        sftpServer,
 		Secrets:           secretBox,
@@ -142,6 +144,9 @@ func main() {
 	}
 	if err := server.SyncBootAfterInstall(syncCtx); err != nil {
 		log.Printf("boot after-install synchronization: %v", err)
+	}
+	if err := server.SyncOSDriversPolicy(syncCtx); err != nil {
+		log.Printf("OS drivers policy synchronization: %v", err)
 	}
 	if err := server.SyncMaintenance(syncCtx); err != nil {
 		log.Printf("maintenance synchronization: %v", err)

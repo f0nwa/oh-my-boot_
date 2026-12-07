@@ -149,6 +149,13 @@ def require_amd64_elf(binary: Path) -> None:
         raise ValueError(f"expected an amd64 ELF binary: {binary.name}")
 
 
+def require_pe_binary(binary: Path) -> None:
+    with binary.open("rb") as stream:
+        header = stream.read(2)
+    if header != b"MZ":
+        raise ValueError(f"expected a Windows PE binary: {binary.name}")
+
+
 def package_unit(name: str, content: str) -> str:
     lines = []
     for line in content.splitlines(keepends=True):
@@ -449,6 +456,123 @@ def stage_package_tree(
         stage_file(key_path, package, "usr/share/omb/release-public.pem")
 
 
+PRERM_SCRIPT = """#!/bin/sh
+set -e
+
+case "$1" in
+    remove|purge)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            for svc in omb-control.service omb-boot.service omb-images.service omb-agent.service omb-dnsmasq.service omb-update.socket omb-update.service; do
+                systemctl disable --now "$svc" >/dev/null 2>&1 || true
+            done
+            for unit in $(systemctl list-units --type=service --all --no-legend 'omb-winiso@*.service' 2>/dev/null | awk '{print $1}'); do
+                systemctl disable --now "$unit" >/dev/null 2>&1 || true
+            done
+        fi
+        ;;
+esac
+exit 0
+"""
+
+POSTRM_SCRIPT = """#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            for f in /etc/systemd/system/mnt-omb*.mount /etc/systemd/system/var-lib-omb-*.mount /etc/systemd/system/var-lib-omb\\\\x2d*.mount /etc/systemd/system/srv-omb-tftp.mount; do
+                [ -f "$f" ] || continue
+                u=$(basename "$f")
+                systemctl disable --now "$u" >/dev/null 2>&1 || true
+                rm -f "$f"
+            done
+            for d in /etc/systemd/system/omb-*.service.d; do
+                [ -d "$d" ] || continue
+                rm -f "$d/10-omb-data-mounts.conf"
+                rmdir "$d" 2>/dev/null || true
+            done
+        fi
+
+        for parent in /mnt/omb-local /mnt/omb-smb /mnt/omb-smb-upload /mnt/omb-nfs /mnt/omb-nfs-upload /mnt/omb-iso/profiles; do
+            [ -d "$parent" ] || continue
+            for child in "$parent"/*; do
+                [ -d "$child" ] || continue
+                umount "$child" >/dev/null 2>&1 || true
+            done
+        done
+        for target in /var/lib/omb/images/iso /srv/omb/tftp /var/lib/omb/agent/drivers /var/lib/omb/agent/uefica-usb; do
+            [ -d "$target" ] || continue
+            umount "$target" >/dev/null 2>&1 || true
+        done
+
+        if command -v nft >/dev/null 2>&1; then
+            nft delete table ip omb_pxe_nat >/dev/null 2>&1 || true
+        fi
+        rm -f /etc/sysctl.d/90-omb-pxe-nat.conf /etc/chrony/sources.d/omb-*.sources /etc/systemd/timesyncd.conf.d/omb-*.conf
+
+        if command -v smbpasswd >/dev/null 2>&1; then
+            smbpasswd -x omb-iso >/dev/null 2>&1 || true
+            for u in $(awk -F: '$1 ~ /^omb-fs-/ {print $1}' /etc/passwd 2>/dev/null); do
+                smbpasswd -x "$u" >/dev/null 2>&1 || true
+            done
+        fi
+        if [ -f /var/lib/omb/deployment/smb.conf.distribution ]; then
+            mkdir -p /etc/samba
+            cp /var/lib/omb/deployment/smb.conf.distribution /etc/samba/smb.conf
+            chmod 0644 /etc/samba/smb.conf
+        fi
+        rm -f /etc/samba/omb-custom.d/README.txt
+        rmdir /etc/samba/omb-custom.d 2>/dev/null || true
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet smbd.service; then
+            systemctl reload smbd.service >/dev/null 2>&1 || true
+        fi
+
+        if command -v runuser >/dev/null 2>&1 && command -v psql >/dev/null 2>&1 && id postgres >/dev/null 2>&1; then
+            for db in omb_control omb_images omb_boot; do
+                runuser -u postgres -- psql -Xw -d postgres -c "DROP DATABASE IF EXISTS \\"$db\\" WITH (FORCE);" >/dev/null 2>&1 || true
+            done
+            for db in $(runuser -u postgres -- psql -XAt -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'omb\\_restore\\_%' ESCAPE '\\' OR datname LIKE 'omb\\_retained\\_%' ESCAPE '\\';" 2>/dev/null); do
+                case "$db" in
+                    *[!A-Za-z0-9_]*) continue ;;
+                esac
+                runuser -u postgres -- psql -Xw -d postgres -c "DROP DATABASE IF EXISTS \\"$db\\" WITH (FORCE);" >/dev/null 2>&1 || true
+            done
+            for role in omb-control omb-images omb-boot; do
+                runuser -u postgres -- psql -Xw -d postgres -c "DROP ROLE IF EXISTS \\"$role\\";" >/dev/null 2>&1 || true
+            done
+        fi
+
+        for u in $(awk -F: '$1 ~ /^omb-fs-/ {print $1}' /etc/passwd 2>/dev/null); do
+            userdel "$u" >/dev/null 2>&1 || true
+        done
+        for u in omb-control omb-boot omb-images omb-iso; do
+            userdel "$u" >/dev/null 2>&1 || true
+            groupdel "$u" >/dev/null 2>&1 || true
+        done
+
+        # Protect external --data-dir: only remove /var/lib/omb and /srv/omb if no data target remains mounted.
+        still_mounted=0
+        if command -v mountpoint >/dev/null 2>&1; then
+            for target in /var/lib/omb/images/iso /srv/omb/tftp /var/lib/omb/agent/drivers /var/lib/omb/agent/uefica-usb; do
+                if [ -d "$target" ] && mountpoint -q "$target"; then
+                    still_mounted=1
+                fi
+            done
+        fi
+        rm -rf /etc/omb /run/omb /run/omb-boot /run/omb-images /mnt/omb-smb /mnt/omb-smb-upload /mnt/omb-nfs /mnt/omb-nfs-upload /mnt/omb-local /mnt/omb-iso
+        if [ "$still_mounted" -eq 0 ]; then
+            rm -rf /var/lib/omb /srv/omb
+        fi
+
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+exit 0
+"""
+
+
 def build_package(
     package: Path,
     repository: Path,
@@ -476,6 +600,13 @@ def build_package(
         " Server binaries, systemd units and inputs for OMB site provisioning.\n",
         encoding="utf-8",
     )
+    prerm = control / "prerm"
+    prerm.write_text(PRERM_SCRIPT, encoding="utf-8")
+    prerm.chmod(0o755)
+    postrm = control / "postrm"
+    postrm.write_text(POSTRM_SCRIPT, encoding="utf-8")
+    postrm.chmod(0o755)
+
     with (control / "md5sums").open("w", encoding="utf-8") as checksums:
         for path in sorted((package / "usr").rglob("*")):
             if path.is_file():

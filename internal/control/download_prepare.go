@@ -53,6 +53,21 @@ func (s *Server) prepareDownloadWithStage(requestCtx context.Context, item Insta
 	var installFile string
 	var driverBootImageID int64
 	var driverBootProfileID int64
+	if selectedSource.Kind == BootProfileCustomWinPEWIM {
+		wimStore, ok := s.windowsWIMStore()
+		if !ok {
+			return fmt.Errorf("Хранилище WIM-образов недоступно")
+		}
+		bootImgID := selectedSource.BootImageID
+		if bootImgID <= 0 {
+			bootImgID = item.BootImageID
+		}
+		bootImg, err := wimStore.GetWindowsBootImage(ctx, bootImgID)
+		if err != nil || bootImg.State != "ready" {
+			return fmt.Errorf("Выбранный boot.wim не найден или не готов")
+		}
+		return nil
+	}
 	if selectedSource.Kind == BootProfileWindowsWIM {
 		wimStore, ok := s.windowsWIMStore()
 		if !ok {
@@ -298,7 +313,7 @@ func (s *Server) prepareDownloadISO(ctx context.Context, profile WindowsProfile,
 		_ = s.Store.Audit(finalCtx, actor, "windows-profile.prepare", "error", fmt.Sprintf("id=%d", profile.ID))
 		return agent.WindowsWIMInfo{}, s.saveDownloadISOError(finalCtx, profile.ID, "error", message)
 	}
-	if (profile.BootMode == agent.ISOStrelecMode && result.InstallFile != "") || (profile.BootMode == "" && result.InstallFile != "install.wim" && result.InstallFile != "install.esd") {
+	if ((profile.BootMode == agent.ISOStrelecMode || profile.BootMode == agent.ISOCustomWinPEMode) && result.InstallFile != "") || (profile.BootMode == "" && result.InstallFile != "install.wim" && result.InstallFile != "install.esd") {
 		return agent.WindowsWIMInfo{}, s.saveDownloadISOError(finalCtx, profile.ID, "error", "В ISO не найден установочный образ Windows")
 	}
 	if err := s.Store.SetWindowsProfileResult(finalCtx, profile.ID, "ready", result.InstallFile, ""); err != nil {

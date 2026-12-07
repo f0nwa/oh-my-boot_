@@ -9,7 +9,40 @@ import (
 	"syscall"
 )
 
-// CheckTCPPortFree verifies that the given TCP address (e.g. ":8443" or "127.0.0.1:8443") can be bound.
+// DefaultWebPort is the default HTTPS port for new OMB installations.
+const DefaultWebPort = 443
+
+// ValidateWebPort verifies that port is allowed for the HTTPS control panel:
+// either 443 or an unprivileged port 1024..65535 not reserved by other OMB services.
+func ValidateWebPort(port int) error {
+	if port != 443 && (port < 1024 || port > 65535) {
+		return fmt.Errorf("invalid HTTPS port %d: use 443 or 1024–65535", port)
+	}
+	switch port {
+	case 8080, 445, 2022, 5432:
+		return fmt.Errorf("port %d is reserved by another OMB service", port)
+	}
+	return nil
+}
+
+// EffectiveWebPort returns port if non-zero, or DefaultWebPort (443) otherwise.
+func EffectiveWebPort(port int) int {
+	if port == 0 {
+		return DefaultWebPort
+	}
+	return port
+}
+
+// FormatWebURL formats the HTTPS control panel URL, omitting :443.
+func FormatWebURL(host string, port int) string {
+	port = EffectiveWebPort(port)
+	if port == 443 {
+		return "https://" + host
+	}
+	return fmt.Sprintf("https://%s:%d", host, port)
+}
+
+// CheckTCPPortFree verifies that the given TCP address (e.g. ":443" or "127.0.0.1:8443") can be bound.
 func CheckTCPPortFree(addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -36,10 +69,11 @@ func CheckUDPPortFree(addr string) error {
 }
 
 // CheckPortConflicts verifies that required OMB ports are not already bound by another process.
-// Core ports TCP 8443 (HTTPS control panel) and TCP 8080 (iPXE HTTP) are always checked.
+// Core ports TCP webPort (HTTPS control panel) and TCP 8080 (iPXE HTTP) are always checked.
 // When checkPXE is true, PXE/DHCP/TFTP ports UDP 67, UDP 69, and UDP 4011 are also checked.
-func CheckPortConflicts(checkPXE bool) error {
-	for _, port := range []int{8443, 8080} {
+func CheckPortConflicts(webPort int, checkPXE bool) error {
+	webPort = EffectiveWebPort(webPort)
+	for _, port := range []int{webPort, 8080} {
 		if err := CheckTCPPortFree(fmt.Sprintf(":%d", port)); err != nil {
 			return fmt.Errorf("port conflict on TCP %d: %w", port, err)
 		}

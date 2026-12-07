@@ -41,6 +41,7 @@ type menuProfile struct {
 	driverWIMKey       string
 	driverWIMSHA256    string
 	driverScriptSHA256 string
+	osDriversEnabled   bool
 }
 
 type menuTreeNode struct {
@@ -92,7 +93,7 @@ var menuTheme = menuLookMarker + menuLook + "\n" +
 // menuHello reports the machine's maker, model, serial and UUID from SMBIOS
 // to Boot (relative to the menu's own address, so /boot/hello) and frees the
 // empty answer. A failure only skips the report.
-const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform} && imgfree omb-hello || echo -n\n"
+const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&version=${smbios/1.6.0:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform}&mac=${netX/mac} && imgfree omb-hello || echo -n\n"
 
 // menuGate checks with Boot whether this MAC is marked for local-disk boot.
 // Any failure keeps omb_gate=menu so the normal menu is shown.
@@ -464,6 +465,18 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			installationID = id
 		}
 	}
+	if profile.kind == BootProfileCustomWinPEISO || profile.kind == BootProfileCustomWinPEWIM {
+		wim := base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/boot.wim"
+		if profile.kind == BootProfileCustomWinPEWIM {
+			wim = base + "/assets/windows-boot-images/" + fmt.Sprintf("%d", profile.bootImageID) + "/boot.wim"
+		}
+		out.WriteString(":" + profile.id + "\n" + choiceReport +
+			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
+			"initrd " + wim + " boot.wim || goto " + profile.id + "_failed\n" +
+			"boot || goto " + profile.id + "_failed\n" +
+			":" + profile.id + "_failed\necho Custom WinPE boot failed\nsleep 5\ngoto local\n")
+		return
+	}
 	if profile.kind == BootProfileWinPEISO {
 		prefix := base + "/assets/windows-profiles/" + fmt.Sprintf("%d", profile.windowsISOID) + "/"
 		startup, wim := prefix+"omb-setup.cmd", prefix+"boot.wim"
@@ -511,6 +524,8 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 		}
 		if profile.answerID > 0 {
 			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: windowsAnswerAssetURL(base, profile.answerID, profile.answerSHA256, installationID)})
+		} else if profile.osDriversEnabled && installationID > 0 {
+			files = append(files, windowsInitrdFile{name: "omb-answer.xml", url: base + "/boot/os-drivers-answer.xml?installation=" + strconv.FormatInt(installationID, 10) + "&mac=${netX/mac}"})
 		}
 		out.WriteString(":" + profile.id + "\n" + choiceReport +
 			"kernel " + base + "/assets/windows/wimboot || goto " + profile.id + "_failed\n" +
@@ -548,8 +563,9 @@ func windowsWinpeshlURL(base string, profile menuProfile) string {
 }
 
 func windowsStartupURL(base string, profile menuProfile) string {
+	useAnswerScript := profile.answerID > 0 || profile.osDriversEnabled
 	scriptName := "omb-setup.cmd"
-	if profile.answerID > 0 {
+	if useAnswerScript {
 		scriptName = "omb-answer-setup.cmd"
 	}
 	if profile.windowsISOID > 0 && profile.installImageID == 0 {
@@ -557,7 +573,7 @@ func windowsStartupURL(base string, profile menuProfile) string {
 	}
 	if profile.windowsISOID > 0 && profile.installImageID > 0 {
 		isoSuffix := fmt.Sprintf("-iso-%d.cmd", profile.windowsISOID)
-		if profile.answerID > 0 {
+		if useAnswerScript {
 			scriptName = "omb-answer-setup" + isoSuffix
 		} else {
 			scriptName = "omb-setup" + isoSuffix

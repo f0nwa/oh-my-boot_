@@ -43,6 +43,24 @@ type NFSStorageInput struct {
 	Version    string `json:"version"`
 }
 
+type LocalDirStorageInput struct {
+	Name           string `json:"name"`
+	Key            string `json:"key"`
+	Root           string `json:"root"`
+	HostPath       string `json:"host_path"`
+	MountPoint     string `json:"mount_point"`
+	FSType         string `json:"fs_type"`
+	UploadsEnabled bool   `json:"uploads_enabled"`
+}
+
+const storageSelectCols = "id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,host_path,mount_point,fs_type,uploads_enabled,state,last_error,last_scan_at,other_bytes"
+
+func scanStorage(scanner interface{ Scan(...any) error }) (Storage, error) {
+	var s Storage
+	err := scanner.Scan(&s.ID, &s.Name, &s.Kind, &s.Root, &s.Key, &s.Server, &s.Share, &s.Subpath, &s.ExportPath, &s.NFSVersion, &s.HostPath, &s.MountPoint, &s.FSType, &s.UploadsEnabled, &s.State, &s.Error, &s.LastScanAt, &s.OtherBytes)
+	return s, err
+}
+
 func (s Store) CreateSMB(ctx context.Context, input ManagedStorageInput) (Storage, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len(input.Name) > 120 {
@@ -51,14 +69,12 @@ func (s Store) CreateSMB(ctx context.Context, input ManagedStorageInput) (Storag
 	if err := smbstorage.Validate(input.Key, input.Server, input.Share, input.Subpath); err != nil {
 		return Storage{}, err
 	}
-	var storage Storage
-	err := s.Pool.QueryRow(ctx,
+	return scanStorage(s.Pool.QueryRow(ctx,
 		`INSERT INTO storages (name,kind,root,storage_key,server,share,subpath,state,last_error)
 		 VALUES ($1,'smb',$2,$3,$4,$5,$6,'unavailable','Ожидает подключения')
-		 RETURNING id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,uploads_enabled,state,last_error,last_scan_at,other_bytes`,
+		 RETURNING `+storageSelectCols,
 		input.Name, smbstorage.Root(input.Key), input.Key, input.Server, input.Share, input.Subpath,
-	).Scan(&storage.ID, &storage.Name, &storage.Kind, &storage.Root, &storage.Key, &storage.Server, &storage.Share, &storage.Subpath, &storage.ExportPath, &storage.NFSVersion, &storage.UploadsEnabled, &storage.State, &storage.Error, &storage.LastScanAt, &storage.OtherBytes)
-	return storage, err
+	))
 }
 
 func (s Store) DeleteSMB(ctx context.Context, id int64) error {
@@ -80,14 +96,39 @@ func (s Store) CreateNFS(ctx context.Context, input NFSStorageInput) (Storage, e
 	if err := nfsstorage.Validate(input.Key, input.Server, input.ExportPath, input.Version); err != nil {
 		return Storage{}, err
 	}
-	var storage Storage
-	err := s.Pool.QueryRow(ctx,
+	return scanStorage(s.Pool.QueryRow(ctx,
 		`INSERT INTO storages (name,kind,root,storage_key,server,export_path,nfs_version,uploads_enabled,state,last_error)
 		 VALUES ($1,'nfs',$2,$3,$4,$5,$6,FALSE,'unavailable','Ожидает подключения')
-		 RETURNING id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,uploads_enabled,state,last_error,last_scan_at,other_bytes`,
+		 RETURNING `+storageSelectCols,
 		input.Name, nfsstorage.Root(input.Key), input.Key, input.Server, input.ExportPath, input.Version,
-	).Scan(&storage.ID, &storage.Name, &storage.Kind, &storage.Root, &storage.Key, &storage.Server, &storage.Share, &storage.Subpath, &storage.ExportPath, &storage.NFSVersion, &storage.UploadsEnabled, &storage.State, &storage.Error, &storage.LastScanAt, &storage.OtherBytes)
-	return storage, err
+	))
+}
+
+func (s Store) CreateLocalDir(ctx context.Context, input LocalDirStorageInput) (Storage, error) {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || utf8.RuneCountInString(input.Name) > 120 {
+		return Storage{}, fmt.Errorf("invalid storage name")
+	}
+	if input.Key == "" || input.Root == "" || input.HostPath == "" {
+		return Storage{}, fmt.Errorf("invalid local_dir storage parameters")
+	}
+	return scanStorage(s.Pool.QueryRow(ctx,
+		`INSERT INTO storages (name,kind,root,storage_key,host_path,mount_point,fs_type,uploads_enabled,state,last_error)
+		 VALUES ($1,'local_dir',$2,$3,$4,$5,$6,$7,'unavailable','Ожидает сканирования')
+		 RETURNING `+storageSelectCols,
+		input.Name, input.Root, input.Key, input.HostPath, input.MountPoint, input.FSType, input.UploadsEnabled,
+	))
+}
+
+func (s Store) DeleteLocalDir(ctx context.Context, id int64) error {
+	command, err := s.Pool.Exec(ctx, "DELETE FROM storages WHERE id=$1 AND kind='local_dir'", id)
+	if err != nil {
+		return err
+	}
+	if command.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func (s Store) UpdateNFSConfig(ctx context.Context, id int64, version string) error {
@@ -161,30 +202,25 @@ func (s Store) AddStorage(ctx context.Context, name, kind, root string) (Storage
 	if err != nil {
 		return Storage{}, err
 	}
-	var storage Storage
-	err = s.Pool.QueryRow(ctx,
-		"INSERT INTO storages (name,kind,root) VALUES ($1,$2,$3) RETURNING id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,uploads_enabled,state,last_error,last_scan_at,other_bytes",
+	return scanStorage(s.Pool.QueryRow(ctx,
+		"INSERT INTO storages (name,kind,root) VALUES ($1,$2,$3) RETURNING "+storageSelectCols,
 		name, kind, root,
-	).Scan(&storage.ID, &storage.Name, &storage.Kind, &storage.Root, &storage.Key, &storage.Server, &storage.Share, &storage.Subpath, &storage.ExportPath, &storage.NFSVersion, &storage.UploadsEnabled, &storage.State, &storage.Error, &storage.LastScanAt, &storage.OtherBytes)
-	return storage, err
+	))
 }
 
 func (s Store) Storage(ctx context.Context, id int64) (Storage, error) {
-	var storage Storage
-	err := s.Pool.QueryRow(ctx, "SELECT id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,uploads_enabled,state,last_error,last_scan_at,other_bytes FROM storages WHERE id=$1", id).
-		Scan(&storage.ID, &storage.Name, &storage.Kind, &storage.Root, &storage.Key, &storage.Server, &storage.Share, &storage.Subpath, &storage.ExportPath, &storage.NFSVersion, &storage.UploadsEnabled, &storage.State, &storage.Error, &storage.LastScanAt, &storage.OtherBytes)
-	return storage, err
+	return scanStorage(s.Pool.QueryRow(ctx, "SELECT "+storageSelectCols+" FROM storages WHERE id=$1", id))
 }
 
 func (s Store) Catalog(ctx context.Context) (Catalog, error) {
 	result := Catalog{Storages: []Storage{}, Images: []Image{}}
-	rows, err := s.Pool.Query(ctx, "SELECT id,name,kind,root,COALESCE(storage_key,''),server,share,subpath,export_path,nfs_version,uploads_enabled,state,last_error,last_scan_at,other_bytes FROM storages ORDER BY name")
+	rows, err := s.Pool.Query(ctx, "SELECT "+storageSelectCols+" FROM storages ORDER BY name")
 	if err != nil {
 		return result, err
 	}
 	for rows.Next() {
-		var storage Storage
-		if err := rows.Scan(&storage.ID, &storage.Name, &storage.Kind, &storage.Root, &storage.Key, &storage.Server, &storage.Share, &storage.Subpath, &storage.ExportPath, &storage.NFSVersion, &storage.UploadsEnabled, &storage.State, &storage.Error, &storage.LastScanAt, &storage.OtherBytes); err != nil {
+		storage, err := scanStorage(rows)
+		if err != nil {
 			rows.Close()
 			return result, err
 		}

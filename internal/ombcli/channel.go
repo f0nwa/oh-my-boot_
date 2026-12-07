@@ -16,7 +16,7 @@ type ChannelOptions struct {
 	Repo     string
 }
 
-// CurrentChannel returns the configured release channel from /var/lib/omb-deployment/CHANNEL,
+// CurrentChannel returns the configured release channel from /var/lib/omb/deployment/CHANNEL,
 // falling back to /usr/share/omb/release.json, and finally "stable".
 func (a *App) CurrentChannel() string {
 	if ch, err := a.ReadStateFile("CHANNEL"); err == nil && (ch == "stable" || ch == "dev") {

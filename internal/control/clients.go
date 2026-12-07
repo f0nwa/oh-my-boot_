@@ -20,7 +20,7 @@ import (
 	"omb/internal/drivers"
 	"omb/internal/images"
 	"omb/internal/network"
-	"omb/internal/ueficausb"
+	"omb/internal/secureboot"
 )
 
 type BootStatus struct {
@@ -461,6 +461,20 @@ func (c *ImagesClient) DeleteNFS(ctx context.Context, id int64) error {
 	return localCall(ctx, c.http, "DELETE", "/nfs-storages/"+strconv.FormatInt(id, 10), nil, nil)
 }
 
+func (c *ImagesClient) CreateLocalDir(ctx context.Context, input images.LocalDirStorageInput) (images.Storage, error) {
+	body, err := json.Marshal(input)
+	if err != nil {
+		return images.Storage{}, err
+	}
+	var storage images.Storage
+	err = localCall(ctx, c.http, "POST", "/local-dir-storages", body, &storage)
+	return storage, err
+}
+
+func (c *ImagesClient) DeleteLocalDir(ctx context.Context, id int64) error {
+	return localCall(ctx, c.http, "DELETE", "/local-dir-storages/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
 func (c *ImagesClient) RenameStorage(ctx context.Context, id int64, name string) error {
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
@@ -629,6 +643,32 @@ func (c *AgentClient) RemoveNFS(ctx context.Context, key string) error {
 	return localCall(ctx, c.http, "POST", "/nfs/remove", body, nil)
 }
 
+func (c *AgentClient) LocalDisks(ctx context.Context) (agent.LocalDisksResponse, error) {
+	var resp agent.LocalDisksResponse
+	err := localCall(ctx, c.http, "GET", "/local-disks", nil, &resp)
+	return resp, err
+}
+
+func (c *AgentClient) MountLocalDir(ctx context.Context, req agent.LocalMountRequest) (agent.LocalMountResult, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return agent.LocalMountResult{}, err
+	}
+	var res agent.LocalMountResult
+	err = localCall(ctx, c.http, "POST", "/local-mounts/mount", body, &res)
+	return res, err
+}
+
+func (c *AgentClient) RemoveLocalDir(ctx context.Context, key string) error {
+	body, err := json.Marshal(map[string]string{
+		"key": key,
+	})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, "POST", "/local-mounts/remove", body, nil)
+}
+
 func localCall(ctx context.Context, client *http.Client, method, path string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+path, bytes.NewReader(body))
 	if err != nil {
@@ -692,6 +732,9 @@ func (c *BootClient) Events(ctx context.Context, limit int) ([]boot.Event, error
 	return c.EventsPaged(ctx, limit, nil, 0, "")
 }
 func (c *BootClient) EventsPaged(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac string) ([]boot.Event, error) {
+	return c.EventsPagedQuery(ctx, limit, beforeTime, beforeID, mac, "")
+}
+func (c *BootClient) EventsPagedQuery(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]boot.Event, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("invalid event limit")
 	}
@@ -705,6 +748,9 @@ func (c *BootClient) EventsPaged(ctx context.Context, limit int, beforeTime *tim
 	}
 	if mac != "" {
 		params.Set("mac", mac)
+	}
+	if q = strings.TrimSpace(q); q != "" {
+		params.Set("q", q)
 	}
 	var v []boot.Event
 	err := localCall(ctx, c.http, "GET", "/events?"+params.Encode(), nil, &v)
@@ -861,6 +907,15 @@ func (c *BootClient) SetAfterInstallPolicy(ctx context.Context, policy boot.Afte
 	return localCall(ctx, c.http, http.MethodPut, "/after-install/policy", body, nil)
 }
 
+// SetOSDriversPolicy pushes the OS driver packs and per-installation bindings to omb-boot.
+func (c *BootClient) SetOSDriversPolicy(ctx context.Context, policy boot.OSDriversPolicy) error {
+	body, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/os-drivers/policy", body, nil)
+}
+
 // LocalBootMarks returns all MAC local-boot marks currently held by omb-boot.
 func (c *BootClient) LocalBootMarks(ctx context.Context) ([]boot.LocalBootMark, error) {
 	var marks []boot.LocalBootMark
@@ -885,57 +940,85 @@ func (c *BootClient) ClearLocalBootMark(ctx context.Context, mac string) error {
 	return localCall(ctx, c.http, http.MethodDelete, "/after-install/marks/"+url.PathEscape(mac), nil, nil)
 }
 
-// BuildUEFICAUSB has the Agent build (or find in its cache) the
-// "enable the Microsoft UEFI CA key" USB stick archive of a profile.
-func (c *AgentClient) BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {
-	body, err := json.Marshal(agent.UEFICAUSBRequest{ProfileID: profileID, Loader: loader})
+// LatestInstallReport fetches the latest structured installation report for a
+// machine MAC from omb-boot. Returns (nil, nil) when no report is stored yet.
+func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot.InstallReportRecord, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac), nil)
 	if err != nil {
-		return ueficausb.Result{}, err
+		return nil, err
 	}
-	var result ueficausb.Result
-	client := *c.http
-	client.Timeout = 0
-	err = localCall(ctx, &client, http.MethodPost, "/uefica-usb/build", body, &result)
-	return result, err
-}
-
-// CachedUEFICAUSB looks up the current source without starting a build.
-func (c *AgentClient) CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error) {
-	query := url.Values{"profile_id": {strconv.FormatInt(profileID, 10)}, "loader": {loader}}
-	var result ueficausb.Result
-	err := localCall(ctx, c.http, http.MethodGet, "/uefica-usb/cache?"+query.Encode(), nil, &result)
-	if err == nil && result.Key == "" {
-		err = ueficausb.ErrMissing
-	}
-	return result, err
-}
-
-// UEFICAUSBArchives lists the stick archives the Agent has built.
-func (c *AgentClient) UEFICAUSBArchives(ctx context.Context) ([]ueficausb.Archive, error) {
-	var list []ueficausb.Archive
-	err := localCall(ctx, c.http, http.MethodGet, "/uefica-usb/archives", nil, &list)
-	return list, err
-}
-
-// OpenUEFICAUSB streams a built archive. The client has no overall timeout:
-// a download over a slow link may take long; ctx cancels it.
-func (c *AgentClient) OpenUEFICAUSB(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	client := *c.http
-	client.Timeout = 0
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/uefica-usb/file/"+url.PathEscape(key), nil)
+	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
 	}
 	if res.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
-		res.Body.Close()
-		return nil, 0, fmt.Errorf("local API /uefica-usb/file: %d %s", res.StatusCode, string(message))
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
 	}
-	return res.Body, res.ContentLength, nil
+	var rec boot.InstallReportRecord
+	if err := json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// ListInstallReports fetches the saved installation report summaries (newest first)
+// for a machine MAC from omb-boot.
+func (c *BootClient) ListInstallReports(ctx context.Context, mac string) ([]boot.InstallReportSummary, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac)+"/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/list: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.InstallReportSummary
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// InstallReportByID fetches one saved structured installation report by MAC and ID
+// from omb-boot. Returns (nil, nil) when not found.
+func (c *BootClient) InstallReportByID(ctx context.Context, mac string, id int64) (*boot.InstallReportRecord, error) {
+	if id <= 0 {
+		return nil, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://unix/install-reports/%s/%d", url.PathEscape(mac), id), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/{id}: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var rec boot.InstallReportRecord
+	if err := json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
 }
 
 func (c *BootClient) UbuntuSource(ctx context.Context) (autoinstall.SourceCatalog, error) {
@@ -1067,4 +1150,169 @@ func (c *AgentClient) SetLocalSMBPassword(ctx context.Context, req agent.LocalSM
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
 	return localCall(ctx, client, http.MethodPost, "/local-smb/password", body, nil)
+}
+
+func (c *AgentClient) ControlPort(ctx context.Context) (agent.ControlPortState, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 10 * time.Second}
+	var state agent.ControlPortState
+	err := localCall(ctx, client, http.MethodGet, "/control-port", nil, &state)
+	return state, err
+}
+
+func (c *AgentClient) SetControlPort(ctx context.Context, port int) (agent.ControlPortApplyResult, error) {
+	body, err := json.Marshal(agent.ControlPortRequest{Port: port})
+	if err != nil {
+		return agent.ControlPortApplyResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
+	var res agent.ControlPortApplyResult
+	err = localCall(ctx, client, http.MethodPut, "/control-port", body, &res)
+	return res, err
+}
+
+// OSDriverAPI is the Agent interface for managing target-OS driver packs in /var/lib/omb/os-drivers.
+type OSDriverAPI interface {
+	ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error)
+	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	DeleteOSDriverPack(ctx context.Context, slug string) error
+}
+
+var _ OSDriverAPI = (*AgentClient)(nil)
+
+func (c *AgentClient) ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var res struct {
+		Packs []agent.OSDriverPackScan `json:"packs"`
+	}
+	if err := localCall(ctx, client, http.MethodGet, "/os-drivers/scan", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Packs, nil
+}
+
+type osDriverHTTPStatusError struct {
+	status  int
+	message string
+}
+
+func (e *osDriverHTTPStatusError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
+	return fmt.Sprintf("agent returned HTTP %d", e.status)
+}
+
+func (c *AgentClient) ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://local/os-drivers/import?slug="+url.QueryEscape(slug), body)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := client.Do(req)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return agent.OSDriverPackScan{}, &osDriverHTTPStatusError{status: resp.StatusCode, message: strings.TrimSpace(string(msg))}
+	}
+	var scan agent.OSDriverPackScan
+	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	return localCall(ctx, client, http.MethodDelete, "/os-drivers/"+url.PathEscape(slug), nil, nil)
+}
+
+// SecureBootAgentAPI is the Agent interface for custom Secure Boot signing and verification.
+type SecureBootAgentAPI interface {
+	SecureBootStatus(ctx context.Context) (agent.SecureBootAgentStatus, error)
+	ApplySecureBoot(ctx context.Context, certDER []byte, ownerGUID, subject string, keyPKCS8 []byte) (agent.SecureBootAgentStatus, error)
+	RestoreSecureBoot(ctx context.Context) (agent.SecureBootAgentStatus, error)
+	SignEFIWithAgent(ctx context.Context, peBytes, certDER, keyPKCS8 []byte) ([]byte, []secureboot.PESignatureInfo, error)
+}
+
+var _ SecureBootAgentAPI = (*AgentClient)(nil)
+
+func (c *AgentClient) SecureBootStatus(ctx context.Context) (agent.SecureBootAgentStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 15 * time.Second}
+	var status agent.SecureBootAgentStatus
+	err := localCall(ctx, client, http.MethodGet, "/secure-boot/status", nil, &status)
+	return status, err
+}
+
+func (c *AgentClient) ApplySecureBoot(ctx context.Context, certDER []byte, ownerGUID, subject string, keyPKCS8 []byte) (agent.SecureBootAgentStatus, error) {
+	body, err := json.Marshal(struct {
+		CertDER   []byte `json:"cert_der"`
+		OwnerGUID string `json:"owner_guid"`
+		Subject   string `json:"subject"`
+		KeyPKCS8  []byte `json:"key_pkcs8"`
+	}{
+		CertDER:   certDER,
+		OwnerGUID: ownerGUID,
+		Subject:   subject,
+		KeyPKCS8:  keyPKCS8,
+	})
+	if err != nil {
+		return agent.SecureBootAgentStatus{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var status agent.SecureBootAgentStatus
+	err = localCall(ctx, client, http.MethodPost, "/secure-boot/apply", body, &status)
+	return status, err
+}
+
+func (c *AgentClient) RestoreSecureBoot(ctx context.Context) (agent.SecureBootAgentStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var status agent.SecureBootAgentStatus
+	err := localCall(ctx, client, http.MethodPost, "/secure-boot/restore", nil, &status)
+	return status, err
+}
+
+func (c *AgentClient) SignEFIWithAgent(ctx context.Context, peBytes, certDER, keyPKCS8 []byte) ([]byte, []secureboot.PESignatureInfo, error) {
+	body, err := json.Marshal(struct {
+		PEBase64 []byte `json:"pe_base64"`
+		CertDER  []byte `json:"cert_der"`
+		KeyPKCS8 []byte `json:"key_pkcs8"`
+	}{
+		PEBase64: peBytes,
+		CertDER:  certDER,
+		KeyPKCS8: keyPKCS8,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var res struct {
+		PEBase64   []byte                       `json:"pe_base64"`
+		Signatures []secureboot.PESignatureInfo `json:"signatures"`
+	}
+	if err := localCall(ctx, client, http.MethodPost, "/secure-boot/sign-file", body, &res); err != nil {
+		return nil, nil, err
+	}
+	return res.PEBase64, res.Signatures, nil
 }

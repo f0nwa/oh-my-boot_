@@ -9,18 +9,19 @@ keywords: [архитектура, systemd, postgresql, сокеты, omb-contro
 
 OMB работает на одном сервере Ubuntu Server без контейнеров и без внешних брокеров. Система разделена на службы с минимально необходимыми правами, чтобы веб-интерфейс никогда не выполнял привилегированные операции напрямую.
 
-## Шесть служб systemd
+## Службы systemd
 
 | Служба | Учётная запись | Точка входа | Зона ответственности |
 | --- | --- | --- | --- |
-| `omb-control.service` | `omb-control` | HTTPS `:8443`, SFTP `:2022` | Веб-панель, пользователи, 2FA, AD/LDAP, Keycloak, черновик меню, аудит, эта Wiki |
-| `omb-boot.service` | `omb-boot` | HTTP `:8080` | Отдача `menu.ipxe`, ассетов и Autoinstall, журнал загрузок, режим обслуживания |
-| `omb-images.service` | `omb-images` | Unix-сокет | Каталог ISO, авторескан, потоковая загрузка (до 32 ГиБ) и миграция ISO |
-| `omb-agent.service` | `root` | Unix-сокет | Единственная привилегированная служба: `dnsmasq`, SMB/NFS, сборка `boot.wim`, Samba, NTP |
-| `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP или Proxy DHCP, раздача TFTP и правила драйверов по MAC |
+| `omb-control.service` | `omb-control` (`CAP_NET_BIND_SERVICE`) | HTTPS `:443` (или `:8443`), SFTP `:2022` | Веб-панель, пользователи, 2FA, AD/LDAP, Keycloak, черновик меню, аудит, встроенная Wiki, SFTP (`/iso`, `/os-drivers`) |
+| `omb-boot.service` | `omb-boot` | HTTP `:8080` | Отдача `menu.ipxe`, ассетов и Autoinstall, инъекция драйверов ОС (`offlineServicing`) и `OMBReport`, журнал загрузок, режим обслуживания |
+| `omb-images.service` | `omb-images` | Unix-сокет | Каталог ISO и локальных папок (`local_dir`), авторескан, потоковая загрузка (до 32 ГиБ), миграция ISO, индексация SHA-256 |
+| `omb-agent.service` | `root` (`ProtectSystem=strict`) | Unix-сокет | Единственная привилегированная рабочая служба: `dnsmasq` и `autoexec.ipxe`, SMB/NFS/локальные папки, сборка `boot.wim`, `/var/lib/omb/os-drivers`, Samba (`omb-custom.d`), смена порта HTTPS, NAT и NTP |
+| `omb-dnsmasq.service` | `dnsmasq` | UDP `67`, `69`, `4011` | Full DHCP или Proxy DHCP, раздача TFTP (`autoexec.ipxe`, загрузчики) и правила драйверов по MAC |
 | `omb-winiso@.service` | `root` (oneshot) | Запускается агентом | Подготовка и `mount -o loop,ro` образов Windows/Strelec в `/mnt/omb-iso/profiles/<id>` |
+| `omb-update.service` + `.socket` | `root` | `/run/omb-update/update.sock` | Установка подписанных офлайн-обновлений из веб-панели с откатом |
 
-Кроме шести юнитов OMB на сервере работают системные `postgresql` и `smbd` (Samba раздаёт загрузочную шару `[ombwinpe]` и, если включено, шару `[iso]`).
+Кроме юнитов OMB на сервере работают системные `postgresql` и `smbd` (Samba раздаёт загрузочную RO-шару `[ombwinpe]`, а также `[iso]`, `[os-drivers]` и пользовательские `/etc/samba/omb-custom.d/*.conf`).
 
 > [!IMPORTANT]
 > Остановка `omb-control` не прерывает сетевую загрузку: за выдачу опубликованного меню и образов клиентам отвечают `omb-boot`, `omb-dnsmasq` и `smbd`.
@@ -31,23 +32,26 @@ OMB работает на одном сервере Ubuntu Server без кон�
 
 | Сокет | Владелец | Кто подключается и зачем |
 | --- | --- | --- |
-| `/run/omb/agent.sock` | `omb-agent` | `omb-control` и `omb-images` — применение сети, монтирование SMB/NFS, сборка WinPE, время/NTP, метрики сессий |
-| `/run/omb-boot/control.sock` | `omb-boot` | `omb-control` — публикация и откат `menu.ipxe`, чтение журнала HTTP-загрузок, управление режимом обслуживания |
-| `/run/omb-images/images.sock` | `omb-images` | `omb-control` — каталог хранилищ и ISO, запуск сканирования, загрузки, удаления и миграции |
+| `/run/omb/agent.sock` | `omb-agent` | `omb-control` и `omb-images` — сеть, монтирование SMB/NFS/локальных папок, WinPE, `os-drivers`, Samba, порт HTTPS, NTP, метрики сессий |
+| `/run/omb-boot/control.sock` | `omb-boot` | `omb-control` — публикация/откат `menu.ipxe`, политики, журнал HTTP, `local_boot` и чтение `OMBReport` |
+| `/run/omb-images/images.sock` | `omb-images` | `omb-control` — каталог хранилищ и ISO, сканирование, загрузка, удаление и миграция |
+| `/run/omb-update/update.sock` | `omb-update.socket` | `omb-control` — запуск офлайн-обновлений из веб-интерфейса |
 
 ## Три изолированные базы PostgreSQL
 
 Все базы подключаются локально через peer-аутентификацию, без паролей в файлах окружения:
 
-1. **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, черновик и версии меню, загрузки, профили Windows и источники Ubuntu, файлы ответов и ручные проверки, драйверы WinPE, книга машин и правила префиксов MAC, блокировки обслуживания, системные события, настройки файлового сервера и аудит.
-2. **`omb_images`** (роль `omb-images`, 3 таблицы) — подключённые хранилища (`storages`), найденные файлы ISO (`images`) и расписание фоновых задач (`catalog_settings`).
-3. **`omb_boot`** (роль `omb-boot`) — журнал сетевых запросов клиентов (`boot_events`) и одноразовые токены отчётов о первом запуске ОС (`install_report_tokens`).
+1. **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, черновик и версии меню, загрузки, профили Windows, кастомные WinPE и источники Ubuntu, файлы ответов и история проверок, драйверы WinPE и драйверы ОС по модели (`os_driver_packs`), книга машин (включая SMBIOS `version`) и правила префиксов MAC, блокировки обслуживания, системные события, настройки файлового сервера и аудит.
+2. **`omb_images`** (роль `omb-images`, 3 таблицы) — подключённые хранилища (`storages`: `local`, `local_dir`, `smb`, `nfs`), найденные файлы образов (`images`) и расписание фоновых задач (`catalog_settings`).
+3. **`omb_boot`** (роль `omb-boot`) — журнал сетевых запросов клиентов (`boot_events`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`) и структурированные отчёты первого запуска ОС (`install_reports`).
 
 ## Утилиты командной строки
 
 Помимо сетевых служб в поставку входят консольные утилиты в `/usr/local/bin/`:
 
-- `omb-controlctl` — создание первого администратора (`create-admin`), сброс пароля (`reset-password`) и сброс 2FA (`reset-2fa`).
+- `omb` — единый CLI (`status`, `update`, `rollback`, `relocate-data`, `samba-reload`, `uninstall`).
+- `omb-setup` — мастер первичной настройки (выбор порта HTTPS, `--data-dir`, создание БД и первого администратора).
+- `omb-controlctl` — создание администратора (`create-admin`), сброс пароля (`reset-password`) и сброс 2FA (`reset-2fa`).
 - `omb-agentctl`, `omb-imagesctl`, `omb-winiso-prepare` — служебные инструменты диагностики и подготовки профилей.
 
 ## Быстрая проверка состояния

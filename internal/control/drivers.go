@@ -90,45 +90,73 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 	if sortBy != "" {
 		sortDriverConfigs(configs, usage, sortBy, dir)
 	}
-	render(w, "drivers", pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message"), Error: pageError(r), DriverPackages: packages, WindowsProfiles: profiles, DriverConfigs: configs, DriverUsage: usage, Query: query, Sort: sortBy, Dir: dir})
+	activeTab := r.URL.Query().Get("tab")
+	if activeTab != "os" {
+		activeTab = "winpe"
+	}
+	var osPacks []OSDriverPack
+	var knownModels []KnownMachineModel
+	if osStore := s.osDriverStore(); osStore != nil {
+		if list, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
+			osPacks = list
+		}
+		if models, err := osStore.KnownMachineModels(r.Context()); err == nil {
+			knownModels = models
+		}
+	}
+	smbHost, smbEnabled, sftpEnabled, sftpPort := s.osDriversAccessInfo(r.Context(), r)
+	render(w, "drivers", pageData{
+		Info:                 requestInfo(r),
+		Message:              r.URL.Query().Get("message"),
+		Error:                pageError(r),
+		DriverPackages:       packages,
+		WindowsProfiles:      profiles,
+		DriverConfigs:        configs,
+		DriverUsage:          usage,
+		ActiveTab:            activeTab,
+		OSDriverPacks:        osPacks,
+		KnownMachineModels:   knownModels,
+		OSDriversSMBHost:     smbHost,
+		OSDriversSFTPPort:    sftpPort,
+		OSDriversSMBEnabled:  smbEnabled,
+		OSDriversSFTPEnabled: sftpEnabled,
+		Query:                query,
+		Sort:                 sortBy,
+		Dir:                  dir,
+	})
 }
 
 func filterDriverConfigs(configs []DriverConfig, usage driverUsage, query string) []DriverConfig {
-	q := strings.ToLower(query)
 	var filtered []DriverConfig
 	for _, cfg := range configs {
-		var parts []string
-		parts = append(parts, cfg.Title)
-		parts = append(parts, fmt.Sprintf("№ %d", cfg.ID))
-		parts = append(parts, strconv.FormatInt(cfg.ID, 10))
-		parts = append(parts, cfg.Author)
-		parts = append(parts, cfg.State)
-		parts = append(parts, cfg.Error)
-		parts = append(parts, usage.Profiles[cfg.ProfileID])
-		parts = append(parts, usage.ProfilePaths[cfg.ProfileID])
-		parts = append(parts, usage.Answers[cfg.AnswerID])
+		parts := []string{
+			cfg.Title,
+			fmt.Sprintf("№ %d", cfg.ID),
+			strconv.FormatInt(cfg.ID, 10),
+			cfg.Author,
+			cfg.State,
+			cfg.StateLabel(),
+			translate(langEN, cfg.StateLabel()),
+			cfg.Error,
+			usage.Profiles[cfg.ProfileID],
+			usage.ProfilePaths[cfg.ProfileID],
+			usage.Answers[cfg.AnswerID],
+		}
+		var shas []string
 		if cfg.Build.WIMSHA256 != "" {
+			shas = append(shas, cfg.Build.WIMSHA256)
 			parts = append(parts, cfg.Build.WIMSHA256)
 		}
 		for _, inf := range cfg.PackageINFs {
 			parts = append(parts, inf.INFPath, inf.PackageSHA256)
+			if inf.PackageSHA256 != "" {
+				shas = append(shas, inf.PackageSHA256)
+			}
 		}
 		for _, use := range usage.Configs[cfg.ID] {
 			parts = append(parts, use.Title, fmt.Sprintf("№ %d", use.ID))
 		}
-		haystack := strings.ToLower(strings.Join(parts, " "))
-		if strings.Contains(haystack, q) || searchMatchSHA(q, cfg.Build.WIMSHA256) {
-			filtered = append(filtered, cfg)
-			continue
-		}
-		match := false
-		for _, inf := range cfg.PackageINFs {
-			if searchMatchSHA(q, inf.PackageSHA256) {
-				match = true
-				break
-			}
-		}
-		if match {
+		if matchQueryTokensWith(query, shas, nil, parts...) {
 			filtered = append(filtered, cfg)
 		}
 	}

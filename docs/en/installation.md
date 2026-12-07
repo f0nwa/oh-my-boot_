@@ -2,7 +2,7 @@
 
 [Русская версия](../installation.md)
 
-This is the unified guide for a fresh, container-free installation of OMB on Ubuntu Server. Once installed, you get the HTTPS admin panel (`https://<ip>:8443`), BIOS/UEFI and UEFI Secure Boot network boot services, the ISO catalog, and — if you configure a PXE interface in the wizard — ready-to-use DHCP (`omb-dnsmasq`) and Samba (`smbd`).
+This is the unified guide for a fresh, container-free installation of OMB on Ubuntu Server. Once installed, you get the HTTPS admin panel (`https://<ip>`, default port `443` or a custom port such as `8443`), BIOS/UEFI and UEFI Secure Boot network boot services, the ISO catalog, and — if you configure a PXE interface in the wizard — ready-to-use DHCP (`omb-dnsmasq`) and Samba (`smbd`).
 
 ## Server requirements
 
@@ -22,7 +22,7 @@ On a clean Ubuntu Server installation, UFW is disabled by default so all require
 
 | Segment | Port | Protocol | Purpose | Requirement |
 | --- | --- | --- | --- | --- |
-| **Management** | `8443` | TCP | HTTPS web control panel (`omb-control`) | Required |
+| **Management** | `443` (or chosen, e.g. `8443`) | TCP | HTTPS web control panel (`omb-control`) | Required |
 | **Management** | `2022` | TCP | Built-in SFTP server for ISO uploads | Optional (if enabled) |
 | **Management** | `445` | TCP | Samba `[iso]` share for uploading ISOs from workstations | Optional (if enabled) |
 | **PXE** | `67` | UDP | DHCP (`omb-dnsmasq`, Full DHCP / Proxy DHCP) | Required for PXE |
@@ -40,7 +40,7 @@ Example UFW rules for a two-NIC host with Management (`ens18`) and PXE (`ens19`)
 
 ```sh
 # Management interface (ens18)
-sudo ufw allow in on ens18 to any port 8443 proto tcp comment 'OMB Control HTTPS'
+sudo ufw allow in on ens18 to any port 443 proto tcp comment 'OMB Control HTTPS'
 # Optional, if SFTP upload or Samba [iso] share is enabled:
 # sudo ufw allow in on ens18 to any port 2022 proto tcp comment 'OMB SFTP'
 # sudo ufw allow in on ens18 to any port 445 proto tcp comment 'OMB Samba [iso]'
@@ -129,7 +129,7 @@ sudo bash ./omb-install/install.sh
 
 The installer verifies the bundle, installs the packages from the archive and opens the OMB setup wizard. Choose the language and the web panel's IPv4 address, set an `admin` password of at least 12 characters, and confirm the installation. You can configure PXE later.
 
-When the wizard finishes, open `https://SERVER-IP:8443` using the selected IP address and sign in as `admin`.
+When the wizard finishes, open the URL printed by the installer (`https://SERVER-IP` by default, or `https://SERVER-IP:PORT`) and sign in as `admin`.
 
 ## Method 4: Ready-to-boot VM for Proxmox VE / ESXi (`.qcow2.xz` and `.ova`)
 
@@ -184,7 +184,7 @@ Import `omb_<version>_ubuntu24.04_amd64.ova` via **Create/Register VM → Deploy
 When launched interactively, `omb-setup` guides you through six steps:
 
 1. **Step 0 — Language:** choose `Русский` or `English`. The selected language is used by the wizard and saved as the initial UI language of the `admin` account.
-2. **Step 1 — Web control panel address (`HTTPS :8443`):** pick an IPv4 address from detected network interfaces or enter one manually.
+2. **Step 1 — Web control panel address and port (`HTTPS`):** pick an IPv4 address from detected network interfaces (or enter one manually) and choose the HTTPS TCP port (`443` by default; if `443` is busy, the wizard warns and defaults to `8443` or any free port `1024–65535`).
 3. **Step 2 — First administrator password (`admin`):** enter and confirm a password (at least 12 characters, input hidden).
 4. **Step 3 — Network boot interface (PXE):**
    - on a 2+ NIC host, the wizard recommends a dedicated PXE interface;
@@ -223,7 +223,8 @@ Key non-interactive flags:
 | --- | --- |
 | `--non-interactive` | Run without interactive prompts |
 | `--lang <ru\|en>` | Wizard language and initial `admin` UI language (default: `ru`) |
-| `--management-ip <ip>` | Required IPv4 address for the `HTTPS :8443` panel |
+| `--management-ip <ip>` | Required IPv4 address for the `HTTPS` panel |
+| `--web-port <port>` | HTTPS TCP port: `443` (default) or `1024–65535` (excluding `8080`, `445`, `2022`, `5432`) |
 | `--pxe-interface <iface\|none>` | PXE network interface name or `none` |
 | `--dhcp-mode <proxy\|full\|skip>` | DHCP mode (`proxy`, `full`, or `skip`) |
 | `--dhcp-start <ip>`, `--dhcp-end <ip>` | Pool range for `--dhcp-mode full` |
@@ -244,7 +245,7 @@ After installation, day-2 server administration is available through the unified
 - `sudo omb status` — display the installed version, release channel (`stable`/`dev`), install mode (`online`/`offline`), and status of all 7 services (`omb-control`, `omb-images`, `omb-boot`, `omb-agent`, `omb-dnsmasq`, `postgresql`, `smbd`);
 - `sudo omb channel [stable|dev]` — view or switch the release channel at any time;
 - `sudo omb update` — run an online update from GitHub Releases with SHA-256 verification, PostgreSQL backup, and cumulative SQL migrations;
-- `sudo omb update --deb ./omb_<version>_amd64.deb` — update an existing server from a locally copied `.deb` file without internet access: automatically verifies `SHA256SUMS` in the same directory (or via `--checksums <path>`), backs up all 3 PostgreSQL databases and `/etc/omb`, installs the package, applies cumulative SQL migrations, runs `daemon-reload` and restarts services, updates `/var/lib/omb-deployment/`, and verifies HTTPS and `omb-boot` health;
+- `sudo omb update --deb ./omb_<version>_amd64.deb` — update an existing server from a locally copied `.deb` file without internet access: automatically verifies `SHA256SUMS` in the same directory (or via `--checksums <path>`), backs up all 3 PostgreSQL databases and `/etc/omb`, installs the package, applies cumulative SQL migrations, runs `daemon-reload` and restarts services, updates `/var/lib/omb/deployment/`, and verifies HTTPS and `omb-boot` health;
 - `sudo omb reset-password [username]` — recover a forgotten password for `admin` (default) or any local account;
 - `sudo omb reset-2fa [username]` — reset 2FA and revoke trusted browsers for any local account.
 

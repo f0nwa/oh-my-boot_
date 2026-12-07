@@ -183,7 +183,7 @@ func TestImagesTableLayoutAndNoDetailsOrUTC(t *testing.T) {
 	for _, want := range []string{
 		">Файл ISO</a></th>",
 		">Образ</a></th>",
-		">Размер</a></th>",
+		">Размер ISO</a></th>",
 		">Добавлен</a></th>",
 		">Загрузки и состояние</a></th>",
 		`<th class="iso-actions">Действия</th>`,
@@ -192,11 +192,8 @@ func TestImagesTableLayoutAndNoDetailsOrUTC(t *testing.T) {
 		"Локальный",
 		"Загружен · vlad",
 		"Обнаружен",
-		"на сервере:",
-		humanSize(langRU, 520<<20),
-		"boot.wim",
-		humanSize(langRU, 180<<20),
-		"источник Ubuntu",
+		`boot.wim · <span class="mono">` + humanSize(langRU, 520<<20) + `</span>`,
+		`источник Ubuntu · <span class="mono">` + humanSize(langRU, 180<<20) + `</span>`,
 		"Windows 11 Clean",
 		"Отсутствует",
 	} {
@@ -235,7 +232,7 @@ func TestImagesTableDiskUsageFailureDegradesGracefully(t *testing.T) {
 	s, _ := setupImagesTableServer(t, "admin", langRU)
 	s.DiskUsage = fakeDiskUsageAPI{err: errors.New("agent unavailable")}
 	page := libraryGet(t, s, "/images")
-	if !strings.Contains(page, "на сервере: —") || !strings.Contains(page, "Windows 11 Pro") {
+	if strings.Contains(page, "iso-size-sub") || strings.Contains(page, "на сервере:") || !strings.Contains(page, "Windows 11 Pro") {
 		t.Fatalf("page did not degrade gracefully on DiskUsage error")
 	}
 }
@@ -326,11 +323,10 @@ func TestImagesTableEnglishTranslation(t *testing.T) {
 	for _, want := range []string{
 		">ISO file</a></th>",
 		">Image</a></th>",
-		">Size</a></th>",
+		">ISO size</a></th>",
 		">Added</a></th>",
 		">Boot entries &amp; status</a></th>",
-		"on server:",
-		"Ubuntu source",
+		"Ubuntu source ·",
 		"In boot entries",
 		"Unused",
 		"Need attention",

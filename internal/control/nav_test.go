@@ -71,13 +71,13 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 		t.Fatalf("sections=%v", titles)
 	}
 	tabs := subnav(groups)
-	if len(tabs) != 5 || tabs[0].Path != "/installations" || tabs[1].Path != "/images" || tabs[1].Label != "Образы" || !tabs[2].Active || tabs[2].Path != "/drivers" || tabs[3].Path != "/answers" || tabs[4].Path != "/usb" {
+	if len(tabs) != 6 || tabs[0].Path != "/installations" || tabs[1].Path != "/images" || tabs[1].Label != "Образы" || !tabs[2].Active || tabs[2].Path != "/drivers" || tabs[3].Path != "/answers" || tabs[4].Path != "/scripts" || tabs[5].Path != "/usb" {
 		t.Fatalf("library tabs=%+v", tabs)
 	}
 	if got := translate(langEN, tabs[1].Label); got != "Images" {
 		t.Fatalf("Образы → %q, want Images", got)
 	}
-	if tabs := subnav(navigation("admin", "/installations/new")); len(tabs) != 5 || !tabs[0].Active {
+	if tabs := subnav(navigation("admin", "/installations/new")); len(tabs) != 6 || !tabs[0].Active {
 		t.Fatalf("installation form must show library tabs: %+v", tabs)
 	}
 	for _, group := range navigation("admin", "/installations/new") {
@@ -87,7 +87,7 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 	}
 	observer := navigation("observer", "/account")
 	system := observer[len(observer)-1]
-	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 4 || system.Items[1].Path != "/storages" || !system.Active {
+	if system.Title != "Система" || system.Path != "/system" || len(system.Items) != 5 || system.Items[1].Path != "/storages" || system.Items[3].Path != "/certificates" || !system.Active {
 		t.Fatalf("observer system section=%+v", system)
 	}
 	// Machines top-level section with subnav tabs and machine card highlighting.

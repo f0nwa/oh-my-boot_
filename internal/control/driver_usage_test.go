@@ -208,22 +208,24 @@ func TestDriversPageShowsConfigSizesAndSharedWIM(t *testing.T) {
 	s := &Server{Store: store, DiskUsage: disk}
 	body := libraryGet(t, s, "/drivers")
 	for _, want := range []string{
-		`>Размер</a></th>`,
+		`>Размер boot.wim</a></th>`,
 		`Размер на сервере`,
 		`572,0 МБ`,
 		`599,0 МБ`,
-		`boot.wim`,
-		`общий boot.wim`,
+		`<small class="driver-meta">общий</small>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("drivers page missing %q", want)
 		}
 	}
+	if strings.Contains(body, `<small class="driver-meta">boot.wim</small>`) {
+		t.Fatalf("drivers page should not repeat boot.wim under every size")
+	}
 
 	// English locale translates size labels and omits Russian text.
 	store.user.Language = langEN
 	enBody := libraryGet(t, s, "/drivers")
-	for _, want := range []string{`>Size</a></th>`, `Size on server`, `shared boot.wim`, `572.0 MB`, `599.0 MB`} {
+	for _, want := range []string{`>boot.wim size</a></th>`, `Size on server`, `<small class="driver-meta">shared</small>`, `572.0 MB`, `599.0 MB`} {
 		if !strings.Contains(enBody, want) {
 			t.Fatalf("EN drivers page missing %q", want)
 		}
@@ -233,7 +235,7 @@ func TestDriversPageShowsConfigSizesAndSharedWIM(t *testing.T) {
 	store.user.Language = langRU
 	s.DiskUsage = fakeDiskUsageAPI{err: errors.New("agent unavailable")}
 	fallbackBody := libraryGet(t, s, "/drivers")
-	if !strings.Contains(fallbackBody, `>Размер</a></th>`) || strings.Contains(fallbackBody, `572,0 МБ`) {
+	if !strings.Contains(fallbackBody, `>Размер boot.wim</a></th>`) || strings.Contains(fallbackBody, `572,0 МБ`) {
 		t.Fatalf("expected graceful fallback when DiskUsage fails")
 	}
 }

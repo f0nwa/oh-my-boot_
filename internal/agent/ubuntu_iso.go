@@ -155,6 +155,16 @@ func (m *UbuntuISOManager) inspect(ctx context.Context, req WindowsISORequest, d
 		} else if !errors.Is(err, errUnsupportedISO) {
 			return result, err
 		}
+		if winpeWIM, err := inspectMountedCustomWinPEISO(mountRoot); err == nil {
+			result.Kind = "custom_winpe"
+			result.Arch = "x64"
+			if info, wimErr := inspectWindowsWIMInfo(ctx, m.Runner, filepath.Join(mountRoot, filepath.FromSlash(winpeWIM))); wimErr == nil && info.Known {
+				fillWIMInspectionMetadata(&result, info, path.Base(winpeWIM))
+			}
+			return result, nil
+		} else if !errors.Is(err, errUnsupportedISO) {
+			return result, err
+		}
 	}
 	sources, err := inspectMountedUbuntuISO(mountRoot)
 	if err != nil {
@@ -373,7 +383,7 @@ func (m *UbuntuISOManager) Prepare(ctx context.Context, req UbuntuISORequest) er
 			return fmt.Errorf("Ubuntu source registry entry is immutable")
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return writeAtomic(configPath, contents, 0644)

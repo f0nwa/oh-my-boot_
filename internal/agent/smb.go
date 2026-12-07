@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,13 +83,16 @@ func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpa
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("refusing to replace non-regular upload mount unit")
 		}
-	} else if !os.IsNotExist(err) {
+		if _, err := ensureMountUnitIOCharsetUTF8(unitPath); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	} else {
 		if err := os.MkdirAll(target, 0755); err != nil {
 			return err
 		}
-		options := "credentials=" + credPath + ",rw,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0640,dir_mode=0750"
+		options := "credentials=" + credPath + ",rw,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0640,dir_mode=0750,iocharset=utf8"
 		unit := "[Unit]\nDescription=oh my boot_ SMB ISO upload " + key + "\nAfter=network-online.target\nWants=network-online.target\n\n" +
 			"[Mount]\nWhat=" + source + "\nWhere=" + target + "\nType=cifs\nOptions=" + options + "\n\n" +
 			"[Install]\nWantedBy=multi-user.target\n"
@@ -150,7 +154,7 @@ func (m *SMBManager) Mount(ctx context.Context, req SMBMountRequest) error {
 			if err := m.Systemctl.Run(ctx, "stop", uploadUnitName); err != nil {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		} else {
 			uploadUnitName = ""
@@ -172,13 +176,13 @@ func (m *SMBManager) Mount(ctx context.Context, req SMBMountRequest) error {
 		if err := m.Systemctl.Run(ctx, "stop", unitName); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := writeAtomic(credPath, []byte("username="+req.Username+"\npassword="+req.Password+"\n"+optionalDomain(req.Domain)), 0600); err != nil {
 		return err
 	}
-	options := "credentials=" + credPath + ",ro,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0440,dir_mode=0550"
+	options := "credentials=" + credPath + ",ro,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0440,dir_mode=0550,iocharset=utf8"
 	unit := "[Unit]\nDescription=oh my boot_ SMB ISO storage " + req.Key + "\nAfter=network-online.target\nWants=network-online.target\n\n" +
 		"[Mount]\nWhat=" + source + "\nWhere=" + target + "\nType=cifs\nOptions=" + options + "\n\n" +
 		"[Install]\nWantedBy=multi-user.target\n"
@@ -223,13 +227,13 @@ func (m *SMBManager) Remove(ctx context.Context, key string) error {
 			if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(uploadUnitPath)); err != nil {
 				return err
 			}
-			if err := os.Remove(uploadTarget); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(uploadTarget); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if err := os.Remove(uploadUnitPath); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(uploadUnitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -237,19 +241,19 @@ func (m *SMBManager) Remove(ctx context.Context, key string) error {
 		if err := m.Systemctl.Run(ctx, "disable", "--now", filepath.Base(unitPath)); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(unitPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := m.Systemctl.Run(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := os.Remove(credPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(credPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -303,6 +307,85 @@ func validCredential(value string, optional bool) bool {
 		return optional
 	}
 	return len(value) <= 1024 && !strings.HasPrefix(value, " ") && !strings.ContainsAny(value, "\x00\r\n")
+}
+
+// EnsureIOCharsetUTF8 adds iocharset=utf8 to existing managed SMB mount unit
+// files that omit an iocharset option, then reloads systemd without unmounting
+// active shares. Active shares pick up UTF-8 on their next remount or reboot.
+func (m *SMBManager) EnsureIOCharsetUTF8(ctx context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ensureIOCharsetUTF8Locked(ctx)
+}
+
+func (m *SMBManager) ensureIOCharsetUTF8Locked(ctx context.Context) (int, error) {
+	if m.Systemctl == nil || m.UnitDir == "" || m.CredentialsDir == "" || m.MountRoot == "" {
+		return 0, nil
+	}
+	updated := 0
+	var problems []error
+	for _, target := range m.mountTargets() {
+		unitPath := filepath.Join(m.UnitDir, smbUnitName(target))
+		changed, err := ensureMountUnitIOCharsetUTF8(unitPath)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", filepath.Base(unitPath), err))
+			continue
+		}
+		if changed {
+			updated++
+		}
+	}
+	if updated > 0 {
+		if err := m.Systemctl.Run(ctx, "daemon-reload"); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	return updated, errors.Join(problems...)
+}
+
+func ensureMountUnitIOCharsetUTF8(unitPath string) (bool, error) {
+	data, err := os.ReadFile(unitPath)
+	if err != nil {
+		return false, err
+	}
+	lines := strings.Split(string(data), "\n")
+	inMount := false
+	changed := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			inMount = trimmed == "[Mount]"
+			continue
+		}
+		if !inMount || !strings.HasPrefix(line, "Options=") {
+			continue
+		}
+		opts := strings.TrimSpace(strings.TrimPrefix(line, "Options="))
+		hasCharset := false
+		for _, part := range strings.Split(opts, ",") {
+			if strings.HasPrefix(strings.TrimSpace(part), "iocharset=") {
+				hasCharset = true
+				break
+			}
+		}
+		if hasCharset {
+			return false, nil
+		}
+		if opts == "" {
+			lines[i] = "Options=iocharset=utf8"
+		} else {
+			lines[i] = "Options=" + opts + ",iocharset=utf8"
+		}
+		changed = true
+		break
+	}
+	if !changed {
+		return false, nil
+	}
+	if err := writeAtomic(unitPath, []byte(strings.Join(lines, "\n")), 0644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func smbUnitName(target string) string {

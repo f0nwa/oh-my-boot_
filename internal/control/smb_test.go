@@ -105,7 +105,7 @@ func (f *fakeSMBMountAPI) EnableUpload(_ context.Context, _, _, _, _ string) err
 }
 
 func smbForm() url.Values {
-	return url.Values{"path": {"//192.168.10.10/Downloads/iso"}, "username": {"reader"}, "password": {"secret"}, "csrf": {CSRFToken("test-token")}}
+	return url.Values{"path": {"//192.168.10.10/Downloads/iso"}, "username": {"reader"}, "password": {"secret"}, "admin_password": {testAdminConfirmPassword}, "csrf": {CSRFToken("test-token")}}
 }
 
 func submitSMB(t *testing.T, s *Server, path string, form url.Values) *httptest.ResponseRecorder {

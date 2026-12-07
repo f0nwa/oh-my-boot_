@@ -80,7 +80,7 @@ func TestUbuntuRegistryLoadingOneSourceDoesNotBlockAnother(t *testing.T) {
 }
 
 func TestUbuntuRegistryDefaultDoesNotResideUnderBootWritableState(t *testing.T) {
-	if filepath.Dir(DefaultUbuntuRegistryRoot) != "/var/lib" {
+	if filepath.Dir(DefaultUbuntuRegistryRoot) != "/var/lib/omb" || strings.HasPrefix(DefaultUbuntuRegistryRoot, "/var/lib/omb/boot") {
 		t.Fatal("registry parent must not be writable by the Boot service")
 	}
 }
@@ -151,6 +151,7 @@ func TestUbuntuRegistryServesOnlyVerifiedSourceAndAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publisher.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	h, err := NewDynamicHandlerWithISO(assetsRoot, publisher, nil, "")
 	if err != nil {
 		t.Fatal(err)

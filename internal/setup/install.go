@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,11 +25,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"omb/internal/localstorage"
 	"omb/internal/winpe"
 )
 
 const (
-	defaultStateDir = "/var/lib/omb-deployment"
+	defaultStateDir = "/var/lib/omb/deployment"
 	bootDSN         = "host=/var/run/postgresql dbname=omb_boot user=omb-boot"
 	controlDSN      = "host=/var/run/postgresql dbname=omb_control user=omb-control"
 	imagesDSN       = "host=/var/run/postgresql dbname=omb_images user=omb-images"
@@ -45,6 +47,7 @@ var (
 type Options struct {
 	Lang              string
 	ManagementIP      string
+	WebPort           int
 	PXEInterface      string
 	PXEServerIP       string
 	PXESubnet         string
@@ -54,6 +57,7 @@ type Options struct {
 	AdminPassword     string
 	AllowedInterfaces string
 	StateDir          string
+	DataDir           string
 	InstallMode       string
 	Channel           string
 	SkipPXE           bool
@@ -129,6 +133,7 @@ type Installer struct {
 	LookupUser  func(name string) bool
 	Chown       func(path, userName, groupName string) error
 	PortCheck   func(checkPXE bool) error
+	ReadMounts  func() ([]localstorage.MountEntry, error)
 	HealthCheck func(ctx context.Context, managementIP, bootURL string) error
 	Progress    func(step, msg string)
 }
@@ -207,11 +212,11 @@ func (in *Installer) chown(path, userName, groupName string) error {
 	return os.Chown(in.resolve(path), uid, gid)
 }
 
-func (in *Installer) checkPorts(checkPXE bool) error {
+func (in *Installer) checkPorts(webPort int, checkPXE bool) error {
 	if in.PortCheck != nil {
 		return in.PortCheck(checkPXE)
 	}
-	return CheckPortConflicts(checkPXE)
+	return CheckPortConflicts(webPort, checkPXE)
 }
 
 func (in *Installer) progress(step, msg string) {
@@ -270,8 +275,12 @@ func (in *Installer) Preflight() error {
 		}
 	}
 
-	if err := in.checkPorts(false); err != nil {
-		return err
+	if in.PortCheck != nil {
+		if err := in.PortCheck(false); err != nil {
+			return err
+		}
+	} else if err := CheckTCPPortFree(":8080"); err != nil {
+		return fmt.Errorf("port conflict on TCP 8080: %w", err)
 	}
 
 	return nil
@@ -290,6 +299,10 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	mgmtAddr, err := netip.ParseAddr(opts.ManagementIP)
 	if err != nil || !mgmtAddr.Is4() {
 		return fmt.Errorf("invalid management IPv4 address: %q", opts.ManagementIP)
+	}
+	webPort := EffectiveWebPort(opts.WebPort)
+	if err := ValidateWebPort(webPort); err != nil {
+		return err
 	}
 	if utf8.RuneCountInString(opts.AdminPassword) < 12 {
 		return fmt.Errorf("admin password must be at least 12 characters")
@@ -322,7 +335,11 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		if err != nil {
 			return fmt.Errorf("encode PXE network config: %w", err)
 		}
-		if err := in.checkPorts(true); err != nil {
+		if err := in.checkPorts(webPort, true); err != nil {
+			return err
+		}
+	} else {
+		if err := in.checkPorts(webPort, false); err != nil {
 			return err
 		}
 	}
@@ -361,7 +378,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	for _, svc := range []string{"boot", "control", "images"} {
 		account := "omb-" + svc
 		dbName := "omb_" + svc
-		if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/"+account, "--shell", "/usr/sbin/nologin", account); err != nil {
+		if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/omb/"+svc, "--shell", "/usr/sbin/nologin", account); err != nil {
 			return fmt.Errorf("create user %s: %w", account, err)
 		}
 		if _, err := in.run(ctx, "runuser", "-u", "postgres", "--", "psql", "-Xqw", "-v", "ON_ERROR_STOP=1",
@@ -390,7 +407,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	}
 
 	// 4. Create omb-iso system user.
-	if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/omb-iso", "--shell", "/usr/sbin/nologin", "omb-iso"); err != nil {
+	if _, err := in.run(ctx, "useradd", "--system", "--user-group", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "omb-iso"); err != nil {
 		return fmt.Errorf("create user omb-iso: %w", err)
 	}
 
@@ -410,11 +427,19 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"/mnt/omb-smb-upload",
 		"/mnt/omb-nfs",
 		"/mnt/omb-nfs-upload",
+		"/mnt/omb-local",
 		"/mnt/omb-iso",
 		"/mnt/omb-iso/profiles",
-		"/var/lib/omb-ubuntu-registry",
+		"/var/lib/omb",
+		"/var/lib/omb/ubuntu-registry",
 	} {
 		if err := in.ensureDir(dir, 0o755, "", ""); err != nil {
+			return err
+		}
+	}
+
+	if opts.DataDir != "" {
+		if err := in.setupDataDir(ctx, opts.DataDir); err != nil {
 			return err
 		}
 	}
@@ -459,13 +484,19 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("install wimboot: %w", err)
 	}
 
-	if err := in.ensureDir("/var/lib/omb-images", 0o750, "omb-images", "omb-images"); err != nil {
+	if err := in.ensureDir("/var/lib/omb", 0o755, "root", "root"); err != nil {
 		return err
 	}
-	if err := in.ensureDir("/var/lib/omb-images/iso", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
+	if err := in.ensureDir("/var/lib/omb/images", 0o750, "omb-images", "omb-images"); err != nil {
 		return err
 	}
-	if err := in.ensureDir("/var/lib/omb-control", 0o700, "omb-control", "omb-control"); err != nil {
+	if err := in.ensureDir("/var/lib/omb/images/iso", os.ModeSetgid|0o770, "root", "omb-images"); err != nil {
+		return err
+	}
+	if err := in.ensureDir("/var/lib/omb/os-drivers", os.ModeSetgid|0o775, "root", "omb-images"); err != nil {
+		return err
+	}
+	if err := in.ensureDir("/var/lib/omb/control", 0o700, "omb-control", "omb-control"); err != nil {
 		return err
 	}
 	if err := in.ensureDir(stateDir, 0o755, "", ""); err != nil {
@@ -490,8 +521,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 			}
 		}
 	}
-	controlEnv := fmt.Sprintf("OMB_CONTROL_LISTEN=%s:8443\nOMB_CONTROL_INTERFACES=%s\nOMB_CONTROL_BOOT_BASE_URL=%s\nOMB_CONTROL_DATABASE_URL=%q\n",
-		opts.ManagementIP, allowedIfaces, bootURL, controlDSN)
+	controlEnv := fmt.Sprintf("OMB_CONTROL_LISTEN=%s:%d\nOMB_CONTROL_INTERFACES=%s\nOMB_CONTROL_BOOT_BASE_URL=%s\nOMB_CONTROL_DATABASE_URL=%q\n",
+		opts.ManagementIP, webPort, allowedIfaces, bootURL, controlDSN)
 	if err := writeFileAtomic(in.resolve("/etc/omb/control.env"), []byte(controlEnv), 0o600); err != nil {
 		return fmt.Errorf("write control.env: %w", err)
 	}
@@ -504,7 +535,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("write update.env: %w", err)
 	}
 	etcPubKey := in.resolve("/etc/omb/release-public.pem")
-	if _, err := os.Stat(etcPubKey); os.IsNotExist(err) {
+	if _, err := os.Stat(etcPubKey); errors.Is(err, os.ErrNotExist) {
 		bundledPubKey := in.resolve("/usr/share/omb/release-public.pem")
 		if info, err := os.Stat(bundledPubKey); err == nil && info.Mode().IsRegular() {
 			if err := copyFile(bundledPubKey, etcPubKey, 0o644); err != nil {
@@ -523,8 +554,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return fmt.Errorf("write secrets.key: %w", err)
 	}
 
-	keyPath := in.resolve("/var/lib/omb-control/control.key")
-	crtPath := in.resolve("/var/lib/omb-control/control.crt")
+	keyPath := in.resolve("/var/lib/omb/control/control.key")
+	crtPath := in.resolve("/var/lib/omb/control/control.crt")
 	if _, err := in.run(ctx, "openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-nodes", "-days", "90",
 		"-subj", "/CN=omb-control", "-addext", "subjectAltName=IP:"+opts.ManagementIP,
 		"-keyout", keyPath, "-out", crtPath); err != nil {
@@ -533,10 +564,10 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := in.chown("/etc/omb/secrets.key", "omb-control", "omb-control"); err != nil {
 		return err
 	}
-	if err := in.chown("/var/lib/omb-control/control.key", "omb-control", "omb-control"); err != nil {
+	if err := in.chown("/var/lib/omb/control/control.key", "omb-control", "omb-control"); err != nil {
 		return err
 	}
-	if err := in.chown("/var/lib/omb-control/control.crt", "omb-control", "omb-control"); err != nil {
+	if err := in.chown("/var/lib/omb/control/control.crt", "omb-control", "omb-control"); err != nil {
 		return err
 	}
 	if err := os.Chmod(in.resolve("/etc/omb/secrets.key"), 0o600); err != nil {
@@ -604,6 +635,15 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := writeFileAtomic(etcSMB, safeSMB, 0o644); err != nil {
 		return fmt.Errorf("write /etc/samba/smb.conf: %w", err)
 	}
+	if err := in.ensureDir("/etc/samba/omb-custom.d", 0o755, "", ""); err != nil {
+		return err
+	}
+	customReadme := "# Custom Samba shares for oh my boot_ (OMB)\n" +
+		"# Drop *.conf files here (e.g. 10-win.conf). Sections [global], [ombwinpe], [iso] and nested include are forbidden.\n" +
+		"# Apply changes without restarting OMB: sudo omb samba-reload\n"
+	if err := writeFileAtomic(in.resolve("/etc/samba/omb-custom.d/README.txt"), []byte(customReadme), 0o644); err != nil {
+		return fmt.Errorf("write /etc/samba/omb-custom.d/README.txt: %w", err)
+	}
 	if _, err := in.run(ctx, "systemctl", "disable", "--now", "smbd", "nmbd"); err != nil {
 		return fmt.Errorf("disable smbd/nmbd: %w", err)
 	}
@@ -612,7 +652,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	in.progress("admin", "Creating local storage and initial administrator")
 	if _, err := in.run(ctx, "runuser", "-u", "omb-images", "--", "env",
 		"OMB_IMAGES_DATABASE_URL="+imagesDSN,
-		"/usr/bin/omb-imagesctl", "add-path", "-name", "Local", "-kind", "local", "-root", "/var/lib/omb-images/iso"); err != nil {
+		"/usr/bin/omb-imagesctl", "add-path", "-name", "Local", "-kind", "local", "-root", "/var/lib/omb/images/iso"); err != nil {
 		return fmt.Errorf("register local ISO storage: %w", err)
 	}
 	if _, err := in.runWithStdin(ctx, []byte(opts.AdminPassword+"\n"), "runuser", "-u", "omb-control", "--", "env",
@@ -630,7 +670,7 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service", "omb-update.socket"); err != nil {
 		return fmt.Errorf("enable and start OMB services: %w", err)
 	}
-	if err := in.checkHealth(ctx, opts.ManagementIP, bootURL); err != nil {
+	if err := in.checkHealth(ctx, opts.ManagementIP, webPort, bootURL); err != nil {
 		return fmt.Errorf("service health check failed: %w", err)
 	}
 
@@ -666,12 +706,91 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	}
 	channelPath := filepath.Join(in.resolve(stateDir), "CHANNEL")
 	_, channelStatErr := os.Stat(channelPath)
-	if installMode != "offline" || os.IsNotExist(channelStatErr) {
+	if installMode != "offline" || errors.Is(channelStatErr, os.ErrNotExist) {
 		if err := writeFileAtomic(channelPath, []byte(channel+"\n"), 0o600); err != nil {
 			return fmt.Errorf("write CHANNEL: %w", err)
 		}
 	}
 
+	return nil
+}
+
+func (in *Installer) setupDataDir(ctx context.Context, rawDataDir string) error {
+	dataDir, err := localstorage.ValidateHostPathInRoot(in.rootDir(), rawDataDir)
+	if err != nil {
+		return fmt.Errorf("invalid --data-dir %q: %w", rawDataDir, err)
+	}
+	resolvedDataDir := in.resolve(dataDir)
+	if entries, err := os.ReadDir(resolvedDataDir); err == nil {
+		if len(entries) > 0 {
+			return fmt.Errorf("target --data-dir %s is not empty", dataDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect --data-dir %s: %w", dataDir, err)
+	}
+
+	if err := os.MkdirAll(resolvedDataDir, 0o755); err != nil {
+		return fmt.Errorf("create --data-dir %s: %w", dataDir, err)
+	}
+
+	readMounts := in.ReadMounts
+	if readMounts == nil {
+		readMounts = localstorage.ReadProcMounts
+	}
+	mounts, _ := readMounts()
+	mountEntry, _ := localstorage.FindMountForPath(dataDir, mounts)
+	mountPoint := mountEntry.MountPoint
+	if mountPoint == "" {
+		mountPoint = "/"
+	}
+
+	var mountUnits []string
+	for _, b := range localstorage.CoreDataBindings {
+		src := filepath.Join(dataDir, b.Key)
+		if err := in.ensureDir(src, b.Mode, b.Owner, b.Group); err != nil {
+			return fmt.Errorf("prepare data subdir %s: %w", src, err)
+		}
+		if err := in.ensureDir(b.Target, b.Mode, b.Owner, b.Group); err != nil {
+			return fmt.Errorf("prepare mount target %s: %w", b.Target, err)
+		}
+		unitName := localstorage.MountUnitName(b.Target)
+		unitPath := in.resolve(filepath.Join("/etc/systemd/system", unitName))
+		unitBody := localstorage.RenderBindMountUnit("oh my boot_ data bind mount ("+b.Key+")", src, b.Target, mountPoint, false)
+		if err := writeFileAtomic(unitPath, []byte(unitBody), 0o644); err != nil {
+			return fmt.Errorf("write mount unit %s: %w", unitName, err)
+		}
+		mountUnits = append(mountUnits, unitName)
+	}
+
+	dropInBody := []byte(localstorage.RenderDataMountsDropIn())
+	for _, svc := range localstorage.DataMountServices {
+		dropDir := in.resolve(filepath.Join("/etc/systemd/system", svc+".d"))
+		if err := os.MkdirAll(dropDir, 0o755); err != nil {
+			return fmt.Errorf("create drop-in dir for %s: %w", svc, err)
+		}
+		dropPath := filepath.Join(dropDir, localstorage.DataMountsDropInName)
+		if err := writeFileAtomic(dropPath, dropInBody, 0o644); err != nil {
+			return fmt.Errorf("write drop-in for %s: %w", svc, err)
+		}
+	}
+
+	if _, err := in.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload for data mounts: %w", err)
+	}
+	enableArgs := append([]string{"enable", "--now"}, mountUnits...)
+	if _, err := in.run(ctx, "systemctl", enableArgs...); err != nil {
+		return fmt.Errorf("enable data bind-mounts: %w", err)
+	}
+
+	state := localstorage.DataRootState{
+		DataDir:      dataDir,
+		MountPoint:   mountPoint,
+		FSType:       mountEntry.FSType,
+		ConfiguredAt: time.Now().UTC(),
+	}
+	if err := localstorage.SaveDataRootState(in.resolve(localstorage.DefaultDataRootStatePath), state); err != nil {
+		return fmt.Errorf("save data-root.json: %w", err)
+	}
 	return nil
 }
 
@@ -723,12 +842,12 @@ func (in *Installer) seedSchemaMigrations(ctx context.Context, manifestPath stri
 	return nil
 }
 
-func (in *Installer) checkHealth(ctx context.Context, managementIP, bootURL string) error {
+func (in *Installer) checkHealth(ctx context.Context, managementIP string, webPort int, bootURL string) error {
 	if in.HealthCheck != nil {
 		return in.HealthCheck(ctx, managementIP, bootURL)
 	}
 
-	crtPEM, err := os.ReadFile(in.resolve("/var/lib/omb-control/control.crt"))
+	crtPEM, err := os.ReadFile(in.resolve("/var/lib/omb/control/control.crt"))
 	if err != nil {
 		return fmt.Errorf("read control.crt for health check: %w", err)
 	}
@@ -740,8 +859,11 @@ func (in *Installer) checkHealth(ctx context.Context, managementIP, bootURL stri
 	httpsClient := &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			Proxy: nil,
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+			},
 		},
 	}
 	httpClient := &http.Client{
@@ -761,7 +883,7 @@ func (in *Installer) checkHealth(ctx context.Context, managementIP, bootURL stri
 
 	var lastErr error
 	for attempt := 0; attempt < 20; attempt++ {
-		if err := in.probeOnce(ctx, httpsClient, httpClient, unixClient, managementIP, bootURL); err == nil {
+		if err := in.probeOnce(ctx, httpsClient, httpClient, unixClient, managementIP, webPort, bootURL); err == nil {
 			return nil
 		} else {
 			lastErr = err
@@ -779,7 +901,9 @@ func (in *Installer) probeOnce(
 	ctx context.Context,
 	httpsClient, httpClient *http.Client,
 	unixClient func(string) *http.Client,
-	managementIP, bootURL string,
+	managementIP string,
+	webPort int,
+	bootURL string,
 ) error {
 	for _, svc := range []string{"omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service"} {
 		if _, err := in.run(ctx, "systemctl", "is-active", "--quiet", svc); err != nil {
@@ -787,7 +911,7 @@ func (in *Installer) probeOnce(
 		}
 	}
 
-	if err := checkHTTPStatus(ctx, httpsClient, fmt.Sprintf("https://%s:8443/login", managementIP), ""); err != nil {
+	if err := checkHTTPStatus(ctx, httpsClient, fmt.Sprintf("https://%s:%d/login", managementIP, webPort), ""); err != nil {
 		return fmt.Errorf("omb-control health: %w", err)
 	}
 	if err := checkHTTPStatus(ctx, unixClient("/run/omb-images/images.sock"), "http://localhost/catalog", ""); err != nil {

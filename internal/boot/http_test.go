@@ -16,6 +16,21 @@ import (
 	"time"
 )
 
+// newTestHandler builds a boot HTTP handler allowing the standard test PXE subnet 10.30.0.0/24.
+func newTestHandler(t *testing.T, assetDir string, menu []byte, record func(Event)) http.Handler {
+	t.Helper()
+	p, err := NewPublisher(filepath.Join(assetDir, ".legacy-menu-snapshot"), menu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
+	h, err := NewDynamicHandler(assetDir, p, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 func TestHandlerServesMenuAndAssetRange(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ipxe.efi"), []byte("abcdefgh"), 0o644); err != nil {
@@ -58,10 +73,7 @@ func TestHandlerKeepsAssetsInsideRoot(t *testing.T) {
 	if err := os.Symlink(secret, filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, path := range []string{"/assets/../secret", "/assets/linked"} {
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
@@ -79,10 +91,7 @@ func TestWinPEStartupAssetIsOnlyServedToPXESubnet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "windows-profiles", "1", "omb-setup.cmd"), []byte("limited-secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, tc := range []struct {
 		remote string
 		status int
@@ -129,10 +138,7 @@ func TestProfileWinPEStartupAssetIsOnlyServedToPXESubnet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "omb-answer-setup.cmd"), []byte("limited-answer-secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, scriptName := range []string{"omb-setup.cmd", "omb-answer-setup.cmd"} {
 		for _, tc := range []struct {
 			remote string
@@ -163,10 +169,7 @@ func TestWindowsAnswerAssetsAreLimitedToPXESubnet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, tc := range []struct {
 		addr string
 		want int
@@ -201,10 +204,7 @@ func TestWindowsAnswerVersionedURLFallsBackToLegacyFileWhenHashMatches(t *testin
 		t.Fatal(err)
 	}
 
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 
 	// Versioned URL falls back to legacy file when SHA-256 matches.
 	req := httptest.NewRequest(http.MethodGet, "/assets/windows-answers/3/"+legacySHA+"/omb-answer.xml", nil)
@@ -323,10 +323,7 @@ func TestUbuntuISOEndpointRejectsSymlink(t *testing.T) {
 
 func TestHandlerRecordsInstallationChoice(t *testing.T) {
 	var events []Event
-	h, err := NewHandler(t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, t.TempDir(), []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 	for _, raw := range []string{"", "0", "-1", "abc", "1.5", "+1", "01", "9223372036854775808", "1&id=2"} {
 		res := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/boot/choice?id="+raw, nil)
@@ -374,10 +371,7 @@ func TestGenericAssetStableAliasesRemainAvailable(t *testing.T) {
 	if err := os.Symlink("public", filepath.Join(root, "directory-alias")); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, path := range []string{"/assets/kernel-alias", "/assets/directory-alias/kernel"} {
 		req := httptest.NewRequest("GET", path, nil)
 		req.RemoteAddr = "192.168.10.7:1234"
@@ -452,10 +446,7 @@ func TestWinPEDriverStartupIsLimitedToPXESubnet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "omb-setup.cmd"), []byte("limited-secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, tc := range []struct {
 		remote string
 		status int
@@ -488,10 +479,7 @@ func TestWinPESplitInstallStartupIsLimitedToPXESubnet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := NewHandler(root, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), nil)
 	for _, name := range scripts {
 		for _, tc := range []struct {
 			remote string
@@ -524,6 +512,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	aiMgr := NewAfterInstallManager("")
 	_ = aiMgr.Update(AfterInstallPolicy{
 		ServerMode:   AfterInstallServerPause,
@@ -642,6 +631,7 @@ func TestBootGateRateLimitsLocalBootEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	store := NewMemoryLocalBootStore()
 	pub.SetLocalBootStore(store)
 	const mac = "52:54:00:aa:bb:ee"
@@ -670,10 +660,7 @@ func TestBootGateRateLimitsLocalBootEvents(t *testing.T) {
 
 func TestBootHelloAccessAndRateLimit(t *testing.T) {
 	dir := t.TempDir()
-	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, dir, []byte("#!ipxe\n"), nil)
 	// Disallowed IP gets 403.
 	reqDenied := httptest.NewRequest(http.MethodGet, "/boot/hello?platform=efi", nil)
 	reqDenied.RemoteAddr = "192.168.10.50:1234"
@@ -708,10 +695,7 @@ func TestAssetsConcurrencyLimitReturns503(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "boot.wim"), bytes.Repeat([]byte("A"), 128<<10), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHandler(dir, []byte("#!ipxe\n"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, dir, []byte("#!ipxe\n"), nil)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -770,6 +754,7 @@ func TestBootGateResponsesAndSanitization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	aiMgr := NewAfterInstallManager("")
 	_ = aiMgr.Update(AfterInstallPolicy{
 		ServerMode:   AfterInstallServerPause,
@@ -872,6 +857,7 @@ func TestBootGateExpiresChoiceOnlyOnGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	store := NewMemoryLocalBootStore()
 	pub.SetLocalBootStore(store)
 	var events []Event
@@ -929,6 +915,7 @@ func TestBootChoiceAndGateEnforceAccessPolicyAndRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	aiMgr := NewAfterInstallManager(filepath.Join(dir, "after-install.json"))
 	_ = aiMgr.Update(AfterInstallPolicy{
 		ServerMode: AfterInstallServerDisk,
@@ -1004,7 +991,7 @@ func TestBootGateAndChoiceWithoutMACRateLimitedAndSymlinkEnforcesPrivatePolicy(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub.SetAccess(NewAccessPolicyManager("10.30.0.0/24", ""))
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	h, err := NewDynamicHandler(root, pub, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1086,6 +1073,7 @@ func TestIsolatedDriverConfigsRootBlocksTFTPRootAndEnforcesSubnet(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	h, err := NewDynamicHandlerWithDriverConfigs(tftpRoot, isolatedRoot, pub, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)

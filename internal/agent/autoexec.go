@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,7 +34,7 @@ func (w *AutoexecWriter) targetPath(c network.Config) (string, error) {
 	}
 	for _, p := range checkPaths {
 		info, err := os.Lstat(p)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -56,7 +57,7 @@ func (w *AutoexecWriter) sync(c network.Config) (func() error, error) {
 		return nil, err
 	}
 	prev, readErr := os.ReadFile(path)
-	if readErr != nil && !os.IsNotExist(readErr) {
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("read current autoexec.ipxe: %w", readErr)
 	}
 	prevExists := readErr == nil
@@ -73,7 +74,7 @@ func (w *AutoexecWriter) sync(c network.Config) (func() error, error) {
 	}
 	rollback := func() error {
 		if !prevExists {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove failed autoexec.ipxe: %w", err)
 			}
 			return nil

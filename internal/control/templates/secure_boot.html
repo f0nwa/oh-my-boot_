@@ -1,0 +1,423 @@
+{{define "secure_boot"}}{{template "top" .}}
+{{$sb := .SecureBoot}}
+<div class="page-head">
+<div>
+<h1>{{t "Сертификаты"}}</h1>
+<p class="lead">{{t "Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA."}}<br>{{t "Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений."}}</p>
+</div>
+{{if and $sb $sb.IsAdmin $sb.HasActive}}
+<div class="page-head-actions">
+<button type="button" class="btn" data-sb-open="gen">{{t "Заменить / CSR…"}}</button>
+<button type="button" class="btn btn-danger" data-sb-disable-open>{{t "Отключить подпись OMB"}}</button>
+</div>
+{{end}}
+</div>
+
+{{if $sb}}
+{{if $sb.HasPendingCSR}}
+<div class="sb-banner" role="status">
+<div>
+<p><strong>{{t "Ожидается подписанный сертификат по CSR"}}</strong> · <span class="mono">{{$sb.PendingCSR.Subject}}</span> (RSA-3072)</p>
+<p class="sb-banner-sub">{{t "Закрытый ключ сохранён зашифрованным на сервере. Скачайте CSR, подпишите в корпоративном УЦ и загрузите готовый сертификат — после этого загрузчики подпишутся автоматически."}}</p>
+</div>
+{{if $sb.IsAdmin}}
+<div class="sb-banner-actions">
+<a class="btn btn-sm" href="/certificates/secure-boot/csr.pem">{{t "Скачать .csr"}}</a>
+<button type="button" class="btn btn-sm" data-sb-open="csr">{{t "Загрузить подписанный .cer/.pem"}}</button>
+<form method="post" action="/certificates/secure-boot/csr/cancel" class="inline-form">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<button type="submit" class="btn btn-danger btn-sm">{{t "Отменить CSR"}}</button>
+</form>
+</div>
+{{end}}
+</div>
+{{end}}
+
+{{if and (not $sb.HasActive) (not $sb.HasPendingCSR)}}
+<section class="card sb-empty-card">
+<div class="sb-card-head">
+<h2>{{t "Собственный сертификат не настроен"}}</h2>
+<span class="sb-pill"><span class="dot dot-off"></span>{{t "Только подписи Microsoft CA"}}</span>
+</div>
+<p class="sb-card-sub">{{t "Сейчас сервер отдаёт оригинальные загрузчики iPXE shim 16.1 с подписями Microsoft UEFI CA 2011 / 2023. Чтобы ноутбуки с закрытым 3rd-party CA доверяли только вашему серверу OMB, выпустите собственный сертификат или импортируйте корпоративный."}}</p>
+{{if $sb.IsAdmin}}
+<div class="sb-btn-row">
+<button type="button" class="btn btn-primary" data-sb-open="gen">{{t "Настроить сертификат"}}</button>
+</div>
+{{end}}
+</section>
+{{end}}
+
+<div class="{{if $sb.HasActive}}grid grid-2 sb-grid{{else}}sb-stack{{end}}">
+{{if $sb.HasActive}}
+<section class="card">
+<div class="sb-card-head">
+<h2>{{t "Активный сертификат подписи"}}</h2>
+<span class="sb-pill pill-ok"><span class="dot dot-ok"></span>{{t "Подпись активна"}}</span>
+</div>
+<dl class="sb-kv">
+<dt>{{t "Субъект (CN)"}}</dt>
+<dd class="mono">{{$sb.Active.Subject}}</dd>
+<dt>{{t "Издатель"}}</dt>
+<dd class="mono">{{t $sb.IssuerLabel}}</dd>
+<dt>{{t "Алгоритм"}}</dt>
+<dd>{{$sb.KeyAlgoLabel}}</dd>
+<dt>{{t "Отпечаток SHA-256"}}</dt>
+<dd>{{template "sha_chip" $sb.Active.CertSHA256}}</dd>
+<dt>{{t "GUID владельца (ESL)"}}</dt>
+<dd class="mono sb-small">{{$sb.Active.OwnerGUID}}</dd>
+<dt>{{t "Действует"}}</dt>
+<dd>{{formatLocalDate $sb.Active.NotBefore}} — {{formatLocalDate $sb.Active.NotAfter}} <span class="muted sb-small">{{t "(UEFI срок не проверяет)"}}</span></dd>
+<dt>{{t "Активирован"}}</dt>
+<dd>{{if $sb.Active.ActivatedAt}}{{formatLocalDateTime $sb.Active.ActivatedAt}}{{else}}{{formatLocalDateTime $sb.Active.CreatedAt}}{{end}}{{if $sb.Active.CreatedBy}} · {{$sb.Active.CreatedBy}}{{end}}</dd>
+</dl>
+<div class="sb-dl-group">
+<a class="btn btn-primary btn-sm" href="/certificates/secure-boot/kit.zip">{{t "Скачать комплект (ZIP)"}}</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.cer">omb-secureboot.cer</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.esl">omb-secureboot.esl</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/cert.pem">omb-secureboot.pem</a>
+</div>
+</section>
+{{end}}
+
+<section class="card">
+<div class="sb-card-head">
+<h2>{{t "Загрузчики UEFI на сервере TFTP"}}</h2>
+{{if and $sb.HasActive $sb.IsAdmin}}
+<form method="post" action="/certificates/secure-boot/resign" class="inline-form">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<button type="submit" class="btn btn-sm">{{t "Переподписать все"}}</button>
+</form>
+{{end}}
+</div>
+<p class="sb-card-sub">{{t "Подпись OMB добавляется в таблицу сертификатов PE без удаления заводских подписей Microsoft — машины со сторонним CA 2011/2023 продолжают работать параллельно."}}</p>
+{{if $sb.AgentError}}
+<p class="notice error" role="alert">{{t $sb.AgentError}}</p>
+{{else if not $sb.AgentAvailable}}
+<p class="muted">{{t "Агент Secure Boot не подключён."}}</p>
+{{else if len $sb.Files}}
+<div class="table-wrap">
+<table class="sb-tbl">
+<thead>
+<tr>
+<th>{{t "Файл EFI"}}</th>
+<th>{{t "Подписи в файле"}}</th>
+<th>{{t "Статус"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range $sb.Files}}
+<tr>
+<td class="mono">{{.RelPath}}{{if .AliasNote}}<div class="muted sb-small">{{.AliasNote}}</div>{{end}}</td>
+<td>
+{{if .Signatures}}
+<div class="sig-list">
+{{range .Signatures}}<span class="sig-chip{{if .IsOMB}} sig-chip-omb{{end}}">{{.Label}}</span>{{end}}
+</div>
+{{else}}
+<span class="muted">—</span>
+{{end}}
+</td>
+<td>
+{{if not .Exists}}
+<span class="sb-pill">{{t "Отсутствует"}}</span>
+{{else if .Error}}
+<span class="sb-pill pill-bad" title="{{.Error}}">{{t "Ошибка"}}</span>
+{{else if .SignedByOMB}}
+<span class="sb-pill pill-ok">{{t "Подписан"}}</span>
+{{else}}
+<span class="sb-pill">{{t "Штатный"}}</span>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">{{t "Список загрузчиков TFTP пуст."}}</p>
+{{end}}
+</section>
+</div>
+
+{{if $sb.HasActive}}
+<section class="card sb-enroll-card sb-enroll-bar">
+<div>
+<h2>{{t "Добавление сертификата на ноутбуки"}}</h2>
+<p class="sb-small muted">{{t "Подготовьте FAT32-флешку с сертификатом и инструкциями по платформам в «Библиотека → USB-носители» или откройте подробную справку во встроенной Wiki."}}</p>
+</div>
+<div class="sb-enroll-actions">
+<a class="btn btn-sm" href="/wiki/secure-boot">{{t "Инструкция в Wiki"}}</a>
+<a class="btn btn-sm" href="/usb">{{t "Библиотека → USB-носители"}}</a>
+</div>
+</section>
+{{end}}
+
+{{if len $sb.Archived}}
+<section class="card sb-archive-card">
+<div class="sb-card-head">
+<h2>{{t "Архив сертификатов"}} <span class="tab-count">{{len $sb.Archived}}</span></h2>
+</div>
+<p class="sb-card-sub">{{t "Прежние сертификаты OMB сохраняются с зашифрованным закрытым ключом. Можно скачать .cer, откатиться на прежний сертификат с автоматической переподписью загрузчиков или удалить запись."}}</p>
+<div class="table-wrap">
+<table class="sb-tbl sb-archive-tbl">
+<thead>
+<tr>
+<th>{{t "Сертификат"}}</th>
+<th>{{t "Отпечаток SHA-256"}}</th>
+<th>{{t "Активирован · Срок"}}</th>
+<th class="col-right">{{t "Действия"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range $sb.Archived}}
+<tr>
+<td>
+<div class="mono">{{.Subject}}</div>
+<div class="muted sb-small">{{t .IssuerLabel}} · {{t .SourceLabel}}{{if .CreatedBy}} · {{.CreatedBy}}{{end}}</div>
+</td>
+<td>{{template "sha_chip" .CertSHA256}}</td>
+<td>
+<div>{{if .ActivatedAt}}{{formatLocalDateTime .ActivatedAt}}{{else}}{{formatLocalDateTime .CreatedAt}}{{end}}</div>
+{{if not .NotAfter.IsZero}}<div class="muted sb-small">{{t "до"}} {{formatLocalDate .NotAfter}}</div>{{end}}
+</td>
+<td class="col-right">
+<button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="sb-arch-menu-{{.ID}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
+<div id="sb-arch-menu-{{.ID}}" popover class="row-menu-popover" role="menu">
+{{if $sb.IsAdmin}}
+<button type="button" class="row-menu-item" role="menuitem" data-close-popover data-sb-archive-restore data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-prefix="{{.ConfirmPrefix}}" data-subject="{{.Subject}}">{{t "Откатить (сделать активным)…"}}</button>
+{{end}}
+<a class="row-menu-item" role="menuitem" data-close-popover href="/certificates/secure-boot/archive/{{.ID}}/cert.cer">{{t "Скачать .cer"}}</a>
+{{if $sb.IsAdmin}}
+<hr class="row-menu-sep">
+<button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-sb-archive-delete data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-prefix="{{.ConfirmPrefix}}" data-subject="{{.Subject}}">{{t "Удалить из архива…"}}</button>
+{{end}}
+</div>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</section>
+{{end}}
+
+{{if $sb.IsAdmin}}
+<dialog id="sb-setup-dialog" class="user-dialog" aria-labelledby="sb-setup-title">
+<div class="user-dialog-head">
+<h2 id="sb-setup-title">{{if $sb.HasActive}}{{t "Заменить сертификат Secure Boot OMB"}}{{else}}{{t "Сертификат Secure Boot OMB"}}{{end}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dlg-tabs" role="tablist">
+<button type="button" role="tab" class="is-active" aria-selected="true" data-sb-tab="gen">{{t "Сгенерировать в OMB"}}</button>
+<button type="button" role="tab" aria-selected="false" data-sb-tab="csr">{{t "CSR для УЦ"}}</button>
+<button type="button" role="tab" aria-selected="false" data-sb-tab="import">{{t "Импортировать пару"}}</button>
+</div>
+
+<div data-sb-panel="gen" role="tabpanel">
+<form method="post" action="/certificates/secure-boot/generate"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-gen-cn">{{t "Имя сертификата (Common Name)"}}</label>
+<input id="sb-gen-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
+<label class="field-label" for="sb-gen-org">{{t "Организация (необязательно)"}}</label>
+<input id="sb-gen-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
+<label class="field-label" for="sb-gen-years">{{t "Срок действия, лет"}}</label>
+<select id="sb-gen-years" name="valid_years">
+<option value="10" selected>{{t "10 лет (рекомендуется)"}}</option>
+<option value="5">{{t "5 лет"}}</option>
+<option value="20">{{t "20 лет"}}</option>
+</select>
+<p class="hint">{{t "Сгенерируется ключ RSA-3072 (хранится зашифрованным в БД). Загрузчики TFTP подпишутся автоматически без удаления подписей Microsoft."}}</p>
+{{if $sb.HasActive}}
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
+<p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-gen-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
+<input id="sb-gen-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+{{else}}
+<label class="field-label" for="sb-gen-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-gen-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+{{end}}
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+{{if $sb.HasActive}}
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+{{else}}
+<button type="submit" class="btn btn-primary">{{t "Выпустить и подписать EFI"}}</button>
+{{end}}
+</div>
+</form>
+</div>
+
+<div data-sb-panel="csr" role="tabpanel" hidden>
+<form method="post" action="/certificates/secure-boot/csr">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-csr-cn">{{t "Шаг 1 · Создать запрос CSR (RSA-3072)"}}</label>
+<input id="sb-csr-cn" type="text" name="common_name" value="oh my boot_ Secure Boot CA" maxlength="128" required>
+<label class="field-label" for="sb-csr-org">{{t "Организация (необязательно)"}}</label>
+<input id="sb-csr-org" type="text" name="organization" placeholder="{{t "Например: ACME Corp IT"}}" maxlength="128">
+<div class="user-dialog-actions">
+<button type="submit" class="btn">{{t "Создать CSR"}}</button>
+</div>
+</form>
+<hr class="card-divider">
+<form method="post" action="/certificates/secure-boot/csr/complete" enctype="multipart/form-data"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-csr-cert">{{t "Шаг 2 · Загрузить подписанный сертификат (.cer / .crt / .pem)"}}</label>
+<input id="sb-csr-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
+<p class="hint">{{t "Закрытый ключ не покидает сервер OMB. После загрузки сертификата от корпоративного УЦ проверяется совпадение открытого ключа и выполняется подпись EFI."}}</p>
+{{if $sb.HasActive}}
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
+<p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-csr-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
+<input id="sb-csr-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+{{else}}
+<label class="field-label" for="sb-csr-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-csr-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+{{end}}
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+{{if $sb.HasActive}}
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+{{else}}
+<button type="submit" class="btn btn-primary">{{t "Загрузить и подписать EFI"}}</button>
+{{end}}
+</div>
+</form>
+</div>
+
+<div data-sb-panel="import" role="tabpanel" hidden>
+<form method="post" action="/certificates/secure-boot/import" enctype="multipart/form-data"{{if $sb.HasActive}} data-admin-confirm-form{{end}}>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<label class="field-label" for="sb-imp-cert">{{t "Сертификат (.cer / .crt / .pem)"}}</label>
+<input id="sb-imp-cert" type="file" name="cert_file" accept=".cer,.crt,.pem,.der" required>
+<label class="field-label" for="sb-imp-key">{{t "Закрытый ключ RSA (.key / .pem, без пароля)"}}</label>
+<input id="sb-imp-key" type="file" name="key_file" accept=".key,.pem,.der" required>
+<p class="hint">{{t "Поддерживаются ключи RSA 2048/3072/4096 бит. После импорта ключ шифруется через SecretBox и сразу подписывает загрузчики TFTP."}}</p>
+{{if $sb.HasActive}}
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Внимание: активный сертификат будет заменён"}}</p>
+<p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перейдёт в архив."}} <strong>{{t "Машины, в BIOS которых уже добавлен прежний сертификат, перестанут загружаться по Secure Boot"}}</strong> {{t "до обновления сертификата или отката из архива."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю последствия замены сертификата на уже настроенных машинах"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-imp-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
+<input id="sb-imp-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+{{else}}
+<label class="field-label" for="sb-imp-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-imp-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+{{end}}
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+{{if $sb.HasActive}}
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Заменить и подписать EFI"}}</button>
+{{else}}
+<button type="submit" class="btn btn-primary">{{t "Импортировать и подписать EFI"}}</button>
+{{end}}
+</div>
+</form>
+</div>
+</dialog>
+
+<dialog id="sb-disable-dialog" class="user-dialog" aria-labelledby="sb-disable-title">
+<div class="user-dialog-head">
+<h2 id="sb-disable-title">{{t "Отключить подпись OMB"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<p class="hint">{{t "Оригинальные загрузчики TFTP с подписями Microsoft будут восстановлены из резервной копии, а текущий сертификат OMB перейдёт в архив."}}</p>
+<form method="post" action="/certificates/secure-boot/disable" data-admin-confirm-form>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Внимание: подпись OMB будет снята с загрузчиков"}}</p>
+<p class="sb-danger-desc">{{t "Текущий сертификат"}} <span class="sb-danger-sha">{{$sb.ShortSHA}}</span> {{t "перестанет использоваться."}} <strong>{{t "Ноутбуки без стороннего Microsoft 3rd-party UEFI CA перестанут загружаться по PXE"}}</strong> {{t "при включённом Secure Boot."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что машины, зависящие от сертификата OMB, перестанут загружаться по Secure Boot"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-dis-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha">{{$sb.ConfirmPrefix}}</span></label>
+<input id="sb-dis-sha" class="mono" type="text" name="confirm_sha256" placeholder="{{$sb.ConfirmPrefix}}" autocomplete="off" data-admin-confirm-secret data-expect="{{$sb.ConfirmPrefix}}" required>
+{{else}}
+<label class="field-label" for="sb-dis-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-dis-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Отключить подпись OMB"}}</button>
+</div>
+</form>
+</dialog>
+
+<dialog id="sb-archive-restore-dialog" class="user-dialog" aria-labelledby="sb-archive-restore-title">
+<div class="user-dialog-head">
+<h2 id="sb-archive-restore-title">{{t "Откатить на архивный сертификат"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dialog-target">
+<div class="mono" data-sb-restore-subject></div>
+<div class="mono muted sb-small" data-sb-restore-sha></div>
+</div>
+<form method="post" action="" data-sb-restore-form data-admin-confirm-form>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Активный сертификат на TFTP будет заменён"}}</p>
+<p class="sb-danger-desc">{{t "Выбранный сертификат снова станет активным, текущий активный перейдёт в архив, а загрузчики UEFI в TFTP будут автоматически переподписаны поверх заводских эталонов."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что активный сертификат на сервере TFTP будет заменён архивным"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-rst-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha" data-sb-restore-prefix></span></label>
+<input id="sb-rst-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-admin-confirm-secret data-sb-restore-expect required>
+{{else}}
+<label class="field-label" for="sb-rst-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-rst-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Откатить и переподписать"}}</button>
+</div>
+</form>
+</dialog>
+
+<dialog id="sb-archive-delete-dialog" class="user-dialog" aria-labelledby="sb-archive-delete-title">
+<div class="user-dialog-head">
+<h2 id="sb-archive-delete-title">{{t "Удалить сертификат из архива"}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
+<div class="sb-dialog-target">
+<div class="mono" data-sb-delete-subject></div>
+<div class="mono muted sb-small" data-sb-delete-sha></div>
+</div>
+<form method="post" action="" data-sb-delete-form data-admin-confirm-form>
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="sb-danger-zone">
+<p class="sb-danger-title">{{t "Необратимое удаление закрытого ключа"}}</p>
+<p class="sb-danger-desc">{{t "Запись архивного сертификата и его зашифрованный закрытый ключ будут безвозвратно удалены из базы данных. Вернуться к этому сертификату позже будет невозможно."}}</p>
+<label class="sb-danger-check"><input type="checkbox" name="confirm_ack" value="1" data-admin-confirm-check required><span>{{t "Понимаю, что ключ удаляется безвозвратно"}}</span></label>
+{{if eq $sb.ConfirmMode "sha256"}}
+<label class="field-label" for="sb-del-sha">{{t "Введите первые 8 символов отпечатка"}} <span class="sb-danger-sha" data-sb-delete-prefix></span></label>
+<input id="sb-del-sha" class="mono" type="text" name="confirm_sha256" placeholder="" autocomplete="off" data-admin-confirm-secret data-sb-delete-expect required>
+{{else}}
+<label class="field-label" for="sb-del-pw">{{t "Пароль администратора"}} ({{.Info.User.Username}})</label>
+<input id="sb-del-pw" type="password" name="admin_password" placeholder="{{t "Введите ваш текущий пароль"}}" autocomplete="current-password" data-admin-confirm-secret required>
+{{end}}
+</div>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-danger" data-admin-confirm-submit disabled>{{t "Удалить навсегда"}}</button>
+</div>
+</form>
+</dialog>
+{{end}}
+{{end}}
+
+<script defer src="/assets/secure-boot.js"></script>
+{{template "bottom" .}}
+{{end}}

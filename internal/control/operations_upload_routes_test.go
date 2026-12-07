@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -16,73 +15,7 @@ import (
 
 	"omb/internal/drivers"
 	"omb/internal/images"
-	"omb/internal/ueficausb"
 )
-
-type blockedUSBBuilder struct {
-	*fakeUEFICAUSB
-	started chan struct{}
-	release <-chan struct{}
-}
-
-func (b *blockedUSBBuilder) BuildUEFICAUSB(ctx context.Context, id int64, loader string) (ueficausb.Result, error) {
-	close(b.started)
-	select {
-	case <-b.release:
-	case <-ctx.Done():
-		return ueficausb.Result{}, ctx.Err()
-	}
-	res, err := b.fakeUEFICAUSB.BuildUEFICAUSB(ctx, id, loader)
-	b.cached = res.Key
-	return res, err
-}
-
-func TestUEFICAUSBCacheHitStreamsZipAndColdBuildQueues(t *testing.T) {
-	s, _, usb := ueficaServer("operator")
-	values := url.Values{"profile_id": {"17"}, "loader": {"2011"}}
-	usb.cached = "17-2011-0123456789abcdef"
-	res := postMenuOperation(s, t.Context(), "/usb/uefica", values, true)
-	if res.Code != http.StatusOK || res.Body.String() != usb.data || len(usb.builds) != 0 {
-		t.Fatalf("cache hit: status %d, builds %v", res.Code, usb.builds)
-	}
-	usb.cached = ""
-	usb.archives = []ueficausb.Archive{{ProfileID: 17, Loader: "2011", Size: 42}}
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
-	b := &blockedUSBBuilder{fakeUEFICAUSB: usb, started: make(chan struct{}), release: release}
-	s.UEFICAUSB = b
-	reply := make(chan *httptest.ResponseRecorder, 1)
-	go func() { reply <- postMenuOperation(s, t.Context(), "/usb/uefica", values, true) }()
-	select {
-	case res = <-reply:
-		if res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), "usb_build") {
-			t.Fatalf("cache miss: %d %s", res.Code, res.Body.String())
-		}
-	case <-time.After(time.Second):
-		t.Fatal("POST waited for the USB builder")
-	}
-	select {
-	case <-b.started:
-	case <-time.After(time.Second):
-		t.Fatal("USB worker did not start")
-	}
-	dup := postMenuOperation(s, t.Context(), "/usb/uefica", values, true)
-	if dup.Code != http.StatusAccepted || len(currentMenuOperations(t, s).Items) != 1 {
-		t.Fatalf("USB build was not deduplicated: %d", dup.Code)
-	}
-	unblock()
-	if !s.WaitOperationsIdle(3 * time.Second) {
-		t.Fatal("USB build did not finish")
-	}
-	items := currentMenuOperations(t, s).Items
-	if len(items) != 1 || items[0].State != "done" || len(items[0].Actions) != 1 || items[0].Actions[0].Kind != "download" {
-		t.Fatalf("USB download action: %+v", items)
-	}
-	if got := libraryGet(t, s, items[0].Actions[0].Href); got != usb.data {
-		t.Fatalf("downloaded ZIP = %q", got)
-	}
-}
 
 type blockedDriverImport struct {
 	fakeDriverAgent

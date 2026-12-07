@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"net"
@@ -38,6 +39,7 @@ func main() {
 	publisher.SetMaintenance(boot.NewMaintenanceManager(filepath.Join(filepath.Dir(*snapshot), "maintenance.json")))
 	publisher.SetAccess(boot.NewAccessPolicyManager(filepath.Join(filepath.Dir(*snapshot), "access.json"), os.Getenv("OMB_BOOT_ALLOWED_SUBNETS")))
 	publisher.SetAfterInstall(boot.NewAfterInstallManager(filepath.Join(filepath.Dir(*snapshot), "after-install.json")))
+	publisher.SetOSDrivers(boot.NewOSDriversManager(filepath.Join(filepath.Dir(*snapshot), "os-drivers-policy.json")))
 	var store boot.EventStore
 	var reader boot.EventReader
 	journal := &boot.Journal{Path: filepath.Join(filepath.Dir(*snapshot), "journal.json")}
@@ -74,7 +76,7 @@ func main() {
 		if err := os.Remove(*controlSocket); err != nil {
 			log.Fatal(err)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		log.Fatal(err)
 	}
 	listener, err := net.Listen("unix", *controlSocket)

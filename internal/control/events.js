@@ -315,9 +315,139 @@
       if (area) loadBlock(area);
       else location.reload();
     });
+    let tabSearchTimer = null;
+    let tabSearchPending = null;
+    let tabSearchSeq = 0;
+
+    function runEventsTabSearch(form, immediate) {
+      const resultsId = form.getAttribute('data-results-id');
+      const resultsArea = resultsId ? document.getElementById(resultsId) : null;
+      if (!resultsArea) {
+        if (immediate) form.submit();
+        return;
+      }
+      const current = ++tabSearchSeq;
+      clearTimeout(tabSearchTimer);
+      if (tabSearchPending) tabSearchPending.abort();
+
+      function exec() {
+        const params = new URLSearchParams(new FormData(form));
+        if (!params.get('q')) params.delete('q');
+        const pageUrl = new URL(form.getAttribute('action') || '/events', window.location.href);
+        pageUrl.search = params.toString();
+        const fetchUrl = new URL('/events/content', window.location.href);
+        fetchUrl.search = params.toString();
+
+        tabSearchPending = new AbortController();
+        setSystemSearchLoading(form, resultsArea, true);
+
+        fetch(fetchUrl.toString(), {
+          credentials: 'same-origin',
+          signal: tabSearchPending.signal,
+          headers: { Accept: 'text/html' }
+        }).then((res) => {
+          if (res.redirected) {
+            location.href = res.url;
+            return null;
+          }
+          if (!res.ok) throw new Error('search failed');
+          return res.text();
+        }).then((html) => {
+          if (html === null || current !== tabSearchSeq) return;
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const nextResults = doc.getElementById(resultsId);
+          if (!nextResults) throw new Error('invalid search response');
+          const currentResults = document.getElementById(resultsId);
+          if (currentResults) {
+            currentResults.replaceChildren(...Array.from(nextResults.childNodes));
+          }
+          const contentArea = document.getElementById('events-content');
+          if (contentArea && contentArea.hasAttribute('data-events-url')) {
+            contentArea.dataset.eventsUrl = fetchUrl.pathname + fetchUrl.search;
+          }
+          if (typeof window.initInfiniteScroll === 'function') window.initInfiniteScroll();
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', pageUrl.pathname + pageUrl.search);
+          }
+          setSystemSearchLoading(form, document.getElementById(resultsId), false);
+        }).catch(() => {
+          if (current === tabSearchSeq) {
+            setSystemSearchLoading(form, document.getElementById(resultsId), false);
+          }
+        });
+      }
+
+      if (immediate) exec();
+      else tabSearchTimer = setTimeout(exec, 150);
+    }
+
+    function runAuditSearch(form, immediate) {
+      const resultsArea = document.getElementById('audit-table-area');
+      if (!resultsArea) {
+        if (immediate) form.submit();
+        return;
+      }
+      const current = ++tabSearchSeq;
+      clearTimeout(tabSearchTimer);
+      if (tabSearchPending) tabSearchPending.abort();
+
+      function exec() {
+        const params = new URLSearchParams(new FormData(form));
+        if (!params.get('q')) params.delete('q');
+        const url = new URL(form.getAttribute('action') || '/audit', window.location.href);
+        url.search = params.toString();
+
+        tabSearchPending = new AbortController();
+        setSystemSearchLoading(form, resultsArea, true);
+
+        fetch(url.toString(), {
+          credentials: 'same-origin',
+          signal: tabSearchPending.signal,
+          headers: { Accept: 'text/html' }
+        }).then((res) => {
+          if (res.redirected) {
+            location.href = res.url;
+            return null;
+          }
+          if (!res.ok) throw new Error('search failed');
+          return res.text();
+        }).then((html) => {
+          if (html === null || current !== tabSearchSeq) return;
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const nextArea = doc.getElementById('audit-table-area');
+          if (nextArea) {
+            resultsArea.replaceChildren(...Array.from(nextArea.childNodes));
+          }
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', url.pathname + url.search);
+          }
+          setSystemSearchLoading(form, resultsArea, false);
+        }).catch(() => {
+          if (current === tabSearchSeq) {
+            setSystemSearchLoading(form, resultsArea, false);
+          }
+        });
+      }
+
+      if (immediate) exec();
+      else tabSearchTimer = setTimeout(exec, 150);
+    }
+
     document.addEventListener('input', (event) => {
       const input = event.target.closest('.system-events-filter input[name="q"]');
-      if (input && input.form) runSystemEventsSearch(input.form, false);
+      if (input && input.form) {
+        runSystemEventsSearch(input.form, false);
+        return;
+      }
+      const tabInput = event.target.closest('.events-tab-search input[name="q"]');
+      if (tabInput && tabInput.form) {
+        runEventsTabSearch(tabInput.form, false);
+        return;
+      }
+      const auditInput = event.target.closest('[data-audit-search] input[name="q"]');
+      if (auditInput && auditInput.form) {
+        runAuditSearch(auditInput.form, false);
+      }
     });
     document.addEventListener('submit', (event) => {
       const resolveForm = event.target.closest('[data-system-resolve-form]');
@@ -329,10 +459,27 @@
         return;
       }
       const form = event.target.closest('.system-events-filter');
-      if (!form) return;
-      if (window.fetch && window.DOMParser && window.AbortController) {
-        event.preventDefault();
-        runSystemEventsSearch(form, true);
+      if (form) {
+        if (window.fetch && window.DOMParser && window.AbortController) {
+          event.preventDefault();
+          runSystemEventsSearch(form, true);
+        }
+        return;
+      }
+      const tabForm = event.target.closest('.events-tab-search');
+      if (tabForm) {
+        if (window.fetch && window.DOMParser && window.AbortController) {
+          event.preventDefault();
+          runEventsTabSearch(tabForm, true);
+        }
+        return;
+      }
+      const auditForm = event.target.closest('[data-audit-search]');
+      if (auditForm) {
+        if (window.fetch && window.DOMParser && window.AbortController) {
+          event.preventDefault();
+          runAuditSearch(auditForm, true);
+        }
       }
     });
     document.addEventListener('change', (event) => {
@@ -341,7 +488,9 @@
     });
     window.addEventListener('pagehide', () => {
       clearTimeout(systemSearchTimer);
+      clearTimeout(tabSearchTimer);
       if (systemSearchPending) systemSearchPending.abort();
+      if (tabSearchPending) tabSearchPending.abort();
       flights.forEach((controller) => controller.abort());
     });
   }

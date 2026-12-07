@@ -128,6 +128,17 @@ func TestAnswerChecksPageActions(t *testing.T) {
 		data := samplePageData(langRU)
 		data.Info.User.Role = role
 		data.AnswerChecksKnown = true
+		data.WindowsChecks = map[int64]AnswerCheck{
+			data.WindowsAnswerVariants[0].ID: {
+				ID:        1,
+				Kind:      "windows",
+				AnswerID:  data.WindowsAnswerVariants[0].ID,
+				SHA256:    data.WindowsAnswerVariants[0].SHA256,
+				Result:    "success",
+				Author:    "vlad",
+				CreatedAt: data.WindowsAnswerVariants[0].CreatedAt,
+			},
+		}
 		data.UbuntuAutoinstalls = []UbuntuAutoinstallSummary{{ID: 41, Title: "Ubuntu", SHA256: strings.Repeat("b", 64), State: "validated"}}
 		body := renderPage("answers", data)
 		if strings.Contains(body, "Установка ОС не проверялась") {
@@ -139,10 +150,16 @@ func TestAnswerChecksPageActions(t *testing.T) {
 		if !strings.Contains(body, `name="windows_profile_id"`) {
 			t.Fatal("check dialog missing windows_profile_id selector")
 		}
-		for _, want := range []string{`id="answer-check-dialog"`, `data-answer-history`, `data-check-kind="windows"`, `data-check-kind="ubuntu"`, `data-check-edit-banner`, `data-edit-label`, `data-delete-label`, `data-delete-confirm`} {
+		for _, want := range []string{`id="answer-check-dialog"`, `data-answer-history`, `data-check-kind="windows"`, `data-check-edit-banner`, `data-edit-label`, `data-delete-label`, `data-delete-confirm`} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s missing %s", role, want)
 			}
+		}
+		if strings.Count(body, `data-answer-history`) != 1 {
+			t.Fatalf("%s expected history button only for checked row, got %d", role, strings.Count(body, `data-answer-history`))
+		}
+		if role != "observer" && !strings.Contains(body, `data-check-kind="ubuntu"`) {
+			t.Fatalf("%s missing ubuntu check action", role)
 		}
 		if strings.Contains(body, `data-answer-check-open`) != (role != "observer") {
 			t.Fatalf("wrong edit permissions: %s", role)

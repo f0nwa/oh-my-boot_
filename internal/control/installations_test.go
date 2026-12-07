@@ -497,3 +497,30 @@ func TestWIMPickerDialogKeepsHorizontalChoiceAndRadioSize(t *testing.T) {
 		t.Fatalf("style.css must not stretch checkbox/radio inputs inside .user-dialog to 100%% width")
 	}
 }
+
+func TestInstallationsShowsKeyOnlyForDuplicateTitles(t *testing.T) {
+	s, store := newInstallServer(t)
+	store.installations = []Installation{
+		{ID: 100, BootProfileID: 51, Title: "Ubuntu Desktop"},
+		{ID: 101, BootProfileID: 51, Title: "Ubuntu Desktop"},
+		{ID: 102, BootProfileID: 51, Title: "Windows 11 x64"},
+	}
+	store.draft = &MenuDraft{Title: productMenuTitle, Label: "Diagnostics", Message: "Ready", Items: []MenuDraftItem{{InstallationID: 100, Title: "Ubuntu Desktop"}}}
+	store.versions = []MenuVersion{{Active: true, Title: productMenuTitle, Items: []MenuVersionItem{{InstallationID: 100}}}}
+
+	body := libraryGet(t, s, "/installations")
+	for _, want := range []string{`<small class="mono">install_100</small>`, `<small class="mono">install_101</small>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected duplicate title key %s in /installations:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `<small class="mono">install_102</small>`) {
+		t.Fatalf("did not expect unique title key install_102 in /installations:\n%s", body)
+	}
+
+	// Filtering to a single tab must still keep the key when a duplicate exists outside the filter.
+	filtered := libraryGet(t, s, "/installations?show=draft")
+	if !strings.Contains(filtered, `<small class="mono">install_100</small>`) {
+		t.Fatalf("expected duplicate title key install_100 to remain visible under ?show=draft:\n%s", filtered)
+	}
+}

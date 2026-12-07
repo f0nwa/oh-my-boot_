@@ -35,6 +35,21 @@ CREATE TABLE IF NOT EXISTS install_report_tokens (
 
 CREATE INDEX IF NOT EXISTS install_report_tokens_expires_at_idx ON install_report_tokens (expires_at);
 
+CREATE TABLE IF NOT EXISTS install_reports (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    mac TEXT NOT NULL CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
+    installation_id BIGINT NOT NULL DEFAULT 0,
+    os_kind TEXT NOT NULL CHECK (os_kind IN ('windows', 'ubuntu')),
+    hostname TEXT NOT NULL DEFAULT '',
+    serial TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    report_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE install_reports ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS install_reports_mac_created_at_idx ON install_reports (mac, created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),

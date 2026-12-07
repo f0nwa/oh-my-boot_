@@ -19,6 +19,7 @@ import (
 
 const (
 	ISOStrelecMode           = "strelec"
+	ISOCustomWinPEMode       = "custom_winpe"
 	CustomWinPETemplatePath  = "/etc/omb/windows-profiles/omb-setup.cmd.in"
 	DefaultWinPETemplatePath = "/usr/share/omb/windows-profiles/omb-setup.cmd.in"
 )
@@ -38,7 +39,7 @@ func ResolveWinPETemplate(customPath, fallbackPath string) ([]byte, error) {
 		}
 		migrated, _ := winpe.MigrateStartupShareName(raw)
 		return migrated, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	info, err := os.Lstat(fallbackPath)
@@ -139,7 +140,7 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return WindowsISOResult{}, fmt.Errorf("Windows ISO mount target is not a directory")
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		if err := os.Mkdir(target, 0755); err != nil {
 			return WindowsISOResult{}, err
 		}
@@ -161,6 +162,8 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 	var bootWIMInfo WindowsWIMInfo
 	if req.BootMode == ISOStrelecMode {
 		err = prepareStrelecISOAssets(ctx, target, runtime.AssetRoot, req.ID, runtime.Template, runtime.Password, runtime.WIMCommands)
+	} else if req.BootMode == ISOCustomWinPEMode {
+		bootWIMInfo, err = prepareCustomWinPEISOAssets(ctx, target, runtime.AssetRoot, req.ID, runtime.WIMCommands)
 	} else {
 		installFile, err = prepareWindowsISOAssets(target, runtime.AssetRoot, req.ID, runtime.Template, runtime.Winpeshl, runtime.Password)
 		if err == nil {
@@ -189,13 +192,13 @@ func (runtime WindowsISORuntime) Prepare(ctx context.Context, req WindowsISORequ
 
 // LocalISORoot holds the local ISO storages of this server; an ISO for a
 // Windows profile comes either from an SMB or NFS storage or from under this root.
-const LocalISORoot = "/var/lib/omb-images"
+const LocalISORoot = "/var/lib/omb/images"
 
 // resolveWindowsISOSourceRoots finds the ISO of a profile request. Its storage
 // must be one mount directly under one of allowedRoots, or localRoot or a
 // directory inside it.
 func resolveWindowsISOSourceRoots(allowedRoots []string, req WindowsISORequest, localRoot ...string) (string, error) {
-	if req.BootMode != "" && req.BootMode != ISOStrelecMode {
+	if req.BootMode != "" && req.BootMode != ISOStrelecMode && req.BootMode != ISOCustomWinPEMode {
 		return "", fmt.Errorf("invalid Windows ISO source")
 	}
 	return resolveWindowsSourceFile(allowedRoots, req.ID, req.Size, req.Modified, req.StorageRoot, req.RelativePath, []string{".iso"}, localRoot...)
@@ -354,7 +357,7 @@ func prepareWindowsISOAssets(mountedRoot, assetRoot string, profileID int64, tem
 			return "", err
 		}
 		return installFile, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	stage, err := os.MkdirTemp(assetRoot, ".winiso-")
@@ -408,7 +411,7 @@ func ensureAnswerStartupAsset(profileDir string, profileID int64, preRendered []
 		}
 		return nil
 	}
-	if !os.IsNotExist(err) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return isoPathError(err)
 	}
 	content := preRendered

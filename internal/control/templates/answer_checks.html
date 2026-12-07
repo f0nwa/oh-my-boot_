@@ -1,6 +1,6 @@
 {{define "answer_check_cell"}}
 {{$sum := .Summary}}
-<td class="answer-check-cell">
+<td class="answer-check-cell col-mid">
 {{if not $sum.Known}}<span class="muted">{{t "Сведения недоступны"}}</span>
 {{else if $sum.Visible}}
 <div class="answer-check-list">{{range $sum.Visible}}<div class="answer-check-item">
@@ -8,8 +8,8 @@
 <span class="answer-check-item-text">{{if .ProfileTitle}}{{.ProfileTitle}}{{else}}{{t .Label}}{{end}}</span>
 <small class="answer-meta">{{if .ProfileTitle}}{{t .Label}} · {{end}}{{.Author}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "2006-01-02 15:04 MST"}}</time></small>
 </div>{{end}}</div>
-{{else}}<span class="muted">{{t "Не проверено"}}</span>{{end}}
 <button type="button" class="answer-check-history" data-answer-history data-check-kind="{{.Kind}}" data-check-id="{{.ID}}" data-check-title="{{.Title}}" data-check-sha="{{.SHA256}}">{{if gt $sum.MoreCount 0}}{{t "ещё"}} {{$sum.MoreCount}}{{else}}{{t "История"}}{{end}}</button>
+{{else}}<span class="muted">{{t "Не проверено"}}</span>{{end}}
 </td>
 {{end}}
 

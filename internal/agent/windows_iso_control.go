@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -98,7 +99,7 @@ func (m *WindowsISOManager) Prepare(ctx context.Context, req WindowsISORequest) 
 		if !sameStoredWindowsISORequest(existing, req) {
 			return WindowsISOResult{}, fmt.Errorf("Windows ISO profile source is immutable")
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		if err := writeAtomic(configPath, content, 0600); err != nil {
 			return WindowsISOResult{}, err
 		}
@@ -119,6 +120,14 @@ func (m *WindowsISOManager) inspectAndCheckProfile(ctx context.Context, target, 
 	}
 	if err := m.checkWindowsISOAssets(id, mode); err != nil {
 		return WindowsISOResult{}, err
+	}
+	if mode == ISOCustomWinPEMode {
+		bootWIMInfo, bootErr := inspectWindowsWIMInfo(ctx, m.WIMCommands, filepath.Join(m.AssetRoot, id, "boot.wim"))
+		if bootErr != nil {
+			log.Printf("custom-winpe-iso %s: boot.wim info check unavailable (%v); continuing with boot_wim_info.known=false", id, bootErr)
+			bootWIMInfo = WindowsWIMInfo{}
+		}
+		return WindowsISOResult{InstallFile: "", BootWIMInfo: bootWIMInfo}, nil
 	}
 	if mode != "" {
 		return WindowsISOResult{InstallFile: installFile}, nil

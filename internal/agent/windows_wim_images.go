@@ -267,7 +267,7 @@ func (m *WindowsISOManager) PrepareBootImage(ctx context.Context, req WindowsBoo
 	idStr := strconv.FormatInt(req.ID, 10)
 	final := filepath.Join(bootRoot, idStr)
 	if cached, ok := readCachedBootImage(final, req); ok {
-		if _, statErr := os.Lstat(filepath.Join(final, "winpeshl.ini")); os.IsNotExist(statErr) {
+		if _, statErr := os.Lstat(filepath.Join(final, "winpeshl.ini")); errors.Is(statErr, os.ErrNotExist) {
 			_ = writeAtomic(filepath.Join(final, "winpeshl.ini"), m.resolveWinpeshl(), 0o644)
 		}
 		return cached, nil
@@ -340,7 +340,7 @@ func (m *WindowsISOManager) PrepareBootImage(ctx context.Context, req WindowsBoo
 		if err := os.RemoveAll(final); err != nil {
 			return WindowsBootImageResult{}, err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return WindowsBootImageResult{}, err
 	}
 	if err := os.Rename(stage, final); err != nil {
@@ -360,7 +360,7 @@ func (m *WindowsISOManager) RemoveBootImage(_ context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(bootRoot); os.IsNotExist(err) {
+	if _, err := os.Lstat(bootRoot); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return removeManagedDirectory(bootRoot, strconv.FormatInt(id, 10))
@@ -419,7 +419,7 @@ func (m *WindowsISOManager) PrepareInstallImage(ctx context.Context, req Windows
 				return WindowsInstallImageResult{}, err
 			}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return WindowsInstallImageResult{}, err
 	}
 	target, newMount, err := m.mountInstallImageFile(ctx, mountRoot, req.ID, installFile, source)
@@ -466,7 +466,7 @@ func sameStoredInstallImage(existing storedInstallImage, req WindowsInstallImage
 func (m *WindowsISOManager) unmountAndCleanInstallFiles(ctx context.Context, mountRoot string, id int64) error {
 	targetDir := filepath.Join(mountRoot, installImageDirName(id))
 	info, err := os.Lstat(targetDir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -479,7 +479,7 @@ func (m *WindowsISOManager) unmountAndCleanInstallFiles(ctx context.Context, mou
 	for _, name := range []string{"install.wim", "install.esd"} {
 		fileTarget := filepath.Join(targetDir, "sources", name)
 		fi, statErr := os.Lstat(fileTarget)
-		if os.IsNotExist(statErr) {
+		if errors.Is(statErr, os.ErrNotExist) {
 			continue
 		}
 		if statErr != nil {
@@ -497,7 +497,7 @@ func (m *WindowsISOManager) unmountAndCleanInstallFiles(ctx context.Context, mou
 				return err
 			}
 		}
-		if err := os.Remove(fileTarget); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(fileTarget); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -538,7 +538,7 @@ func (m *WindowsISOManager) RemoveInstallImage(ctx context.Context, id int64) er
 						return err
 					}
 				}
-			} else if !os.IsNotExist(statErr) {
+			} else if !errors.Is(statErr, os.ErrNotExist) {
 				return statErr
 			}
 		}
@@ -548,14 +548,14 @@ func (m *WindowsISOManager) RemoveInstallImage(ctx context.Context, id int64) er
 		if err := os.RemoveAll(targetDir); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if _, err := os.Lstat(configRoot); err == nil {
 		if err := removeManagedFile(configRoot, strconv.FormatInt(id, 10)); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if assetRoot := m.installAssetRoot(); assetRoot != "" {
@@ -563,7 +563,7 @@ func (m *WindowsISOManager) RemoveInstallImage(ctx context.Context, id int64) er
 			if err := removeManagedDirectory(assetRoot, strconv.FormatInt(id, 10)); err != nil {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -587,7 +587,7 @@ func (m *WindowsISOManager) mountInstallImageFile(ctx context.Context, mountRoot
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return "", false, fmt.Errorf("install image mount target is not a regular file")
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		f, createErr := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if createErr != nil {
 			return "", false, createErr
@@ -871,7 +871,7 @@ func ensurePlainDir(path string) error {
 		}
 		return nil
 	}
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return os.Mkdir(path, 0o755)
 	}
 	return err

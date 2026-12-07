@@ -20,10 +20,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/omb-imagesctl .
 
 ~~~sh
 install -m 0755 dist/omb-images dist/omb-imagesctl /usr/local/bin/
-useradd --system --user-group --home-dir /var/lib/omb-images --shell /usr/sbin/nologin omb-images
+useradd --system --user-group --home-dir /var/lib/omb/images --shell /usr/sbin/nologin omb-images
 install -d -m 0750 -o root -g root /etc/omb
-install -d -m 0750 -o omb-images -g omb-images /var/lib/omb-images
-install -d -m 2770 -o root -g omb-images /var/lib/omb-images/iso
+install -d -m 0750 -o omb-images -g omb-images /var/lib/omb/images
+install -d -m 2770 -o root -g omb-images /var/lib/omb/images/iso
 install -d -m 0755 -o root -g root /mnt/omb-smb-upload
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c 'CREATE ROLE "omb-images" LOGIN'
 runuser -u postgres -- createdb --owner=omb-images omb_images
@@ -54,7 +54,7 @@ systemctl enable --now omb-images.service
 
 ~~~sh
 runuser -u omb-images -- env OMB_IMAGES_DATABASE_URL='host=/var/run/postgresql dbname=omb_images user=omb-images' \
-  /usr/local/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb-images/iso
+  /usr/local/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb/images/iso
 ~~~
 
 `-kind mounted` предназначен для уже смонтированной файловой системы: нужен абсолютный путь к настоящей точке монтирования без символьных ссылок.
@@ -102,7 +102,7 @@ OMB скачивает по URL до трёх ISO одновременно, в 
 
 OMB сохраняет SHA-256 нового файла при загрузке. Если файл с таким именем уже есть в целевом каталоге, загрузка завершится ошибкой. При отмене OMB удаляет временный файл. Для файлов без контрольной суммы администратор может включить последовательный расчёт SHA-256 и ограничить скорость в разделе «Хранилища» → «Фоновые задачи».
 
-Для SMB и NFS используются раздельные точки монтирования: `/mnt/omb-smb/<ключ>` или `/mnt/omb-nfs/<ключ>` для чтения и `/mnt/omb-smb-upload/<ключ>` или `/mnt/omb-nfs-upload/<ключ>` для записи. Учётная запись или права на NAS должны разрешать запись. Локальная загрузка использует `/var/lib/omb-images/iso`; группа `omb-images` должна иметь право записи, а юнит — разрешать этот путь. Для удаления ISO из локального, примонтированного или сетевого (SMB/NFS) хранилища пользователь `omb-images` также должен иметь право записи в соответствующий каталог. Свободное место показывается для файловой системы выбранного хранилища.
+Для SMB и NFS используются раздельные точки монтирования: `/mnt/omb-smb/<ключ>` или `/mnt/omb-nfs/<ключ>` для чтения и `/mnt/omb-smb-upload/<ключ>` или `/mnt/omb-nfs-upload/<ключ>` для записи. Учётная запись или права на NAS должны разрешать запись. Локальная загрузка использует `/var/lib/omb/images/iso`; группа `omb-images` должна иметь право записи, а юнит — разрешать этот путь. Для удаления ISO из локального, примонтированного или сетевого (SMB/NFS) хранилища пользователь `omb-images` также должен иметь право записи в соответствующий каталог. Свободное место показывается для файловой системы выбранного хранилища.
 
 ## Образы Windows, XML и драйверы
 
@@ -111,7 +111,7 @@ OMB сохраняет SHA-256 нового файла при загрузке. 
 Архитектура доставки Windows Setup при использовании сетевого хранилища:
 `NAS (экспорт NFS или шара SMB) → сервер OMB (/mnt/omb-nfs/<ключ> или /mnt/omb-smb/<ключ>) → loop-монтирование ISO (/mnt/omb-iso/profiles/<ID>) → локальная Samba-шара ombwinpe → клиент WinPE`. Клиенты PXE и WinPE не подключаются к NAS напрямую и не требуют сетевых протоколов NAS; на клиенте работает стандартный клиент SMB к серверу OMB.
 
-Для подготовки нужны установленный `omb-winiso-prepare`, [юнит профиля](../deploy/systemd/omb-winiso@.service), [шаблоны](../deploy/boot-assets/windows-profiles/) в `/usr/share/omb/windows-profiles`, конфигурация [Samba](../deploy/samba/smb.conf) и пароль `/etc/omb/omb-iso-password`. Каталоги монтирования и конфигурации: `/mnt/omb-iso/profiles`, `/etc/omb/winiso`. Эти компоненты устанавливаются в составе [серверного комплекта](offline-installation.md); одна установка Images их не заменяет. Локальные исходные ISO для Windows должны находиться внутри `/var/lib/omb-images` либо на управляемом хранилище SMB или NFS.
+Для подготовки нужны установленный `omb-winiso-prepare`, [юнит профиля](../deploy/systemd/omb-winiso@.service), [шаблоны](../deploy/boot-assets/windows-profiles/) в `/usr/share/omb/windows-profiles`, конфигурация [Samba](../deploy/samba/smb.conf) и пароль `/etc/omb/omb-iso-password`. Каталоги монтирования и конфигурации: `/mnt/omb-iso/profiles`, `/etc/omb/winiso`. Эти компоненты устанавливаются в составе [серверного комплекта](offline-installation.md); одна установка Images их не заменяет. Локальные исходные ISO для Windows должны находиться внутри `/var/lib/omb/images` либо на управляемом хранилище SMB или NFS.
 
 Загрузите Windows XML в разделе «Библиотека → Скрипты установки», а INF с сопутствующими файлами — в разделе «Библиотека → Драйверы». При создании или редактировании загрузки выберите ISO и при необходимости подключите XML и драйверы. Дождитесь подготовки и опубликуйте меню. [Каталог драйверов WinPE](control-installation.md#каталог-драйверов-winpe).
 

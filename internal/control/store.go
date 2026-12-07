@@ -149,7 +149,29 @@ func (s Store) Audit(ctx context.Context, actorID int64, action, result, detail 
 }
 
 func (s Store) AuditList(ctx context.Context) ([]AuditEvent, error) {
-	rows, err := s.Pool.Query(ctx, "SELECT a.id, a.occurred_at, coalesce(u.username,NULLIF(a.actor_name,''),'system'), a.action, a.result, a.detail FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100")
+	return s.AuditSearch(ctx, "", 100)
+}
+
+func (s Store) AuditSearch(ctx context.Context, query string, limit int) ([]AuditEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var conds []string
+	var args []any
+	add := func(val any) string {
+		args = append(args, val)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	for _, tok := range strings.Fields(strings.TrimSpace(query)) {
+		p := add("%" + tok + "%")
+		conds = append(conds, "(coalesce(u.username,NULLIF(a.actor_name,''),'system') ILIKE "+p+" OR a.action ILIKE "+p+" OR a.result ILIKE "+p+" OR a.detail ILIKE "+p+")")
+	}
+	q := "SELECT a.id, a.occurred_at, coalesce(u.username,NULLIF(a.actor_name,''),'system'), a.action, a.result, a.detail FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id"
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	q += " ORDER BY a.id DESC LIMIT " + add(limit)
+	rows, err := s.Pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -600,6 +622,130 @@ func (s Store) saveActiveMenu(ctx context.Context, authorID int64, m MenuVersion
 	return err
 }
 
+// ClearMenuHistory removes all non-active menu versions, renumbers the active
+// version (if any) to ID 1 with the supplied re-stamped script/SHA-256, and
+// resets the identity sequence so the next publication continues from 2 (or 1
+// when no active version exists).
+func (s Store) ClearMenuHistory(ctx context.Context, restampedScript, restampedSHA256 string) (MenuVersion, int64, error) {
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return MenuVersion{}, 0, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `LOCK TABLE menu_versions IN EXCLUSIVE MODE`); err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	var totalCount int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM menu_versions`).Scan(&totalCount); err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	var (
+		activeID              int64
+		createdAt             time.Time
+		authorID              *int64
+		authorName            string
+		title                 string
+		diagLabel             string
+		diagMessage           string
+		script                string
+		sha256Hex             string
+		diagnosticsOn         bool
+		localTimeout          int
+		localTimer            bool
+		look                  string
+		defaultInstallationID int64
+		legacyUbuntuSourceID  *int64
+	)
+	err = tx.QueryRow(ctx, `SELECT id, created_at, author_id, author_name, title, diagnostic_label, diagnostic_message, script, sha256, diagnostics_on, local_timeout, local_timer, look, default_installation_id, legacy_ubuntu_source_id
+ FROM menu_versions WHERE active LIMIT 1`).Scan(
+		&activeID, &createdAt, &authorID, &authorName, &title, &diagLabel, &diagMessage,
+		&script, &sha256Hex, &diagnosticsOn, &localTimeout, &localTimer, &look,
+		&defaultInstallationID, &legacyUbuntuSourceID,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('menu_versions', 'id'), 1, false)`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		return MenuVersion{}, totalCount, nil
+	}
+	if err != nil {
+		return MenuVersion{}, 0, err
+	}
+
+	if restampedScript != "" && restampedSHA256 != "" {
+		script = restampedScript
+		sha256Hex = restampedSHA256
+	}
+
+	if activeID == 1 {
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions WHERE id <> 1`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE menu_versions SET script=$1, sha256=$2 WHERE id=1`, script, sha256Hex); err != nil {
+			return MenuVersion{}, 0, err
+		}
+	} else {
+		itemRows, err := tx.Query(ctx, `SELECT installation_id, position, title, folder, components FROM menu_version_items WHERE version_id=$1 ORDER BY position`, activeID)
+		if err != nil {
+			return MenuVersion{}, 0, err
+		}
+		var items []MenuVersionItem
+		for itemRows.Next() {
+			var it MenuVersionItem
+			if err := itemRows.Scan(&it.InstallationID, &it.Position, &it.Title, &it.Folder, &it.Components); err != nil {
+				itemRows.Close()
+				return MenuVersion{}, 0, err
+			}
+			items = append(items, it)
+		}
+		if err := itemRows.Err(); err != nil {
+			itemRows.Close()
+			return MenuVersion{}, 0, err
+		}
+		itemRows.Close()
+
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_versions`); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO menu_versions (id, created_at, author_id, author_name, title, diagnostic_label, diagnostic_message, script, sha256, active, diagnostics_on, local_timeout, local_timer, look, default_installation_id, legacy_ubuntu_source_id)
+ OVERRIDING SYSTEM VALUE VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, $10, $11, $12, $13, $14)`,
+			createdAt, authorID, authorName, title, diagLabel, diagMessage, script, sha256Hex,
+			diagnosticsOn, localTimeout, localTimer, look, defaultInstallationID, legacyUbuntuSourceID,
+		); err != nil {
+			return MenuVersion{}, 0, err
+		}
+		for _, it := range items {
+			if _, err := tx.Exec(ctx, `INSERT INTO menu_version_items (version_id, installation_id, position, title, folder, components) VALUES (1, $1, $2, $3, $4, $5)`,
+				it.InstallationID, it.Position, it.Title, it.Folder, it.Components,
+			); err != nil {
+				return MenuVersion{}, 0, err
+			}
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('menu_versions', 'id'), 1, true)`); err != nil {
+		return MenuVersion{}, 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MenuVersion{}, 0, err
+	}
+	deleted := max(totalCount-1, 0)
+	return MenuVersion{
+		ID: 1, At: createdAt, Author: authorName, Title: title, Label: diagLabel, Message: diagMessage,
+		Script: script, SHA256: sha256Hex, Active: true, NoDiagnostics: !diagnosticsOn,
+		LocalTimeout: localTimeout, NoLocalTimer: !localTimer, Look: look,
+		DefaultInstallationID: defaultInstallationID,
+	}, deleted, nil
+}
+
 // SetUserLanguage stores the interface language chosen by a user.
 func (s Store) SetUserLanguage(ctx context.Context, id int64, language string) error {
 	if language != langRU && language != langEN {
@@ -687,7 +833,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 
 // Machines returns the book of machines, most recently seen first.
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,serial,uuid,detected_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -695,7 +841,7 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	var out []MachineInfo
 	for rows.Next() {
 		var m MachineInfo
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Serial, &m.UUID, &m.DetectedAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -713,8 +859,13 @@ func (s Store) SeeMachines(ctx context.Context, seen []MachineSeen) error {
 			at := m.DetectedAt
 			detected = &at
 		}
-		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,serial,uuid,detected_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9)
+		var osHostAt *time.Time
+		if !m.OSHostnameAt.IsZero() {
+			at := m.OSHostnameAt
+			osHostAt = &at
+		}
+		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 ON CONFLICT (mac) DO UPDATE SET
  manual=false,
  first_seen=LEAST(machines.first_seen,EXCLUDED.first_seen),
@@ -723,10 +874,14 @@ ON CONFLICT (mac) DO UPDATE SET
  firmware=CASE WHEN EXCLUDED.last_seen>=machines.last_seen AND EXCLUDED.firmware<>'' THEN EXCLUDED.firmware ELSE machines.firmware END,
  manufacturer=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.manufacturer ELSE machines.manufacturer END,
  product=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.product ELSE machines.product END,
- serial=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.serial ELSE machines.serial END,
+ version=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.version ELSE machines.version END,
+ serial=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') AND EXCLUDED.serial<>'' THEN EXCLUDED.serial WHEN machines.serial='' AND EXCLUDED.serial<>'' THEN EXCLUDED.serial ELSE machines.serial END,
  uuid=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.uuid ELSE machines.uuid END,
- detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at)`,
-			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Serial, m.UUID, detected)
+ detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at),
+ os_hostname=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname ELSE machines.os_hostname END,
+ os_hostname_os=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname_os ELSE machines.os_hostname_os END,
+ os_hostname_at=CASE WHEN EXCLUDED.os_hostname<>'' THEN GREATEST(machines.os_hostname_at,EXCLUDED.os_hostname_at) ELSE machines.os_hostname_at END`,
+			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt)
 	}
 	results := s.Pool.SendBatch(ctx, batch)
 	defer results.Close()
@@ -1033,9 +1188,8 @@ func (s Store) SystemEventsPaged(ctx context.Context, filter SystemEventFilter, 
 	if filter.Category != "" && filter.Category != "all" {
 		conds = append(conds, "category = "+add(filter.Category))
 	}
-	if q := strings.TrimSpace(filter.Query); q != "" {
-		pat := "%" + q + "%"
-		p := add(pat)
+	for _, tok := range strings.Fields(strings.TrimSpace(filter.Query)) {
+		p := add("%" + tok + "%")
 		conds = append(conds, "(title ILIKE "+p+" OR detail ILIKE "+p+" OR source_key ILIKE "+p+")")
 	}
 	if filter.BeforeTime != nil {

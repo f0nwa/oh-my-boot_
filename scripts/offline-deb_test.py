@@ -143,6 +143,15 @@ if "--build" in args:
     out_deb.write_bytes(blob)
     sys.exit(0)
 
+if len(args) == 3 and args[0] == "-e":
+    deb = Path(args[1])
+    dest = Path(args[2])
+    dest.mkdir(parents=True, exist_ok=True)
+    members = parse_ar(deb.read_bytes())
+    with tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]), mode="r:gz") as tar:
+        tar.extractall(dest)
+    sys.exit(0)
+
 if len(args) >= 2 and args[0] == "--field":
     deb = Path(args[1])
     members = parse_ar(deb.read_bytes())
@@ -769,6 +778,44 @@ class OfflineDebTestCase(unittest.TestCase):
                 "--public-key", str(self.public_key),
             )
             self.assertNotEqual(bad_manifest.returncode, 0)
+
+    def test_deb_contains_valid_prerm_and_postrm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload, license_file = self.make_payload(root)
+            repo = root / "repo"
+
+            build = self.run_cli(
+                "build", str(payload), str(repo),
+                "--version", "0.2.15~dev.6",
+                "--channel", "dev",
+                "--commit", COMMIT_SHA,
+                "--license", str(license_file),
+                "--sign-key", str(self.private_key),
+            )
+            self.assertEqual(build.returncode, 0, msg=build.stderr)
+            deb_path = repo / "omb_0.2.15~dev.6_amd64.deb"
+
+            ctrl_dir = root / "ctrl"
+            subprocess.run(
+                ["dpkg-deb", "-e", str(deb_path), str(ctrl_dir)],
+                env=self.base_env,
+                check=True,
+                capture_output=True,
+            )
+            for name in ("prerm", "postrm"):
+                script_path = ctrl_dir / name
+                self.assertTrue(script_path.is_file(), msg=f"missing DEBIAN/{name}")
+                self.assertTrue(script_path.stat().st_mode & 0o100, msg=f"DEBIAN/{name} not executable")
+                chk = subprocess.run(["sh", "-n", str(script_path)], capture_output=True, text=True)
+                self.assertEqual(chk.returncode, 0, msg=f"sh -n {name}: {chk.stderr}")
+
+            prerm_txt = (ctrl_dir / "prerm").read_text(encoding="utf-8")
+            postrm_txt = (ctrl_dir / "postrm").read_text(encoding="utf-8")
+            self.assertIn("remove|purge)", prerm_txt)
+            self.assertIn("purge)", postrm_txt)
+            self.assertIn("smb.conf.distribution", postrm_txt)
+            self.assertIn("mountpoint -q", postrm_txt)
 
 
 if __name__ == "__main__":

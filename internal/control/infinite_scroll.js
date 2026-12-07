@@ -70,8 +70,10 @@
     if (!url) return;
 
     sentinel.dataset.loading = 'true';
-    if (!sentinel._originalHTML) {
-      sentinel._originalHTML = sentinel.innerHTML;
+    if (!sentinel._originalNodes) {
+      sentinel._originalNodes = Array.from(sentinel.childNodes, function (node) {
+        return node.cloneNode(true);
+      });
     }
 
     var controller = new AbortController();
@@ -113,11 +115,18 @@
         if (err && err.name === 'AbortError') return;
         if (!sentinel.isConnected) return;
         sentinel.removeAttribute('data-loading');
-        sentinel.innerHTML = '<div class="infinite-scroll-error"><span class="error">' +
-          tr('Не удалось загрузить данные') +
-          '</span> <button type="button" class="btn" data-infinite-retry>' +
-          tr('Повторить') +
-          '</button></div>';
+        var wrap = document.createElement('div');
+        wrap.className = 'infinite-scroll-error';
+        var msg = document.createElement('span');
+        msg.className = 'error';
+        msg.textContent = tr('Не удалось загрузить данные');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.setAttribute('data-infinite-retry', '');
+        btn.textContent = tr('Повторить');
+        wrap.append(msg, document.createTextNode(' '), btn);
+        sentinel.replaceChildren(wrap);
       })
       .finally(function () {
         activeControllers.delete(controller);
@@ -125,7 +134,19 @@
   }
 
   function retryLoad(sentinel) {
-    sentinel.innerHTML = sentinel._originalHTML || ('<div class="infinite-scroll-loading"><span class="search-spinner" aria-hidden="true"></span> ' + tr('Загрузка следующих 50 записей…') + '</div>');
+    if (sentinel._originalNodes && sentinel._originalNodes.length > 0) {
+      sentinel.replaceChildren.apply(sentinel, sentinel._originalNodes.map(function (node) {
+        return node.cloneNode(true);
+      }));
+    } else {
+      var wrap = document.createElement('div');
+      wrap.className = 'infinite-scroll-loading';
+      var spin = document.createElement('span');
+      spin.className = 'search-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      wrap.append(spin, document.createTextNode(' ' + tr('Загрузка следующих 50 записей…')));
+      sentinel.replaceChildren(wrap);
+    }
     loadNext(sentinel);
   }
 

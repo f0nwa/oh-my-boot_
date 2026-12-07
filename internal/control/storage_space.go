@@ -25,6 +25,7 @@ type storageSpaceInput struct {
 	AgentError          string
 	WindowsProfiles     []WindowsProfile
 	DriverConfigs       []DriverConfig
+	DriverPackages      []DriverPackage
 	DriverPackagesCount int
 	BootProfiles        []BootProfile
 	Installations       []Installation
@@ -83,27 +84,88 @@ func (r storageRowView) SMBAccountDisplay() string {
 }
 
 type artifactLink struct {
-	Label string
-	Href  string
+	Label     string
+	Href      string
+	IsSection bool
 }
 
 type serverArtifactRow struct {
-	Category    string
-	Title       string
-	TitleSuffix string
-	Detail      string
-	StorageName string
-	Links       []artifactLink
-	Bytes       int64
-	Orphan      bool
+	Category       string
+	Title          string
+	TitleSuffix    string
+	Detail         string
+	DriversSummary string
+	StorageName    string
+	Links          []artifactLink
+	Bytes          int64
+	Orphan         bool
+}
+
+type artifactCategoryCounts struct {
+	Total   int
+	BootWIM int
+	Drivers int
+	Ubuntu  int
+	Cache   int
+	Orphan  int
 }
 
 type storageSpaceView struct {
-	Disks         []localDiskView
-	Storages      []storageRowView
-	Artifacts     []serverArtifactRow
-	TotalOMBBytes int64
-	ServerError   string
+	Disks          []localDiskView
+	Storages       []storageRowView
+	Artifacts      []serverArtifactRow
+	ArtifactCounts artifactCategoryCounts
+	TotalOMBBytes  int64
+	ServerError    string
+}
+
+func formatSharePct(lang string, part, total int64) string {
+	if part <= 0 || total <= 0 {
+		return ""
+	}
+	v := float64(part) * 100 / float64(total)
+	if v < 0.1 {
+		if lang == "en" {
+			return "<0.1%"
+		}
+		return "<0,1%"
+	}
+	if v > 100 {
+		v = 100
+	}
+	out := strconv.FormatFloat(v, 'f', 1, 64) + "%"
+	if lang != "en" {
+		out = strings.ReplaceAll(out, ".", ",")
+	}
+	return out
+}
+
+func summarizeDriverPackages(cfgs []DriverConfig, pkgTitleBySHA map[string]string) string {
+	if len(cfgs) == 0 || len(pkgTitleBySHA) == 0 {
+		return ""
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, cfg := range cfgs {
+		for _, sel := range cfg.PackageINFs {
+			title := strings.TrimSpace(pkgTitleBySHA[sel.PackageSHA256])
+			if title == "" || seen[title] {
+				continue
+			}
+			seen[title] = true
+			names = append(names, title)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	if len(names) <= 2 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s, %s +%d", names[0], names[1], len(names)-2)
 }
 
 func fmtPct(part, total int64) string {
@@ -262,9 +324,16 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 			view.Artifacts = append(view.Artifacts, serverArtifactRow{
 				Category: artifactCategoryBootWIM,
 				Title:    "Файлы ответов Windows (XML)",
-				Links:    []artifactLink{{Label: "Скрипты установки", Href: "/answers"}},
+				Links:    []artifactLink{{Label: "Скрипты установки", Href: "/answers", IsSection: true}},
 				Bytes:    report.WindowsAnswersBytes,
 			})
+		}
+
+		pkgTitleBySHA := make(map[string]string, len(in.DriverPackages))
+		for _, pkg := range in.DriverPackages {
+			if pkg.SHA256 != "" && strings.TrimSpace(pkg.Title) != "" {
+				pkgTitleBySHA[pkg.SHA256] = strings.TrimSpace(pkg.Title)
+			}
 		}
 
 		// Group driver configurations by deduplicated WIMKey so each WIM is counted once.
@@ -317,12 +386,13 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				title = p.Title
 			}
 			view.Artifacts = append(view.Artifacts, serverArtifactRow{
-				Category:    artifactCategoryDrivers,
-				Title:       title,
-				Detail:      "драйверный boot.wim",
-				StorageName: storageNameByID[p.StorageID],
-				Links:       links,
-				Bytes:       totalBytes,
+				Category:       artifactCategoryDrivers,
+				Title:          title,
+				Detail:         "драйверный boot.wim",
+				DriversSummary: summarizeDriverPackages(cfgs, pkgTitleBySHA),
+				StorageName:    storageNameByID[p.StorageID],
+				Links:          links,
+				Bytes:          totalBytes,
 			})
 		}
 
@@ -366,17 +436,21 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 			})
 		}
 
+		driverPkgCount := in.DriverPackagesCount
+		if driverPkgCount == 0 && len(in.DriverPackages) > 0 {
+			driverPkgCount = len(in.DriverPackages)
+		}
 		driverPkgBytes := report.DriverPackagesBytes
 		if driverPkgBytes > 0 {
 			suffix := ""
-			if in.DriverPackagesCount > 0 {
-				suffix = fmt.Sprintf("(%d)", in.DriverPackagesCount)
+			if driverPkgCount > 0 {
+				suffix = fmt.Sprintf("(%d)", driverPkgCount)
 			}
 			view.Artifacts = append(view.Artifacts, serverArtifactRow{
 				Category:    artifactCategoryDrivers,
 				Title:       "Пакеты драйверов WinPE",
 				TitleSuffix: suffix,
-				Links:       []artifactLink{{Label: "Драйверы", Href: "/drivers"}},
+				Links:       []artifactLink{{Label: "Драйверы", Href: "/drivers", IsSection: true}},
 				Bytes:       driverPkgBytes,
 			})
 		}
@@ -435,16 +509,6 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 			})
 		}
 
-		uefiBytes := report.UEFICAUSBBytes
-		if uefiBytes > 0 {
-			view.Artifacts = append(view.Artifacts, serverArtifactRow{
-				Category: artifactCategoryCache,
-				Title:    "Кэш флешки UEFI CA",
-				Links:    []artifactLink{{Label: "USB-носители", Href: "/usb"}},
-				Bytes:    uefiBytes,
-			})
-		}
-
 		sort.SliceStable(view.Artifacts, func(i, j int) bool {
 			if view.Artifacts[i].Bytes != view.Artifacts[j].Bytes {
 				return view.Artifacts[i].Bytes > view.Artifacts[j].Bytes
@@ -452,8 +516,26 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 			return view.Artifacts[i].Title < view.Artifacts[j].Title
 		})
 
+		counts := artifactCategoryCounts{Total: len(view.Artifacts)}
+		for _, a := range view.Artifacts {
+			switch a.Category {
+			case artifactCategoryBootWIM:
+				counts.BootWIM++
+			case artifactCategoryDrivers:
+				counts.Drivers++
+			case artifactCategoryUbuntu:
+				counts.Ubuntu++
+			case artifactCategoryCache:
+				counts.Cache++
+			}
+			if a.Orphan {
+				counts.Orphan++
+			}
+		}
+		view.ArtifactCounts = counts
+
 		driverAndPkgBytes := driverWIMsBytes + driverPkgBytes
-		totalOMB := profileWIMBytes + driverAndPkgBytes + ubuntuBytes + uefiBytes
+		totalOMB := profileWIMBytes + driverAndPkgBytes + ubuntuBytes
 		view.TotalOMBBytes = totalOMB
 
 		var fsTotal, fsFree int64
@@ -479,11 +561,9 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				DriverPackagesCount: in.DriverPackagesCount,
 				UbuntuBytes:         ubuntuBytes,
 				UbuntuCount:         ubuntuCount,
-				UEFICABytes:         uefiBytes,
 				ProfileWIMPct:       fmtPct(profileWIMBytes, denom),
 				DriverPct:           fmtPct(driverAndPkgBytes, denom),
 				UbuntuPct:           fmtPct(ubuntuBytes, denom),
-				UEFICAPct:           fmtPct(uefiBytes, denom),
 				OSOtherPct:          fmtPct(osOther, denom),
 				MultiFS:             len(report.Filesystems) > 1,
 			})
@@ -547,6 +627,7 @@ func (s *Server) loadStorageSpace(ctx context.Context, data *pageData, catalog *
 			in.DriverConfigs = configs
 		}
 		if pkgs, err := s.Store.DriverPackages(ctx); err == nil {
+			in.DriverPackages = pkgs
 			in.DriverPackagesCount = len(pkgs)
 		}
 		if bps, err := s.Store.BootProfiles(ctx); err == nil {

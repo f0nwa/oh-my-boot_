@@ -197,9 +197,9 @@ echo '5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3  /srv/omb
 Системные пользователи создаются так же, как в руководствах; группа `omb-control` нужна до запуска Boot и Agent, потому что их юниты используют её как `Group=`:
 
 ```sh
-sudo useradd --system --user-group --home /var/lib/omb-control --shell /usr/sbin/nologin omb-control
-sudo useradd --system --user-group --home /var/lib/omb-images --shell /usr/sbin/nologin omb-images
-sudo useradd --system --home /var/lib/omb-boot --shell /usr/sbin/nologin omb-boot
+sudo useradd --system --user-group --home /var/lib/omb/control --shell /usr/sbin/nologin omb-control
+sudo useradd --system --user-group --home /var/lib/omb/images --shell /usr/sbin/nologin omb-images
+sudo useradd --system --home /var/lib/omb/boot --shell /usr/sbin/nologin omb-boot
 for svc in boot control images; do
   sudo runuser -u postgres -- psql -c "CREATE ROLE \"omb-$svc\" LOGIN"
   sudo runuser -u postgres -- createdb -O "omb-$svc" "omb_$svc"
@@ -227,12 +227,12 @@ sudo runuser -u omb-control -- psql -v ON_ERROR_STOP=1 -d omb_control < deploy/s
 - [Установка Boot](installation.md): юниты, `boot.env`, проверка меню, применение DHCP через `omb-agentctl`. Шаги `apt` и `fetch-ipxe.sh` уже выполнены выше.
 - [Руководство Control](control-installation.md): `control.env`, сертификат, первый администратор. Сертификат создаётся локально, без обращений в сеть, например:
   ```sh
-  sudo install -d -m 0700 -o omb-control -g omb-control /var/lib/omb-control
+  sudo install -d -m 0700 -o omb-control -g omb-control /var/lib/omb/control
   sudo openssl req -x509 -newkey rsa:3072 -nodes -days 90 -subj '/CN=omb-control' \
     -addext 'subjectAltName=IP:<адрес админки>' \
-    -keyout /var/lib/omb-control/control.key -out /var/lib/omb-control/control.crt
-  sudo chown omb-control:omb-control /var/lib/omb-control/control.*
-  sudo chmod 0600 /var/lib/omb-control/control.key
+    -keyout /var/lib/omb/control/control.key -out /var/lib/omb/control/control.crt
+  sudo chown omb-control:omb-control /var/lib/omb/control/control.*
+  sudo chmod 0600 /var/lib/omb/control/control.key
   ```
 - [Руководство Images](images-installation.md): `images.env`, хранилища, профили Windows, шаблоны `deploy/boot-assets/windows-profiles/` в `/usr/share/omb/windows-profiles`, пользователь Samba `omb-iso`.
 

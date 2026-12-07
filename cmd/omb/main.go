@@ -224,6 +224,119 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		}
 		return 0
 
+	case "relocate-data":
+		fs := flag.NewFlagSet("omb relocate-data", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		langFlag := fs.String("lang", "", "output language (ru or en)")
+		statusFlag := fs.Bool("status", false, "show current data directory status")
+		cleanupFlag := fs.Bool("cleanup-old", false, "remove previous data backup")
+		yesFlag := fs.Bool("yes", false, "skip confirmation prompt")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"lang": true})); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		app, err := newApp(*langFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "omb: %v\n", err)
+			return 2
+		}
+		target := ""
+		if fs.NArg() > 0 {
+			target = fs.Arg(0)
+		}
+		if err := app.RelocateData(ctx, ombcli.RelocateOptions{
+			TargetDir:  target,
+			Status:     *statusFlag,
+			CleanupOld: *cleanupFlag,
+			Yes:        *yesFlag,
+		}); err != nil {
+			app.PrintError(err.Error())
+			return 1
+		}
+		return 0
+	case "samba-reload":
+		fs := flag.NewFlagSet("omb samba-reload", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		langFlag := fs.String("lang", "", "output language (ru or en)")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"lang": true})); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		app, err := newApp(*langFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "omb: %v\n", err)
+			return 2
+		}
+		if err := app.SambaReload(ctx); err != nil {
+			app.PrintError(err.Error())
+			return 1
+		}
+		return 0
+	case "sb-sign":
+		fs := flag.NewFlagSet("omb sb-sign", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		langFlag := fs.String("lang", "", "output language (ru or en)")
+		outFlag := fs.String("o", "", "output file path (default: overwrite input file in place)")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"lang": true, "o": true})); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		if fs.NArg() != 1 {
+			fmt.Fprintf(stderr, "omb sb-sign: expected <input.efi> [-o <output.efi>]\n")
+			return 2
+		}
+		app, err := newApp(*langFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "omb: %v\n", err)
+			return 2
+		}
+		if err := app.SBSign(ctx, ombcli.SBSignOptions{
+			InputPath:  fs.Arg(0),
+			OutputPath: *outFlag,
+		}); err != nil {
+			app.PrintError(err.Error())
+			return 1
+		}
+		return 0
+
+	case "uninstall":
+		fs := flag.NewFlagSet("omb uninstall", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		langFlag := fs.String("lang", "", "output language (ru or en)")
+		yes := fs.Bool("yes", false, "skip interactive confirmation")
+		dryRun := fs.Bool("dry-run", false, "print uninstall plan without making changes")
+		keepBackups := fs.Bool("keep-backups", false, "preserve /var/backups/omb")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"lang": true})); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		if fs.NArg() > 0 {
+			fmt.Fprintf(stderr, "omb uninstall: unexpected arguments\n")
+			return 2
+		}
+		app, err := newApp(*langFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "omb: %v\n", err)
+			return 2
+		}
+		if err := app.Uninstall(ctx, ombcli.UninstallOptions{
+			Yes:         *yes,
+			DryRun:      *dryRun,
+			KeepBackups: *keepBackups,
+		}); err != nil {
+			app.PrintError(err.Error())
+			return 1
+		}
+		return 0
+
 	default:
 		fmt.Fprintf(stderr, "omb: unknown command %q\n", subcmd)
 		printUsage(stderr, defaultLang, false)
@@ -289,6 +402,10 @@ func printUsage(w io.Writer, lang string, color bool) {
   reset-2fa [username]         Сбросить 2FA (TOTP) локальной учётной записи
   channel [stable|dev]         Показать или переключить канал обновлений (stable/dev)
   update                       Выполнить обновление OMB из GitHub Releases или локального --deb
+  relocate-data [каталог]      Перенести тяжёлые данные OMB (ISO, TFTP, драйверы) на другой диск
+  samba-reload                 Пересобрать smb.conf с /etc/samba/omb-custom.d/*.conf и перезагрузить smbd
+  sb-sign <file.efi> [-o out]  Подписать EFI-файл активным сертификатом Secure Boot OMB
+  uninstall                    Полностью удалить OMB (службы, БД, пользователи, конфиги; --dry-run)
   version                      Показать версию утилиты omb
   help                         Показать эту справку
 
@@ -314,6 +431,10 @@ Commands:
   reset-2fa [username]         Reset 2FA (TOTP) for a local user account
   channel [stable|dev]         Show or switch the release channel (stable/dev)
   update                       Perform an OMB update from GitHub Releases or a local --deb
+  relocate-data [dir]          Relocate OMB heavy data (ISO, TFTP, drivers) to another disk
+  samba-reload                 Rebuild smb.conf with /etc/samba/omb-custom.d/*.conf and reload smbd
+  sb-sign <file.efi> [-o out]  Sign an EFI file with the active OMB Secure Boot certificate
+  uninstall                    Cleanly remove OMB (services, DBs, users, configs; --dry-run)
   version                      Print omb version
   help                         Show this help message
 

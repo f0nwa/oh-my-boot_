@@ -14,16 +14,16 @@ import (
 
 	"omb/internal/agent"
 	"omb/internal/boot"
+	"omb/internal/localstorage"
 	"omb/internal/peercred"
-	"omb/internal/ueficausb"
 )
 
 func main() {
 	socket := flag.String("socket", "/run/omb/agent.sock", "local control socket")
 	config := flag.String("config-path", "/etc/omb/dnsmasq.conf", "managed dnsmasq config")
-	state := flag.String("state-path", "/var/lib/omb-agent/network.json", "last successful network config")
+	state := flag.String("state-path", "/var/lib/omb/agent/network.json", "last successful network config")
 	recoveryConfig := flag.String("storage-recovery-config", "/etc/omb/storage-recovery.json", "storage recovery settings")
-	hosts := flag.String("hosts-path", "/var/lib/omb-dhcp/hosts", "managed dnsmasq DHCP hosts")
+	hosts := flag.String("hosts-path", "/var/lib/omb/dhcp/hosts", "managed dnsmasq DHCP hosts")
 	ubuntuSourceScript := flag.String("ubuntu-source-script", "/usr/local/libexec/omb-prepare-ubuntu-source", "Ubuntu source preparation helper")
 	probeWrite := flag.String("probe-write", "", "probe directory writability and exit")
 	flag.Parse()
@@ -50,6 +50,11 @@ func main() {
 		ImagesGID:      imagesUser.Gid,
 		Systemctl:      agent.SMBCommandSystemctl{},
 	}
+	if updated, err := smb.EnsureIOCharsetUTF8(context.Background()); err != nil {
+		log.Printf("oh my boot_: ensure SMB iocharset=utf8: %v", err)
+	} else if updated > 0 {
+		log.Printf("oh my boot_: added iocharset=utf8 to %d SMB mount unit(s)", updated)
+	}
 	nfs := &agent.NFSManager{
 		ConfigDir:  "/etc/omb/nfs",
 		UnitDir:    "/etc/systemd/system",
@@ -59,8 +64,18 @@ func main() {
 		ImagesGID:  imagesUser.Gid,
 		Systemctl:  agent.SMBCommandSystemctl{},
 	}
+	_ = os.MkdirAll(localstorage.LocalMountsRoot, 0o755)
+	localMounts := &agent.LocalMountManager{
+		ConfigDir:         "/etc/omb/local-mounts",
+		UnitDir:           "/etc/systemd/system",
+		MountRoot:         localstorage.LocalMountsRoot,
+		DataRootStatePath: localstorage.DefaultDataRootStatePath,
+		ImagesUID:         imagesUser.Uid,
+		ImagesGID:         imagesUser.Gid,
+		Systemctl:         agent.SMBCommandSystemctl{},
+	}
 	windows := &agent.WindowsISOManager{
-		SourceRoots:      []string{"/mnt/omb-smb", "/mnt/omb-nfs"},
+		SourceRoots:      []string{"/mnt/omb-smb", "/mnt/omb-nfs", localstorage.LocalMountsRoot},
 		LocalRoot:        agent.LocalISORoot,
 		ConfigRoot:       "/etc/omb/winiso",
 		MountRoot:        "/mnt/omb-iso/profiles",
@@ -73,7 +88,7 @@ func main() {
 	}
 	nfs.Windows = windows
 	driverManager := &agent.DriverManager{
-		Root:          "/var/lib/omb-agent/drivers",
+		Root:          "/var/lib/omb/agent/drivers",
 		ProfileRoot:   "/srv/omb/tftp/windows-profiles",
 		BootImageRoot: windows.BootImageRoot,
 		WIMRoot:       "/srv/omb/tftp/windows-driver-wims",
@@ -90,7 +105,7 @@ func main() {
 		DriverConfigRoot:      driverManager.ConfigRoot,
 		DriverLock:            driverManager.WithLock,
 	}
-	ubuntu := &agent.UbuntuISOManager{SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs"}, LocalRoot: agent.LocalISORoot, AssetRoot: "/srv/omb/tftp", ScriptPath: *ubuntuSourceScript, RegistryRoot: boot.DefaultUbuntuRegistryRoot, LegacyConfigPath: "/etc/omb/boot.env", Runner: agent.ExecDriverCommandRunner{}}
+	ubuntu := &agent.UbuntuISOManager{SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs", localstorage.LocalMountsRoot}, LocalRoot: agent.LocalISORoot, AssetRoot: "/srv/omb/tftp", ScriptPath: *ubuntuSourceScript, RegistryRoot: boot.DefaultUbuntuRegistryRoot, LegacyConfigPath: "/etc/omb/boot.env", Runner: agent.ExecDriverCommandRunner{}}
 	allowedUIDs, err := peercred.ResolveAllowedUIDs("root", "omb-control")
 	if err != nil {
 		log.Fatal(err)
@@ -101,9 +116,12 @@ func main() {
 	}
 	defer listener.Close()
 	listener = peercred.RestrictListener(listener, allowedUIDs...)
-	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Windows: windows, ConfigPath: *recoveryConfig}
-	smbSessions := agent.NewSMBWatcher("/var/lib/omb-agent/smb-sessions.json")
-	usbBuilder := &ueficausb.Builder{MediaRoot: "/mnt/omb-iso/profiles", CacheRoot: "/var/lib/omb-agent/uefica-usb", Runner: agent.ExecDriverCommandRunner{}, FreeBytes: agent.FreeBytes}
+	recovery := &agent.StorageRecovery{SMB: smb, NFS: nfs, Local: localMounts, Windows: windows, ConfigPath: *recoveryConfig}
+	smbSessions := agent.NewSMBWatcher("/var/lib/omb/agent/smb-sessions.json")
+	secureBoot := &agent.SecureBootManager{
+		TFTPRoot: agent.DefaultSecureBootTFTPRoot,
+		StateDir: filepath.Join(filepath.Dir(*state), "secure-boot"),
+	}
 	diskUsage := &agent.DiskUsageCollector{
 		Roots: agent.DiskUsageRoots{
 			WindowsProfiles:      windows.AssetRoot,
@@ -113,15 +131,26 @@ func main() {
 			WindowsAnswers:       windows.AnswerRoot,
 			UbuntuSources:        filepath.Join(ubuntu.AssetRoot, "ubuntu-sources"),
 			Drivers:              driverManager.Root,
-			UEFICAUSB:            usbBuilder.CacheRoot,
 		},
 	}
+	_ = os.MkdirAll("/etc/samba/omb-custom.d", 0o755)
 	localSMB := &agent.LocalSMBManager{
 		SMBConfPath:      "/etc/samba/smb.conf",
 		UserMapPath:      "/etc/omb/samba-usermap.conf",
 		NetworkStatePath: *state,
 		LocalISORoot:     filepath.Join(agent.LocalISORoot, "iso"),
+		OSDriversRoot:    agent.DefaultOSDriversRoot,
+		CustomConfDir:    "/etc/samba/omb-custom.d",
+		ControlEnvPath:   agent.DefaultControlEnvPath,
 		Runner:           agent.ExecDriverCommandRunner{},
+	}
+	osDrivers := &agent.OSDriverManager{
+		Root:        agent.DefaultOSDriversRoot,
+		MountTarget: agent.DefaultOSDriversMountTarget,
+		Runner:      agent.ExecDriverCommandRunner{},
+	}
+	if err := osDrivers.EnsureMount(context.Background()); err != nil {
+		log.Printf("oh my boot_: ensure OS drivers bind-mount: %v", err)
 	}
 	applier.LocalSMB = localSMB
 	applier.Autoexec = &agent.AutoexecWriter{}
@@ -138,9 +167,17 @@ func main() {
 	if err := applier.ReconcileNAT(context.Background()); err != nil {
 		log.Printf("oh my boot_: reconcile PXE NAT: %v", err)
 	}
-	handler := agent.HandlerWithNFS(agent.HandlerWithUEFICAUSB(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), usbBuilder), nfs)
+	handler := agent.HandlerWithNFS(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)
+	handler = agent.HandlerWithOSDrivers(handler, osDrivers)
+	handler = agent.HandlerWithLocalMounts(handler, localMounts)
+	handler = agent.HandlerWithControlPort(handler, &agent.ControlPortManager{
+		EnvPath:  agent.DefaultControlEnvPath,
+		CertPath: agent.DefaultControlCertPath,
+		Runner:   agent.ExecDriverCommandRunner{},
+	})
+	handler = agent.HandlerWithSecureBoot(handler, secureBoot)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

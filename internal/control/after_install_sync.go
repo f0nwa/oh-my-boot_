@@ -48,7 +48,7 @@ func normalizeInstallationAfterInstall(item Installation, profile BootProfile, c
 	if err != nil {
 		cli = AfterInstallInherit
 	}
-	if profile.Kind == BootProfileWinPEISO {
+	if profile.Kind == BootProfileWinPEISO || isCustomWinPEKind(profile.Kind) {
 		item.AfterInstallServer = AfterInstallInherit
 		item.AfterInstallClient = AfterInstallInherit
 		return item
@@ -87,7 +87,7 @@ func buildAfterInstallPolicy(cfg network.Config, installations []Installation, p
 			pol.Installations[inst.ID] = boot.AfterInstallInstallationPolicy{
 				ID:        inst.ID,
 				Title:     inst.Title,
-				IsService: profileKind[inst.BootProfileID] == BootProfileWinPEISO,
+				IsService: profileKind[inst.BootProfileID] == BootProfileWinPEISO || isCustomWinPEKind(profileKind[inst.BootProfileID]),
 				Server:    srv,
 				Client:    cli,
 			}

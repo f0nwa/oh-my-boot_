@@ -12,7 +12,7 @@ import (
 )
 
 func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id ORDER BY b.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id ORDER BY b.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -20,7 +20,7 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 	result := []BootProfile{}
 	for rows.Next() {
 		var profile BootProfile
-		if err := rows.Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState); err != nil {
+		if err := rows.Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState); err != nil {
 			return nil, err
 		}
 		result = append(result, profile)
@@ -29,7 +29,7 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 }
 
 func (s Store) Installations(ctx context.Context) ([]Installation, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client,COALESCE(w.os_drivers_mode,''),w.os_driver_pack_ids FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id ORDER BY i.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -37,19 +37,28 @@ func (s Store) Installations(ctx context.Context) ([]Installation, error) {
 	result := []Installation{}
 	for rows.Next() {
 		var item Installation
-		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient); err != nil {
+		var packIDs []int64
+		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient, &item.OSDriversMode, &packIDs); err != nil {
 			return nil, err
+		}
+		if len(packIDs) > 0 {
+			item.OSDriverPackIDs = packIDs
 		}
 		result = append(result, item)
 	}
 	return result, rows.Err()
 }
 
+func (s Store) SaveInstallation(ctx context.Context, item Installation, opts InstallationSaveOptions) (Installation, bool, error) {
+	return s.saveInstallation(ctx, item, item.ID > 0, opts)
+}
+
 func (s Store) CreateInstallation(ctx context.Context, item Installation) (Installation, error) {
-	return s.saveInstallation(ctx, item, false)
+	saved, _, err := s.saveInstallation(ctx, item, false, InstallationSaveOptions{})
+	return saved, err
 }
 func (s Store) UpdateInstallation(ctx context.Context, item Installation) error {
-	_, err := s.saveInstallation(ctx, item, true)
+	_, _, err := s.saveInstallation(ctx, item, true, InstallationSaveOptions{})
 	return err
 }
 
@@ -90,51 +99,57 @@ func (s Store) DeleteInstallation(ctx context.Context, id int64) error {
 	}
 	return tx.Commit(ctx)
 }
-func (s Store) saveInstallation(ctx context.Context, item Installation, update bool) (Installation, error) {
+func (s Store) saveInstallation(ctx context.Context, item Installation, update bool, opts InstallationSaveOptions) (Installation, bool, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return Installation{}, err
+		return Installation{}, false, err
 	}
 	defer tx.Rollback(ctx)
+	var previousFolder string
+	var beforeSnap installationSnapshot
 	if update {
 		var sourceID int64
-		if err := tx.QueryRow(ctx, `SELECT boot_profile_id FROM installations WHERE id=$1 FOR UPDATE`, item.ID).Scan(&sourceID); err != nil {
-			return Installation{}, err
+		if err := tx.QueryRow(ctx, `SELECT boot_profile_id, folder FROM installations WHERE id=$1 FOR UPDATE`, item.ID).Scan(&sourceID, &previousFolder); err != nil {
+			return Installation{}, false, err
 		}
 		if sourceID != item.BootProfileID {
-			return Installation{}, fmt.Errorf("download source is immutable")
+			return Installation{}, false, fmt.Errorf("download source is immutable")
+		}
+		beforeSnap, err = loadInstallationSnapshotTx(ctx, tx, item.ID)
+		if err != nil {
+			return Installation{}, false, err
 		}
 	}
 	var profile BootProfile
-	err = tx.QueryRow(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id WHERE b.id=$1 FOR SHARE OF b`, item.BootProfileID).Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState)
+	err = tx.QueryRow(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id WHERE b.id=$1 FOR SHARE OF b`, item.BootProfileID).Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState)
 	if err != nil {
-		return Installation{}, err
+		return Installation{}, false, err
 	}
 	if profile.UbuntuSourceID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT state FROM ubuntu_sources WHERE id=$1 FOR SHARE`, profile.UbuntuSourceID).Scan(&profile.UbuntuState); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	}
 	if !update && profile.Kind == BootProfileUbuntuISO && profile.UbuntuState != "verified" && profile.UbuntuState != "ready" && profile.UbuntuState != "error" {
-		return Installation{}, fmt.Errorf("Ubuntu source has not been verified")
+		return Installation{}, false, fmt.Errorf("Ubuntu source has not been verified")
 	}
 	var winProfile WindowsProfile
 	if isISOBootKind(profile.Kind) && profile.WindowsProfileID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT id,wim_info FROM windows_profiles WHERE id=$1 FOR SHARE`, profile.WindowsProfileID).Scan(&winProfile.ID, &winProfile.WIMInfo); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	}
 	// Lock selected Windows boot.wim / install.wim images while validating.
 	var bootImgHasSetup bool
 	if item.BootImageID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT has_setup_exe FROM windows_boot_images WHERE id=$1 FOR SHARE`, item.BootImageID).Scan(&bootImgHasSetup); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	}
 	var installImgWIM agent.WindowsWIMInfo
 	if item.InstallImageID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT wim_info FROM windows_install_images WHERE id=$1 FOR SHARE`, item.InstallImageID).Scan(&installImgWIM); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	}
 	// Lock selected components while validating and writing their references.
@@ -143,7 +158,7 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		var config DriverConfig
 		err := tx.QueryRow(ctx, `SELECT id,profile_id,COALESCE(answer_id,0) FROM winpe_driver_configs WHERE id=$1 FOR SHARE`, item.DriverConfigID).Scan(&config.ID, &config.ProfileID, &config.AnswerID)
 		if err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 		configs = append(configs, config)
 	}
@@ -155,7 +170,7 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 	if answerID > 0 {
 		var answer WindowsAnswerVariant
 		if err := tx.QueryRow(ctx, `SELECT id,state,target_summary FROM windows_answer_variants WHERE id=$1 FOR SHARE`, answerID).Scan(&answer.ID, &answer.State, &answer.Target); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 		answers = append(answers, answer)
 	}
@@ -163,16 +178,16 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 	if item.AutoinstallID > 0 {
 		var file UbuntuAutoinstallSummary
 		if err := tx.QueryRow(ctx, `SELECT id,state FROM ubuntu_autoinstall_files WHERE id=$1 FOR SHARE`, item.AutoinstallID).Scan(&file.ID, &file.State); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 		files = append(files, file)
 	}
 	if err := ValidateInstallation(item, profile, answers, configs, files); err != nil {
-		return Installation{}, err
+		return Installation{}, false, err
 	}
 	item = normalizeInstallationAfterInstall(item, profile, configs)
 	if profile.Kind == BootProfileWindowsWIM && !bootImgHasSetup {
-		return Installation{}, fmt.Errorf("selected boot.wim does not contain setup.exe")
+		return Installation{}, false, fmt.Errorf("selected boot.wim does not contain setup.exe")
 	}
 	activeWIM := winProfile.WIMInfo
 	if item.InstallImageID > 0 {
@@ -180,34 +195,93 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 	}
 	if len(answers) > 0 && activeWIM.Known {
 		if res := EvaluateWindowsAnswerCompatibility(answers[0].Target, activeWIM); res.Status == "incompatible" {
-			return Installation{}, fmt.Errorf("%s", strings.Join(res.Errors, "; "))
+			return Installation{}, false, fmt.Errorf("%s", strings.Join(res.Errors, "; "))
 		}
 	}
 	if update {
 		if _, err := tx.Exec(ctx, `UPDATE installations SET title=$2,folder=$3,autoinstall_id=NULLIF($4,0),after_install_server=$5,after_install_client=$6 WHERE id=$1`, item.ID, item.Title, item.Folder, item.AutoinstallID, item.AfterInstallServer, item.AfterInstallClient); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	} else {
 		if err := tx.QueryRow(ctx, `INSERT INTO installations(boot_profile_id,title,folder,autoinstall_id,after_install_server,after_install_client) VALUES($1,$2,$3,NULLIF($4,0),$5,$6) RETURNING id`, item.BootProfileID, item.Title, item.Folder, item.AutoinstallID, item.AfterInstallServer, item.AfterInstallClient).Scan(&item.ID); err != nil {
-			return Installation{}, err
+			return Installation{}, false, err
 		}
 	}
 	if isWindowsBootKind(profile.Kind) {
-		if _, err := tx.Exec(ctx, `INSERT INTO windows_installation_options(installation_id,answer_id,driver_config_id,boot_image_id,install_image_id) VALUES($1,NULLIF($2,0),NULLIF($3,0),NULLIF($4,0),NULLIF($5,0)) ON CONFLICT(installation_id) DO UPDATE SET answer_id=EXCLUDED.answer_id,driver_config_id=EXCLUDED.driver_config_id,boot_image_id=EXCLUDED.boot_image_id,install_image_id=EXCLUDED.install_image_id`, item.ID, item.AnswerID, item.DriverConfigID, item.BootImageID, item.InstallImageID); err != nil {
-			return Installation{}, err
+		osMode, err := normalizeOSDriversMode(item.OSDriversMode)
+		if err != nil {
+			return Installation{}, false, err
+		}
+		packIDs := item.OSDriverPackIDs
+		if osMode != OSDriversModeManual || packIDs == nil {
+			packIDs = []int64{}
+		}
+		item.OSDriversMode = osMode
+		if len(packIDs) > 0 {
+			item.OSDriverPackIDs = packIDs
+		} else {
+			item.OSDriverPackIDs = nil
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO windows_installation_options(installation_id,answer_id,driver_config_id,boot_image_id,install_image_id,os_drivers_mode,os_driver_pack_ids) VALUES($1,NULLIF($2,0),NULLIF($3,0),NULLIF($4,0),NULLIF($5,0),$6,$7) ON CONFLICT(installation_id) DO UPDATE SET answer_id=EXCLUDED.answer_id,driver_config_id=EXCLUDED.driver_config_id,boot_image_id=EXCLUDED.boot_image_id,install_image_id=EXCLUDED.install_image_id,os_drivers_mode=EXCLUDED.os_drivers_mode,os_driver_pack_ids=EXCLUDED.os_driver_pack_ids`, item.ID, item.AnswerID, item.DriverConfigID, item.BootImageID, item.InstallImageID, osMode, packIDs); err != nil {
+			return Installation{}, false, err
+		}
+	}
+	changed := false
+	if !update {
+		changed = true
+		if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionCreated, nil); err != nil {
+			return Installation{}, false, err
+		}
+	} else {
+		afterSnap, err := loadInstallationSnapshotTx(ctx, tx, item.ID)
+		if err != nil {
+			return Installation{}, false, err
+		}
+		changes := diffInstallationSnapshots(beforeSnap, afterSnap)
+		if len(changes) > 0 {
+			changed = true
+			if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionEdited, changes); err != nil {
+				return Installation{}, false, err
+			}
+		}
+	}
+	if update && opts.Draft != nil {
+		draft := *opts.Draft
+		draft.Items = append([]MenuDraftItem(nil), opts.Draft.Items...)
+		if i := draft.InstallationIndex(item.ID); i >= 0 && (changed || draft.Items[i].Components == nil) {
+			menuTitle := draft.Items[i].Title
+			if draft.Items[i].InheritsTitle {
+				menuTitle = item.Title
+			}
+			menuFolder := draft.Items[i].Folder
+			if menuFolder == previousFolder {
+				menuFolder = item.Folder
+			}
+			if err := draft.UpdateInstallation(item.ID, menuTitle, menuFolder); err != nil {
+				return Installation{}, false, err
+			}
+			if idx := draft.InstallationIndex(item.ID); idx >= 0 {
+				draft.Items[idx].Components = installationComponents(item)
+			}
+			if err := saveMenuDraft(ctx, tx, draft); err != nil {
+				return Installation{}, false, err
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Installation{}, err
+		return Installation{}, false, err
 	}
-	return item, nil
+	return item, changed, nil
 }
 
 func createWindowsBootProfile(ctx context.Context, tx pgx.Tx, profile WindowsProfile) error {
 	var id int64
 	kind := BootProfileWindowsISO
-	if profile.BootMode == agent.ISOStrelecMode {
+	switch profile.BootMode {
+	case agent.ISOStrelecMode:
 		kind = BootProfileWinPEISO
+	case agent.ISOCustomWinPEMode:
+		kind = BootProfileCustomWinPEISO
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO boot_profiles(kind,title) VALUES($1,$2) RETURNING id`, kind, profile.Title).Scan(&id); err != nil {
 		return err
@@ -222,5 +296,14 @@ func createWindowsInstallBootProfile(ctx context.Context, tx pgx.Tx, img Windows
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO windows_install_boot_profiles(boot_profile_id,install_image_id) VALUES($1,$2)`, id, img.ID)
+	return err
+}
+
+func createCustomWinPEBootProfile(ctx context.Context, tx pgx.Tx, img WindowsBootImage) error {
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO boot_profiles(kind,title) VALUES($1,$2) RETURNING id`, BootProfileCustomWinPEWIM, img.Title).Scan(&id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO windows_custom_winpe_boot_profiles(boot_profile_id,boot_image_id) VALUES($1,$2)`, id, img.ID)
 	return err
 }

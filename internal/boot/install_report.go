@@ -9,19 +9,201 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	maxInstallReportBodyBytes = 4 << 10
-	installReportRateLimit    = 30
-	installReportRateWindow   = time.Minute
-	installReportMACLookback  = 15 * time.Minute
-	maxInstallReportHostLen   = 64
+	maxInstallReportBodyBytes      = 128 << 10
+	installReportRateLimit         = 30
+	installReportRateWindow        = time.Minute
+	installReportMACLookback       = 15 * time.Minute
+	maxInstallReportHostLen        = 64
+	maxInstallReportDrivers        = 200
+	maxInstallReportProblemDevices = 64
+	maxInstallReportSetupErrBytes  = 16 << 10
 )
 
+type rawInstallReportDriver struct {
+	InfName            string `json:"InfName"`
+	Inf                string `json:"inf"`
+	DeviceName         string `json:"DeviceName"`
+	Device             string `json:"device"`
+	DeviceClass        string `json:"DeviceClass"`
+	Class              string `json:"class"`
+	DriverProviderName string `json:"DriverProviderName"`
+	Provider           string `json:"provider"`
+	DriverVersion      string `json:"DriverVersion"`
+	Version            string `json:"version"`
+}
+
+type rawInstallReportProblemDevice struct {
+	FriendlyName string `json:"FriendlyName"`
+	Name         string `json:"name"`
+	Class        string `json:"Class"`
+	ClassLower   string `json:"class"`
+	Status       string `json:"Status"`
+	StatusLower  string `json:"status"`
+	InstanceId   string `json:"InstanceId"`
+	InstanceID   string `json:"instance_id"`
+}
+
 type installReportRequest struct {
-	Token    string `json:"token"`
-	Hostname string `json:"hostname"`
+	Token          string          `json:"token"`
+	Hostname       string          `json:"hostname"`
+	ShortHostname  string          `json:"h"`
+	Serial         string          `json:"serial"`
+	ShortSerial    string          `json:"s"`
+	ShortDrivers   json.RawMessage `json:"d"`
+	Drivers        json.RawMessage `json:"drivers"`
+	ShortProblems  json.RawMessage `json:"u"`
+	ProblemDevices json.RawMessage `json:"problem_devices"`
+	ShortSetupErr  *string         `json:"e"`
+	SetupErrLog    *string         `json:"setuperr_log"`
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+func sanitizeReportField(raw string, maxRunes int) string {
+	raw = strings.ToValidUTF8(raw, "")
+	var b strings.Builder
+	b.Grow(min(len(raw), maxRunes))
+	n := 0
+	for _, r := range raw {
+		if r == 0 || (r < 0x20 && r != '\t') || r == 0x7f {
+			continue
+		}
+		if r == '\t' {
+			r = ' '
+		}
+		if n >= maxRunes {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func sanitizeReportLog(raw string, maxBytes int) string {
+	raw = strings.ToValidUTF8(raw, "")
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+	var b strings.Builder
+	b.Grow(min(len(raw), maxBytes))
+	for _, r := range raw {
+		if r == 0 || (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	s := strings.TrimSpace(b.String())
+	if len(s) <= maxBytes {
+		return s
+	}
+	// Keep the tail of setuperr.log on a valid UTF-8 boundary.
+	tail := s[len(s)-maxBytes:]
+	for len(tail) > 0 && !utf8.ValidString(tail) {
+		_, size := utf8.DecodeRuneInString(tail)
+		if size <= 0 {
+			tail = tail[1:]
+		} else {
+			tail = tail[size:]
+		}
+	}
+	return tail
+}
+
+func decodeFlexArray[T any](raw json.RawMessage) []T {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var list []T
+		if err := json.Unmarshal(raw, &list); err == nil {
+			return list
+		}
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var single T
+		if err := json.Unmarshal(raw, &single); err == nil {
+			return []T{single}
+		}
+	}
+	return nil
+}
+
+func (r installReportRequest) hasDetail() bool {
+	return len(r.ShortDrivers) > 0 || len(r.Drivers) > 0 ||
+		len(r.ShortProblems) > 0 || len(r.ProblemDevices) > 0 ||
+		r.ShortSetupErr != nil || r.SetupErrLog != nil
+}
+
+func (r installReportRequest) sanitizeDetail() InstallReportDetail {
+	var detail InstallReportDetail
+
+	rawDrivers := r.ShortDrivers
+	if len(rawDrivers) == 0 {
+		rawDrivers = r.Drivers
+	}
+	for _, item := range decodeFlexArray[rawInstallReportDriver](rawDrivers) {
+		if len(detail.Drivers) >= maxInstallReportDrivers {
+			break
+		}
+		inf := sanitizeReportField(firstNonEmpty(item.InfName, item.Inf), 64)
+		dev := sanitizeReportField(firstNonEmpty(item.DeviceName, item.Device), 160)
+		cls := sanitizeReportField(firstNonEmpty(item.DeviceClass, item.Class), 80)
+		prov := sanitizeReportField(firstNonEmpty(item.DriverProviderName, item.Provider), 120)
+		ver := sanitizeReportField(firstNonEmpty(item.DriverVersion, item.Version), 64)
+		if inf == "" && dev == "" {
+			continue
+		}
+		detail.Drivers = append(detail.Drivers, InstallReportDriver{
+			InfName:    inf,
+			DeviceName: dev,
+			Class:      cls,
+			Provider:   prov,
+			Version:    ver,
+		})
+	}
+
+	rawProblems := r.ShortProblems
+	if len(rawProblems) == 0 {
+		rawProblems = r.ProblemDevices
+	}
+	for _, item := range decodeFlexArray[rawInstallReportProblemDevice](rawProblems) {
+		if len(detail.ProblemDevices) >= maxInstallReportProblemDevices {
+			break
+		}
+		name := sanitizeReportField(firstNonEmpty(item.FriendlyName, item.Name), 200)
+		cls := sanitizeReportField(firstNonEmpty(item.Class, item.ClassLower), 80)
+		status := sanitizeReportField(firstNonEmpty(item.Status, item.StatusLower), 64)
+		instID := sanitizeReportField(firstNonEmpty(item.InstanceId, item.InstanceID), 256)
+		if name == "" && instID == "" {
+			continue
+		}
+		detail.ProblemDevices = append(detail.ProblemDevices, InstallReportProblemDevice{
+			Name:       name,
+			Class:      cls,
+			Status:     status,
+			InstanceID: instID,
+		})
+	}
+
+	var rawLog string
+	if r.ShortSetupErr != nil {
+		rawLog = *r.ShortSetupErr
+	} else if r.SetupErrLog != nil {
+		rawLog = *r.SetupErrLog
+	}
+	detail.SetupErrLog = sanitizeReportLog(rawLog, maxInstallReportSetupErrBytes)
+	return detail
 }
 
 // sanitizeReportHostname keeps only safe ASCII hostname characters up to 64 bytes.
@@ -39,6 +221,16 @@ func sanitizeReportHostname(raw string) string {
 		}
 	}
 	return b.String()
+}
+
+// sanitizeReportSerial trims, drops SMBIOS/DMI placeholders and keeps safe
+// printable characters up to 128 runes.
+func sanitizeReportSerial(raw string) string {
+	clean := cleanSMBIOSValue(sanitizeReportField(raw, 128))
+	if clean == "" {
+		return ""
+	}
+	return clean
 }
 
 // parseHexRawMAC parses a 12-hex-digit MAC (from iPXE ${net0/mac:hexraw})
@@ -119,7 +311,7 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 	return raw, true
 }
 
-func installReportEventPath(installationID int64, osKind, hostname string) string {
+func installReportEventPath(installationID int64, osKind, hostname, serial string) string {
 	q := url.Values{}
 	if installationID > 0 {
 		q.Set("installation", strconv.FormatInt(installationID, 10))
@@ -130,10 +322,34 @@ func installReportEventPath(installationID int64, osKind, hostname string) strin
 	if hostname != "" {
 		q.Set("host", hostname)
 	}
+	if serial != "" {
+		q.Set("serial", serial)
+	}
 	if encoded := q.Encode(); encoded != "" {
 		return "/boot/install-report?" + encoded
 	}
 	return "/boot/install-report"
+}
+
+func resolveInstallReportSerial(ctx context.Context, publisher *Publisher, store InstallReportTokenStore, mac, remoteAddr, reported string) string {
+	if clean := sanitizeReportSerial(reported); clean != "" {
+		return clean
+	}
+	if publisher != nil {
+		if id, ok := publisher.OSDrivers().LookupHello(mac, remoteAddr); ok {
+			if clean := sanitizeReportSerial(id.Serial); clean != "" {
+				return clean
+			}
+		}
+	}
+	if lookup, ok := store.(InstallReportHelloSerialLookup); ok {
+		if raw, found, err := lookup.LookupRecentHelloSerial(ctx, mac); err == nil && found {
+			if clean := sanitizeReportSerial(raw); clean != "" {
+				return clean
+			}
+		}
+	}
+	return ""
 }
 
 func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerFunc {
@@ -173,9 +389,17 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 				http.Error(w, "invalid json", http.StatusBadRequest)
 				return
 			}
-		} else {
+		}
+		if strings.TrimSpace(req.Token) == "" {
 			req.Token = r.URL.Query().Get("t")
-			req.Hostname = r.URL.Query().Get("h")
+		}
+		rawHost := firstNonEmpty(req.Hostname, req.ShortHostname)
+		if strings.TrimSpace(rawHost) == "" {
+			rawHost = r.URL.Query().Get("h")
+		}
+		rawSerial := firstNonEmpty(req.Serial, req.ShortSerial)
+		if strings.TrimSpace(rawSerial) == "" {
+			rawSerial = r.URL.Query().Get("s")
 		}
 		tokenHash, ok := HashInstallReportToken(req.Token)
 		if !ok {
@@ -190,11 +414,25 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 		}
 		switch result {
 		case InstallReportConsumed:
-			host := sanitizeReportHostname(req.Hostname)
+			host := sanitizeReportHostname(rawHost)
+			serial := resolveInstallReportSerial(r.Context(), publisher, store, tok.MAC, r.RemoteAddr, rawSerial)
+			if req.hasDetail() || host != "" || serial != "" {
+				if dataStore, ok := store.(InstallReportDataStore); ok {
+					_ = dataStore.SaveInstallReport(r.Context(), InstallReportRecord{
+						MAC:            tok.MAC,
+						InstallationID: tok.InstallationID,
+						OSKind:         tok.OSKind,
+						Hostname:       host,
+						Serial:         serial,
+						CreatedAt:      now,
+						Detail:         req.sanitizeDetail(),
+					})
+				}
+			}
 			if record != nil {
 				record(Event{
 					Kind:       "install_complete",
-					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host),
+					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host, serial),
 					RemoteAddr: r.RemoteAddr,
 					MAC:        tok.MAC,
 					At:         now,

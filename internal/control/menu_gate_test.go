@@ -32,11 +32,11 @@ func TestMenuIncludesGateLocalUEFIExitAndMACChoice(t *testing.T) {
 	}
 	script := string(raw)
 
-	if menuLook != "pult-7" {
-		t.Fatalf("menuLook = %q, want pult-7", menuLook)
+	if menuLook != "pult-8" {
+		t.Fatalf("menuLook = %q, want pult-8", menuLook)
 	}
 	for _, want := range []string{
-		"# omb:look pult-7\n",
+		"# omb:look pult-8\n",
 		"set omb_gate menu\n",
 		"chain --autofree gate?mac=${netX/mac}&platform=${platform} || echo -n\n",
 		"iseq ${omb_gate} local && goto local || echo -n\n",

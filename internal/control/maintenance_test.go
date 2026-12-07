@@ -170,10 +170,11 @@ func TestMaintenanceEnableAndDisableHandlers(t *testing.T) {
 	// Enable storage maintenance as admin
 	form := url.Values{
 		"csrf":       {csrf},
-		"scope":      {"storage"},
-		"storage_id": {"2"},
-		"reason":     {"Обновление NAS"},
-		"return_to":  {"/storages"},
+		"scope":          {"storage"},
+		"storage_id":     {"2"},
+		"reason":         {"Обновление NAS"},
+		"return_to":      {"/storages"},
+		"admin_password": {testAdminConfirmPassword},
 	}
 	req := httptest.NewRequest("POST", "/maintenance/enable", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -216,7 +217,7 @@ func TestMaintenanceEnableAndDisableHandlers(t *testing.T) {
 	}
 
 	// Validation errors
-	badForm := url.Values{"csrf": {csrf}, "scope": {"image"}, "storage_id": {"2"}}
+	badForm := url.Values{"csrf": {csrf}, "scope": {"image"}, "storage_id": {"2"}, "admin_password": {testAdminConfirmPassword}}
 	req = httptest.NewRequest("POST", "/maintenance/enable", strings.NewReader(badForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})

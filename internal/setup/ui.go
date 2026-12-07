@@ -179,7 +179,7 @@ func (u *UI) SummaryBox(opts Options, mgmtIface string) {
 		fmt.Fprintf(u.Out, "  %s %s\n", lbl, val)
 	}
 
-	row(u.t("Веб-панель", "Web panel"), u.white("https://"+opts.ManagementIP+":8443"), mgmtIface)
+	row(u.t("Веб-панель", "Web panel"), u.white(FormatWebURL(opts.ManagementIP, opts.WebPort)), mgmtIface)
 	row(u.t("Администратор", "Admin user"), "admin", u.t("язык: "+opts.Lang, "lang: "+opts.Lang))
 
 	if opts.SkipPXE || opts.PXEInterface == "none" || opts.DHCPMode == "skip" {
@@ -250,7 +250,7 @@ func (u *UI) stepMessage(step, fallback string) string {
 
 // ReadyBanner prints the final READY / ГОТОВО block after successful installation.
 func (u *UI) ReadyBanner(opts Options) {
-	url := fmt.Sprintf("https://%s:8443", opts.ManagementIP)
+	url := FormatWebURL(opts.ManagementIP, opts.WebPort)
 	fmt.Fprintf(u.Out, "\n%s %s\n\n",
 		u.okBadge(" "+u.t("ГОТОВО", "READY")+" "),
 		u.white(u.t("oh my boot_ установлен и запущен", "oh my boot_ is installed and running")),
@@ -273,10 +273,14 @@ func (u *UI) ReadyBanner(opts Options) {
 }
 
 // UFWWarning prints a concise amber warning when UFW is active after installation.
-func (u *UI) UFWWarning() {
+func (u *UI) UFWWarning(webPort ...int) {
+	port := DefaultWebPort
+	if len(webPort) > 0 && webPort[0] != 0 {
+		port = webPort[0]
+	}
 	fmt.Fprintln(u.Out)
-	u.Warn(u.t(
-		"UFW активен: откройте порты — Management: 8443/tcp; PXE: 67,69,4011/udp, 8080,445/tcp",
-		"UFW is active: allow ports — Management: 8443/tcp; PXE: 67,69,4011/udp, 8080,445/tcp",
-	))
+	u.Warn(fmt.Sprintf(u.t(
+		"UFW активен: откройте порты — Management: %d/tcp; PXE: 67,69,4011/udp, 8080,445/tcp",
+		"UFW is active: allow ports — Management: %d/tcp; PXE: 67,69,4011/udp, 8080,445/tcp",
+	), port))
 }

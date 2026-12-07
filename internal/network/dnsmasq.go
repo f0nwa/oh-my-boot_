@@ -9,7 +9,7 @@ import (
 
 // RenderDnsmasq produces a complete PXE-only dnsmasq configuration.
 func RenderDnsmasq(c Config) (string, error) {
-	return RenderDnsmasqWithHosts(c, "/var/lib/omb-dhcp/hosts")
+	return RenderDnsmasqWithHosts(c, "/var/lib/omb/dhcp/hosts")
 }
 
 // RenderDnsmasqWithHosts lets Agent use its configured hosts file in tests.

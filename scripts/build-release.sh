@@ -422,11 +422,15 @@ if [[ "$apply_arg" != none ]]; then
         [[ "$state" == active ]] || { echo "Service $svc is $state" >&2; exit 1; }
     done
     echo "SERVICES: 7/7 active"
-    code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$apply_arg:8443/login")
-    [[ "$code" == 200 ]] || { echo "HTTPS /login returned $code" >&2; exit 1; }
-    echo "HTTPS_LOGIN: $code"
-    cur_sha=$(sudo sha256sum /var/lib/omb-deployment/current.deb | awk '{print $1}')
-    pkg_sha=$(sudo cat /var/lib/omb-deployment/PACKAGE_SHA256)
+    control_listen=$(sudo awk -F= '/^[[:space:]]*OMB_CONTROL_LISTEN[[:space:]]*=/{sub(/^[^=]*=/, ""); gsub(/^[[:space:]"'\'']+|[[:space:]"'\'']+$/, ""); print; exit}' /etc/omb/control.env 2>/dev/null || true)
+    [[ -n "$control_listen" ]] || control_listen="$apply_arg:8443"
+    code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$control_listen/login")
+    [[ "$code" == 200 ]] || { echo "HTTPS /login ($control_listen) returned $code" >&2; exit 1; }
+    echo "HTTPS_LOGIN: $code ($control_listen)"
+    state_dir=/var/lib/omb/deployment
+    [ -d "$state_dir" ] || state_dir=/var/lib/omb-deployment
+    cur_sha=$(sudo sha256sum "$state_dir/current.deb" | awk '{print $1}')
+    pkg_sha=$(sudo cat "$state_dir/PACKAGE_SHA256")
     [[ "$cur_sha" == "$pkg_sha" ]] || { echo "current.deb SHA mismatch" >&2; exit 1; }
     echo "CURRENT_DEB: OK ($cur_sha)"
 fi

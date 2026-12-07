@@ -15,9 +15,15 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"omb/internal/localstorage"
 )
 
-var validInterfaceNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+var (
+	validInterfaceNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+	wizardCheckTCPPort   = CheckTCPPortFree
+	wizardDiscoverDisks  = localstorage.DiscoverDisks
+)
 
 // ReadPasswordTTY reads a line from a TTY file descriptor with terminal echo disabled
 // and always restores the original termios settings before returning.
@@ -162,8 +168,8 @@ func RunWizard(
 	ui.Lang = opts.Lang
 	ui.OK(ui.t("Язык", "Language"), ui.t("Русский", "English"), "")
 
-	// Step 1: Management IP (Web panel HTTPS :8443)
-	ui.StepTitle(1, 5, ui.t("Адрес веб-панели управления (HTTPS :8443)", "Web control panel address (HTTPS :8443)"))
+	// Step 1: Management IP and HTTPS port
+	ui.StepTitle(1, 5, ui.t("Адрес и порт веб-панели управления (HTTPS)", "Web control panel address and port (HTTPS)"))
 	var mgmtAddr netip.Addr
 	var mgmtIface string
 
@@ -221,7 +227,46 @@ func RunWizard(
 		}
 	}
 	opts.ManagementIP = mgmtAddr.String()
-	ui.OK(ui.t("Веб-панель", "Web panel"), "https://"+opts.ManagementIP+":8443", mgmtIface)
+
+	defaultPort := EffectiveWebPort(preset.WebPort)
+	if defaultPort == 443 {
+		if err := wizardCheckTCPPort(fmt.Sprintf("%s:443", opts.ManagementIP)); errors.Is(err, syscall.EADDRINUSE) {
+			ui.Warn(ui.t(
+				"Порт TCP 443 уже занят другим процессом — по умолчанию предложен 8443.",
+				"TCP port 443 is already in use — defaulting to 8443.",
+			))
+			defaultPort = 8443
+		}
+	}
+	for {
+		ui.Prompt(ui.t("Порт HTTPS (443 или 1024–65535)", "HTTPS port (443 or 1024–65535)"), strconv.Itoa(defaultPort))
+		ans, err := readLine()
+		if err != nil {
+			return Options{}, false, err
+		}
+		if ans == "" {
+			ans = strconv.Itoa(defaultPort)
+		}
+		p, err := strconv.Atoi(ans)
+		if err != nil {
+			ui.Error(ui.t("Введите номер TCP-порта (например, 443 или 8443).", "Enter a TCP port number (for example, 443 or 8443)."))
+			continue
+		}
+		if err := ValidateWebPort(p); err != nil {
+			ui.Error(ui.t(
+				"Допустим порт 443 или свободный порт 1024–65535 (кроме 8080, 445, 2022, 5432).",
+				"Allowed ports: 443 or 1024–65535 (excluding 8080, 445, 2022, 5432).",
+			))
+			continue
+		}
+		if err := wizardCheckTCPPort(fmt.Sprintf("%s:%d", opts.ManagementIP, p)); errors.Is(err, syscall.EADDRINUSE) {
+			ui.Error(fmt.Sprintf(ui.t("Порт TCP %d уже занят на этом сервере. Выберите другой.", "TCP port %d is already in use on this server. Choose another."), p))
+			continue
+		}
+		opts.WebPort = p
+		break
+	}
+	ui.OK(ui.t("Веб-панель", "Web panel"), FormatWebURL(opts.ManagementIP, opts.WebPort), mgmtIface)
 
 	// Step 2: Admin password
 	ui.StepTitle(2, 5, ui.t("Пароль первого администратора (admin)", "First administrator password (admin)"))
@@ -419,6 +464,79 @@ func RunWizard(
 		}
 	}
 
+	// Optional step: choose data directory when additional mounted disks are detected
+	if opts.DataDir == "" {
+		if disks, err := wizardDiscoverDisks(); err == nil {
+			var extra []localstorage.MountedDisk
+			for _, d := range disks {
+				if !d.IsRoot {
+					extra = append(extra, d)
+				}
+			}
+			if len(extra) > 0 {
+				fmt.Fprintln(out)
+				fmt.Fprintf(out, "  %s\n", ui.t("Обнаружены дополнительные диски для хранения данных OMB (ISO, WinPE, драйверы, Ubuntu):", "Additional mounted disks detected for OMB data (ISO, WinPE, drivers, Ubuntu):"))
+				for i, d := range extra {
+					label := fmt.Sprintf("%-14s %-6s %s %.1f GiB / %.1f GiB",
+						ui.white(d.MountPoint), d.FSType, ui.t("свободно", "free"),
+						float64(d.FreeBytes)/(1<<30), float64(d.TotalBytes)/(1<<30))
+					note := ""
+					if i == 0 {
+						note = "(" + ui.t("рекомендуется", "recommended") + ")"
+					}
+					ui.OptionLine(i+1, label, note, false)
+				}
+				sysIdx := len(extra) + 1
+				manualIdx := len(extra) + 2
+				ui.OptionLine(sysIdx, ui.t("Системный диск (стандартные пути /var/lib/omb/images/iso и /srv/omb/tftp)", "System disk (default paths /var/lib/omb/images/iso and /srv/omb/tftp)"), "", false)
+				ui.OptionLine(manualIdx, ui.t("Указать свой путь вручную", "Enter a custom path manually"), "", false)
+				fmt.Fprintln(out)
+				for {
+					defDir := strings.TrimRight(extra[0].MountPoint, "/") + "/omb"
+					ui.Prompt(ui.t("Каталог данных OMB", "OMB data directory"), fmt.Sprintf("1 — %s", defDir))
+					ans, err := readLine()
+					if err != nil {
+						return Options{}, false, err
+					}
+					if ans == "" || ans == "1" {
+						opts.DataDir = defDir
+						break
+					}
+					if idx, err := strconv.Atoi(ans); err == nil {
+						if idx >= 1 && idx <= len(extra) {
+							opts.DataDir = strings.TrimRight(extra[idx-1].MountPoint, "/") + "/omb"
+							break
+						}
+						if idx == sysIdx {
+							opts.DataDir = ""
+							break
+						}
+						if idx == manualIdx {
+							ui.Prompt(ui.t("Введите абсолютный путь (например, /data/omb)", "Enter an absolute path (for example, /data/omb)"), "")
+							custom, err := readLine()
+							if err != nil {
+								return Options{}, false, err
+							}
+							clean, err := localstorage.ValidateHostPath(custom)
+							if err != nil {
+								ui.Error(fmt.Sprintf("%s: %v", ui.t("Некорректный путь", "Invalid path"), err))
+								continue
+							}
+							opts.DataDir = clean
+							break
+						}
+					}
+					ui.Error(fmt.Sprintf("%s (1–%d).", ui.t("Введите номер из списка", "Enter a number from the list"), manualIdx))
+				}
+				if opts.DataDir != "" {
+					ui.OK(ui.t("Каталог данных", "Data directory"), opts.DataDir, "")
+				} else {
+					ui.OK(ui.t("Каталог данных", "Data directory"), ui.t("системный диск", "system disk"), "")
+				}
+			}
+		}
+	}
+
 	// Step 5: Summary & confirm
 	ui.SummaryBox(opts, mgmtIface)
 	for {
@@ -454,6 +572,10 @@ func ResolveNonInteractive(opts Options, ifaces []NetIface, passwordStdin io.Rea
 	if err != nil || !mgmtAddr.Is4() {
 		return Options{}, fmt.Errorf("invalid --management-ip %q: must be an IPv4 address", opts.ManagementIP)
 	}
+	opts.WebPort = EffectiveWebPort(opts.WebPort)
+	if err := ValidateWebPort(opts.WebPort); err != nil {
+		return Options{}, fmt.Errorf("invalid --web-port: %w", err)
+	}
 
 	if readPasswordStdin {
 		if passwordStdin == nil {
@@ -472,6 +594,14 @@ func ResolveNonInteractive(opts Options, ifaces []NetIface, passwordStdin io.Rea
 	}
 	if err := validatePassword(opts.AdminPassword); err != nil {
 		return Options{}, fmt.Errorf("invalid admin password: %w", err)
+	}
+
+	if opts.DataDir != "" {
+		clean, err := localstorage.ValidateHostPath(opts.DataDir)
+		if err != nil {
+			return Options{}, fmt.Errorf("invalid --data-dir %q: %w", opts.DataDir, err)
+		}
+		opts.DataDir = clean
 	}
 
 	if opts.InstallMode == "" {

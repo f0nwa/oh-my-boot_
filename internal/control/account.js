@@ -3,6 +3,25 @@
 
   var dialog = document.getElementById('account-password-dialog');
   var fsPwDialog = document.getElementById('account-fs-password-dialog');
+  var languageSelect = document.getElementById('account-language');
+
+  if (languageSelect) {
+    var languageForm = languageSelect.form;
+    var languageSave = languageForm.querySelector('button[type="submit"]');
+    var savedLanguage = languageSelect.querySelector('option[selected]').value;
+
+    function syncLanguageSave() {
+      languageSave.disabled = languageSelect.value === savedLanguage;
+    }
+
+    languageSelect.addEventListener('change', syncLanguageSave);
+    window.addEventListener('pageshow', syncLanguageSave);
+    languageForm.addEventListener('submit', function (event) {
+      syncLanguageSave();
+      if (languageSave.disabled) event.preventDefault();
+    });
+    syncLanguageSave();
+  }
 
   function validateConfirm() {
     if (!dialog) return;

@@ -49,6 +49,7 @@ func defaultRecoveryConfig() RecoveryConfig {
 type StorageRecovery struct {
 	SMB        *SMBManager
 	NFS        *NFSManager
+	Local      *LocalMountManager
 	Windows    *WindowsISOManager
 	ConfigPath string
 
@@ -161,6 +162,13 @@ func (r *StorageRecovery) RunOnce(ctx context.Context) RecoveryStatus {
 			problems = append(problems, err)
 		}
 	}
+	if r.Local != nil {
+		done, err := r.Local.RecoverMounts(ctx)
+		actions = append(actions, done...)
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
 	if len(problems) == 0 && r.Windows != nil {
 		done, err := r.Windows.RecoverProfiles(ctx)
 		actions = append(actions, done...)
@@ -211,13 +219,18 @@ func (m *SMBManager) RecoverMounts(ctx context.Context) ([]string, error) {
 	if m.Systemctl == nil {
 		return nil, fmt.Errorf("SMB mount manager is not configured")
 	}
-	creds, err := filepath.Glob(filepath.Join(m.CredentialsDir, "*.cred"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(creds)
 	var actions []string
 	var problems []error
+	if updated, err := m.ensureIOCharsetUTF8Locked(ctx); err != nil {
+		problems = append(problems, err)
+	} else if updated > 0 {
+		actions = append(actions, fmt.Sprintf("added iocharset=utf8 to %d SMB mount unit(s)", updated))
+	}
+	creds, err := filepath.Glob(filepath.Join(m.CredentialsDir, "*.cred"))
+	if err != nil {
+		return actions, errors.Join(append(problems, err)...)
+	}
+	sort.Strings(creds)
 	for _, cred := range creds {
 		key := strings.TrimSuffix(filepath.Base(cred), ".cred")
 		if key == "" || strings.ContainsAny(key, "/\\") {

@@ -12,6 +12,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,8 +23,8 @@ import (
 )
 
 const (
-	MaxISOBytes           int64 = 32 << 30
-	streamSpaceCheckChunk int64 = 32 << 20
+	MaxISOBytes           int64  = 32 << 30
+	streamSpaceCheckChunk int64  = 32 << 20
 	streamSpaceHeadroom   uint64 = 16 << 20
 )
 
@@ -169,6 +170,10 @@ func ListFolders(root string) ([]string, error) {
 	folders := []string{""}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != root && isSkippableWalkError(walkErr) {
+				log.Printf("omb-images: list folders skipping unreadable path %s: %v", path, walkErr)
+				return nil
+			}
 			return walkErr
 		}
 		if path == root || !entry.IsDir() {
@@ -231,7 +236,7 @@ func ReceiveImageWithOptions(ctx context.Context, root, folder, name, expectedKi
 	destination := filepath.Join(directory, name)
 	if _, err := os.Lstat(destination); err == nil {
 		return UploadResult{}, ErrISOExists
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return UploadResult{}, err
 	}
 	temp, err := os.CreateTemp(directory, ".omb-upload-*.part")

@@ -54,7 +54,7 @@ func (m *WindowsISOManager) PrepareAnswer(_ context.Context, req WindowsAnswerRe
 	final := filepath.Join(parent, req.SHA256)
 	if _, err := os.Lstat(final); err == nil {
 		return m.checkAnswerAssets(check)
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := stageVersionedAnswer(parent, req.SHA256, req.XML); err != nil {

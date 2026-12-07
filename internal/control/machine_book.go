@@ -20,8 +20,12 @@ type MachineInfo struct {
 	FirstSeen, LastSeen   time.Time
 	LastIP, Firmware      string
 	Manufacturer, Product string // from SMBIOS, reported by the menu
+	Version               string // SMBIOS Type 1 version (e.g. Lenovo ThinkPad model name)
 	Serial, UUID          string
 	DetectedAt            *time.Time
+	OSHostname            string
+	OSHostnameOS          string
+	OSHostnameAt          *time.Time
 	Name, Note            string
 	ManufacturerOverride  string
 	ProductOverride       string
@@ -45,8 +49,12 @@ type MachineSeen struct {
 	MAC, IP, Firmware     string
 	At                    time.Time
 	Manufacturer, Product string
+	Version               string
 	Serial, UUID          string
 	DetectedAt            time.Time // zero without a hello report
+	OSHostname            string
+	OSHostnameOS          string
+	OSHostnameAt          time.Time // zero without an install_complete report
 }
 
 // MachineEdit is what a person may change about a machine.
@@ -134,30 +142,52 @@ func machineLabel(info *MachineInfo, mac string) string {
 	return ""
 }
 
+func cleanMachineSMBIOS(v string) string {
+	v = strings.TrimSpace(v)
+	// Placeholders firmware fills in when nobody set the field.
+	switch strings.ToLower(v) {
+	case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "system version", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
+		return ""
+	}
+	return v
+}
+
 // helloDetails reads a /boot/hello request logged by Boot.
-func helloDetails(e boot.Event) (manufacturer, product, serial, uuid string, ok bool) {
+func helloDetails(e boot.Event) (manufacturer, product, version, serial, uuid string, ok bool) {
 	if e.Kind != "hello" {
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
 	_, raw, _ := strings.Cut(e.Path, "?")
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
-	clean := func(v string) string {
-		v = strings.TrimSpace(v)
-		// Placeholders firmware fills in when nobody set the field.
-		switch strings.ToLower(v) {
-		case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
-			return ""
-		}
-		return v
+	return cleanMachineSMBIOS(q.Get("manufacturer")), cleanMachineSMBIOS(q.Get("product")), cleanMachineSMBIOS(q.Get("version")), cleanMachineSMBIOS(q.Get("serial")), cleanMachineSMBIOS(q.Get("uuid")), true
+}
+
+// installCompleteDetails reads hostname, OS kind and optional serial number
+// from a persisted install_complete event logged by Boot.
+func installCompleteDetails(e boot.Event) (hostname, osKind, serial string, ok bool) {
+	if e.Kind != "install_complete" {
+		return "", "", "", false
 	}
-	return clean(q.Get("manufacturer")), clean(q.Get("product")), clean(q.Get("serial")), clean(q.Get("uuid")), true
+	_, raw, _ := strings.Cut(e.Path, "?")
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", "", "", false
+	}
+	hostname = strings.TrimSpace(q.Get("host"))
+	osKind = strings.ToLower(strings.TrimSpace(q.Get("os")))
+	serial = cleanMachineSMBIOS(q.Get("serial"))
+	if hostname == "" && serial == "" {
+		return "", "", "", false
+	}
+	return hostname, osKind, serial, true
 }
 
 // machinesSeen sums up the logs per MAC for the book: the latest IP and
-// firmware from the machine rows and the latest hello report.
+// firmware from the machine rows, the latest hello report and the latest
+// install_complete hostname/serial report.
 func machinesSeen(rows []machineRow, httpEvents []boot.Event) []MachineSeen {
 	byMAC := map[string]*MachineSeen{}
 	for _, row := range rows {
@@ -166,16 +196,40 @@ func machinesSeen(rows []machineRow, httpEvents []boot.Event) []MachineSeen {
 		}
 		byMAC[row.MAC] = &MachineSeen{MAC: row.MAC, IP: row.IP, Firmware: row.Firmware, At: row.LastSeen}
 	}
+	reportSerialByMAC := map[string]struct {
+		serial string
+		at     time.Time
+	}{}
 	for _, e := range httpEvents {
 		seen, ok := byMAC[e.MAC]
 		if !ok {
 			continue
 		}
-		manufacturer, product, serial, uuid, ok := helloDetails(e)
-		if !ok || !e.At.After(seen.DetectedAt) {
+		if manufacturer, product, version, serial, uuid, ok := helloDetails(e); ok {
+			if e.At.After(seen.DetectedAt) {
+				seen.Manufacturer, seen.Product, seen.Version, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, version, serial, uuid, e.At
+			}
 			continue
 		}
-		seen.Manufacturer, seen.Product, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, serial, uuid, e.At
+		if host, osKind, serial, ok := installCompleteDetails(e); ok {
+			if host != "" && e.At.After(seen.OSHostnameAt) {
+				seen.OSHostname, seen.OSHostnameOS, seen.OSHostnameAt = host, osKind, e.At
+			}
+			if serial != "" {
+				prev := reportSerialByMAC[e.MAC]
+				if e.At.After(prev.at) {
+					reportSerialByMAC[e.MAC] = struct {
+						serial string
+						at     time.Time
+					}{serial: serial, at: e.At}
+				}
+			}
+		}
+	}
+	for mac, rep := range reportSerialByMAC {
+		if seen := byMAC[mac]; seen != nil && seen.Serial == "" && rep.serial != "" {
+			seen.Serial = rep.serial
+		}
 	}
 	out := make([]MachineSeen, 0, len(byMAC))
 	for _, seen := range byMAC {
@@ -185,8 +239,8 @@ func machinesSeen(rows []machineRow, httpEvents []boot.Event) []MachineSeen {
 }
 
 // machineBookCache keeps the book in memory between page loads and writes
-// only what changed: a new machine, a new hello report, or a last-seen time
-// that moved by more than a minute.
+// only what changed: a new machine, a new hello/install_complete report, or a
+// last-seen time that moved by more than a minute.
 type machineBookCache struct {
 	mu      sync.Mutex
 	written map[string]MachineSeen
@@ -201,7 +255,7 @@ func (c *machineBookCache) changed(seen []MachineSeen) []MachineSeen {
 	var out []MachineSeen
 	for _, s := range seen {
 		old, ok := c.written[s.MAC]
-		if ok && s.At.Sub(old.At) < time.Minute && s.IP == old.IP && s.Firmware == old.Firmware && !s.DetectedAt.After(old.DetectedAt) {
+		if ok && s.At.Sub(old.At) < time.Minute && s.IP == old.IP && s.Firmware == old.Firmware && !s.DetectedAt.After(old.DetectedAt) && !s.OSHostnameAt.After(old.OSHostnameAt) && s.OSHostname == old.OSHostname && s.Serial == old.Serial {
 			continue
 		}
 		out = append(out, s)

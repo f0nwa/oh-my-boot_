@@ -26,7 +26,7 @@ On UEFI, iPXE fetches `autoexec.ipxe` over TFTP and tries to open the menu using
 
 Next, iPXE contacts `omb-boot` over HTTP (`:8080`):
 
-- sends `/boot/hello` with MAC address, platform (`pcbios` or `efi`), manufacturer, model, and serial number (when exposed by SMBIOS);
+- sends `/boot/hello` with MAC address, platform (`pcbios` or `efi`), manufacturer, model (`product`), SMBIOS model version (`version`, critical for Lenovo ThinkPad), and serial number (when exposed by SMBIOS);
 - downloads the published `/boot/menu.ipxe` script.
 
 The client displays the oh my boot_ text menu with a fallback timer to the local disk. Operator selections are recorded via `/boot/choice` in `boot_events`.
@@ -42,8 +42,12 @@ The next steps depend on the chosen boot type:
 
 1. iPXE downloads `/assets/windows/wimboot`, `BCD`, `boot.sdi`, `boot.wim` (base or with injected WinPE drivers), and `omb-setup.cmd` over HTTP.
 2. `wimboot` hands off execution to WinPE in RAM.
-3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default) and maps the read-only Samba share `\\<OMB-IP>\ombwinpe\<token>` as drive `I:` (where the ISO is loop-mounted read-only).
-4. If an answer file is attached, the script copies it to `X:\autounattend.xml`, launches `I:\setup.exe`, and executes the configured post-exit action (reboot, shutdown, or command prompt).
+3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default) and maps the read-only Samba share `\\<OMB-IP>\ombwinpe` as drive `Y:` (containing both loop-mounted ISOs and OS driver packs under `Y:\os-drivers\...`).
+4. When serving the answer file (or `/boot/os-drivers-answer.xml` for manual installs), `omb-boot` dynamically injects `<DriverPaths>` (`offlineServicing`) for `_common` and SMBIOS-matched model packs, the UEFI boot-order command, and the self-deleting `OMBReport` task. On first Windows boot, `OMBReport` posts a JSON report (problem PnP devices, OEM drivers, `setuperr.log` tail) to the machine card and removes itself.
+
+### Custom WinPE (as-is)
+
+For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), iPXE loads clean `wimboot` + `boot.wim` without replacing `winpeshl.ini` or running `omb-setup.cmd`.
 
 ### Strelec service image (`SSTR`)
 

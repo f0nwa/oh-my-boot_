@@ -69,7 +69,7 @@ func TestLibraryDoesNotInferTypeFromFilename(t *testing.T) {
 	s, store, _ := downloadsServer(t)
 	setTestInspection(s, store, "ubuntu-arm64-strelec.iso", "windows")
 	page := libraryGet(t, s, "/images")
-	if strings.Contains(page, "Тип по имени файла") || !strings.Contains(page, ">Образ</a></th>") || !strings.Contains(page, `<td class="nowrap">Windows<br>`) {
+	if strings.Contains(page, "Тип по имени файла") || !strings.Contains(page, ">Образ</a></th>") || !strings.Contains(page, `<td class="nowrap col-mid">Windows<br>`) {
 		t.Fatal("library still guesses the type from a name")
 	}
 }
@@ -140,11 +140,14 @@ func TestInspectionPersistsContentResultAndInvalidatesAfterReplacement(t *testin
 			}
 			page := libraryGet(t, s, "/images")
 			row := imageHTMLRow(t, page, "ubuntu-arm64-renamed.iso")
-			wantCell := `<td class="nowrap">` + tc.label + "</td>"
+			wantCell := `<td class="nowrap col-mid">` + tc.label + "</td>"
 			if tc.label == "Windows" || tc.label == "WinPE Strelec" {
-				wantCell = `<td class="nowrap">` + tc.label + "<br>"
+				wantCell = `<td class="nowrap col-mid">` + tc.label + "<br>"
 			} else if tc.label == "Не проверен" {
-				wantCell = `<td class="nowrap"><span class="muted">Не проверен</span>`
+				wantCell = `<td class="nowrap col-mid"><form method="post" action="/images/iso/inspect" class="inspect-inline-form"`
+				if strings.Contains(row, `<td class="nowrap col-mid"><span class="muted">Не проверен</span>`) {
+					t.Fatalf("unexpected uninspected label next to inspect button in row: %s", row)
+				}
 			}
 			if !strings.Contains(row, wantCell) {
 				t.Fatalf("missing type %s in row: %s", tc.label, row)

@@ -21,8 +21,29 @@ type Publisher struct {
 	maintenance         *MaintenanceManager
 	access              *AccessPolicyManager
 	afterInstall        *AfterInstallManager
+	osDrivers           *OSDriversManager
 	localBootStore      LocalBootStore
 	installReportTokens InstallReportTokenStore
+}
+
+// SetOSDrivers attaches the OS drivers policy manager.
+func (p *Publisher) SetOSDrivers(m *OSDriversManager) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.osDrivers = m
+	p.mu.Unlock()
+}
+
+// OSDrivers returns the attached OS drivers policy manager, if any.
+func (p *Publisher) OSDrivers() *OSDriversManager {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.osDrivers
 }
 
 // SetInstallReportTokenStore attaches the store for single-use install report tokens.

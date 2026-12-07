@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -209,7 +210,7 @@ func (m *DriverManager) Import(ctx context.Context, src io.Reader, size int64) (
 			return drivers.Inventory{}, err
 		}
 		return inventory, nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return drivers.Inventory{}, err
 	}
 	data, err := json.Marshal(inventory)

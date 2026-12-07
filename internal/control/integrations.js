@@ -7,7 +7,7 @@
     for (var i = 0; i < fields.length; i++) {
       var el = fields[i];
       var name = el.getAttribute("name") || "";
-      if (!name || name === "csrf" || name === "test_username" || name === "enable_now") {
+      if (!name || name === "csrf" || name === "test_username" || name === "enable_now" || name === "admin_password" || name === "confirm_token") {
         continue;
       }
       if (el.type === "checkbox" || el.type === "radio") {
@@ -27,8 +27,9 @@
 
     function sync() {
       var dirty = snapshotForm(form) !== initial;
+      var confirmOK = !window.OMBAdminConfirm || window.OMBAdminConfirm.isValid(form);
       for (var i = 0; i < saveBtns.length; i++) {
-        saveBtns[i].disabled = !dirty;
+        saveBtns[i].disabled = !(dirty && confirmOK);
       }
     }
 
@@ -86,6 +87,7 @@
       var fd = new FormData(form);
       var body = new URLSearchParams();
       fd.forEach(function (val, key) {
+        if (key === "admin_password" || key === "confirm_token") return;
         body.append(key, String(val));
       });
       btn.disabled = true;
@@ -119,10 +121,59 @@
     });
   }
 
+  function wireToggleDialog() {
+    var dialog = document.getElementById("integration-toggle-dialog");
+    if (!dialog) return;
+    var form = document.getElementById("integration-toggle-form");
+    var titleEl = document.getElementById("integration-toggle-title");
+    var descEl = document.getElementById("integration-toggle-desc");
+    var zoneEl = document.getElementById("integration-toggle-zone");
+    var enabledEl = document.getElementById("integration-toggle-enabled");
+    var submitEl = document.getElementById("integration-toggle-submit");
+
+    document.querySelectorAll("[data-integration-toggle-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var action = btn.getAttribute("data-action") || "";
+        var enabled = btn.getAttribute("data-enabled") || "0";
+        var kind = btn.getAttribute("data-kind") || "danger";
+        var token = btn.getAttribute("data-token") || "";
+        if (form) form.setAttribute("action", action);
+        if (enabledEl) enabledEl.value = enabled;
+        if (titleEl) titleEl.textContent = btn.getAttribute("data-title") || "";
+        if (descEl) descEl.textContent = btn.getAttribute("data-desc") || "";
+        if (zoneEl) {
+          zoneEl.className = kind === "warn" ? "admin-confirm-warn" : "sb-danger-zone";
+        }
+        if (submitEl) {
+          submitEl.textContent = btn.getAttribute("data-btn") || "";
+          submitEl.className = kind === "warn" ? "btn btn-primary" : "btn btn-danger";
+        }
+        if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.setExpected === "function") {
+          window.OMBAdminConfirm.setExpected(dialog, token);
+        }
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+      });
+    });
+    dialog.querySelectorAll("[data-dialog-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (typeof dialog.close === "function") {
+          dialog.close();
+        } else {
+          dialog.removeAttribute("open");
+        }
+      });
+    });
+  }
+
   var ldapGate = wireDirtySubmitGate(document.getElementById("ldap-config-form"));
   var kcGate = wireDirtySubmitGate(document.getElementById("keycloak-config-form"));
   wireDialog("data-ldap-config-open", "ldap-config-dialog", ldapGate);
   wireDialog("data-keycloak-config-open", "keycloak-config-dialog", kcGate);
+  wireToggleDialog();
   wireTestButton("ldap-test-btn", "ldap-config-form", "/integrations/ldap/test", "ldap-test-result");
   wireTestButton("keycloak-test-btn", "keycloak-config-form", "/integrations/keycloak/test", "keycloak-test-result");
 })();

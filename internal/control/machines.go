@@ -34,9 +34,10 @@ type machineRow struct {
 	DHCPFlood      bool
 	DHCPFloodCount int
 	DHCPIgnored    bool
-	// Name and Label come from the book of machines: a person's name for
-	// the machine, and its maker and model (or network card maker).
-	Name, Label string
+	// Name, OSHostname and Label come from the book of machines: a person's name
+	// for the machine, the hostname reported by the installed OS, and its maker
+	// and model (or network card maker).
+	Name, OSHostname, Label string
 }
 
 // describeMachines puts names and labels from the book on the rows; a
@@ -51,6 +52,7 @@ func describeMachines(rows []machineRow, book map[string]MachineInfo, rules macR
 			info.Rule = rules.match(info.MAC)
 		}
 		rows[i].Name = info.Name
+		rows[i].OSHostname = info.OSHostname
 		rows[i].Label = machineLabel(&info, rows[i].MAC)
 		rows[i].DHCPIgnored = info.DHCPIgnored
 	}

@@ -172,7 +172,10 @@ func NewURLDownloadHTTPClient(insecureTLS bool, timeout time.Duration, isBlocked
 		},
 	}
 	if insecureTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true,
+		}
 	}
 	return &http.Client{
 		Transport: transport,

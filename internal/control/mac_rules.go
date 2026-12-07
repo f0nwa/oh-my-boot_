@@ -299,38 +299,17 @@ func (l macRuleList) Filtered() bool {
 }
 
 func macRuleMatches(rule MacRule, query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
-	}
-	for _, field := range []string{rule.Title, rule.Manufacturer, rule.Note} {
-		if field != "" && strings.Contains(strings.ToLower(field), q) {
-			return true
-		}
-	}
-	for _, p := range rule.NormalizedPrefixes() {
-		if strings.Contains(p, q) {
-			return true
-		}
-	}
+	prefixes := rule.NormalizedPrefixes()
+	fields := make([]string, 0, 5+len(prefixes))
+	fields = append(fields, rule.Title, rule.Manufacturer, rule.Note)
+	fields = append(fields, prefixes...)
 	switch rule.NetworkDriver {
 	case "snp":
-		if strings.Contains("snp snponly", q) || strings.Contains(strings.ToLower("прошивки (snponly)"), q) || strings.Contains(strings.ToLower(translate(langEN, "прошивки (snponly)")), q) {
-			return true
-		}
+		fields = append(fields, "snp", "snponly", "прошивки (snponly)", translate(langEN, "прошивки (snponly)"))
 	case "ipxe":
-		if strings.Contains("ipxe", q) {
-			return true
-		}
+		fields = append(fields, "ipxe")
 	}
-	if digits := macDigits(q); len(digits) >= 2 && len(digits)*3 >= len(q)*2 {
-		for _, p := range rule.NormalizedPrefixes() {
-			if strings.Contains(macDigits(p), digits) {
-				return true
-			}
-		}
-	}
-	return false
+	return matchQueryTokensWith(query, nil, prefixes, fields...)
 }
 
 // macRulesPage shows the dedicated «Машины → Правила по префиксу MAC» page.

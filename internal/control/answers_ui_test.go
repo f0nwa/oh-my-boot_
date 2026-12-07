@@ -133,7 +133,7 @@ func TestAnswerFilesCommonColumns(t *testing.T) {
 		data.UbuntuAutoinstalls = []UbuntuAutoinstallSummary{{ID: 41, Title: "Ubuntu shared", State: "validated", DiskMode: "interactive", Author: "ubuntu-creator", CreatedAt: time.Date(2026, 11, 2, 8, 15, 0, 0, time.UTC)}}
 		data.WindowsAnswerVariants[0].CreatedAt = time.Date(2026, 11, 1, 7, 30, 0, 0, time.UTC)
 		body := renderPage("answers", data)
-		tables := regexp.MustCompile(`(?s)<table class="answers-table"[^>]*>(.*?)</table>`).FindAllStringSubmatch(body, -1)
+		tables := regexp.MustCompile(`(?s)<table class="answers-table[^"]*"[^>]*>(.*?)</table>`).FindAllStringSubmatch(body, -1)
 		if len(tables) != 2 {
 			t.Fatalf("%s: got %d answer tables, want two", lang, len(tables))
 		}
@@ -296,10 +296,14 @@ func TestAnswersPageLastEditedDisplaySearchAndSort(t *testing.T) {
 			wantNotEdited = `title="Not edited">—</span>`
 			wantEditedCol = `>Changed</a></th>`
 		}
-		for _, want := range []string{wantEditedCol, wantNotEdited, "ivanov", "petrov", "2026-12-01", "creator_win", "creator_ub"} {
+		wantEditedStamp := `>` + edited.Local().Format("02.01.2006 15:04") + `</time>`
+		for _, want := range []string{wantEditedCol, wantNotEdited, wantEditedStamp, "ivanov", "petrov", "2026-12-01", "creator_win", "creator_ub"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s: /answers missing %q", lang, want)
 			}
+		}
+		if strings.Contains(body, "answer-time-hm") {
+			t.Fatalf("%s: /answers should render date and time on one line without answer-time-hm", lang)
 		}
 	}
 

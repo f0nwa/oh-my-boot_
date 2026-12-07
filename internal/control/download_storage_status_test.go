@@ -11,8 +11,15 @@ import (
 
 func downloadHTMLRow(t *testing.T, body, key string) string {
 	t.Helper()
+	id := strings.TrimPrefix(key, "install_")
+	titles := map[string]string{
+		"install_100": "Active Windows",
+		"install_101": "Draft Windows",
+		"install_102": "Healthy Windows",
+		"install_103": "Ubuntu Test",
+	}
 	for _, row := range strings.Split(body, "<tr") {
-		if strings.Contains(row, ">"+key+"</small>") {
+		if strings.Contains(row, `href="/installations/`+id+`/edit"`) || strings.Contains(row, ">"+key+"</small>") || (titles[key] != "" && strings.Contains(row, `<td class="col-name">`+titles[key])) {
 			return strings.SplitN(row, "</tr>", 2)[0]
 		}
 	}

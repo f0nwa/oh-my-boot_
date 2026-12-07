@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ func LoadOrCreateSnapshot(path, baseURL string) ([]byte, error) {
 		}
 		return contents, nil
 	}
-	if !os.IsNotExist(err) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read menu snapshot: %w", err)
 	}
 	contents, err = Menu(baseURL)

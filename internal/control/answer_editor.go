@@ -852,6 +852,7 @@ func (s *Server) answerEditorSave(w http.ResponseWriter, r *http.Request) {
 		fail(status, message)
 		return
 	}
+	s.syncWindowsAnswerPostScriptLinks(r.Context(), variant.ID, cfg.ScriptSettings.Scripts)
 	var msg string
 	if updated {
 		msg = fmt.Sprintf("Скрипт #%d «%s» обновлён", variant.ID, variant.Title)

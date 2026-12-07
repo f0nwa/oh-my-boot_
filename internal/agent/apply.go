@@ -68,7 +68,7 @@ func NewApplier(configPath, statePath, hostsPath string, runner Runner) (*Applie
 		return nil, err
 	}
 	data, err := os.ReadFile(statePath)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return a, nil
 	}
 	if err != nil {
@@ -83,7 +83,7 @@ func NewApplier(configPath, statePath, hostsPath string, runner Runner) (*Applie
 		return nil, fmt.Errorf("invalid saved agent state: %w", err)
 	}
 	current, err := os.ReadFile(configPath)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read active dnsmasq config: %w", err)
 	}
 	if string(current) != config {
@@ -154,19 +154,19 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 		return err
 	}
 	previous, readErr := os.ReadFile(a.configPath)
-	if readErr != nil && !os.IsNotExist(readErr) {
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return fmt.Errorf("read current dnsmasq config: %w", readErr)
 	}
 	previousExists := readErr == nil
 
 	prevState, stateReadErr := os.ReadFile(a.statePath)
-	if stateReadErr != nil && !os.IsNotExist(stateReadErr) {
+	if stateReadErr != nil && !errors.Is(stateReadErr, os.ErrNotExist) {
 		return fmt.Errorf("read current agent state: %w", stateReadErr)
 	}
 	prevStateExists := stateReadErr == nil
 	rollbackState := func() error {
 		if !prevStateExists {
-			if err := os.Remove(a.statePath); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(a.statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove failed agent state: %w", err)
 			}
 			return nil
@@ -275,7 +275,7 @@ func (a *Applier) Apply(ctx context.Context, c network.Config) error {
 
 func (a *Applier) rollback(ctx context.Context, previous []byte, exists bool) error {
 	if !exists {
-		if err := os.Remove(a.configPath); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(a.configPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove failed first config: %w", err)
 		}
 		return a.runner.Stop(ctx)

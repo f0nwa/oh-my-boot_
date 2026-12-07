@@ -74,7 +74,7 @@ func (a *App) releasePublicKeyPEM() ([]byte, error) {
 		if err == nil && len(raw) > 0 {
 			return raw, nil
 		}
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("read release public key %s: %w", path, err)
 		}
 	}

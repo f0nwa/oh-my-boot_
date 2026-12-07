@@ -16,7 +16,7 @@ For a fresh Ubuntu Server 24.04 or 26.04 installation (`amd64`), download `omb-i
 | **`stable`** | `main` | `vX.Y.Z` | `X.Y.Z` | Quiet top bar; version and channel shown in the “OMB release” card on `/system` |
 | **`dev`** | `dev` | `vX.Y.Z-dev.N` | `X.Y.Z~dev.N` | Amber `dev` badge next to the logo in the top bar + card on `/system` |
 
-The server's current channel is stored in `/var/lib/omb-deployment/CHANNEL`, while package metadata lives in `/usr/share/omb/release.json` (`channel`, `commit`, `display_version`, `package`, `source_repo`, `version`). The `source_repo` field names the GitHub repository: the GitHub icon button in the header and the “Repository” row of the “OMB release” card on the System page link there. The server never queries GitHub itself — the administrator's browser opens the link, so isolated networks are unaffected. Accidental channel switching during updates is blocked and requires the explicit `--allow-channel-switch` flag.
+The server's current channel is stored in `/var/lib/omb/deployment/CHANNEL`, while package metadata lives in `/usr/share/omb/release.json` (`channel`, `commit`, `display_version`, `package`, `source_repo`, `version`). The `source_repo` field names the GitHub repository: the GitHub icon button in the header and the “Repository” row of the “OMB release” card on the System page link there. The server never queries GitHub itself — the administrator's browser opens the link, so isolated networks are unaffected. Accidental channel switching during updates is blocked and requires the explicit `--allow-channel-switch` flag.
 
 ## Self-contained APT repository and `current.deb`
 
@@ -27,7 +27,7 @@ To build your own offline bundle, create a signed local APT repository (`apt-rep
 - `repo-manifest.json` (format `2`) with digests of the packages, index, and boot assets (`iPXE`, `shim`, `wimboot`), Go and module versions from `go.mod`, and the upstream `unattend-generator` commit;
 - cryptographic signature `repo-manifest.sig` (OpenSSL SHA-256).
 
-On the server itself, `/var/lib/omb-deployment/current.deb` retains a copy of the currently installed `omb` package (alongside `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`). Because of this, routine updates do not need the previous install archive or manual version/hash arguments — only the new `apt-repo` and public key.
+On the server itself, `/var/lib/omb/deployment/current.deb` retains a copy of the currently installed `omb` package (alongside `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `COMMIT`). Because of this, routine updates do not need the previous install archive or manual version/hash arguments — only the new `apt-repo` and public key.
 
 ## `schema_migrations` registry and skipping versions
 
@@ -68,11 +68,11 @@ sudo bash scripts/offline-deploy.sh rollback MANAGEMENT_IP
 
 What `offline-deploy.sh update` does:
 
-1. Verifies `repo-manifest.sig`, checksums, target OS and architecture, absence of a stale `PENDING` marker, version increase (`new_version > old_version`), matching channel, and consistency between the installed package and `/var/lib/omb-deployment/current.deb`.
+1. Verifies `repo-manifest.sig`, checksums, target OS and architecture, absence of a stale `PENDING` marker, version increase (`new_version > old_version`), matching channel, and consistency between the installed package and `/var/lib/omb/deployment/current.deb`.
 2. Diffs `current.deb` against the new package and computes pending migrations from `schema_migrations`, automatically calculating the change scope (`scope`): which services and which of the three databases are affected. Untouched services are never restarted.
 3. Checks free disk space, creates a full backup in `/var/backups/omb/offline.<id>` (previous `omb.deb`, configs, snapshots, and restore-tested dumps of affected databases), and sets the `PENDING` marker.
 4. Installs the new `.deb`, applies pending SQL migrations recording them in `schema_migrations`, verifies user rows, service health, HTTPS response, and unchanged `omb-boot` menu. `/srv/omb/tftp` and `/etc/omb` are never overwritten.
-5. Updates `/var/lib/omb-deployment/current.deb` and state markers; if any step fails (or the process is killed with `SIGKILL`), automatic or manual `rollback` restores the previous `.deb` and databases, preserving the migrated databases as `omb_retained_<id>` with connections disabled for post-mortem analysis.
+5. Updates `/var/lib/omb/deployment/current.deb` and state markers; if any step fails (or the process is killed with `SIGKILL`), automatic or manual `rollback` restores the previous `.deb` and databases, preserving the migrated databases as `omb_retained_<id>` with connections disabled for post-mortem analysis.
 
 ## Offline dashboard updates
 
@@ -118,4 +118,18 @@ System time and time zone are configured in the **“Server time”** card on [S
 - **Bad menu edit:** open [Menu](/menu) → “Version history” → “Rollback”.
 - **PXE network config error:** `omb-agent` validates `dnsmasq.conf` via `dnsmasq --test` and automatically rolls back on failure.
 - **Failure after a package update:** run `sudo bash scripts/offline-deploy.sh rollback MANAGEMENT_IP` — the script restores the previous `.deb`, channel, and consistent DB dumps from `/var/backups/omb/`.
-- **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb-control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.
+
+## Clean uninstallation
+
+To cleanly remove OMB from a server (systemd services, PostgreSQL databases/roles, system accounts, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, restoring `/etc/samba/smb.conf` from `smb.conf.distribution`, and purging the package):
+
+```bash
+# Preview the uninstall plan without making changes
+sudo omb uninstall --dry-run
+
+# Interactive uninstall (prompts to type uninstall)
+sudo omb uninstall
+```
+
+Any external `--data-dir`, local folders attached under `/storages`, and custom Samba configs in `/etc/samba/omb-custom.d/*.conf` are **preserved** (unmounted only, never deleted). Running `sudo apt purge omb` directly executes the same safe cleanup via `prerm`/`postrm`.
+- **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.

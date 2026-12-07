@@ -27,7 +27,8 @@ func run(args []string) int {
 
 	var (
 		lang               = fs.String("lang", "", "UI and initial admin language (ru or en)")
-		managementIP       = fs.String("management-ip", "", "IPv4 address for the HTTPS control panel (:8443)")
+		managementIP       = fs.String("management-ip", "", "IPv4 address for the HTTPS control panel")
+		webPort            = fs.Int("web-port", setup.DefaultWebPort, "TCP port for the HTTPS control panel (443 or 1024-65535)")
 		pxeInterface       = fs.String("pxe-interface", "", "Network interface for PXE boot (or none)")
 		dhcpMode           = fs.String("dhcp-mode", "", "DHCP mode: proxy, full, or skip")
 		dhcpStart          = fs.String("dhcp-start", "", "Start IPv4 address for full DHCP pool")
@@ -35,7 +36,8 @@ func run(args []string) int {
 		adminPasswordStdin = fs.Bool("admin-password-stdin", false, "Read initial admin password from stdin")
 		skipPXE            = fs.Bool("skip-pxe", false, "Skip PXE/DHCP configuration and configure later in web panel")
 		nonInteractive     = fs.Bool("non-interactive", false, "Run without interactive prompts")
-		stateDir           = fs.String("state-dir", "/var/lib/omb-deployment", "Directory for deployment state metadata")
+		stateDir           = fs.String("state-dir", "/var/lib/omb/deployment", "Directory for deployment state metadata")
+		dataDir            = fs.String("data-dir", "", "Optional directory on a mounted disk for OMB heavy data (ISO, TFTP, drivers)")
 		installMode        = fs.String("install-mode", "online", "Installation mode recorded in state dir (online or offline)")
 		channel            = fs.String("channel", "", "Release channel recorded in state dir (stable or dev)")
 		showVersion        = fs.Bool("version", false, "Print version and exit")
@@ -79,11 +81,13 @@ func run(args []string) int {
 	preset := setup.Options{
 		Lang:         *lang,
 		ManagementIP: *managementIP,
+		WebPort:      *webPort,
 		PXEInterface: *pxeInterface,
 		DHCPMode:     *dhcpMode,
 		DHCPStart:    *dhcpStart,
 		DHCPEnd:      *dhcpEnd,
 		StateDir:     *stateDir,
+		DataDir:      *dataDir,
 		InstallMode:  *installMode,
 		Channel:      resolvedChannel,
 		SkipPXE:      *skipPXE,
@@ -154,7 +158,7 @@ func run(args []string) int {
 
 	ui.ReadyBanner(opts)
 	if active, _ := setup.DetectUFWActive(ctx, installer.Runner); active {
-		ui.UFWWarning()
+		ui.UFWWarning(opts.WebPort)
 	}
 	return 0
 }

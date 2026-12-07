@@ -563,10 +563,10 @@ func (s *Server) prepareWIMSourceFileDelete(ctx context.Context, actorID int64, 
 			break
 		}
 	}
-	if !storageFound || !imageFound || (storage.Kind != "local" && storage.Kind != "mounted" && storage.Kind != "smb" && storage.Kind != "nfs") {
+	if !storageFound || !imageFound || (storage.Kind != "local" && storage.Kind != "mounted" && storage.Kind != "local_dir" && storage.Kind != "smb" && storage.Kind != "nfs") {
 		return http.StatusNotFound, "Файл образа не найден"
 	}
-	if storage.Kind == "nfs" && !storage.Uploads && image.Present {
+	if (storage.Kind == "nfs" || storage.Kind == "local_dir") && !storage.Uploads && image.Present {
 		return http.StatusForbidden, "Хранилище доступно только для чтения"
 	}
 	if image.Present {

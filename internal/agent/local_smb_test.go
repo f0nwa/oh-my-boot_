@@ -1154,3 +1154,68 @@ func TestLocalSMBHTTPRejectsInvalidListenIPWith400(t *testing.T) {
 		t.Fatalf("PUT /local-smb/config with invalid listen_ip: status=%d want 400, body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLocalSMBManagerWithoutNetworkStateUsesLoopbackOnly(t *testing.T) {
+	dir := t.TempDir()
+	smbConf := filepath.Join(dir, "smb.conf")
+	userMap := filepath.Join(dir, "samba-usermap.conf")
+	netState := filepath.Join(dir, "network.json") // intentionally absent
+
+	manager := &LocalSMBManager{
+		SMBConfPath:      smbConf,
+		UserMapPath:      userMap,
+		NetworkStatePath: netState,
+		StatePath:        filepath.Join(dir, "local-smb.json"),
+		LocalISORoot:     filepath.Join(dir, "iso"),
+		Runner:           &fakeLocalSMBRunner{},
+	}
+
+	// Disabled local SMB before PXE network is configured must stay strictly on lo / 127.0.0.1.
+	if err := manager.ApplyConfig(context.Background(), LocalSMBConfig{Enabled: false}); err != nil {
+		t.Fatalf("ApplyConfig(disabled) failed: %v", err)
+	}
+	content, err := os.ReadFile(smbConf)
+	if err != nil {
+		t.Fatalf("read smb.conf: %v", err)
+	}
+	confStr := string(content)
+	if strings.Contains(confStr, "ens19") || strings.Contains(confStr, "10.30.0.0/24") {
+		t.Fatalf("smb.conf leaked hardcoded PXE defaults:\n%s", confStr)
+	}
+	if !strings.Contains(confStr, "   interfaces = lo\n") {
+		t.Errorf("smb.conf missing 'interfaces = lo', got:\n%s", confStr)
+	}
+	if strings.Count(confStr, "   hosts allow = 127.0.0.1\n") != 2 {
+		t.Errorf("expected loopback-only hosts allow in [global] and [ombwinpe], got:\n%s", confStr)
+	}
+
+	// Enabled local SMB before PXE network is configured must keep [ombwinpe] loopback-only
+	// and bind only lo + ListenIP (without hardcoded ens19).
+	if err := manager.ApplyConfig(context.Background(), LocalSMBConfig{
+		Enabled:  true,
+		ListenIP: "192.0.2.10",
+		Users:    []LocalSMBUser{{ID: 1, Username: "admin", Mode: "rw"}},
+	}); err != nil {
+		t.Fatalf("ApplyConfig(enabled) failed: %v", err)
+	}
+	content, err = os.ReadFile(smbConf)
+	if err != nil {
+		t.Fatalf("read enabled smb.conf: %v", err)
+	}
+	confStr = string(content)
+	if strings.Contains(confStr, "ens19") || strings.Contains(confStr, "10.30.0.0/24") {
+		t.Fatalf("enabled smb.conf leaked hardcoded PXE defaults:\n%s", confStr)
+	}
+	if !strings.Contains(confStr, "   interfaces = lo 192.0.2.10\n") {
+		t.Errorf("enabled smb.conf missing 'interfaces = lo 192.0.2.10', got:\n%s", confStr)
+	}
+	ombwinpeIdx := strings.Index(confStr, "[ombwinpe]")
+	isoIdx := strings.Index(confStr, "[iso]")
+	if ombwinpeIdx < 0 || isoIdx < ombwinpeIdx {
+		t.Fatalf("missing [ombwinpe] or [iso] section:\n%s", confStr)
+	}
+	ombwinpeSection := confStr[ombwinpeIdx:isoIdx]
+	if !strings.Contains(ombwinpeSection, "   hosts allow = 127.0.0.1\n") {
+		t.Errorf("[ombwinpe] must restrict to 127.0.0.1 when PXE is unconfigured, got:\n%s", ombwinpeSection)
+	}
+}

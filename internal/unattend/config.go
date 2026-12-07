@@ -322,9 +322,12 @@ func (ConfigureAppLockerSettings) isAppLockerSettings() {}
 
 // Scripts.
 type Script struct {
-	Content string
-	Phase   ScriptPhase
-	Type    ScriptType
+	Name       string      `json:"Name,omitempty"`
+	Content    string
+	Phase      ScriptPhase
+	Type       ScriptType
+	LibraryID  string      `json:"LibraryID,omitempty"`
+	LibrarySHA string      `json:"LibrarySHA,omitempty"`
 }
 
 type ScriptSettings struct {

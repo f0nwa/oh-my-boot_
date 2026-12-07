@@ -33,10 +33,34 @@
     activeControllers.add(controller);
     blockControllers.set(el, controller);
 
+    function renderLoading(target) {
+      var wrap = document.createElement('div');
+      wrap.className = 'async-block-loading';
+      var spin = document.createElement('span');
+      spin.className = 'search-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      wrap.append(spin, document.createTextNode(' ' + tr('Загрузка…')));
+      target.replaceChildren(wrap);
+    }
+
+    function renderError(target) {
+      var wrap = document.createElement('div');
+      wrap.className = 'async-block-error';
+      var msg = document.createElement('span');
+      msg.className = 'error';
+      msg.textContent = tr('Не удалось загрузить данные');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.setAttribute('data-async-retry', '');
+      btn.textContent = '↻ ' + tr('Повторить');
+      wrap.append(msg, document.createTextNode(' '), btn);
+      target.replaceChildren(wrap);
+    }
+
     el.setAttribute('aria-busy', 'true');
     el.dataset.loading = 'true';
-    el.innerHTML = '<div class="async-block-loading"><span class="search-spinner" aria-hidden="true"></span> ' +
-      tr('Загрузка…') + '</div>';
+    renderLoading(el);
 
     fetch(url, {
       credentials: 'same-origin',
@@ -53,6 +77,25 @@
         el.removeAttribute('data-loading');
         el.dataset.loaded = 'true';
         el.innerHTML = html;
+        if (el.id === 'menu-versions-content') {
+          var tableWrap = el.querySelector('[data-can-clear]');
+          var clearOpenBtn = document.querySelector('[data-menu-history-clear-open]');
+          if (tableWrap && clearOpenBtn) {
+            clearOpenBtn.hidden = tableWrap.getAttribute('data-can-clear') !== '1';
+          }
+          var sha = tableWrap ? tableWrap.getAttribute('data-clear-sha') : '';
+          if (sha) {
+            var clearDlg = document.getElementById('menu-history-clear-dialog');
+            if (clearDlg && window.OMBAdminConfirm && typeof window.OMBAdminConfirm.setExpected === 'function') {
+              window.OMBAdminConfirm.setExpected(clearDlg, sha);
+            } else {
+              var shaEl = document.querySelector('[data-menu-clear-sha]');
+              if (shaEl) shaEl.textContent = sha;
+              var shaInput = document.querySelector('#menu-history-clear-dialog [name="confirm_sha256"]');
+              if (shaInput) shaInput.placeholder = sha;
+            }
+          }
+        }
         if (typeof window.initInfiniteScroll === 'function') {
           window.initInfiniteScroll();
         }
@@ -62,11 +105,7 @@
         if (!el.isConnected) return;
         el.removeAttribute('aria-busy');
         el.removeAttribute('data-loading');
-        el.innerHTML = '<div class="async-block-error"><span class="error">' +
-          tr('Не удалось загрузить данные') +
-          '</span> <button type="button" class="btn" data-async-retry>↻ ' +
-          tr('Повторить') +
-          '</button></div>';
+        renderError(el);
       })
       .finally(function () {
         activeControllers.delete(controller);
@@ -193,6 +232,22 @@
         if (!rollbackDialog.open) {
           if (typeof rollbackDialog.showModal === 'function') rollbackDialog.showModal();
           else rollbackDialog.setAttribute('open', '');
+        }
+      }
+      return;
+    }
+
+    var clearBtn = ev.target.closest('[data-menu-history-clear-open]');
+    if (clearBtn) {
+      var clearDialog = document.getElementById('menu-history-clear-dialog');
+      if (clearDialog) {
+        if (window.OMBAdminConfirm && typeof window.OMBAdminConfirm.reset === 'function') {
+          window.OMBAdminConfirm.reset(clearDialog);
+        }
+        enableLightDismiss(clearDialog);
+        if (!clearDialog.open) {
+          if (typeof clearDialog.showModal === 'function') clearDialog.showModal();
+          else clearDialog.setAttribute('open', '');
         }
       }
       return;

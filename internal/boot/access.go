@@ -16,7 +16,7 @@ const (
 	AccessModeAny     = "any"
 )
 
-var defaultAllowedPrefix = netip.MustParsePrefix("10.30.0.0/24")
+var defaultAllowedPrefix = netip.MustParsePrefix("127.0.0.1/32")
 
 // ClientAccessPolicy defines which client IPs may fetch private boot scripts,
 // answer files, autoinstall seeds, and Ubuntu installation images.

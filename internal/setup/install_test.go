@@ -256,13 +256,13 @@ func TestExecuteDeferredPXE(t *testing.T) {
 		"runuser -u omb-images -- psql -Xw -v ON_ERROR_STOP=1 -d omb_images",
 		"runuser -u omb-control -- psql -Xw -v ON_ERROR_STOP=1 -d omb_control",
 		"mig_id=0001_initial",
-		"useradd --system --user-group --home-dir /var/lib/omb-iso --shell /usr/sbin/nologin omb-iso",
+		"useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin omb-iso",
 		"sh /usr/lib/omb/fetch-ipxe file:///usr/share/omb/assets/ipxeboot.tar.gz",
 		"openssl req -x509",
 		"smbpasswd -s -a omb-iso",
 		"testparm -s",
 		"systemctl disable --now smbd nmbd",
-		"/usr/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb-images/iso",
+		"/usr/bin/omb-imagesctl add-path -name Local -kind local -root /var/lib/omb/images/iso",
 		"/usr/bin/omb-controlctl create-admin -username admin -language en",
 		"systemctl daemon-reload",
 		"systemctl enable --now omb-boot.service omb-agent.service omb-images.service omb-control.service omb-update.socket",
@@ -305,17 +305,17 @@ func TestExecuteDeferredPXE(t *testing.T) {
 	// Verify generated files.
 	assertFileContains(t, filepath.Join(root, "srv/omb/tftp/windows/wimboot"), "fake-wimboot")
 	assertFileContains(t, filepath.Join(root, "etc/omb/boot.env"), "OMB_BOOT_BASE_URL=http://192.0.2.10:8080")
-	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_LISTEN=192.0.2.10:8443")
+	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_LISTEN=192.0.2.10:443")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_INTERFACES=ens19")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_BOOT_BASE_URL=http://192.0.2.10:8080")
 	assertFileContains(t, filepath.Join(root, "etc/omb/images.env"), `OMB_IMAGES_DATABASE_URL="host=/var/run/postgresql dbname=omb_images user=omb-images"`)
 	assertFileContains(t, filepath.Join(root, "etc/omb/update.env"), "OMB_UPDATE_MANAGEMENT_IP=192.0.2.10")
 	assertFileExists(t, filepath.Join(root, "etc/omb/secrets.key"))
-	assertFileContains(t, filepath.Join(root, "var/lib/omb-deployment/control.crt"), "dummy-pem")
-	assertFileContains(t, filepath.Join(root, "var/lib/omb-deployment/smb.conf.distribution"), "workgroup = WORKGROUP")
+	assertFileContains(t, filepath.Join(root, "var/lib/omb/deployment/control.crt"), "dummy-pem")
+	assertFileContains(t, filepath.Join(root, "var/lib/omb/deployment/smb.conf.distribution"), "workgroup = WORKGROUP")
 	assertFileContains(t, filepath.Join(root, "etc/samba/smb.conf"), "interfaces = lo")
 	assertFileContains(t, filepath.Join(root, "etc/samba/smb.conf"), "hosts allow = 127.0.0.1")
-	assertFileContains(t, filepath.Join(root, "var/lib/omb-deployment/INSTALL_MODE"), "online")
+	assertFileContains(t, filepath.Join(root, "var/lib/omb/deployment/INSTALL_MODE"), "online")
 }
 
 func TestExecuteWithPXEFullDHCP(t *testing.T) {
@@ -384,7 +384,7 @@ func TestExecuteWithPXEFullDHCP(t *testing.T) {
 	assertFileContains(t, filepath.Join(root, "etc/omb/boot.env"), "OMB_BOOT_BASE_URL=http://10.30.0.10:8080")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_BOOT_BASE_URL=http://10.30.0.10:8080")
 	assertFileContains(t, filepath.Join(root, "etc/omb/control.env"), "OMB_CONTROL_INTERFACES=ens19")
-	assertFileContains(t, filepath.Join(root, "var/lib/omb-deployment/INSTALL_MODE"), "offline")
+	assertFileContains(t, filepath.Join(root, "var/lib/omb/deployment/INSTALL_MODE"), "offline")
 
 	// Verify omb-agentctl -config was invoked with valid network.Config JSON.
 	if !agentCalled {
@@ -538,7 +538,7 @@ func TestExecuteWritesChannel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		chPath := filepath.Join(root, "var/lib/omb-deployment/CHANNEL")
+		chPath := filepath.Join(root, "var/lib/omb/deployment/CHANNEL")
 		data, err := os.ReadFile(chPath)
 		if err != nil {
 			t.Fatalf("read CHANNEL: %v", err)
@@ -568,7 +568,7 @@ func TestExecuteWritesChannel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		chPath := filepath.Join(root, "var/lib/omb-deployment/CHANNEL")
+		chPath := filepath.Join(root, "var/lib/omb/deployment/CHANNEL")
 		data, err := os.ReadFile(chPath)
 		if err != nil {
 			t.Fatalf("read CHANNEL: %v", err)
@@ -581,7 +581,7 @@ func TestExecuteWritesChannel(t *testing.T) {
 	t.Run("offline preserves existing CHANNEL", func(t *testing.T) {
 		root := t.TempDir()
 		in := newTestInstaller(t, root)
-		stateDir := filepath.Join(root, "var/lib/omb-deployment")
+		stateDir := filepath.Join(root, "var/lib/omb/deployment")
 		if err := os.MkdirAll(stateDir, 0o755); err != nil {
 			t.Fatal(err)
 		}

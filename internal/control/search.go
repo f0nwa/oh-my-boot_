@@ -1,12 +1,14 @@
 package control
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/boot"
@@ -20,7 +22,10 @@ type searchResult struct {
 	Href  string `json:"href"`
 }
 
-const maxSearchResults = 20
+const (
+	maxSearchResults = 25
+	maxSearchPerKind = 6
+)
 
 // searchKey folds text for matching: lower case, and MAC addresses match
 // with or without separators.
@@ -29,17 +34,88 @@ func searchKey(text string) string {
 }
 
 func searchMatch(query string, fields ...string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	compact := searchKey(q)
-	for _, field := range fields {
-		if field == "" {
-			continue
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, tok := range tokens {
+		compact := searchKey(tok)
+		matched := false
+		for _, field := range fields {
+			if field == "" {
+				continue
+			}
+			if strings.Contains(strings.ToLower(field), tok) || (compact != "" && strings.Contains(searchKey(field), compact)) {
+				matched = true
+				break
+			}
 		}
-		if strings.Contains(strings.ToLower(field), q) || (compact != "" && strings.Contains(searchKey(field), compact)) {
-			return true
+		if !matched {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// matchQueryTokens reports whether every whitespace-separated token in query
+// matches at least one of the provided text fields (case-insensitively).
+// Empty queries match everything.
+func matchQueryTokens(query string, fields ...string) bool {
+	return matchQueryTokensWith(query, nil, nil, fields...)
+}
+
+// matchQueryTokensWith reports whether every whitespace-separated token in
+// query matches at least one text field, SHA-256 hash (via searchMatchSHA),
+// or MAC address/prefix (matching hex digits with or without separators).
+// Empty queries match everything.
+func matchQueryTokensWith(query string, shas []string, macs []string, fields ...string) bool {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return true
+	}
+	lowerFields := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f != "" {
+			lowerFields = append(lowerFields, strings.ToLower(f))
+		}
+	}
+	macHex := make([]string, 0, len(macs))
+	for _, m := range macs {
+		if d := macDigits(m); d != "" {
+			macHex = append(macHex, d)
+		}
+	}
+	for _, tok := range tokens {
+		matched := false
+		for _, f := range lowerFields {
+			if strings.Contains(f, tok) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			for _, sha := range shas {
+				if searchMatchSHA(tok, sha) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched && len(macHex) > 0 {
+			if digits := macDigits(tok); len(digits) >= 4 && len(digits)*3 >= len(tok)*2 {
+				for _, mh := range macHex {
+					if strings.Contains(mh, digits) {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 // searchMatchSHA matches a search query against a SHA-256 hash.
@@ -68,10 +144,13 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 	}
 	info := requestInfo(r)
 	var results []searchResult
+	countsByKind := map[string]int{}
 	add := func(result searchResult) {
-		if len(results) < maxSearchResults {
-			results = append(results, result)
+		if len(results) >= maxSearchResults || countsByKind[result.Kind] >= maxSearchPerKind {
+			return
 		}
+		countsByKind[result.Kind]++
+		results = append(results, result)
 	}
 	var httpEvents []boot.Event
 	if s.Boot != nil {
@@ -96,18 +175,91 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		if !ok {
 			info = MachineInfo{MAC: row.MAC, Rule: rules.match(row.MAC)}
 		}
-		if searchMatch(query, row.MAC, row.IP, info.Name, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
+		if searchMatch(query, row.MAC, row.IP, row.Firmware, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle()) {
 			add(machineSearchResult(row.MAC, row.IP, row.Choice, info))
 		}
 	}
 	// Machines only the book still remembers.
 	for _, info := range book {
-		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.Maker(), info.Model(), info.Serial, info.Note, info.NICVendor(), info.RuleTitle()) {
+		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle()) {
 			add(machineSearchResult(info.MAC, info.LastIP, "", info))
+		}
+	}
+	for _, rule := range rules {
+		if macRuleMatches(rule, query) {
+			sub := rule.PrefixesSummary()
+			if rule.Manufacturer != "" {
+				sub += " · " + rule.Manufacturer
+			}
+			add(searchResult{
+				Kind:  "Правило MAC",
+				Title: rule.Title,
+				Sub:   sub,
+				Href:  "/machine-rules?q=" + url.QueryEscape(rule.Title),
+			})
 		}
 	}
 	authors := s.resourceAuthors(r.Context())
 	profiles, answers, configs, err := s.menuSources(r.Context())
+	seenImages := map[string]bool{}
+	if s.Images != nil {
+		catCtx, cancel := context.WithTimeout(r.Context(), time.Second)
+		cat, catErr := s.Images.Catalog(catCtx)
+		cancel()
+		if catErr == nil {
+			storageNames := map[int64]string{}
+			for _, st := range cat.Storages {
+				storageNames[st.ID] = st.Name
+				loc := st.Root
+				if st.Server != "" && st.Share != "" {
+					loc = "//" + st.Server + "/" + st.Share
+				} else if st.Server != "" && st.ExportPath != "" {
+					loc = st.Server + ":" + st.ExportPath
+				} else if st.HostPath != "" {
+					loc = st.HostPath
+				}
+				if searchMatch(query, st.Name, st.Kind, st.Server, st.Share, st.ExportPath, st.HostPath, st.Root) {
+					add(searchResult{
+						Kind:  "Хранилище",
+						Title: st.Name,
+						Sub:   loc,
+						Href:  "/storages",
+					})
+				}
+			}
+			imgNames, _ := s.imageNames(r.Context())
+			for _, img := range cat.Images {
+				if !img.Present {
+					continue
+				}
+				stName := storageNames[img.StorageID]
+				key := imageAuthorKey(img.StorageID, img.Path)
+				author := authors.Images[key]
+				title := imgNames[key]
+				if title == "" {
+					title = img.Path
+				}
+				seenImages[key] = true
+				if matchQueryTokensWith(query, []string{img.SHA256}, nil, title, img.Path, img.Kind, stName, author) {
+					sub := img.Path
+					if stName != "" && title != img.Path {
+						sub = stName + " · " + img.Path
+					} else if stName != "" {
+						sub = stName
+					}
+					if author != "" {
+						sub += " · " + author
+					}
+					add(searchResult{
+						Kind:  "Образ",
+						Title: title,
+						Sub:   sub,
+						Href:  "/images?q=" + url.QueryEscape(title),
+					})
+				}
+			}
+		}
+	}
 	if err == nil {
 		if draft, active, err := s.currentDraft(r.Context()); err == nil {
 			inDraft := map[string]bool{}
@@ -116,11 +268,10 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 			}
 			sources, _ := s.installationMenuSources(r.Context())
 			for _, row := range s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources) {
-				if searchMatch(query, row.Title, row.Key, row.Image, row.Answer, row.Drivers, row.Author, row.AnswerAuthor, row.ImageAuthor) ||
-					searchMatchSHA(query, row.AnswerSHA) || searchMatchSHA(query, row.DriverSHA) {
-					href := "/installations?q=" + row.Key
+				if installationMatchesQuery(row, query) {
+					href := "/installations?q=" + url.QueryEscape(row.Key)
 					if inDraft[row.Key] {
-						href = "/menu?item=" + row.Key
+						href = "/menu?item=" + url.QueryEscape(row.Key)
 					}
 					sub := row.Key
 					if row.Author != "" {
@@ -131,18 +282,21 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 			}
 		}
 		for _, profile := range profiles {
+			if seenImages[imageAuthorKey(profile.StorageID, profile.Path)] {
+				continue
+			}
 			author := authors.Images[imageAuthorKey(profile.StorageID, profile.Path)]
 			if searchMatch(query, profile.Title, profile.Path, author) {
 				sub := profile.Path
 				if author != "" {
 					sub += " · " + author
 				}
-				add(searchResult{Kind: "Образ", Title: profile.Title, Sub: sub, Href: "/images"})
+				add(searchResult{Kind: "Образ", Title: profile.Title, Sub: sub, Href: "/images?q=" + url.QueryEscape(profile.Title)})
 			}
 		}
 		for _, answer := range answers {
 			author := authors.Answers[answer.ID]
-			if searchMatch(query, answer.Title, answer.Description, author) || searchMatchSHA(query, answer.SHA256) {
+			if matchQueryTokensWith(query, []string{answer.SHA256}, nil, answer.Title, answer.Description, author) {
 				sub := shortSHA(answer.SHA256)
 				if answer.Description != "" {
 					sub += " · " + answer.Description
@@ -150,7 +304,7 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 				if author != "" {
 					sub += " · " + author
 				}
-				add(searchResult{Kind: "Скрипт установки", Title: answer.Title, Sub: sub, Href: "/answers?q=" + answer.Title})
+				add(searchResult{Kind: "Скрипт установки", Title: answer.Title, Sub: sub, Href: "/answers?q=" + url.QueryEscape(answer.Title)})
 			}
 		}
 		for _, cfg := range configs {
@@ -158,7 +312,7 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 			if author == "" {
 				author = authors.DriverConfigs[cfg.ID]
 			}
-			if searchMatch(query, cfg.Title, author) || searchMatchSHA(query, cfg.Build.WIMSHA256) {
+			if matchQueryTokensWith(query, []string{cfg.Build.WIMSHA256}, nil, cfg.Title, author, fmt.Sprintf("№ %d", cfg.ID)) {
 				title := cfg.Title
 				if title == "" {
 					title = fmt.Sprintf("%s %d", translate(normalizeLanguage(info.User.Language), "Конфигурация №"), cfg.ID)
@@ -178,7 +332,7 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		if autoinstalls, err := s.Store.UbuntuAutoinstalls(r.Context()); err == nil {
 			for _, file := range autoinstalls {
 				author := authors.UbuntuAnswers[file.ID]
-				if searchMatch(query, file.Title, file.Description, author) || searchMatchSHA(query, file.SHA256) {
+				if matchQueryTokensWith(query, []string{file.SHA256}, nil, file.Title, file.Description, author) {
 					sub := shortSHA(file.SHA256)
 					if file.Description != "" {
 						sub += " · " + file.Description
@@ -186,14 +340,59 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 					if author != "" {
 						sub += " · " + author
 					}
-					add(searchResult{Kind: "Скрипт установки", Title: file.Title, Sub: sub, Href: "/answers?q=" + file.Title})
+					add(searchResult{Kind: "Скрипт установки", Title: file.Title, Sub: sub, Href: "/answers?q=" + url.QueryEscape(file.Title)})
+				}
+			}
+		}
+		if psStore, ok := s.postScriptStore(); ok {
+			if scripts, err := psStore.ListPostScripts(r.Context(), ""); err == nil {
+				for _, ps := range scripts {
+					phaseLabel := postScriptPhaseLabel(ps.OSKind, ps.Phase)
+					if matchQueryTokensWith(query, []string{ps.SHA256}, nil, ps.Name, ps.Description, ps.ScriptType, "."+ps.ScriptType, ps.OSKind, phaseLabel, translate(langEN, phaseLabel)) {
+						sub := "." + ps.ScriptType
+						if ps.Description != "" {
+							sub += " · " + ps.Description
+						}
+						add(searchResult{
+							Kind:  "Пост-скрипт",
+							Title: ps.Name,
+							Sub:   sub,
+							Href:  "/scripts?q=" + url.QueryEscape(ps.Name),
+						})
+					}
+				}
+			}
+		}
+		if osStore := s.osDriverStore(); osStore != nil {
+			if packs, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
+				for _, pack := range packs {
+					fields := append([]string{pack.Title, pack.Slug, pack.Description, pack.Author}, pack.ModelPatterns...)
+					if pack.IsCommon {
+						fields = append(fields, "_common")
+					}
+					if matchQueryTokens(query, fields...) {
+						title := pack.Title
+						if title == "" {
+							title = pack.Slug
+						}
+						sub := pack.Slug
+						if len(pack.ModelPatterns) > 0 {
+							sub += " · " + strings.Join(pack.ModelPatterns, ", ")
+						}
+						add(searchResult{
+							Kind:  "Драйвер ОС",
+							Title: title,
+							Sub:   sub,
+							Href:  "/drivers?tab=os",
+						})
+					}
 				}
 			}
 		}
 		if packages, err := s.Store.DriverPackages(r.Context()); err == nil {
 			for _, pkg := range packages {
 				author := authors.Drivers[pkg.SHA256]
-				if searchMatch(query, pkg.Title, pkg.Description, author) || searchMatchSHA(query, pkg.SHA256) {
+				if matchQueryTokensWith(query, []string{pkg.SHA256}, nil, pkg.Title, pkg.Description, author) {
 					title := pkg.Title
 					if title == "" {
 						title = fmt.Sprintf("Пакет %s", shortSHA(pkg.SHA256))
@@ -218,7 +417,7 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		}
 		if versions, err := s.Store.MenuVersions(r.Context()); err == nil {
 			for _, ver := range versions {
-				if searchMatch(query, ver.Author) || searchMatchSHA(query, ver.SHA256) {
+				if matchQueryTokensWith(query, []string{ver.SHA256}, nil, ver.Author, fmt.Sprintf("#%d", ver.ID)) {
 					title := fmt.Sprintf("Версия меню #%d", ver.ID)
 					if ver.Active {
 						title += " (активна)"
@@ -229,7 +428,7 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		}
 		if users, err := s.Store.Users(r.Context()); err == nil {
 			for _, u := range users {
-				if searchMatch(query, u.Username) {
+				if searchMatch(query, u.Username, u.Role) {
 					add(searchResult{Kind: "Пользователь", Title: u.Username, Sub: u.Role, Href: "/users"})
 				}
 			}
@@ -334,6 +533,12 @@ func machineSearchResult(mac, ip, choice string, info MachineInfo) searchResult 
 	title, parts := mac, []string{}
 	if info.Name != "" {
 		title = info.Name
+		parts = append(parts, mac)
+		if info.OSHostname != "" {
+			parts = append(parts, info.OSHostname)
+		}
+	} else if info.OSHostname != "" {
+		title = info.OSHostname
 		parts = append(parts, mac)
 	}
 	if label := machineLabel(&info, mac); label != "" {

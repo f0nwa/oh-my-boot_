@@ -13,6 +13,7 @@ import (
 
 	"omb/internal/drivers"
 	"omb/internal/nfsstorage"
+	"omb/internal/secureboot"
 	"omb/internal/smbstorage"
 
 	"omb/internal/network"
@@ -814,6 +815,20 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	mux.HandleFunc("POST /local-smb/reload", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "local SMB unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		res, err := manager.Reload(r.Context())
+		if err != nil {
+			http.Error(w, "local SMB reload failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	})
+
 	mux.HandleFunc("POST /local-smb/password", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			http.Error(w, "local SMB unavailable", http.StatusServiceUnavailable)
@@ -844,4 +859,219 @@ func HandlerWithLocalSMB(next http.Handler, manager *LocalSMBManager) http.Handl
 
 	mux.Handle("/", next)
 	return mux
+}
+
+// HandlerWithControlPort exposes GET/PUT /control-port over the agent socket.
+func HandlerWithControlPort(next http.Handler, manager *ControlPortManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /control-port", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "control port management unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		state, err := manager.State()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(state)
+	})
+	mux.HandleFunc("PUT /control-port", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "control port management unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req ControlPortRequest
+		if !decodeAgentRequest(w, r, &req, 4<<10) {
+			return
+		}
+		res, err := manager.Apply(req.Port)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidControlPort), errors.Is(err, ErrControlPortUnchanged):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrControlPortInUse), errors.Is(err, ErrControlPortBusy):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(res)
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+// HandlerWithOSDrivers exposes /os-drivers/* endpoints over the agent socket.
+func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /os-drivers/scan", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		packs, err := manager.Scan(r.Context())
+		if err != nil {
+			http.Error(w, "scan OS driver packs failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"packs": packs})
+	})
+	mux.HandleFunc("POST /os-drivers/import", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.URL.Query().Get("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, "invalid multipart upload", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.ImportMultipart(r.Context(), slug, mr)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverPackEmpty), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrOSDriverPackTooLarge):
+				http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			default:
+				http.Error(w, "import OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("DELETE /os-drivers/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		if err := manager.Delete(r.Context(), slug); err != nil {
+			http.Error(w, "delete OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+// HandlerWithSecureBoot exposes /secure-boot/* endpoints over the agent socket.
+func HandlerWithSecureBoot(next http.Handler, manager *SecureBootManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /secure-boot/status", func(w http.ResponseWriter, _ *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		status, err := manager.Status()
+		if err != nil {
+			http.Error(w, "secure boot status failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/apply", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			CertDER   []byte `json:"cert_der"`
+			OwnerGUID string `json:"owner_guid"`
+			Subject   string `json:"subject"`
+			KeyPKCS8  []byte `json:"key_pkcs8"`
+		}
+		if !decodeJSONBody(w, r, &req, 256<<10, "invalid secure boot request") {
+			return
+		}
+		status, err := manager.Apply(r.Context(), req.CertDER, req.OwnerGUID, req.Subject, req.KeyPKCS8)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSecureBootRequest) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "secure boot apply failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/restore", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		status, err := manager.Restore(r.Context())
+		if err != nil {
+			http.Error(w, "secure boot restore failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("POST /secure-boot/sign-file", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "secure boot manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			PEBase64 []byte `json:"pe_base64"`
+			CertDER  []byte `json:"cert_der"`
+			KeyPKCS8 []byte `json:"key_pkcs8"`
+		}
+		if !decodeJSONBody(w, r, &req, 32<<20, "invalid secure boot sign request") {
+			return
+		}
+		signed, sigs, err := manager.SignFile(r.Context(), req.PEBase64, req.CertDER, req.KeyPKCS8)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSecureBootRequest) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "secure boot sign failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			PEBase64   []byte                       `json:"pe_base64"`
+			Signatures []secureboot.PESignatureInfo `json:"signatures"`
+		}{
+			PEBase64:   signed,
+			Signatures: sigs,
+		})
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, out any, maxBytes int64, errMsg string) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return false
+	}
+	return true
 }

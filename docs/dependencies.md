@@ -10,7 +10,7 @@
 
 Источник истины — [`go.mod`](../go.mod) и [`go.sum`](../go.sum). На целевом сервере компилятор Go не требуется.
 
-- **Версия Go:** `1.26.0` (`CGO_ENABLED=0`, статическая сборка).
+- **Версия Go:** `1.27.2` (`CGO_ENABLED=0`, статическая сборка).
 
 ### Прямые модули
 
@@ -45,7 +45,7 @@
 | --- | --- |
 | `dnsmasq-base` | DHCP, proxy-DHCP и TFTP (`omb-dnsmasq.service`) |
 | `postgresql` | Три базы данных: `omb_boot`, `omb_control`, `omb_images` |
-| `samba` | SMB-шара `ombwinpe` для WinPE и `smbstatus` для контроля сессий |
+| `samba` | SMB-шары `[ombwinpe]` (RO, включая `os-drivers`), `[iso]`, `[os-drivers]`, пользовательские `/etc/samba/omb-custom.d/*.conf` и `smbstatus` для контроля сессий |
 | `cifs-utils` | Монтирование внешних SMB-хранилищ образов |
 | `nfs-common` | Монтирование внешних NFS-хранилищ образов (`mount.nfs`) |
 | `wimtools` | `wimlib-imagex` для работы с `boot.wim` / `install.wim` и внедрения драйверов WinPE |
@@ -57,7 +57,7 @@
 
 Используются из базовой поставки Ubuntu:
 
-- `systemd` / `journald` — управление службами `omb-*` и сбор событий DHCP/TFTP;
+- `systemd` / `journald` — управление службами `omb-*`, `CAP_NET_BIND_SERVICE` для порта `443`, динамические `.mount`-юниты (`--data-dir`, `/mnt/omb-local/*`, `/mnt/omb-iso/profiles/os-drivers`) и сбор событий DHCP/TFTP;
 - `nftables` (`/usr/sbin/nft`) — изолированная таблица `ip omb_pxe_nat` для встроенного NAT PXE-подсети;
 - `chrony` или `systemd-timesyncd` — настройка NTP и времени сервера из веб-панели.
 
@@ -83,6 +83,7 @@
 | **cschneegans/unattend-generator** | Коммит `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../internal/unattend/LICENSE-unattend-generator.txt) | Go-порт конструктора `autounattend.xml` и его каталог `resource/` |
 | **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../internal/oui/LICENSE-oui-data) | Определение производителя сетевой карты по префиксу MAC |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../internal/control/templates/fonts) | Локальные шрифты веб-интерфейса (встроены в `omb-control`) |
+| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../tools/code-editor-bundle) | Полноэкранный редактор скриптов и XML/JSON в редакторах файлов ответов Windows и Ubuntu (предсобранный IIFE-бандл, встроен в `omb-control`) |
 | **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../testdata/autoinstall/SUBIQUITY-LICENSE) | Эталонная JSON Schema Ubuntu Autoinstall для тестов и скрипта проверки |
 
 ## 5. Инструменты только для сборки и проверки
@@ -91,7 +92,7 @@
 
 - **`.NET 8 SDK`** — пересборка эталонов конструктора `internal/unattend` скриптом [`scripts/unattend-golden.sh`](../scripts/unattend-golden.sh).
 - **`Docker` и `dpkg-dev`** — сборка и изолированная проверка офлайн-комплектов `.deb` и APT-репозиториев для Ubuntu 24.04 и 26.04.
-- **`Node.js`** — проверка синтаксиса клиентских скриптов (`node --check internal/control/*.js`) и браузерные UI-тесты (`scripts/*.cjs`).
+- **`Node.js` и `esbuild 0.25.1`** — проверка синтаксиса клиентских скриптов (`node --check internal/control/*.js`), браузерные UI-тесты (`scripts/*.cjs`) и пересборка локального бандла CodeMirror 6 ([`tools/code-editor-bundle/build.sh`](../tools/code-editor-bundle/build.sh); при `go build` не требуется).
 - **`PowerShell` / `Pester`** — тесты скрипта [`Enable-MicrosoftUefiCA.ps1`](../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Файл тестов](../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Политика обновления зависимостей

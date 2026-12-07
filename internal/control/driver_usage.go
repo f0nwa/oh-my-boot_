@@ -124,12 +124,10 @@ func populateDriverConfigSizes(configs []DriverConfig, report *agent.DiskUsageRe
 		}
 		cfgBytes := report.WindowsDriverConfigs[configs[i].ID]
 		configs[i].SizeBytes = wimBytes + cfgBytes
-		if wimBytes > 0 {
-			if wimKeyCount[configs[i].Build.WIMKey] > 1 {
-				configs[i].SizeNote = "общий boot.wim"
-			} else {
-				configs[i].SizeNote = "boot.wim"
-			}
+		if wimBytes > 0 && wimKeyCount[configs[i].Build.WIMKey] > 1 {
+			configs[i].SizeNote = "общий"
+		} else {
+			configs[i].SizeNote = ""
 		}
 	}
 }

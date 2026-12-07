@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ func (m *DriverManager) ConfigWIMKey(id int64) (string, error) {
 	}
 	dir := filepath.Join(m.ConfigRoot, strconv.FormatInt(id, 10))
 	info, err := os.Lstat(dir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -25,7 +26,7 @@ func (m *DriverManager) ConfigWIMKey(id int64) (string, error) {
 	}
 	file := filepath.Join(dir, "build.json")
 	info, err = os.Lstat(file)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {

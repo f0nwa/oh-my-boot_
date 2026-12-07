@@ -54,6 +54,7 @@ func TestUbuntuRegistryRecordsBootEventsForAssetsAndISO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub.SetAccess(NewAccessPolicyManager("", "10.30.0.0/24"))
 	h, err := NewDynamicHandlerWithTransfers(assetDir, pub, func(e Event) {
 		events = append(events, e)
 	}, "", NewTransfers(), reg)
@@ -170,10 +171,7 @@ func TestAutoinstallUserDataServeInjectsReportingWebhook(t *testing.T) {
 	}
 
 	var events []Event
-	h, err := NewHandler(root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 
 	req := httptest.NewRequest(http.MethodGet, "/assets/ubuntu-autoinstall/11/"+digest+"/user-data", nil)
 	req.Host = "10.30.0.1:8080"
@@ -194,10 +192,7 @@ func TestAutoinstallUserDataServeInjectsReportingWebhook(t *testing.T) {
 func TestUbuntuReportWebhookEndpoint(t *testing.T) {
 	root := t.TempDir()
 	var events []Event
-	h, err := NewHandler(root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 
 	// Non-POST rejected with 405.
 	req := httptest.NewRequest(http.MethodGet, "/boot/ubuntu-report", nil)

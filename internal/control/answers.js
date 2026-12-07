@@ -49,21 +49,64 @@
   }
 
   var searchForm = document.querySelector('[data-answers-search]');
-  if (searchForm) {
+  var tableArea = document.getElementById('answers-table-area');
+  if (searchForm && tableArea && window.fetch && window.DOMParser && window.AbortController) {
     var searchInput = searchForm.querySelector('input[name="q"]');
-    if (searchInput) {
-      searchInput.addEventListener('input', function () {
-        var query = searchInput.value.trim().toLowerCase();
-        var rows = document.querySelectorAll('.answers-table tbody tr');
-        rows.forEach(function (row) {
-          var text = (row.textContent || '').toLowerCase();
-          var shaChip = row.querySelector('[data-sha-chip]');
-          var fullSha = shaChip ? (shaChip.getAttribute('data-full') || '').toLowerCase() : '';
-          var matches = !query || text.indexOf(query) !== -1 || (fullSha && fullSha.indexOf(query) !== -1);
-          row.style.display = matches ? '' : 'none';
-        });
-      });
+    var searchTimer, searchPending, searchSeq = 0;
+
+    function setLoading(on) {
+      searchForm.classList.toggle('is-loading', on);
+      tableArea.classList.toggle('is-loading', on);
+      if (searchInput) searchInput.setAttribute('aria-busy', on ? 'true' : 'false');
     }
+
+    function runSearch(immediate) {
+      var current = ++searchSeq;
+      clearTimeout(searchTimer);
+      if (searchPending) searchPending.abort();
+
+      function exec() {
+        var url = new URL(searchForm.action, window.location.href);
+        var params = new URLSearchParams(new FormData(searchForm));
+        if (!params.get('q')) params.delete('q');
+        url.search = params.toString();
+        searchPending = new AbortController();
+        setLoading(true);
+
+        fetch(url, { credentials: 'same-origin', signal: searchPending.signal, headers: { 'Accept': 'text/html' } })
+          .then(function (res) {
+            if (!res.ok || res.redirected) throw new Error('search failed');
+            return res.text();
+          })
+          .then(function (html) {
+            if (current !== searchSeq) return;
+            var doc = new DOMParser().parseFromString(html, 'text/html');
+            var nextArea = doc.getElementById('answers-table-area');
+            if (nextArea && tableArea) {
+              tableArea.innerHTML = nextArea.innerHTML;
+              document.dispatchEvent(new Event('omb:bulk-sync'));
+            }
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, '', url);
+            }
+            setLoading(false);
+          })
+          .catch(function () {
+            if (current === searchSeq) setLoading(false);
+          });
+      }
+
+      if (immediate) exec();
+      else searchTimer = setTimeout(exec, 150);
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', function () { runSearch(false); });
+    }
+    searchForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      runSearch(true);
+    });
   }
 
   if (winUploadFile && winUploadTitle) {

@@ -43,14 +43,50 @@ For domain-joined Windows fleets, the repository provides `scripts/windows/Enabl
 
 Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (unsupported model/WMI), `3` (missing or wrong BIOS password), `4` (failed to suspend BitLocker), `1` (general error).
 
-## Method 2. UEFI CA USB stick for non-domain machines
+## Method 2. USB certificate stick (`/usb`)
 
-If a laptop is not domain-joined or has no Windows installed yet, open [Library → USB media](/usb).
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, use the lightweight certificate kit in [Library → USB media](/usb) (~6 KB, with no WinPE images or server cache):
 
-Operators and administrators can build a new archive. Observers can download an archive that has already been built.
+1. Configure your custom certificate under [System → Certificates](/certificates).
+2. Open [Library → USB media](/usb) and download `omb-usb-cert-<sha256>.zip` (contains `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`) or individual `.cer`/`.esl` files.
+3. Format a USB stick as **FAT32** (**MBR** or **GPT** — instructions for **Windows**, **macOS**, and **Linux** are shown directly on `/usb`) and extract the archive to its root.
+4. Append `omb-secureboot.cer` to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
 
-1. Select a prepared Windows profile (its WinPE `boot.wim` is used).
-2. Choose the USB bootloader: **PCA 2011** (for most existing hardware) or **UEFI CA 2023** (if firmware has revoked the PCA 2011 loader).
-3. Download the generated archive `omb-uefica-<profile>-<2011|2023>.zip` (~600 MB) and extract it to the root of a standard FAT32 USB flash drive.
+## Method 3. Custom OMB Secure Boot certificate
 
-Boot from the USB stick and press Y to confirm. Enter the BIOS password if WinPE asks for it. If the setting changes, the machine reboots after 10 seconds. If the setting was already enabled or an error occurred, WinPE shows the result and offers a manual reboot. Select network boot after restarting.
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
+
+1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
+2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.
+3. Download the lightweight USB kit from [Library → USB media](/usb) (or `/certificates`) and append `omb-secureboot.cer` to the target machines' UEFI `db` database via BIOS Setup.
+4. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
+
+```bash
+sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
+```
+
+### Re-issuing, re-signing, and certificate archive
+
+- When re-issuing a certificate (generating a new one, completing a CSR, or importing a pair), all managed TFTP bootloaders are automatically re-signed over the clean stock originals (old OMB signatures do not accumulate). Laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`.
+- Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package.
+- Previous certificates are kept in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to a previous certificate with automatic bootloader re-signing, or permanently delete the entry.
+
+### Enrolling the certificate on laptops (Dell, Lenovo, HP)
+
+With factory `PK`/`KEK` keys enrolled, `omb-secureboot.cer` can **only** be added to `db` through the BIOS setup menu: whether Secure Boot is enabled or disabled does not remove the write protection on `db` from WinPE or Windows. Disabling Secure Boot only helps if you need to boot the `/usb` stick itself when the firmware rejects both `PCA 2011` and `UEFI CA 2023` (or lacks Microsoft keys in `db`, e.g. to toggle the Microsoft UEFI CA WMI option), or to boot via PXE without any certificates if Secure Boot is left off.
+
+Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.
+
+- **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS → Security → Secure Boot → Key Management / Custom Mode → `db` → **Append** → `omb-secureboot.cer`.
+- **HP (EliteBook / ProBook):** BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+
+After enrolling, boot from the [WinPE USB stick](/usb) — `omb-sbcheck.exe` inspects UEFI `db` and confirms readiness:
+
+```text
+Manufacturer:    LENOVO
+Model:           21HM002CRT (ThinkPad T14 Gen 4)
+Secure Boot:     on
+OMB certificate: installed in db (sha256: <8 hex chars>)
+This laptop is ready for oh my boot_ PXE with Secure Boot.
+```

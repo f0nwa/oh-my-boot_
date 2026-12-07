@@ -1,11 +1,13 @@
 (function() {
   function setupDialog(triggerSelector, dialogId) {
-    var btn = document.querySelector(triggerSelector);
+    var btns = document.querySelectorAll(triggerSelector);
     var dlg = document.getElementById(dialogId);
-    if (!btn || !dlg) return;
-    btn.addEventListener('click', function() {
-      if (typeof dlg.showModal === 'function') dlg.showModal();
-      else dlg.setAttribute('open', '');
+    if (!btns.length || !dlg) return;
+    btns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        if (typeof dlg.showModal === 'function') dlg.showModal();
+        else dlg.setAttribute('open', '');
+      });
     });
     dlg.querySelectorAll('[data-close-dialog]').forEach(function(c) {
       c.addEventListener('click', function() {
@@ -19,6 +21,353 @@
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
+
+  var machineTabs = document.querySelectorAll('[data-machine-tab]');
+  var machinePanels = document.querySelectorAll('[data-machine-panel]');
+  if (machineTabs.length && machinePanels.length) {
+    machineTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        var target = tab.getAttribute('data-machine-tab');
+        machineTabs.forEach(function(t) {
+          var active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        machinePanels.forEach(function(panel) {
+          panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+        });
+        if (window.history && typeof window.history.replaceState === 'function') {
+          try {
+            var u = new URL(window.location.href);
+            if (target === 'reports') u.searchParams.set('tab', 'reports');
+            else u.searchParams.delete('tab');
+            window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+          } catch (_) {}
+        }
+      });
+    });
+  }
+
+  var reportPanel = document.getElementById('machine-install-report-panel');
+  if (reportPanel) {
+    var reportTabs = reportPanel.querySelectorAll('[data-report-tab]');
+    var reportSubPanels = reportPanel.querySelectorAll('[data-report-panel]');
+    var activeTab = 'problems';
+
+    function switchReportTab(target) {
+      activeTab = target;
+      reportTabs.forEach(function(t) {
+        var active = t.getAttribute('data-report-tab') === target;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      reportSubPanels.forEach(function(panel) {
+        panel.hidden = panel.getAttribute('data-report-panel') !== target;
+      });
+    }
+
+    reportTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        switchReportTab(tab.getAttribute('data-report-tab'));
+      });
+    });
+
+    var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
+    if (historyItems.length > 1) {
+      var mac = reportPanel.getAttribute('data-mac') || '';
+      var currentId = reportPanel.getAttribute('data-current-report-id') || '';
+      var headingEl = reportPanel.querySelector('[data-report-heading]');
+      var metaEl = reportPanel.querySelector('[data-report-meta]');
+      var errorSlot = reportPanel.querySelector('[data-report-error]');
+      var downloadEl = reportPanel.querySelector('[data-report-download]');
+      var problemsCountEl = reportPanel.querySelector('[data-report-count="problems"]');
+      var driversCountEl = reportPanel.querySelector('[data-report-count="drivers"]');
+      var logDotEl = reportPanel.querySelector('[data-report-log-dot]');
+      var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
+      var driversPanel = reportPanel.querySelector('[data-report-panel="drivers"]');
+      var logPanel = reportPanel.querySelector('[data-report-panel="log"]');
+      var windowsBox = reportPanel.querySelector('[data-report-windows]');
+      var ubuntuBox = reportPanel.querySelector('[data-report-ubuntu]');
+
+      var i18n = {
+        title: reportPanel.getAttribute('data-i18n-title') || 'OS installation report',
+        problemsHint: reportPanel.getAttribute('data-i18n-problems-hint') || '',
+        noProblems: reportPanel.getAttribute('data-i18n-no-problems') || '',
+        noDrivers: reportPanel.getAttribute('data-i18n-no-drivers') || '',
+        emptyLog: reportPanel.getAttribute('data-i18n-empty-log') || '',
+        benignLog: reportPanel.getAttribute('data-i18n-benign-log') || '',
+        device: reportPanel.getAttribute('data-i18n-device') || 'Device',
+        cls: reportPanel.getAttribute('data-i18n-class') || 'Class',
+        status: reportPanel.getAttribute('data-i18n-status') || 'Status',
+        provider: reportPanel.getAttribute('data-i18n-provider') || 'Provider',
+        version: reportPanel.getAttribute('data-i18n-version') || 'Version',
+        error: reportPanel.getAttribute('data-i18n-error') || 'Failed to load report.',
+        retry: reportPanel.getAttribute('data-i18n-retry') || 'Retry',
+        ubuntuSummary: reportPanel.getAttribute('data-i18n-ubuntu-summary') || 'Ubuntu first boot confirmed.',
+        hostnameLabel: reportPanel.getAttribute('data-i18n-hostname-label') || 'Hostname:',
+        serialLabel: reportPanel.getAttribute('data-i18n-serial-label') || 'Serial number:'
+      };
+
+      var reportCache = {};
+      var fetchCtrl = null;
+      var loadingTimer = null;
+
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+      }
+
+      function dashCell(val, className) {
+        var td = el('td', className || '');
+        if (val) {
+          td.textContent = val;
+        } else {
+          td.appendChild(el('span', 'muted', '—'));
+        }
+        return td;
+      }
+
+      function renderProblems(problems) {
+        problemsPanel.replaceChildren();
+        if (!problems || !problems.length) {
+          problemsPanel.appendChild(el('p', 'muted', i18n.noProblems));
+          return;
+        }
+        if (i18n.problemsHint) {
+          problemsPanel.appendChild(el('p', 'hint', i18n.problemsHint));
+        }
+        var wrap = el('div', 'table-wrap');
+        var table = el('table', 'install-report-table');
+        var thead = document.createElement('thead');
+        var htr = document.createElement('tr');
+        [i18n.device, i18n.cls, i18n.status, 'Instance / Hardware ID'].forEach(function(h) {
+          htr.appendChild(el('th', '', h));
+        });
+        thead.appendChild(htr);
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        problems.forEach(function(p) {
+          var tr = document.createElement('tr');
+          tr.appendChild(dashCell(p.name));
+          tr.appendChild(dashCell(p.class));
+          var statusTd = document.createElement('td');
+          var st = p.status || 'Unknown';
+          statusTd.appendChild(el('span', 'pill ' + (st === 'Error' ? 'pill-bad' : 'pill-accent'), st));
+          tr.appendChild(statusTd);
+          tr.appendChild(dashCell(p.instance_id, 'mono'));
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        problemsPanel.appendChild(wrap);
+      }
+
+      function renderDrivers(drivers) {
+        driversPanel.replaceChildren();
+        if (!drivers || !drivers.length) {
+          driversPanel.appendChild(el('p', 'muted', i18n.noDrivers));
+          return;
+        }
+        var wrap = el('div', 'table-wrap');
+        var table = el('table', 'install-report-table');
+        var thead = document.createElement('thead');
+        var htr = document.createElement('tr');
+        ['INF (OEM)', i18n.device, i18n.cls, i18n.provider, i18n.version].forEach(function(h) {
+          htr.appendChild(el('th', '', h));
+        });
+        thead.appendChild(htr);
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        drivers.forEach(function(d) {
+          var tr = document.createElement('tr');
+          tr.appendChild(dashCell(d.inf, 'mono'));
+          tr.appendChild(dashCell(d.device));
+          tr.appendChild(dashCell(d.class));
+          tr.appendChild(dashCell(d.provider));
+          tr.appendChild(dashCell(d.version, 'mono'));
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        driversPanel.appendChild(wrap);
+      }
+
+      function renderLog(logText, hasSetupErr) {
+        logPanel.replaceChildren();
+        if (hasSetupErr) {
+          logPanel.appendChild(el('pre', 'install-report-log', logText));
+        } else if (logText) {
+          if (i18n.benignLog) {
+            logPanel.appendChild(el('p', 'hint', i18n.benignLog));
+          }
+          logPanel.appendChild(el('pre', 'install-report-log muted', logText));
+        } else {
+          logPanel.appendChild(el('pre', 'install-report-log muted', i18n.emptyLog));
+        }
+      }
+
+      function clearError() {
+        if (!errorSlot) return;
+        errorSlot.hidden = true;
+        errorSlot.replaceChildren();
+      }
+
+      function showError(id) {
+        if (!errorSlot) return;
+        var box = el('div', 'install-report-error-box');
+        box.appendChild(el('span', 'error', i18n.error));
+        var retryBtn = el('button', 'btn btn-sm', i18n.retry);
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', function() {
+          loadReport(id, true);
+        });
+        box.appendChild(retryBtn);
+        errorSlot.replaceChildren(box);
+        errorSlot.hidden = false;
+      }
+
+      function clearLoadingState() {
+        if (loadingTimer) {
+          clearTimeout(loadingTimer);
+          loadingTimer = null;
+        }
+        reportPanel.classList.remove('is-loading');
+        reportPanel.removeAttribute('aria-busy');
+      }
+
+      function renderUbuntuSummary(hostname, serial) {
+        if (!ubuntuBox) return;
+        var p = el('p', 'muted');
+        p.appendChild(document.createTextNode(i18n.ubuntuSummary));
+        if (hostname) {
+          p.appendChild(document.createTextNode(' ' + i18n.hostnameLabel + ' '));
+          p.appendChild(el('span', 'mono', hostname));
+          p.appendChild(document.createTextNode('.'));
+        }
+        if (serial) {
+          p.appendChild(document.createTextNode(' ' + i18n.serialLabel + ' '));
+          p.appendChild(el('span', 'mono', serial));
+          p.appendChild(document.createTextNode('.'));
+        }
+        ubuntuBox.replaceChildren(p);
+      }
+
+      function renderPayload(data) {
+        var detail = data.detail || {};
+        var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
+        var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
+        var logText = detail.setuperr_log || '';
+        var hasSetupErr = Boolean(data.has_setup_err);
+        var isUbuntuOnly = data.os_kind === 'ubuntu' && !problems.length && !drivers.length && !logText;
+
+        clearError();
+        if (headingEl) {
+          headingEl.textContent = data.hostname ? (i18n.title + ' · ' + data.hostname) : i18n.title;
+        }
+        if (metaEl) {
+          var parts = [data.mac || mac];
+          if (data.serial) parts.push('S/N ' + data.serial);
+          if (data.created_at_display) parts.push(data.created_at_display);
+          if (data.os_label) parts.push(data.os_label);
+          metaEl.textContent = parts.join(' · ');
+        }
+        if (problemsCountEl) {
+          problemsCountEl.textContent = String(problems.length);
+          problemsCountEl.className = 'tab-count' + (problems.length ? ' tab-count-bad' : '');
+        }
+        if (driversCountEl) {
+          driversCountEl.textContent = String(drivers.length);
+        }
+        if (logDotEl) {
+          logDotEl.className = 'dot ' + (hasSetupErr ? 'dot-error' : 'dot-ok');
+        }
+        if (downloadEl && data.download_url) {
+          downloadEl.setAttribute('href', data.download_url);
+        }
+        if (windowsBox) windowsBox.hidden = isUbuntuOnly;
+        if (ubuntuBox) ubuntuBox.hidden = !isUbuntuOnly;
+        if (isUbuntuOnly) {
+          renderUbuntuSummary(data.hostname || '', data.serial || '');
+        } else {
+          renderProblems(problems);
+          renderDrivers(drivers);
+          renderLog(logText, hasSetupErr);
+          switchReportTab(activeTab);
+        }
+      }
+
+      function setActiveHistoryButton(id) {
+        historyItems.forEach(function(item) {
+          var active = item.getAttribute('data-report-id') === String(id);
+          item.classList.toggle('is-active', active);
+          if (active) item.setAttribute('aria-current', 'true');
+          else item.removeAttribute('aria-current');
+        });
+      }
+
+      function loadReport(id, force) {
+        var key = String(id);
+        setActiveHistoryButton(key);
+        currentId = key;
+        if (!force && reportCache[key]) {
+          clearLoadingState();
+          renderPayload(reportCache[key]);
+          return;
+        }
+        if (fetchCtrl) {
+          fetchCtrl.abort();
+        }
+        fetchCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+        clearError();
+        if (loadingTimer) clearTimeout(loadingTimer);
+        loadingTimer = setTimeout(function() {
+          reportPanel.classList.add('is-loading');
+          reportPanel.setAttribute('aria-busy', 'true');
+        }, 120);
+        var url = '/events/machines/' + encodeURIComponent(mac) + '/install-reports/' + encodeURIComponent(key);
+        fetch(url, {
+          headers: { 'Accept': 'application/json' },
+          signal: fetchCtrl ? fetchCtrl.signal : undefined
+        })
+          .then(function(res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function(data) {
+            reportCache[key] = data;
+            if (currentId === key) {
+              clearLoadingState();
+              renderPayload(data);
+            }
+          })
+          .catch(function(err) {
+            if (err && err.name === 'AbortError') return;
+            if (currentId === key) {
+              clearLoadingState();
+              showError(key);
+            }
+          });
+      }
+
+      historyItems.forEach(function(item) {
+        item.addEventListener('click', function() {
+          var id = item.getAttribute('data-report-id');
+          if (!id || id === currentId) return;
+          loadReport(id, false);
+        });
+      });
+
+      window.addEventListener('pagehide', function() {
+        if (fetchCtrl) {
+          fetchCtrl.abort();
+          fetchCtrl = null;
+        }
+        clearLoadingState();
+      });
+    }
+  }
 
   var editDlg = document.getElementById('machine-edit-dialog');
   if (editDlg) {

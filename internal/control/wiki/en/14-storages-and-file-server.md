@@ -11,7 +11,7 @@ All ISO image sources are managed under [System → Storages](/storages). The sa
 
 ## Storage types
 
-- **Local storage (`/var/lib/omb-images/iso`):** available out of the box with read/write access.
+- **Local storage (`/var/lib/omb/images/iso`):** available out of the box with read/write access.
 - **SMB / CIFS (`//host/share/subdir`):** mounted via `cifs-utils` at `/mnt/omb-smb/<key>`. Credentials are stored in `/etc/omb/smb/<key>` with mode `0600`. Supports mounting a subdirectory directly and automatic recovery after NAS drops (including `stale file handle`).
 - **NFSv4.1 and NFSv3 (`host:/export/path`):** defaults to NFSv4.1 (TCP `2049` only), with NFSv3 (RPC `111` + `2049`, `nolock`) available when needed. Write permissions (`ro` or `rw`) are detected automatically via a write probe as `omb-images`.
 
@@ -47,10 +47,10 @@ An administrator can move any ISO image from one storage to another without recr
 
 ## Local file server (SMB `[iso]` and SFTPv3)
 
-For convenient uploading of large images (Windows, Strelec, Ubuntu) from admin workstations straight into `/var/lib/omb-images/iso`, OMB includes a local file server. Enable it from the `☰` menu on the local storage row in `/storages`:
+For convenient uploading of large images (Windows, Strelec, Ubuntu) from admin workstations straight into `/var/lib/omb/images/iso`, OMB includes a local file server. Enable it from the `☰` menu on the local storage row in `/storages`:
 
 - **Samba share `[iso]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombwinpe]`, which is restricted to the PXE subnet.
-- **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb-images/iso`, blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
+- **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb/images/iso`, blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
 
 Administrators grant per-user permissions (`none` / `ro` / `rw`) on [System → Users](/users). Each permitted user sets their own separate file-access password (12+ characters) in [Account](/account), which also displays ready-to-copy connection addresses for Windows, macOS, and Linux.
 

@@ -153,7 +153,7 @@ type installWIMOption struct {
 func filterISOBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {
-		if c.Kind != BootProfileWindowsWIM {
+		if c.Kind != BootProfileWindowsWIM && c.Kind != BootProfileCustomWinPEWIM {
 			out = append(out, c)
 		}
 	}
@@ -164,6 +164,16 @@ func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {
 		if c.Kind == BootProfileWindowsWIM {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func filterCustomWinPEBootChoices(choices []bootProfileChoice) []bootProfileChoice {
+	out := make([]bootProfileChoice, 0, len(choices))
+	for _, c := range choices {
+		if c.Kind == BootProfileCustomWinPEWIM {
 			out = append(out, c)
 		}
 	}
@@ -291,11 +301,18 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 	var ubuntuProblem error
 	ubuntuChecked := false
 	var installByID map[int64]WindowsInstallImage
+	var bootByID map[int64]WindowsBootImage
 	if wimStore, ok := s.windowsWIMStore(); ok {
 		if list, err := wimStore.ListWindowsInstallImages(ctx); err == nil {
 			installByID = make(map[int64]WindowsInstallImage, len(list))
 			for _, img := range list {
 				installByID[img.ID] = img
+			}
+		}
+		if list, err := wimStore.ListWindowsBootImages(ctx); err == nil {
+			bootByID = make(map[int64]WindowsBootImage, len(list))
+			for _, img := range list {
+				bootByID[img.ID] = img
 			}
 		}
 	}
@@ -327,7 +344,7 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 			if ubuntuProblem != nil {
 				choice.State, choice.Error = "unavailable", ubuntuProblem.Error()
 			}
-		case BootProfileWindowsISO, BootProfileWinPEISO:
+		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			for _, source := range windows {
 				if source.ID == profile.WindowsProfileID {
 					choice.State, choice.Error, choice.Path, choice.WIMInfo = source.State, source.Error, source.Path, source.WIMInfo
@@ -337,6 +354,13 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 							choice.Error = "Профиль загрузки недоступен"
 						}
 					}
+				}
+			}
+		case BootProfileCustomWinPEWIM:
+			if img, ok := bootByID[profile.BootImageID]; ok {
+				choice.State, choice.Error, choice.Path, choice.WIMInfo = img.State, img.Error, img.Path, img.WIMInfo
+				if img.Title != "" {
+					choice.Title = img.Title
 				}
 			}
 		case BootProfileWindowsWIM:
@@ -408,13 +432,35 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		historyVersion := int64(0)
+		if rawVer := strings.TrimSpace(r.URL.Query().Get("history_version")); rawVer != "" {
+			v, vErr := strconv.ParseInt(rawVer, 10, 64)
+			if vErr != nil || v <= 0 {
+				http.Error(w, "Неверная версия истории", http.StatusBadRequest)
+				return
+			}
+			historyVersion = v
+		}
+		if hs := s.installationHistoryStore(); hs != nil {
+			hist, histErr := hs.InstallationHistory(r.Context(), data.EditInstallationID, historyVersion, installationHistoryPageLimit)
+			if histErr != nil {
+				data.InstallationHistory = &InstallationHistoryPage{ThroughVersion: historyVersion, LoadError: true}
+			} else {
+				data.InstallationHistory = &hist
+			}
+		} else {
+			data.InstallationHistory = &InstallationHistoryPage{ThroughVersion: historyVersion}
+		}
 	}
 	if data.EditInstallationID > 0 && data.Form == nil {
 		found := false
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}}
+				for _, pid := range item.OSDriverPackIDs {
+					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
+				}
 				if item.BootImageID > 0 {
 					data.Form.Set("boot_image_id", strconv.FormatInt(item.BootImageID, 10))
 				}
@@ -475,6 +521,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 					"autoinstall_id":       {strconv.FormatInt(src.AutoinstallID, 10)},
 					"after_install_server": {src.AfterInstallServer},
 					"after_install_client": {src.AfterInstallClient},
+					"os_drivers_mode":      {src.OSDriversMode},
+				}
+				for _, pid := range src.OSDriverPackIDs {
+					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
 				}
 				for _, profile := range data.BootProfileChoices {
 					if profile.Value == bpVal {
@@ -603,6 +653,11 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 				data.SelectedWIM = img.WIMInfo
 				break
 			}
+		}
+	}
+	if osStore := s.osDriverStore(); osStore != nil {
+		if packs, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
+			data.OSDriverPacks = packs
 		}
 	}
 	normalizeDriverForm(data.Form, data.PackageChoices)
@@ -754,6 +809,14 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Сервисная WinPE не использует параметры установщика Windows", http.StatusBadRequest)
 		return
 	}
+	if shared.Kind == BootProfileCustomWinPEISO && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("autoinstall_id") != "" && r.FormValue("autoinstall_id") != "0") || (r.FormValue("boot_image_id") != "" && r.FormValue("boot_image_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
+		http.Error(w, "Свой WinPE загружается как есть и не использует скрипты установки или драйверы", http.StatusBadRequest)
+		return
+	}
+	if shared.Kind == BootProfileCustomWinPEWIM && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("autoinstall_id") != "" && r.FormValue("autoinstall_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
+		http.Error(w, "Свой WinPE загружается как есть и не использует скрипты установки, install.wim или драйверы", http.StatusBadRequest)
+		return
+	}
 	if (shared.Kind == BootProfileUbuntuBuiltin || shared.Kind == BootProfileUbuntuISO) && ((r.FormValue("answer_id") != "" && r.FormValue("answer_id") != "0") || (r.FormValue("boot_image_id") != "" && r.FormValue("boot_image_id") != "0") || (r.FormValue("install_image_id") != "" && r.FormValue("install_image_id") != "0") || len(r.Form["package"]) > 0 || len(r.Form["inf"]) > 0) {
 		http.Error(w, "Ubuntu не поддерживает компоненты Windows", http.StatusBadRequest)
 		return
@@ -770,6 +833,15 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		installImageID, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || installImageID <= 0 {
 			http.Error(w, "Неверный образ install.wim", http.StatusBadRequest)
+			return
+		}
+	}
+	if shared.Kind == BootProfileCustomWinPEWIM {
+		if bootImageID == 0 {
+			bootImageID = shared.BootImageID
+		}
+		if bootImageID != shared.BootImageID {
+			http.Error(w, "Образ boot.wim должен совпадать с выбранным источником WinPE", http.StatusBadRequest)
 			return
 		}
 	}
@@ -812,7 +884,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			pairBoot = enrichISOBootImageWIMInfo(selectedBootImg, profiles)
-			checkPair = true
+			checkPair = shared.Kind != BootProfileCustomWinPEWIM
 		} else if installImageID > 0 && shared.Kind == BootProfileWindowsISO {
 			pairBoot = WindowsBootImage{
 				SourceKind:       WIMSourceKindISO,
@@ -964,8 +1036,24 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Недопустимая настройка порядка загрузки UEFI", http.StatusBadRequest)
 		return
 	}
+	osDriversMode, err := normalizeOSDriversMode(r.FormValue("os_drivers_mode"))
+	if err != nil {
+		http.Error(w, "Недопустимый режим драйверов ОС", http.StatusBadRequest)
+		return
+	}
+	var osDriverPackIDs []int64
+	if osDriversMode == OSDriversModeManual {
+		seenPack := map[int64]bool{}
+		for _, rawPID := range r.Form["os_driver_pack_ids"] {
+			pid, parseErr := strconv.ParseInt(strings.TrimSpace(rawPID), 10, 64)
+			if parseErr == nil && pid > 0 && !seenPack[pid] {
+				seenPack[pid] = true
+				osDriverPackIDs = append(osDriverPackIDs, pid)
+			}
+		}
+	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}
@@ -1054,41 +1142,67 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		item.DriverConfigID = selectedConfig.ID
 	}
 
-	if editID > 0 {
-		item.ID = editID
-		err = s.Store.UpdateInstallation(r.Context(), item)
-	} else {
-		item, err = s.Store.CreateInstallation(r.Context(), item)
-	}
-	if err != nil {
-		http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
-		return
-	}
-	if editID > 0 && draft.InstallationIndex(editID) >= 0 {
-		i := draft.InstallationIndex(editID)
-		menuTitle := draft.Items[i].Title
-		if draft.Items[i].InheritsTitle {
-			menuTitle = title
+	if hs := s.installationHistoryStore(); hs != nil {
+		opts := InstallationSaveOptions{Actor: requestInfo(r).User}
+		if editID > 0 {
+			item.ID = editID
+			if draft.InstallationIndex(editID) >= 0 {
+				opts.Draft = &draft
+			}
 		}
-		menuFolder := draft.Items[i].Folder
-		if menuFolder == previous.Folder {
-			menuFolder = folder
-		}
-		err = draft.UpdateInstallation(editID, menuTitle, menuFolder)
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-	if i := draft.InstallationIndex(item.ID); editID > 0 && i >= 0 {
-		draft.Items[i].Components = installationComponents(item)
-		if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
-			http.Error(w, "Не удалось сохранить черновик меню", http.StatusServiceUnavailable)
+		saved, changed, saveErr := hs.SaveInstallation(r.Context(), item, opts)
+		if saveErr != nil {
+			http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
 			return
 		}
+		item = saved
+		if editID == 0 {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
+		} else if changed {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+		}
+	} else {
+		if editID > 0 {
+			item.ID = editID
+			err = s.Store.UpdateInstallation(r.Context(), item)
+		} else {
+			item, err = s.Store.CreateInstallation(r.Context(), item)
+		}
+		if err != nil {
+			http.Error(w, "Не удалось сохранить загрузку", http.StatusServiceUnavailable)
+			return
+		}
+		if editID > 0 && draft.InstallationIndex(editID) >= 0 {
+			i := draft.InstallationIndex(editID)
+			menuTitle := draft.Items[i].Title
+			if draft.Items[i].InheritsTitle {
+				menuTitle = title
+			}
+			menuFolder := draft.Items[i].Folder
+			if menuFolder == previous.Folder {
+				menuFolder = folder
+			}
+			err = draft.UpdateInstallation(editID, menuTitle, menuFolder)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if i := draft.InstallationIndex(item.ID); editID > 0 && i >= 0 {
+			draft.Items[i].Components = installationComponents(item)
+			if err := s.Store.SaveMenuDraft(r.Context(), draft); err != nil {
+				http.Error(w, "Не удалось сохранить черновик меню", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if editID == 0 {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
+		} else {
+			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+		}
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.create", "ok", fmt.Sprintf("install_%d", item.ID))
-	s.InvalidateResourceAuthorsCache()
 	var addErr error
 	var needsPreparation bool
 	if addToMenu {
@@ -1102,6 +1216,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	s.draftMu.Unlock()
 	locked = false
 	_ = s.SyncBootAfterInstall(r.Context())
+	_ = s.SyncOSDriversPolicy(r.Context())
 	if !addToMenu {
 		needsPreparation = s.needsDownloadPreparation(r.Context(), item)
 	}

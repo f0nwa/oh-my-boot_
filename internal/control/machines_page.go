@@ -76,7 +76,16 @@ var machineSorts = map[string]func(a, b machineListRow) int{
 	"last":  func(a, b machineListRow) int { return b.LastSeen.Compare(a.LastSeen) },
 	"first": func(a, b machineListRow) int { return b.FirstSeen.Compare(a.FirstSeen) },
 	"mac":   func(a, b machineListRow) int { return strings.Compare(a.MAC, b.MAC) },
-	"name":  func(a, b machineListRow) int { return compareFilled(a.Name, b.Name) },
+	"name": func(a, b machineListRow) int {
+		an, bn := a.Name, b.Name
+		if an == "" {
+			an = a.OSHostname
+		}
+		if bn == "" {
+			bn = b.OSHostname
+		}
+		return compareFilled(an, bn)
+	},
 	"model": func(a, b machineListRow) int {
 		if a.HasModel != b.HasModel {
 			if a.HasModel {
@@ -138,28 +147,31 @@ func macDigits(v string) string {
 	return b.String()
 }
 
-// matches reports whether a machine fits a search: any part of its name,
-// MAC (with or without separators), maker, model, network card maker,
-// serial number, UUID, address or note.
+// matches reports whether a machine fits a multi-token search across its name,
+// OS hostname, MAC (with or without separators), maker, model, SMBIOS version,
+// network card maker, rule title, serial number, UUID, IP, firmware, network
+// driver, local boot state, DHCP ignore status, or note.
 func (r machineListRow) matches(query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
+	fields := []string{
+		r.Name, r.OSHostname, r.MAC, r.Label,
+		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version,
+		r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Firmware, r.Note,
 	}
-	for _, field := range []string{r.Name, r.MAC, r.Label, r.Maker(), r.Model(), r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Note} {
-		if strings.Contains(strings.ToLower(field), q) {
-			return true
-		}
+	switch r.NetworkDriver {
+	case "snp":
+		fields = append(fields, "snp", "snponly", "прошивки (snponly)", translate(langEN, "прошивки (snponly)"))
+	case "ipxe":
+		fields = append(fields, "ipxe")
 	}
-	if r.DHCPIgnored && (strings.Contains(strings.ToLower("Игнорируется в DHCP"), q) || strings.Contains(strings.ToLower(translate(langEN, "Игнорируется в DHCP")), q)) {
-		return true
+	if r.LocalBootDisk {
+		fields = append(fields, "с диска", translate(langEN, "с диска"))
+	} else {
+		fields = append(fields, "меню", translate(langEN, "меню"))
 	}
-	// "001b21" or "00-1B-21": compare hex digits only, when the query looks
-	// like a piece of a MAC.
-	if digits := macDigits(q); len(digits) >= 4 && len(digits)*3 >= len(q)*2 {
-		return strings.Contains(macDigits(r.MAC), digits)
+	if r.DHCPIgnored {
+		fields = append(fields, "Игнорируется в DHCP", translate(langEN, "Игнорируется в DHCP"))
 	}
-	return false
+	return matchQueryTokensWith(query, nil, []string{r.MAC}, fields...)
 }
 
 func normalizeMachineBootFilter(raw string) string {

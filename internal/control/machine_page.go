@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,22 +38,20 @@ func formatInstallCompleteDetail(rawPath string) string {
 		return ""
 	}
 	q := u.Query()
-	osName := ""
+	var parts []string
 	switch strings.ToLower(strings.TrimSpace(q.Get("os"))) {
 	case "windows":
-		osName = "Windows"
+		parts = append(parts, "Windows")
 	case "ubuntu":
-		osName = "Ubuntu"
+		parts = append(parts, "Ubuntu")
 	}
-	host := strings.TrimSpace(q.Get("host"))
-	switch {
-	case osName != "" && host != "":
-		return osName + " · " + host
-	case osName != "":
-		return osName
-	default:
-		return host
+	if host := strings.TrimSpace(q.Get("host")); host != "" {
+		parts = append(parts, host)
 	}
+	if serial := strings.TrimSpace(q.Get("serial")); serial != "" {
+		parts = append(parts, "S/N "+serial)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // bootSessionGap separates two boots of the same machine: a pause this long
@@ -271,12 +270,24 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 	for _, e := range httpEvents {
 		if e.Kind == "hello" {
 			text := "Машина сообщила о себе"
-			if manufacturer, product, serial, _, ok := helloDetails(e); ok {
+			if manufacturer, product, version, serial, _, ok := helloDetails(e); ok {
 				raw := strings.TrimSpace(strings.Join([]string{manufacturer, product}, " "))
+				if version != "" && !strings.EqualFold(version, product) {
+					raw = strings.TrimSpace(raw + " (" + version + ")")
+				}
 				if serial != "" {
 					raw += " · " + serial
 				}
 				steps = append(steps, machineStep{At: e.At, Stage: "iPXE", Text: text, Raw: raw})
+			}
+			continue
+		}
+		if e.Kind == "os_drivers" {
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				if packs := strings.TrimSpace(q.Get("packs")); packs != "" {
+					steps = append(steps, machineStep{At: e.At, Stage: "WinPE", Text: "Подобраны драйверы ОС", Raw: packs})
+				}
 			}
 			continue
 		}
@@ -733,12 +744,27 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Machine = card
 	}
+	if s.Boot != nil {
+		if rep, err := s.Boot.LatestInstallReport(r.Context(), mac); err == nil {
+			data.MachineInstallReport = rep
+		}
+		if data.MachineInstallReport != nil {
+			if list, err := s.Boot.ListInstallReports(r.Context(), mac); err == nil {
+				data.MachineInstallReports = list
+			}
+		}
+	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
 		data.Sessions[0].Download = data.Machines[0].Download
 	}
 	if n, err := strconv.Atoi(r.URL.Query().Get("boot")); err == nil && n >= 0 && n < len(data.Sessions) {
 		data.SessionIndex = n
+	}
+	if data.MachineInstallReport != nil && (r.URL.Query().Get("tab") == "reports" || len(data.Sessions) == 0) {
+		data.MachineTab = "reports"
+	} else {
+		data.MachineTab = "boots"
 	}
 	render(w, "machine", data)
 }
@@ -824,4 +850,122 @@ func (s *Server) machineDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.bookCache.forget(mac)
 	http.Redirect(w, r, "/events?message="+url.QueryEscape(message), http.StatusSeeOther)
+}
+
+func installReportOSLabel(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "windows":
+		return "Windows"
+	case "ubuntu":
+		return "Ubuntu"
+	default:
+		return strings.TrimSpace(kind)
+	}
+}
+
+type machineInstallReportPayload struct {
+	ID               int64                    `json:"id"`
+	MAC              string                   `json:"mac"`
+	OSKind           string                   `json:"os_kind"`
+	OSLabel          string                   `json:"os_label"`
+	Hostname         string                   `json:"hostname"`
+	Serial           string                   `json:"serial"`
+	CreatedAtDisplay string                   `json:"created_at_display"`
+	DownloadURL      string                   `json:"download_url"`
+	HasSetupErr      bool                     `json:"has_setup_err"`
+	Detail           boot.InstallReportDetail `json:"detail"`
+}
+
+// machineInstallReportByID returns a single saved OS installation report as
+// JSON for switching between historical reports inside the machine dialog.
+func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(r.PathValue("mac"))
+	if !macAddress.MatchString(mac) {
+		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
+		return
+	}
+	if s.Boot == nil {
+		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	rep, err := s.Boot.InstallReportByID(r.Context(), mac, id)
+	if err != nil {
+		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
+		return
+	}
+	if rep == nil {
+		http.NotFound(w, r)
+		return
+	}
+	payload := machineInstallReportPayload{
+		ID:               rep.ID,
+		MAC:              rep.MAC,
+		OSKind:           rep.OSKind,
+		OSLabel:          installReportOSLabel(rep.OSKind),
+		Hostname:         rep.Hostname,
+		Serial:           rep.Serial,
+		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
+		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
+		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
+		Detail:           rep.Detail,
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// machineInstallReportJSON downloads a structured OS installation report
+// (latest by default, or specific ?id=N) for a machine as a formatted JSON attachment.
+func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(r.PathValue("mac"))
+	if !macAddress.MatchString(mac) {
+		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		return
+	}
+	if s.Boot == nil {
+		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	var (
+		rep      *boot.InstallReportRecord
+		err      error
+		reportID int64
+	)
+	if rawID := strings.TrimSpace(r.URL.Query().Get("id")); rawID != "" {
+		reportID, err = strconv.ParseInt(rawID, 10, 64)
+		if err != nil || reportID <= 0 {
+			http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
+			return
+		}
+		rep, err = s.Boot.InstallReportByID(r.Context(), mac, reportID)
+	} else {
+		rep, err = s.Boot.LatestInstallReport(r.Context(), mac)
+	}
+	if err != nil {
+		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
+		return
+	}
+	if rep == nil {
+		http.NotFound(w, r)
+		return
+	}
+	out, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		http.Error(w, "Не удалось сформировать отчёт", http.StatusInternalServerError)
+		return
+	}
+	out = append(out, '\n')
+	filename := "omb-install-report-" + strings.ReplaceAll(mac, ":", "-") + ".json"
+	if reportID > 0 {
+		filename = fmt.Sprintf("omb-install-report-%s-%d.json", strings.ReplaceAll(mac, ":", "-"), reportID)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	_, _ = w.Write(out)
 }

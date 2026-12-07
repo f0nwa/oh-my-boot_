@@ -3,11 +3,13 @@ package control
 import "fmt"
 
 const (
-	BootProfileWindowsISO    = "windows_iso"
-	BootProfileWinPEISO      = "winpe_iso"
-	BootProfileWindowsWIM    = "windows_wim"
-	BootProfileUbuntuBuiltin = "ubuntu_builtin"
-	BootProfileUbuntuISO     = "ubuntu_iso"
+	BootProfileWindowsISO     = "windows_iso"
+	BootProfileWinPEISO       = "winpe_iso"
+	BootProfileCustomWinPEISO = "custom_winpe_iso"
+	BootProfileCustomWinPEWIM = "custom_winpe_wim"
+	BootProfileWindowsWIM     = "windows_wim"
+	BootProfileUbuntuBuiltin  = "ubuntu_builtin"
+	BootProfileUbuntuISO      = "ubuntu_iso"
 
 	AfterInstallInherit = "inherit"
 	AfterInstallOn      = "on"
@@ -16,12 +18,14 @@ const (
 
 // BootProfile identifies a shared boot source, independent of menu entries.
 // WindowsProfileID is zero for profiles without a Windows ISO; InstallImageID
-// is non-zero for standalone windows_wim profiles.
+// is non-zero for standalone windows_wim profiles; BootImageID is non-zero for
+// standalone custom_winpe_wim profiles.
 type BootProfile struct {
 	ID               int64
 	Kind             string
 	Title            string
 	WindowsProfileID int64
+	BootImageID      int64
 	InstallImageID   int64
 	UbuntuSourceID   int64
 	UbuntuStorageID  int64
@@ -47,36 +51,54 @@ type Installation struct {
 	AutoinstallID      int64
 	AfterInstallServer string
 	AfterInstallClient string
+	OSDriversMode      string
+	OSDriverPackIDs    []int64
 }
 
 // InstallationComponents freezes the optional components of a published entry.
 // Its source is fixed by Installation.BootProfileID and never changes on edit.
 type InstallationComponents struct {
 	// Remember the entry's title/folder separately from menu-only overrides.
-	Title          string `json:"title"`
-	Folder         string `json:"folder"`
-	AnswerID       int64  `json:"answer_id"`
-	DriverConfigID int64  `json:"driver_config_id"`
-	BootImageID    int64  `json:"boot_image_id,omitempty"`
-	InstallImageID int64  `json:"install_image_id,omitempty"`
-	AutoinstallID  int64  `json:"autoinstall_id"`
+	Title           string  `json:"title"`
+	Folder          string  `json:"folder"`
+	AnswerID        int64   `json:"answer_id"`
+	DriverConfigID  int64   `json:"driver_config_id"`
+	BootImageID     int64   `json:"boot_image_id,omitempty"`
+	InstallImageID  int64   `json:"install_image_id,omitempty"`
+	AutoinstallID   int64   `json:"autoinstall_id"`
+	OSDriversMode   string  `json:"os_drivers_mode,omitempty"`
+	OSDriverPackIDs []int64 `json:"os_driver_pack_ids,omitempty"`
 }
 
 func installationComponents(item Installation) *InstallationComponents {
+	mode := item.OSDriversMode
+	if mode == "" {
+		mode = OSDriversModeOff
+	}
+	var packIDs []int64
+	if mode == OSDriversModeManual && len(item.OSDriverPackIDs) > 0 {
+		packIDs = append([]int64(nil), item.OSDriverPackIDs...)
+	}
 	return &InstallationComponents{
-		Title:          item.Title,
-		Folder:         item.Folder,
-		AnswerID:       item.AnswerID,
-		DriverConfigID: item.DriverConfigID,
-		BootImageID:    item.BootImageID,
-		InstallImageID: item.InstallImageID,
-		AutoinstallID:  item.AutoinstallID,
+		Title:           item.Title,
+		Folder:          item.Folder,
+		AnswerID:        item.AnswerID,
+		DriverConfigID:  item.DriverConfigID,
+		BootImageID:     item.BootImageID,
+		InstallImageID:  item.InstallImageID,
+		AutoinstallID:   item.AutoinstallID,
+		OSDriversMode:   mode,
+		OSDriverPackIDs: packIDs,
 	}
 }
 func (c *InstallationComponents) apply(item Installation) Installation {
 	if c != nil {
 		item.AnswerID, item.DriverConfigID, item.BootImageID, item.InstallImageID, item.AutoinstallID =
 			c.AnswerID, c.DriverConfigID, c.BootImageID, c.InstallImageID, c.AutoinstallID
+		if c.OSDriversMode != "" {
+			item.OSDriversMode = c.OSDriversMode
+		}
+		item.OSDriverPackIDs = append([]int64(nil), c.OSDriverPackIDs...)
 	}
 	return item
 }
@@ -84,11 +106,29 @@ func sameInstallationComponents(a, b *InstallationComponents) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.AnswerID == b.AnswerID &&
-		a.DriverConfigID == b.DriverConfigID &&
-		a.BootImageID == b.BootImageID &&
-		a.InstallImageID == b.InstallImageID &&
-		a.AutoinstallID == b.AutoinstallID
+	if a.AnswerID != b.AnswerID ||
+		a.DriverConfigID != b.DriverConfigID ||
+		a.BootImageID != b.BootImageID ||
+		a.InstallImageID != b.InstallImageID ||
+		a.AutoinstallID != b.AutoinstallID {
+		return false
+	}
+	am, bm := a.OSDriversMode, b.OSDriversMode
+	if am == "" {
+		am = OSDriversModeOff
+	}
+	if bm == "" {
+		bm = OSDriversModeOff
+	}
+	if am != bm || len(a.OSDriverPackIDs) != len(b.OSDriverPackIDs) {
+		return false
+	}
+	for i := range a.OSDriverPackIDs {
+		if a.OSDriverPackIDs[i] != b.OSDriverPackIDs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateInstallation checks the type and ownership of the chosen components.
@@ -189,6 +229,23 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 			}
 			return fmt.Errorf("driver configuration does not exist")
 		}
+	case BootProfileCustomWinPEISO:
+		if item.AutoinstallID != 0 || item.AnswerID != 0 || item.DriverConfigID != 0 || item.BootImageID != 0 || item.InstallImageID != 0 {
+			return fmt.Errorf("custom WinPE ISO boots as-is and does not support answers, drivers, or WIM overrides")
+		}
+		if profile.WindowsProfileID <= 0 {
+			return fmt.Errorf("custom WinPE boot profile has no ISO")
+		}
+	case BootProfileCustomWinPEWIM:
+		if item.AutoinstallID != 0 || item.AnswerID != 0 || item.DriverConfigID != 0 || item.InstallImageID != 0 {
+			return fmt.Errorf("custom WinPE WIM boots as-is and does not support answers, drivers, or install.wim")
+		}
+		if profile.BootImageID <= 0 {
+			return fmt.Errorf("custom WinPE boot profile has no boot.wim")
+		}
+		if item.BootImageID > 0 && item.BootImageID != profile.BootImageID {
+			return fmt.Errorf("custom WinPE WIM installation requires matching boot_image_id")
+		}
 	default:
 		return fmt.Errorf("unsupported boot profile kind %q", profile.Kind)
 	}
@@ -205,9 +262,13 @@ func installationAnswerExists(id int64, answers []WindowsAnswerVariant) bool {
 }
 
 func isISOBootKind(kind string) bool {
-	return kind == BootProfileWindowsISO || kind == BootProfileWinPEISO
+	return kind == BootProfileWindowsISO || kind == BootProfileWinPEISO || kind == BootProfileCustomWinPEISO
+}
+
+func isCustomWinPEKind(kind string) bool {
+	return kind == BootProfileCustomWinPEISO || kind == BootProfileCustomWinPEWIM
 }
 
 func isWindowsBootKind(kind string) bool {
-	return kind == BootProfileWindowsISO || kind == BootProfileWinPEISO || kind == BootProfileWindowsWIM
+	return kind == BootProfileWindowsISO || kind == BootProfileWinPEISO || kind == BootProfileCustomWinPEISO || kind == BootProfileCustomWinPEWIM || kind == BootProfileWindowsWIM
 }

@@ -47,6 +47,10 @@ func imageDownloadsByWIMSource(bootImages []WindowsBootImage, installImages []Wi
 			if key := installKeys[bp.InstallImageID]; key != "" {
 				bpInstallKeys[bp.ID] = key
 			}
+		} else if bp.Kind == BootProfileCustomWinPEWIM && bp.BootImageID > 0 {
+			if key := bootKeys[bp.BootImageID]; key != "" {
+				bpInstallKeys[bp.ID] = key
+			}
 		}
 	}
 	uses := make(map[string][]imageDownload)

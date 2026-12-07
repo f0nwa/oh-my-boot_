@@ -86,6 +86,8 @@ func inspectionLabel(kind string) (label, problem, arch string) {
 		return "Windows", "", "x64"
 	case "strelec":
 		return "WinPE Strelec", "", "x64"
+	case "custom_winpe":
+		return "WinPE · как есть", "", "x64"
 	case "ubuntu":
 		return "Ubuntu", "", "x64"
 	case "unsupported":
@@ -107,7 +109,7 @@ func matchingImageInspections(catalog images.Catalog, records map[string]ImageIn
 	current := make(map[string]ImageInspection)
 	for _, image := range catalog.Images {
 		storage, ok := storages[image.StorageID]
-		if !ok || !image.Present || storage.State != "ready" || !(storage.Kind == "smb" || storage.Kind == "nfs" || storage.Kind == "local" && localISOStorage(storage.Root)) {
+		if !ok || !image.Present || storage.State != "ready" || !(storage.Kind == "smb" || storage.Kind == "nfs" || storage.Kind == "local_dir" || storage.Kind == "local" && localISOStorage(storage.Root)) {
 			continue
 		}
 		key := imageAuthorKey(image.StorageID, image.Path)

@@ -74,7 +74,8 @@
       else if (el.tagName === 'SELECT') el.selectedIndex = 0;
       else el.value = '';
     });
-    row.querySelectorAll('[data-loaded]').forEach(function (el) { el.textContent = ''; });
+    row.querySelectorAll('[data-loaded],[data-script-meta],[data-ps-badge]').forEach(function (el) { el.textContent = ''; });
+    row.querySelectorAll('[data-ps-row-update],[data-ps-row-save]').forEach(function (el) { el.hidden = true; });
     row.querySelectorAll('input[type=file]').forEach(function (el) { el.value = ''; });
     last.parentNode.appendChild(row);
     return row;
@@ -104,13 +105,16 @@
     }
   }
   function fillScript(row, file, decoded) {
+    var nameIn = row.querySelector('input[name$=".Name"]');
     var content = row.querySelector('textarea[name$=".Content"]');
     var type = row.querySelector('select[name$=".Type"]');
+    if (nameIn && !nameIn.value.trim()) nameIn.value = (file.name || '').replace(/\.[^.]+$/, '');
     content.value = decoded.text.replace(/\r\n?/g, '\n');
     var ext = (file.name.split('.').pop() || '').toLowerCase();
     if (scriptTypes[ext]) type.value = scriptTypes[ext];
     var note = row.querySelector('[data-loaded]');
     if (note) note.textContent = file.name + ' · ' + decoded.encoding;
+    document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
   }
   form.addEventListener('change', function (e) {
     var input = e.target;
@@ -199,5 +203,6 @@
   form.addEventListener('change', function (e) { if (e.target.matches('[data-variant]')) syncVariants(); schedule(); });
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+  window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
 })();

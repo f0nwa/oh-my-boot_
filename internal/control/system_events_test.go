@@ -362,7 +362,7 @@ func TestSystemEventsClearEndpoint(t *testing.T) {
 	token := "admin-token"
 
 	// 1. Clear resolved: should remove ID 1, keep ID 2
-	form := url.Values{"csrf": {CSRFToken(token)}, "scope": {"resolved"}}
+	form := url.Values{"csrf": {CSRFToken(token)}, "scope": {"resolved"}, "admin_password": {testAdminConfirmPassword}}
 	req := httptest.NewRequest("POST", "/events/system/clear", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
@@ -376,7 +376,7 @@ func TestSystemEventsClearEndpoint(t *testing.T) {
 	}
 
 	// 2. Clear all: should remove everything
-	form = url.Values{"csrf": {CSRFToken(token)}, "scope": {"all"}}
+	form = url.Values{"csrf": {CSRFToken(token)}, "scope": {"all"}, "admin_password": {testAdminConfirmPassword}}
 	req = httptest.NewRequest("POST", "/events/system/clear", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})
@@ -522,7 +522,7 @@ func TestRemoveSMBAndNFSResolvesStorageSystemEvents(t *testing.T) {
 	token := "admin-token"
 
 	// Remove SMB storage 7
-	form := url.Values{"csrf": {CSRFToken(token)}}
+	form := url.Values{"csrf": {CSRFToken(token)}, "admin_password": {testAdminConfirmPassword}}
 	req := httptest.NewRequest("POST", "/images/smb/7/remove", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: token})

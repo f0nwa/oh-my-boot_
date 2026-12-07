@@ -164,6 +164,8 @@ func (j *Journal) RunOnce(ctx context.Context) (int64, error) {
 
 // Run cleans up once an hour until ctx ends.
 func (j *Journal) Run(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
 	for {
 		if deleted, err := j.RunOnce(ctx); err != nil {
 			log.Printf("request log cleanup: %v", err)
@@ -173,7 +175,7 @@ func (j *Journal) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Hour):
+		case <-ticker.C:
 		}
 	}
 }

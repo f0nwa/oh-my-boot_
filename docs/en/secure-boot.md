@@ -90,6 +90,26 @@ For our own boot chain, we can generate a key pair, enroll its **public certific
 
 [Example Dell Latitude manual](https://www.dell.com/support/manuals/en-us/latitude-15-5590-laptop/latitude_5590_om/secure-boot-screen-options?guid=guid-10e2d556-4d8c-40f5-a192-a95aa791e1a1&lang=en-us), [Lenovo ThinkPad Secure Boot paper](https://download.lenovo.com/pccbbs/mobiles_pdf/lenovo_thinkpad_x250_bios_security_white_paper.pdf). These documents establish behavior for the **named models**, not every Dell or Lenovo.
 
+### Custom OMB Secure Boot certificate
+
+Under **System → Certificates** you can configure an internal signing certificate for OMB bootloaders:
+
+- **Three provisioning modes:** generate a self-signed RSA-3072 certificate directly in the panel, create a CSR to be signed by an internal CA, or import an existing certificate and private key pair.
+- **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
+- **Key protection:** the private key is encrypted with AES-256-GCM using `/etc/omb/secrets.key` and stored only in `omb_control`. The agent persists only public metadata (`/var/lib/omb/agent/secure-boot/state.json`).
+- **Re-issuing, re-signing, and certificate archive:** when replacing a certificate (via generation, CSR completion, or key pair import), all managed TFTP bootloaders are automatically re-signed on top of the clean stock originals from `/var/lib/omb/agent/secure-boot/originals` (previous OMB signatures do not accumulate); laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`. Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package. Previous certificates remain in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to an earlier certificate with automatic bootloader re-signing, or permanently delete the entry.
+- **Firmware export formats:** download the public certificate as `.cer` (DER), `.pem`, or `.esl` (UEFI `EFI_SIGNATURE_LIST`) to append it to client `db` databases.
+- **USB media section (`/usb`):** provides a lightweight archive `omb-usb-cert-<short>.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, together with step-by-step instructions for formatting a FAT32 USB stick (MBR or GPT) on Windows, macOS, and Linux and appending the certificate in BIOS Setup for Dell, Lenovo, HP, and ASUS/MSI. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.
+- **Signing arbitrary EFI binaries from the CLI:**
+
+```bash
+sudo omb sb-sign /path/to/loader.efi -o /path/to/loader-signed.efi
+# or sign in place:
+sudo omb sb-sign /path/to/loader.efi
+```
+
+The command appends a signature using the active OMB certificate, preserves existing signatures, and verifies the signed output before writing it atomically.
+
 ## If a machine does not boot
 
 ### What it looks like
@@ -153,7 +173,7 @@ On screen (in English, with the keyboard switched to US):
 | 3 | the BIOS did not accept the password |
 | 1 | WMI error or a script failure; any other code is treated as an error too |
 
-The stick's boot loader is chosen at download: **PCA 2011** is the ISO's loader and fits almost all machines; **UEFI CA 2023** is `bootmgfw_EX.efi` from `boot.wim` (as Microsoft's `Make2023BootableMedia.ps1` does), for machines where the 2011 loader is already revoked. One stick cannot serve both: the firmware starts only `efi/boot/bootx64.efi`, and Microsoft does not sign the Windows loader with both keys at once.
+The stick's own boot loader is chosen at download (this selects the signature of `bootx64.efi` on the USB stick so it can boot with Secure Boot enabled, not the key enrolled into BIOS): **PCA 2011** is the ISO's loader and fits almost all machines; **UEFI CA 2023** is `bootmgfw_EX.efi` from `boot.wim` (as Microsoft's `Make2023BootableMedia.ps1` does), for machines where the 2011 loader is already revoked. One stick cannot serve both: the firmware starts only `efi/boot/bootx64.efi`, and Microsoft does not sign the Windows loader with both keys at once.
 
 Limits: BitLocker cannot be suspended from WinPE, so Windows asks for the recovery key once after the change; the logic is VBScript (WinPE has no PowerShell), and if Microsoft removes VBScript from WinPE the fallback is a PowerShell stick built with the ADK; Dell over WMI means models from 2018 on. The vendor logic is the same as in the [SCCM script](secure-boot-sccm.md); WMI stub scenarios are in `internal/ueficausb/testdata/uefica-tests.cmd` (on Windows, or on Linux with Wine: `UEFICA_WINE=1 wine cmd /c uefica-tests.cmd`).
 

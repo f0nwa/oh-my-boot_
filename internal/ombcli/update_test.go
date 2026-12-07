@@ -167,7 +167,7 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 	writeTestControlEnv(t, root)
 
 	// Pre-existing state: stable channel, online mode.
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestUpdateLocalDebWithAutoSHA256Sums(t *testing.T) {
 
 	root := t.TempDir()
 	writeTestControlEnv(t, root)
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +600,7 @@ func TestUpdateLocalDebWithoutSHA256SumsWarnsAndInfersDevChannel(t *testing.T) {
 	if !strings.Contains(out.String(), "skipping checksum verification") {
 		t.Errorf("expected checksum skip warning, got:\n%s", out.String())
 	}
-	ch, err := os.ReadFile(filepath.Join(root, "var", "lib", "omb-deployment", "CHANNEL"))
+	ch, err := os.ReadFile(filepath.Join(root, "var", "lib", "omb", "deployment", "CHANNEL"))
 	if err != nil || strings.TrimSpace(string(ch)) != "dev" {
 		t.Fatalf("CHANNEL = (%q, %v), want dev", strings.TrimSpace(string(ch)), err)
 	}
@@ -696,7 +696,7 @@ func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStabl
 	defer srv.Close()
 
 	writeTestControlEnv(t, root)
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

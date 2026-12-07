@@ -115,6 +115,13 @@ func (s *Server) journalClear(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
 	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "journal.clear",
+		KeycloakToken: "CLEAR",
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
 	deleted, err := s.Boot.ClearJournal(r.Context())
 	if err != nil {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "journal.clear", "error", "")

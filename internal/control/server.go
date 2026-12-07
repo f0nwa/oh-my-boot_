@@ -18,7 +18,6 @@ import (
 	"omb/internal/agent"
 	"omb/internal/drivers"
 	"omb/internal/images"
-	"omb/internal/ueficausb"
 	"omb/internal/update"
 )
 
@@ -106,6 +105,8 @@ type ImagesAPI interface {
 	MarkNFSError(context.Context, int64) error
 	MarkNFSScanError(context.Context, int64) error
 	DeleteNFS(context.Context, int64) error
+	CreateLocalDir(context.Context, images.LocalDirStorageInput) (images.Storage, error)
+	DeleteLocalDir(context.Context, int64) error
 	RenameStorage(context.Context, int64, string) error
 	DeleteImage(context.Context, int64, string) error
 	CatalogSettings(context.Context) (images.CatalogSettings, error)
@@ -128,6 +129,12 @@ type NFSMountAPI interface {
 	EnableNFSUpload(ctx context.Context, key, server, exportPath, version string) error
 	CheckNFSUpload(ctx context.Context, key string) (bool, error)
 	RemoveNFS(ctx context.Context, key string) error
+}
+
+type LocalMountAPI interface {
+	LocalDisks(ctx context.Context) (agent.LocalDisksResponse, error)
+	MountLocalDir(ctx context.Context, req agent.LocalMountRequest) (agent.LocalMountResult, error)
+	RemoveLocalDir(ctx context.Context, key string) error
 }
 
 type WindowsISOAPI interface {
@@ -161,14 +168,6 @@ type DriverConfigAPI interface {
 	CheckDriverConfig(context.Context, agent.DriverBuildCheck) error
 }
 
-// UEFICAUSBAPI builds and streams the "enable the Microsoft UEFI CA key" USB stick archive.
-type UEFICAUSBAPI interface {
-	BuildUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
-	CachedUEFICAUSB(ctx context.Context, profileID int64, loader string) (ueficausb.Result, error)
-	OpenUEFICAUSB(ctx context.Context, key string) (io.ReadCloser, int64, error)
-	UEFICAUSBArchives(ctx context.Context) ([]ueficausb.Archive, error)
-}
-
 type AssetCleanupAPI interface {
 	RemoveDriverPackage(context.Context, string) error
 	RemoveWindowsProfile(context.Context, int64) error
@@ -199,6 +198,7 @@ type Server struct {
 	Images            ImagesAPI
 	SMB               SMBMountAPI
 	NFS               NFSMountAPI
+	LocalMounts       LocalMountAPI
 	WindowsISO        WindowsISOAPI
 	WindowsWIM        WindowsWIMAPI
 	UbuntuISO         UbuntuISOAPI
@@ -208,10 +208,12 @@ type Server struct {
 	DriverPackages    DriverPackageAPI
 	DriverExport      DriverPackageExportAPI
 	DriverConfigs     DriverConfigAPI
+	OSDrivers         OSDriverAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
-	UEFICAUSB         UEFICAUSBAPI
+	ControlPort       ControlPortAPI
+	SecureBoot        SecureBootAgentAPI
 	LocalSMB          LocalSMBAPI
 	SFTPServer        *LocalSFTPServer
 	Secrets           *SecretBox
@@ -231,6 +233,7 @@ type Server struct {
 	draftMu           sync.Mutex
 	smbMu             sync.Mutex
 	nfsMu             sync.Mutex
+	localDirMu        sync.Mutex
 	migrationMu       sync.Mutex
 	bookCache         machineBookCache
 	machineImports    *machineImportStash
@@ -346,6 +349,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/bulk-select.js", bulkSelectScript)
 	mux.HandleFunc("GET /assets/maintenance.js", maintenanceScript)
 	mux.HandleFunc("GET /assets/system.js", systemScript)
+	mux.HandleFunc("GET /certificates", s.protect("view", s.secureBootPage))
+	mux.HandleFunc("GET /certificates/secure-boot/cert.cer", s.protect("view", s.secureBootDownloadCER))
+	mux.HandleFunc("GET /certificates/secure-boot/cert.esl", s.protect("view", s.secureBootDownloadESL))
+	mux.HandleFunc("GET /certificates/secure-boot/cert.pem", s.protect("view", s.secureBootDownloadPEM))
+	mux.HandleFunc("GET /certificates/secure-boot/kit.zip", s.protect("view", s.secureBootDownloadKit))
+	mux.HandleFunc("GET /certificates/secure-boot/archive/{id}/cert.cer", s.protect("view", s.secureBootArchiveDownloadCER))
+	mux.HandleFunc("GET /certificates/secure-boot/csr.pem", s.protect("admin", s.secureBootDownloadCSR))
+	mux.HandleFunc("POST /certificates/secure-boot/generate", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootGenerate)))
+	mux.HandleFunc("POST /certificates/secure-boot/csr", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCreateCSR)))
+	mux.HandleFunc("POST /certificates/secure-boot/csr/complete", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCompleteCSR)))
+	mux.HandleFunc("POST /certificates/secure-boot/csr/cancel", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootCancelCSR)))
+	mux.HandleFunc("POST /certificates/secure-boot/import", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootImport)))
+	mux.HandleFunc("POST /certificates/secure-boot/resign", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootResign)))
+	mux.HandleFunc("POST /certificates/secure-boot/disable", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootDisable)))
+	mux.HandleFunc("POST /certificates/secure-boot/archive/{id}/activate", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootArchiveActivate)))
+	mux.HandleFunc("POST /certificates/secure-boot/archive/{id}/delete", s.protect("admin", withPageErrors(s.secureBootPage, s.secureBootArchiveDelete)))
+	mux.HandleFunc("GET /assets/secure-boot.js", secureBootScript)
+	mux.HandleFunc("GET /assets/admin-confirm.js", adminConfirmScript)
 	mux.HandleFunc("GET /search", s.protect("view", s.searchPage))
 	mux.HandleFunc("GET /assets/search.js", searchScript)
 	mux.HandleFunc("GET /wiki", s.protect("view", s.wikiHome))
@@ -367,6 +388,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events/services", s.protect("view", s.eventsServices))
 	mux.HandleFunc("GET /events/journal", s.protect("delete", s.eventsJournal))
 	mux.HandleFunc("GET /events/machines/{mac}", s.protect("view", s.machinePage))
+	mux.HandleFunc("GET /events/machines/{mac}/install-report.json", s.protect("view", s.machineInstallReportJSON))
+	mux.HandleFunc("GET /events/machines/{mac}/install-reports/{id}", s.protect("view", s.machineInstallReportByID))
 	mux.HandleFunc("POST /events/machines/{mac}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{mac}/dhcp-ignore", s.protect("network", withPageErrors(s.machinePage, s.machineDHCPIgnore)))
 	mux.HandleFunc("POST /events/machines/{mac}/local-boot", s.protect("images", withPageErrors(s.machinePage, s.machineLocalBoot)))
@@ -401,6 +424,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /network/apply", s.protect("network", s.networkApply))
 	mux.HandleFunc("GET /menu", s.protect("view", s.menuPage))
 	mux.HandleFunc("GET /menu/versions", s.protect("view", s.menuVersions))
+	mux.HandleFunc("POST /menu/versions/clear", s.protect("admin", withPageErrors(s.menuPage, s.menuVersionsClear)))
 	mux.HandleFunc("POST /menu/publish", s.protect("menu", withPageErrors(s.menuPage, s.menuPublish)))
 	mux.HandleFunc("POST /menu/rollback", s.protect("menu", withPageErrors(s.menuPage, s.menuRollback)))
 	mux.HandleFunc("POST /menu/local-timer", s.protect("menu", withPageErrors(s.menuPage, s.menuLocalTimer)))
@@ -432,8 +456,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
-	mux.HandleFunc("POST /usb/uefica", s.protect("images", withPageErrors(s.usbPage, s.ueficaUSBDownload)))
-	mux.HandleFunc("GET /usb/uefica/download", s.protect("view", s.ueficaUSBCachedDownload))
+	mux.HandleFunc("GET /usb/cert-kit.zip", s.protect("view", s.usbCertKit))
 	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
 	mux.HandleFunc("POST /ubuntu-autoinstall/upload", s.protect("images", withPageErrors(s.answersPage, s.ubuntuAutoinstallUpload)))
@@ -450,6 +473,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /storages", s.protect("view", s.storagesPage))
 	mux.HandleFunc("GET /system", s.protect("view", s.systemPage))
 	mux.HandleFunc("POST /system/time", s.protect("network", withPageErrors(s.systemPage, s.systemTimeUpdate)))
+	mux.HandleFunc("POST /system/web-port", s.protect("network", s.systemWebPortUpdate))
 	mux.HandleFunc("GET /api/system/metrics", s.protect("view", s.systemMetricsAPI))
 	mux.HandleFunc("GET /api/system/update", s.protect("admin", s.systemUpdateStatus))
 	mux.HandleFunc(updateUploadRoute, s.protect("admin", s.systemUpdateUpload))
@@ -461,6 +485,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /answers/editor/save", s.protect("images", s.answerEditorSave))
 	mux.HandleFunc("GET /assets/answer_editor.js", answerEditorScript)
 	mux.HandleFunc("GET /assets/ubuntu_autoinstall_editor.js", ubuntuAutoinstallEditorScript)
+	mux.HandleFunc("GET /assets/codemirror.bundle.js", codeMirrorBundleScript)
+	mux.HandleFunc("GET /assets/code-editor.js", codeEditorScript)
+	mux.HandleFunc("GET /assets/post-scripts.js", postScriptsScript)
+	mux.HandleFunc("GET /scripts", s.protect("view", s.postScriptsPage))
+	mux.HandleFunc("GET /api/post-scripts", s.protect("view", s.postScriptsAPI))
+	mux.HandleFunc("POST /scripts/save", s.protect("images", s.postScriptSave))
+	mux.HandleFunc("POST /scripts/{id}/delete", s.protect("delete", s.postScriptDelete))
+	mux.HandleFunc("POST /scripts/{id}/sync", s.protect("images", s.postScriptSync))
 	mux.HandleFunc("POST /answers/upload", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerUpload)))
 	mux.HandleFunc("GET /drivers", s.protect("view", s.driversPage))
 	mux.HandleFunc("GET /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
@@ -473,8 +505,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
+	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
+	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
+	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
+	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
 	mux.HandleFunc("GET /images/storages/{id}/folders", s.protect("view", s.imagesFolders))
 	mux.HandleFunc("POST /images/upload/{id}", s.protect("images", s.imagesUpload))
 	mux.HandleFunc("POST /images/url/probe", s.protect("images", s.imagesURLProbe))
@@ -520,6 +557,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /images/nfs", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSCreate)))
 	mux.HandleFunc("POST /images/nfs/{id}/retry", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRetry)))
 	mux.HandleFunc("POST /images/nfs/{id}/remove", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRemove)))
+	mux.HandleFunc("GET /api/storages/local-disks", s.protect("admin", s.apiLocalDisks))
+	mux.HandleFunc("POST /images/local-dir", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirCreate)))
+	mux.HandleFunc("POST /images/local-dir/{id}/remove", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirRemove)))
 	mux.HandleFunc("POST /images/storages/{id}/rename", s.protect("smb", withPageErrors(s.storagesPage, s.storageRename)))
 	mux.HandleFunc("POST /images/file-server", s.protect("admin", withPageErrors(s.storagesPage, s.fileServerSettingsSave)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -604,6 +644,19 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					http.Error(w, "Форма больше 512 КиБ", http.StatusRequestEntityTooLarge)
 					return
 				}
+			} else if r.Pattern == "POST /drivers/os/import" {
+				csrf := r.Header.Get("X-CSRF-Token")
+				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
+					s.rejectCSRF(w, r, user, action)
+					return
+				}
+				headerCSRF = true
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
+				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxOSDriverImportBytes+(16<<20))
+				var finish func(error)
+				r.Body, finish = s.ops().uploads.WrapReader("os-drivers", "Загрузка драйверов ОС", "", user.Username, r.Body, r.ContentLength, false)
+				defer finish(errDriverUpload)
+				r = r.WithContext(context.WithValue(r.Context(), driverUploadFinishKey{}, finish))
 			} else if r.Pattern == "POST /drivers/import" {
 				if csrf := r.Header.Get("X-CSRF-Token"); csrf != "" {
 					headerCSRF = true
@@ -648,6 +701,17 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			} else if r.Pattern == "POST /drivers/packages/export" {
 				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				err = r.ParseForm()
+			} else if r.Pattern == "POST /certificates/secure-boot/import" || r.Pattern == "POST /certificates/secure-boot/csr/complete" {
+				r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+				err = r.ParseMultipartForm(256 << 10)
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
+				var sizeError *http.MaxBytesError
+				if errors.As(err, &sizeError) {
+					http.Error(w, translate(normalizeLanguage(user.Language), "Запрос больше 256 КиБ"), http.StatusRequestEntityTooLarge)
+					return
+				}
 			} else if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 				r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 				err = r.ParseMultipartForm(64 << 10)
@@ -959,8 +1023,27 @@ func (s *Server) loadServiceStatus(ctx context.Context, data *pageData) {
 }
 
 func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
-	data := pageData{Info: requestInfo(r)}
-	v, err := s.Store.AuditList(r.Context())
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	data := pageData{Info: requestInfo(r), Query: q}
+	var v []AuditEvent
+	var err error
+	if q != "" {
+		if searcher, ok := s.Store.(interface {
+			AuditSearch(context.Context, string, int) ([]AuditEvent, error)
+		}); ok {
+			v, err = searcher.AuditSearch(r.Context(), q, 200)
+		} else {
+			all, listErr := s.Store.AuditList(r.Context())
+			err = listErr
+			for _, a := range all {
+				if matchQueryTokens(q, a.Actor, a.Action, a.Result, a.Detail) {
+					v = append(v, a)
+				}
+			}
+		}
+	} else {
+		v, err = s.Store.AuditList(r.Context())
+	}
 	if err != nil {
 		data.Message = "Не удалось прочитать аудит"
 	} else {
@@ -996,6 +1079,11 @@ func (s *Server) storagesPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.FileServer = s.localFileServerState(r.Context(), r.Host)
+	if s.LocalMounts != nil {
+		if resp, err := s.LocalMounts.LocalDisks(r.Context()); err == nil && resp.DataRoot != nil && resp.DataRoot.DataDir != "" {
+			data.DataRoot = resp.DataRoot
+		}
+	}
 	render(w, "storages", data)
 }
 
@@ -1347,6 +1435,7 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.loadSystemTime(r.Context(), &data)
+	s.loadWebPort(&data)
 	if data.Info.User.Role == "admin" {
 		_, code := s.currentUpdate(r.Context())
 		data.SystemUpdateEnabled = code == http.StatusOK

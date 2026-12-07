@@ -15,6 +15,7 @@ import (
 	"omb/internal/agent"
 	"omb/internal/boot"
 	"omb/internal/images"
+	"omb/internal/localstorage"
 	"omb/internal/network"
 )
 
@@ -71,7 +72,7 @@ func (r imageRow) BulkDeleteBlockedReason() string {
 	if r.DeleteBlockedReason != "" {
 		return r.DeleteBlockedReason
 	}
-	if r.Image.Present && r.StorageKind == "nfs" && !r.StorageUploads {
+	if r.Image.Present && (r.StorageKind == "nfs" || r.StorageKind == "local_dir") && !r.StorageUploads {
 		return "Хранилище доступно только для чтения"
 	}
 	return ""
@@ -311,9 +312,13 @@ type pageData struct {
 	Wiki                  *wikiView
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
+	MachineInstallReport  *boot.InstallReportRecord
+	MachineInstallReports []boot.InstallReportSummary
+	MachineTab            string
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
+	PostScripts           *postScriptsPageData
 	Info                  requestContext
 	CSRF                  string
 	Lang                  string
@@ -321,6 +326,7 @@ type pageData struct {
 	Error                 string
 	PasswordPolicy        PasswordPolicy
 	FileServer            fileServerView
+	DataRoot              *localstorage.DataRootState
 	Integrations          IntegrationsView
 	LDAPEnabled           bool
 	KeycloakEnabled       bool
@@ -332,6 +338,7 @@ type pageData struct {
 	TOTPThisBrowser       bool
 	SystemTime            *systemTimeView
 	SystemTimeError       string
+	WebPort               *webPortView
 	SystemUpdateEnabled   bool
 	NowTime               time.Time
 	BootStatus            string
@@ -353,6 +360,8 @@ type pageData struct {
 	HasNetwork            bool
 	Versions              []menuVersionRow
 	VersionsCount         int
+	CanClearMenuHistory   bool
+	MenuClearConfirmSHA   string
 	Draft                 MenuDraft
 	DraftRows             []menuDraftRow
 	Changes               []MenuChange
@@ -407,8 +416,17 @@ type pageData struct {
 	DriverPackages        []DriverPackage
 	DriverUsage           driverUsage
 	DriverConfigs         []DriverConfig
+	ActiveTab             string
+	OSDriverPacks         []OSDriverPack
+	KnownMachineModels    []KnownMachineModel
+	OSDriversSMBHost      string
+	OSDriversSFTPPort     int
+	OSDriversSMBEnabled   bool
+	OSDriversSFTPEnabled  bool
+	InstallationHistory   *InstallationHistoryPage
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView
+	SecureBoot            *secureBootView
 	catalogCache          *images.Catalog
 }
 
@@ -438,6 +456,8 @@ func storageKindDisplay(kind, nfsVersion string) string {
 		}
 	case "smb":
 		return "SMB"
+	case "local_dir":
+		return "Локальная папка"
 	case "mounted":
 		return "Смонтированный каталог"
 	default:
@@ -473,6 +493,7 @@ func parsePages(lang string) *template.Template {
 		"roleLabel":          roleLabel,
 		"roleDescription":    roleDescription,
 		"t":                  func(text string) string { return translate(lang, text) },
+		"codeEditorI18N":     func() string { return codeEditorI18NJSON(lang) },
 		"lang":               func() string { return lang },
 		"theme":              normalizeTheme,
 		"nav":                navigationWithBadges,
@@ -502,12 +523,15 @@ func parsePages(lang string) *template.Template {
 		},
 		"add1":            func(i int) int { return i + 1 },
 		"list":            func(s ...string) []string { return s },
+		"joinLines":       func(s []string) string { return strings.Join(s, "\n") },
+		"fmtInt64":        func(v int64) string { return strconv.FormatInt(v, 10) },
 		"filterList":             installationFilters,
 		"imageFilterList":        imageFilters,
 		"bootImageFilterList":    bootImageFilters,
 		"installImageFilterList": installImageFilters,
 		"indexCount":             func(n int) string { return indexCountLabel(lang, n) },
 		"size":            func(n int64) string { return humanSize(lang, n) },
+		"sharePct":        func(part, total int64) string { return formatSharePct(lang, part, total) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
 		"queuePos":        func(i int) int { return i + 1 },
 		"hasEnoughSpace":  func(free, size int64) bool { return free >= size+(512<<20) },
@@ -530,6 +554,7 @@ func parsePages(lang string) *template.Template {
 		"bootChoicesForPage":     filterBootChoicesForPage,
 		"isoBootChoices":         filterISOBootChoices,
 		"wimBootChoices":         filterWIMBootChoices,
+		"customWinPEBootChoices": filterCustomWinPEBootChoices,
 		"selectedBootOption":     findSelectedBootWIMOption,
 		"selectedInstallOption":  findSelectedInstallWIMOption,
 		"stepMoreCount": func(total, limit int) int {
@@ -562,6 +587,10 @@ func parsePages(lang string) *template.Template {
 				return "—"
 			}
 			return t.In(serverLocation()).Format("02.01.2006 15:04")
+		},
+		"formatTimeRFC3339": formatInstallationTimeRFC3339,
+		"installationChangeView": func(ch InstallationChange) installationChangeView {
+			return buildInstallationChangeView(lang, ch)
 		},
 		"isWikiPath": func(p string) bool {
 			return p == "/wiki" || strings.HasPrefix(p, "/wiki/")

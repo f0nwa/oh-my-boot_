@@ -42,11 +42,11 @@ func main() {
 	}
 	listener = peercred.RestrictListener(listener, allowedUIDs...)
 
-	service, err := update.NewService("/var/lib/omb-update", update.LocalInstaller{
+	service, err := update.NewService("/var/lib/omb/update", update.LocalInstaller{
 		Script:        "/usr/lib/omb/offline-update/offline-deploy.sh",
 		PublicKey:     publicKey,
 		Address:       addr.To4().String(),
-		DeploymentDir: "/var/lib/omb-deployment",
+		DeploymentDir: "/var/lib/omb/deployment",
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -75,7 +75,7 @@ func main() {
 			return
 		case <-ticker.C:
 			installed, err := os.Stat("/usr/bin/omb-update")
-			replaced := os.IsNotExist(err) || err == nil && !os.SameFile(running, installed)
+			replaced := errors.Is(err, os.ErrNotExist) || err == nil && !os.SameFile(running, installed)
 			if replaced && service.BeginRestart() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				err := server.Shutdown(ctx)

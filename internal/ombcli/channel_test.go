@@ -11,7 +11,7 @@ import (
 
 func TestChannelReadAndSwitchOffline(t *testing.T) {
 	root := t.TempDir()
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestChannelReadAndSwitchOffline(t *testing.T) {
 
 func TestChannelSwitchOnlineNoUpdateAndDeclinedPrompt(t *testing.T) {
 	root := t.TempDir()
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestChannelInvalidAndNonRoot(t *testing.T) {
 
 func TestChannelOfflineHintIncludesManagementIP(t *testing.T) {
 	root := t.TempDir()
-	stateDir := filepath.Join(root, "var", "lib", "omb-deployment")
+	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

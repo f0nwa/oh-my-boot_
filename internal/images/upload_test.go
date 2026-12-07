@@ -81,6 +81,32 @@ func TestListFoldersSkipsSymlinksAndIncludesEmptyFolders(t *testing.T) {
 	}
 }
 
+func TestListFoldersSkipsUnreadableSubdir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 0000")
+	}
+	root := realTempDir(t)
+	if err := os.MkdirAll(filepath.Join(root, "Windows"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(root, "restricted")
+	if err := os.Mkdir(blocked, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blocked, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0755) })
+
+	folders, err := ListFolders(root)
+	if err != nil {
+		t.Fatalf("ListFolders failed on unreadable subdir: %v", err)
+	}
+	if strings.Join(folders, ",") != ",Windows,restricted" {
+		t.Fatalf("folders=%q", folders)
+	}
+}
+
 func TestReceiveISOSetsReadableMode(t *testing.T) {
 	root := realTempDir(t)
 	got, err := ReceiveISO(context.Background(), root, "", "readable.iso", strings.NewReader("iso-content"), int64(len("iso-content")))

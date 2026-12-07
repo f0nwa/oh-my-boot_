@@ -17,15 +17,20 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | `/usr/lib/systemd/system/omb-*.service` | OMB systemd unit files | `omb` package (`.deb`) |
 | `/usr/share/omb/` | `windows-profiles/` templates and `release.json` release metadata | `omb` package (`.deb`) |
 | `/etc/omb/` | Service configs (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), encryption key `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, `smb/` and `nfs/` credentials, `windows-profiles/omb-setup.cmd.in` template | Administrator / `omb-agent` |
-| `/var/lib/omb-control/` | Web panel TLS certificate and private key (`control.crt`, `control.key` `0600`) | Administrator |
-| `/var/lib/omb-boot/` | Snapshot of the published `menu.ipxe` | `omb-boot` |
-| `/var/lib/omb-dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries | `omb-agent` |
-| `/var/lib/omb-images/iso/` | Local ISO storage (also the root for SMB `[iso]` share and SFTP) | `omb-images`, `omb-control`, `smbd` |
-| `/var/lib/omb-deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` | `offline-deploy.sh` |
-| `/srv/omb/tftp/` | TFTP and HTTP asset root: `ipxeboot/`, `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/` (SHA-256 deduplicated), `ubuntu-sources/` | `omb-agent` |
-| `/var/lib/omb/windows-driver-configs/` | WinPE configurations for Windows and Strelec. `omb-boot` serves `omb-setup.cmd` scripts over HTTP on the PXE subnet | `omb-agent` |
-| `/mnt/omb-smb/<key>`, `/mnt/omb-nfs/<key>` | Read-only mount points for network storages (`*-upload/<key>` for write access) | `omb-agent` |
-| `/mnt/omb-iso/profiles/<id>` | Loopback mounts of Windows and Strelec ISOs (`mount -o loop,ro`) | `omb-winiso@` |
+| `/var/lib/omb/` | Unified traversable root for OMB state directories (`root:root 0755`) | `omb` package (`.deb`) |
+| `/var/lib/omb/agent/` | Network state, WinPE driver packages (`drivers/`), UEFI CA USB cache (`uefica-usb/`) (`root:omb-control 0750`) | `omb-agent` |
+| `/var/lib/omb/control/` | Web panel TLS certificate and private key (`control.crt`, `control.key` `0600`, `omb-control:omb-control 0700`) | Administrator |
+| `/var/lib/omb/boot/` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json` (`omb-boot:omb-control 0750`) | `omb-boot` |
+| `/var/lib/omb/dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries (`root:omb-control 0755`) | `omb-agent` |
+| `/var/lib/omb/images/iso/` | Local ISO storage — root for SMB `[iso]` share and SFTP `/iso` (`root:omb-images 2770`) | `omb-images`, `omb-control`, `smbd` |
+| `/var/lib/omb/os-drivers/` | Windows OS driver packs by model (`_common`, `<slug>`) — root for SMB `[os-drivers]` and SFTP `/os-drivers` (`root:omb-images 2775`) | `omb-agent`, `omb-control`, `smbd` |
+| `/var/lib/omb/deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` (`root:root 0755`) | `offline-deploy.sh` |
+| `/var/lib/omb/ubuntu-registry/` | Verified Ubuntu source registry (`root:root 0755`) | `omb-agent` |
+| `/var/lib/omb/update/` | Staging directory for web-triggered offline updates (`root:root 0700`) | `omb-update` |
+| `/srv/omb/tftp/` | TFTP and HTTP asset root (`root:root 0755`): `ipxeboot/` (incl. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/` | `omb-agent`, `omb-boot` |
+| `/var/lib/omb/windows-driver-configs/` | WinPE configurations for Windows and Strelec (`root:omb-control 0750`). `omb-boot` serves `omb-setup.cmd` over HTTP on the PXE subnet | `omb-agent` |
+| `/mnt/omb-smb/<key>`, `/mnt/omb-nfs/<key>`, `/mnt/omb-local/<key>` | Mount points for network storages (`*-upload/<key>` for write access) and local host folders | `omb-agent` |
+| `/mnt/omb-iso/profiles/<id>` and `/mnt/omb-iso/profiles/os-drivers` | Read-only loopback mounts of Windows/Strelec ISOs (`omb-winiso@`) and RO bind-mount of OS drivers (`systemd`) for `[ombwinpe]` | `omb-winiso@`, `systemd` |
 | `/var/backups/omb/` | Pre-update backups (binaries, configs, DB dumps) | `offline-deploy.sh` |
 
 > [!WARNING]
@@ -35,7 +40,7 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 | Port & protocol | Service | Who needs access |
 | --- | --- | --- |
-| TCP `8443` | `omb-control` | Management network — admin and operator web panel (HTTPS) |
+| TCP `443` / `8443` (configurable) | `omb-control` | Management network — admin and operator web panel (HTTPS); configurable in **System → Services** or `/etc/omb/control.env` |
 | TCP `8080` | `omb-boot` | PXE boot network — serves `menu.ipxe`, assets, `boot.wim`, Ubuntu ISOs, and Autoinstall |
 | UDP `67` | `omb-dnsmasq` | PXE boot network — DHCP server (Full DHCP mode) |
 | UDP `4011` | `omb-dnsmasq` | PXE boot network — Proxy DHCP |
@@ -45,4 +50,20 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 ## `omb-agent.service` sandboxing
 
-`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-iso/profiles`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
+`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-local`, `/mnt/omb-iso/profiles`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
+
+## Moving data to another disk and local folders
+
+When the system disk is small, OMB's heavy directories (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) can be placed on a separate mounted disk (for example, `/data/omb`) via managed systemd bind-mount units:
+
+- **During initial setup:** `omb-setup` automatically offers detected non-root mounted partitions (or pass `--data-dir /data/omb`).
+- **On an existing server or OVA/QCOW2:** run `sudo omb relocate-data /data/omb`. The command checks free space, stops OMB services, copies and verifies the data, enables bind-mount units with `RequiresMountsFor=`, and rolls back on failure. Previous data is kept until `sudo omb relocate-data --cleanup-old`; check status with `omb relocate-data --status`.
+- **Additional local folders:** on **Library → Storages** (`/storages`), choose **Connect storage ▾ → Local folder** to attach any mounted host directory (bind-mounted under `/mnt/omb-local/<key>` without restarting services, with automatic `ro`/`rw` detection). Removing the storage never deletes the underlying host files.
+
+## Custom Samba shares (`/etc/samba/omb-custom.d/`)
+
+`/etc/samba/smb.conf` is managed by `omb-agent`. To add custom Samba shares that persist across updates and network changes:
+
+- Place a `*.conf` file in `/etc/samba/omb-custom.d/` (for example, `10-win.conf`) and apply it with `sudo omb samba-reload`.
+- `[global]`, `[ombwinpe]`, `[iso]` sections and nested `include` directives are disallowed in custom files so the internal `[ombwinpe]` PXE share stays isolated to the PXE subnet.
+- When custom files are present, `omb-agent` automatically listens on the management IP as well, validates each file with `testparm -s`, and skips invalid files with warnings without breaking `smbd`.

@@ -103,7 +103,21 @@
 <label for="ai-ssh_keys">{{t "Публичные SSH-ключи — по одному в строке"}}</label><textarea id="ai-ssh_keys" class="mono" name="ssh_keys" rows="5">{{.KeysText}}</textarea>
 </fieldset>
 <fieldset class="step ed-section" data-ai-panel="finish"{{if ne .Section "finish"}} hidden{{end}}><legend>{{t "Завершение установки"}}</legend>
-<label for="ai-post_install_script">{{t "Скрипт в установленной системе от root"}}</label><textarea id="ai-post_install_script" class="mono" name="post_install_script" rows="12">{{.Form.PostInstallScript}}</textarea>
+<input type="hidden" name="post_script_id" id="ai-post_script_id" value="{{if .PostScriptID}}{{.PostScriptID}}{{end}}">
+<input type="hidden" name="post_script_synced_sha" id="ai-post_script_synced_sha" value="{{.PostScriptSyncedSHA}}">
+<div class="ed-code-head"><label for="ai-post_install_script">{{t "Скрипт в установленной системе от root"}}</label><div class="ed-code-actions" data-jsonly hidden><button type="button" class="btn btn-sm" data-ps-picker="ubuntu">{{t "Из пост-скриптов…"}}</button><button type="button" class="btn btn-sm btn-ghost" id="ub-ps-save-lib">{{t "В пост-скрипты"}}</button><button type="button" class="btn btn-sm ed-code-open" data-code-editor-open data-target="#ai-post_install_script" data-lang="shell" data-title="{{t "Скрипт в установленной системе от root"}}" data-filename="post-install.sh" data-max-bytes="16384"><svg class="ce-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>{{t "Во весь экран"}}</button></div></div>
+<div id="ub-post-script-bar" class="ub-script-bar"{{if not .PostScriptID}} hidden{{end}}>
+  <div class="ub-script-left">
+    <span class="chip" id="ub-ps-id-badge">{{t "Пост-скрипт"}} #{{.PostScriptID}}</span>
+    <strong id="ub-ps-name">{{.PostScriptName}}</strong>
+    <span class="chip {{if .PostScriptHasUpdate}}chip-accent{{else}}chip-ok{{end}}" id="ub-ps-status-badge">{{if .PostScriptHasUpdate}}{{t "Есть обновление"}}{{else}}{{t "актуален"}}{{end}}</span>
+  </div>
+  <div class="ub-script-actions">
+    <button type="button" class="btn btn-sm" id="ub-ps-update"{{if not .PostScriptHasUpdate}} hidden{{end}}>{{t "Обновить"}}</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="ub-ps-detach">{{t "Отвязать"}}</button>
+  </div>
+</div>
+<textarea id="ai-post_install_script" class="mono" name="post_install_script" rows="12">{{.Form.PostInstallScript}}</textarea>
 <p class="hint">{{t "До 16 КиБ. Выполняется до первого запуска через /bin/sh; ошибка останавливает установку."}}</p>
 <label for="ai-shutdown">{{t "После установки"}}</label><select id="ai-shutdown" name="shutdown"><option value=""{{if eq .Form.Shutdown ""}} selected{{end}}>{{t "Как в Ubuntu — перезагрузка"}}</option><option value="reboot"{{if eq .Form.Shutdown "reboot"}} selected{{end}}>{{t "Перезагрузить компьютер"}}</option><option value="poweroff"{{if eq .Form.Shutdown "poweroff"}} selected{{end}}>{{t "Выключить компьютер"}}</option></select>
 </fieldset>
@@ -117,5 +131,15 @@
 </div></aside>
 </form>
 <div id="ai-download">{{if .CanSave}}<form id="ai-preview-download" method="post" action="/ubuntu-autoinstall/preview/download"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="preview_token" value="{{.Token}}"><button class="btn">{{t "Скачать user-data"}}</button></form>{{end}}</div>
+<dialog id="code-editor-dialog" class="code-editor-dialog" data-ce-i18n="{{codeEditorI18N}}"></dialog>
+<dialog id="post-script-picker-dialog" class="user-dialog" aria-labelledby="ps-picker-title">
+  <div class="user-dialog-head"><h2 id="ps-picker-title">{{t "Выбрать пост-скрипт Ubuntu"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+  <input type="search" id="ps-picker-search" placeholder="{{t "Поиск по названию, описанию, тексту…"}}" aria-label="{{t "Поиск"}}">
+  <div id="ps-picker-list" class="ps-sync-list"></div>
+  <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" id="ps-picker-apply">{{t "Выбрать"}}</button></div>
+</dialog>
 <script defer src="/assets/ubuntu_autoinstall_editor.js"></script>
+<script defer src="/assets/codemirror.bundle.js"></script>
+<script defer src="/assets/code-editor.js"></script>
+<script defer src="/assets/post-scripts.js"></script>
 {{end}}{{end}}{{end}}{{template "bottom" .}}{{end}}

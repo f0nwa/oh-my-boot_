@@ -22,7 +22,7 @@ type ubuntuRegistryConfig struct {
 }
 
 // DefaultUbuntuRegistryRoot contains Agent-managed source descriptors.
-const DefaultUbuntuRegistryRoot = "/var/lib/omb-ubuntu-registry"
+const DefaultUbuntuRegistryRoot = "/var/lib/omb/ubuntu-registry"
 
 type ubuntuRegistryEntry struct {
 	config ubuntuRegistryConfig

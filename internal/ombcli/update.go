@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -333,7 +334,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		return err
 	}
 	defer lock.Close()
-	if _, err := os.Lstat(filepath.Join(a.stateDir(), "PENDING")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(a.stateDir(), "PENDING")); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return fmt.Errorf("check deployment state: %w", err)
 		}
@@ -663,7 +664,7 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		return fmt.Errorf("post-update health check failed: %w", err)
 	}
 
-	// Atomically update /var/lib/omb-deployment state metadata.
+	// Atomically update /var/lib/omb/deployment state metadata.
 	pkgVersion := targetVersion
 	pkgCommit := ""
 	if meta, err := a.ReadReleaseMeta(); err == nil {
@@ -790,7 +791,7 @@ func (a *App) applyPendingMigrations(ctx context.Context) (int, error) {
 
 func (a *App) configureWebUpdate(ctx context.Context) {
 	updateEnvPath := a.resolve("/etc/omb/update.env")
-	if _, err := os.Stat(updateEnvPath); os.IsNotExist(err) {
+	if _, err := os.Stat(updateEnvPath); errors.Is(err, os.ErrNotExist) {
 		if envMap, err := ParseEnvFile(a.resolve(DefaultControlEnvPath)); err == nil {
 			if listen := strings.TrimSpace(envMap["OMB_CONTROL_LISTEN"]); listen != "" {
 				if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
@@ -803,7 +804,7 @@ func (a *App) configureWebUpdate(ctx context.Context) {
 	}
 
 	etcPubKey := a.resolve("/etc/omb/release-public.pem")
-	if _, err := os.Stat(etcPubKey); os.IsNotExist(err) {
+	if _, err := os.Stat(etcPubKey); errors.Is(err, os.ErrNotExist) {
 		bundledPubKey := a.resolve("/usr/share/omb/release-public.pem")
 		if info, err := os.Stat(bundledPubKey); err == nil && info.Mode().IsRegular() {
 			_ = copyFileAtomic(bundledPubKey, etcPubKey, 0o644)
@@ -815,21 +816,33 @@ func (a *App) configureWebUpdate(ctx context.Context) {
 	}
 }
 
-func (a *App) checkUpdateHealth(ctx context.Context) error {
-	mgmtIP := "127.0.0.1"
+func (a *App) controlListenHostPort() (host, port string) {
+	host, port = "127.0.0.1", "8443"
 	if envMap, err := ParseEnvFile(a.resolve(DefaultControlEnvPath)); err == nil {
 		if listen := strings.TrimSpace(envMap["OMB_CONTROL_LISTEN"]); listen != "" {
-			if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
-				mgmtIP = host
+			if h, p, err := net.SplitHostPort(listen); err == nil {
+				if h != "" {
+					host = h
+				}
+				if p != "" {
+					port = p
+				}
+			} else {
+				host = listen
 			}
 		}
 	}
+	return host, port
+}
+
+func (a *App) checkUpdateHealth(ctx context.Context) error {
+	mgmtIP, mgmtPort := a.controlListenHostPort()
 
 	if a.HealthCheck != nil {
 		return a.HealthCheck(ctx, mgmtIP)
 	}
 
-	crtPEM, err := os.ReadFile(a.resolve("/var/lib/omb-control/control.crt"))
+	crtPEM, err := os.ReadFile(a.resolve("/var/lib/omb/control/control.crt"))
 	if err != nil {
 		return fmt.Errorf("read control.crt: %w", err)
 	}
@@ -841,8 +854,11 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 	httpsClient := &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			Proxy: nil,
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+			},
 		},
 	}
 	httpClient := &http.Client{
@@ -850,9 +866,10 @@ func (a *App) checkUpdateHealth(ctx context.Context) error {
 		Transport: &http.Transport{Proxy: nil},
 	}
 
+	loginURL := fmt.Sprintf("https://%s/login", net.JoinHostPort(mgmtIP, mgmtPort))
 	var lastErr error
 	for attempt := 0; attempt < 20; attempt++ {
-		err1 := checkHTTPHealth(ctx, httpsClient, fmt.Sprintf("https://%s:8443/login", mgmtIP), "")
+		err1 := checkHTTPHealth(ctx, httpsClient, loginURL, "")
 		err2 := checkHTTPHealth(ctx, httpClient, "http://127.0.0.1:8080/boot/menu.ipxe", "#!ipxe")
 		if err1 == nil && err2 == nil {
 			return nil
@@ -983,7 +1000,7 @@ func copyFileWithSHA256(src, dst string, mode os.FileMode) (string, error) {
 func backupDirTree(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err

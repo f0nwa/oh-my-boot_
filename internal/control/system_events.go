@@ -301,6 +301,7 @@ func (m *SystemEventMonitor) checkBoot(ctx context.Context, store SystemEventSto
 	m.recordServiceTransition(ctx, store, "omb-boot", "omb-boot", true, "", now)
 	if known && !prev {
 		_ = m.server.SyncBootAfterInstall(ctx)
+		_ = m.server.SyncOSDriversPolicy(ctx)
 	}
 	return ev, true
 }

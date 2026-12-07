@@ -66,6 +66,15 @@ func (f *fakeFileServerStore) findUserByID(id int64) (User, error) {
 	return User{}, errUserNotFound
 }
 
+func (f *fakeFileServerStore) VerifyLocalPasswordByID(_ context.Context, userID int64, password string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.findUserByID(userID); err != nil || password != testAdminConfirmPassword {
+		return errUserNotFound
+	}
+	return nil
+}
+
 func (f *fakeFileServerStore) Users(_ context.Context) ([]User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -709,10 +718,11 @@ func TestLifecycleHooksSyncLocalFileServer(t *testing.T) {
 
 	// 3. Enabling Maintenance on Local storage (ID 1) triggers SyncLocalFileServer with ReadOnlyAll=true
 	form = url.Values{
-		"csrf":       {CSRFToken("tok-admin")},
-		"scope":      {"storage"},
-		"storage_id": {"1"},
-		"reason":     {"Upgrading disk"},
+		"csrf":           {CSRFToken("tok-admin")},
+		"scope":          {"storage"},
+		"storage_id":     {"1"},
+		"reason":         {"Upgrading disk"},
+		"admin_password": {testAdminConfirmPassword},
 	}
 	req = httptest.NewRequest(http.MethodPost, "/maintenance/enable", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

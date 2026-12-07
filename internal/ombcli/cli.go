@@ -16,14 +16,16 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"omb/internal/localstorage"
 	"omb/internal/setup"
 )
 
 const (
-	DefaultStateDir        = "/var/lib/omb-deployment"
+	DefaultStateDir        = "/var/lib/omb/deployment"
 	DefaultBackupBaseDir   = "/var/backups/omb"
 	DefaultReleaseJSONPath = "/usr/share/omb/release.json"
 	DefaultControlEnvPath  = "/etc/omb/control.env"
+	DefaultSecretsKeyPath  = "/etc/omb/secrets.key"
 	DefaultMigrationsDir   = "/usr/share/omb/migrations"
 	DefaultRepo            = "f0nwa/oh-my-boot_"
 	DefaultAPIBaseURL      = "https://api.github.com"
@@ -63,6 +65,9 @@ type App struct {
 	Euid        func() int
 	Now         func() time.Time
 	HealthCheck func(ctx context.Context, managementIP string) error
+	ReadMounts               func() ([]localstorage.MountEntry, error)
+	FreeSpace                func(path string) (uint64, error)
+	LoadActiveSecureBootCert func(ctx context.Context) (ActiveSecureBootCert, error)
 }
 
 // DetectLang selects "ru" or "en" from explicit --lang flag or locale environment variables.

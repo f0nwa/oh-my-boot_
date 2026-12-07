@@ -28,6 +28,7 @@ func downloadSearchScript(w http.ResponseWriter, _ *http.Request) {
 // installationRow shows an installation, its shared source and its menu placement.
 type installationRow struct {
 	Key, Title, Image, Drivers, Answer string
+	ShowKey                            bool
 	Author, AnswerAuthor, ImageAuthor  string
 	AnswerSHA, DriverSHA               string
 	AnswerID                           int64
@@ -52,6 +53,10 @@ type installationRow struct {
 	// Used counts explicit choices of this installation; LastUsed is the latest.
 	Used     int
 	LastUsed time.Time
+	// LastEdited* hold metadata of the latest 'edited' revision, if any.
+	LastEditedVersion int64
+	LastEditedBy      string
+	LastEditedAt      time.Time
 }
 
 // UsedLabel says how often and how recently machines chose this installation.
@@ -164,6 +169,22 @@ func installationRows(profiles []WindowsProfile, answers []WindowsAnswerVariant,
 					if profile.UbuntuPath != "" {
 						row.Image = path.Base(profile.UbuntuPath)
 						row.SourcePath, row.StorageID = profile.UbuntuPath, profile.UbuntuStorageID
+					}
+				}
+				if profile.Kind == BootProfileCustomWinPEWIM {
+					if bootImg, ok := findWindowsBootImage(source.BootImages, profile.BootImageID); ok {
+						row.Image = bootImg.Title
+						row.SourcePath, row.StorageID = bootImg.Path, bootImg.StorageID
+						switch bootImg.State {
+						case "pending":
+							row.Status = "needs_prepare"
+						case "preparing":
+							row.Status = "preparing"
+						case "error":
+							row.Status, row.Error = "error", bootImg.Error
+						case "unavailable":
+							row.Status, row.Error = "unavailable", bootImg.Error
+						}
 					}
 				}
 				if profile.Kind == BootProfileWindowsWIM {
@@ -462,7 +483,32 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 	queuedIDs := prepareStatus.QueuedInstallationIDs()
 	runningID := prepareStatus.RunningInstallationID()
 	data.InstallCounts = map[string]int{}
-	for _, row := range s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources) {
+	allRows := s.installationRows(r.Context(), profiles, answers, configs, draft, active, sources)
+	titles := map[string]int{}
+	for _, row := range allRows {
+		titles[row.Title]++
+	}
+	if hs := s.installationHistoryStore(); hs != nil && len(allRows) > 0 {
+		ids := make([]int64, 0, len(allRows))
+		for _, row := range allRows {
+			if row.ID > 0 {
+				ids = append(ids, row.ID)
+			}
+		}
+		if len(ids) > 0 {
+			if edits, err := hs.LatestInstallationEdits(r.Context(), ids); err == nil {
+				for i := range allRows {
+					if edit, ok := edits[allRows[i].ID]; ok {
+						allRows[i].LastEditedVersion = edit.Version
+						allRows[i].LastEditedBy = edit.ActorName
+						allRows[i].LastEditedAt = edit.ChangedAt
+					}
+				}
+			}
+		}
+	}
+	for _, row := range allRows {
+		row.ShowKey = titles[row.Title] > 1
 		if row.ID > 0 {
 			if queuedIDs[row.ID] && (row.Status == "needs_prepare" || row.Status == "needs_build" || row.Status == "error" || row.Status == "unavailable") {
 				row.Status = "queued"
@@ -470,8 +516,7 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 				row.Status = "preparing"
 			}
 		}
-		haystack := strings.ToLower(row.Title + " " + row.Key + " " + row.Image + " " + row.Answer + " " + row.Drivers + " " + row.SourcePath + " " + row.StorageName + " " + row.Author + " " + row.AnswerAuthor + " " + row.ImageAuthor + " " + row.AnswerSHA + " " + row.DriverSHA)
-		if data.Query != "" && !strings.Contains(haystack, strings.ToLower(data.Query)) && !searchMatchSHA(data.Query, row.AnswerSHA) && !searchMatchSHA(data.Query, row.DriverSHA) {
+		if data.Query != "" && !installationMatchesQuery(row, data.Query) {
 			continue
 		}
 		row.Used, row.LastUsed = use[row.Key].Count, use[row.Key].Last
@@ -489,6 +534,55 @@ func (s *Server) installationsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Changes = diffMenuDraft(active, draft)
 	render(w, "installations", data)
+}
+
+func installationStatusLabel(status string) string {
+	switch status {
+	case "in_menu":
+		return "В меню"
+	case "pending_add":
+		return "Будет добавлена"
+	case "pending_change":
+		return "Будет изменена"
+	case "pending_remove":
+		return "Будет убрана"
+	case "not_in_menu":
+		return "Не в меню"
+	case "queued":
+		return "В очереди"
+	case "needs_prepare":
+		return "Нужна подготовка"
+	case "preparing":
+		return "Подготавливается"
+	case "needs_build":
+		return "Нужна сборка"
+	case "building":
+		return "Собирается"
+	case "error":
+		return "Ошибка подготовки"
+	default:
+		return "Недоступно"
+	}
+}
+
+func installationMatchesQuery(row installationRow, query string) bool {
+	statusLabel := installationStatusLabel(row.Status)
+	fields := []string{
+		row.Title, row.Key, row.Image, row.Answer, row.Drivers,
+		row.SourcePath, row.StorageName, row.Folder,
+		row.Author, row.LastEditedBy, row.AnswerAuthor, row.ImageAuthor,
+		row.Status, statusLabel, translate(langEN, statusLabel),
+		row.Error, translate(langEN, row.Error),
+		row.StorageWarning, translate(langEN, row.StorageWarning),
+		row.MaintenanceReason,
+	}
+	if row.Maintenance {
+		fields = append(fields, "Обслуживание", translate(langEN, "Обслуживание"))
+	}
+	if row.Folder == "" {
+		fields = append(fields, "главное меню", translate(langEN, "главное меню"))
+	}
+	return matchQueryTokensWith(query, []string{row.AnswerSHA, row.DriverSHA}, nil, fields...)
 }
 
 func sortInstallations(rows []installationRow, sortBy, dir string) {

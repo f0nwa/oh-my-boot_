@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS menu_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS menu_versions_one_active_idx ON menu_versions (active) WHERE active;
 
 CREATE TABLE IF NOT EXISTS windows_profiles (
- boot_mode TEXT NOT NULL DEFAULT '' CHECK (boot_mode IN ('','strelec')),
+ boot_mode TEXT NOT NULL DEFAULT '' CHECK (boot_mode IN ('','strelec','custom_winpe')),
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  storage_id BIGINT NOT NULL CHECK (storage_id > 0),
  path TEXT NOT NULL,
@@ -124,6 +124,10 @@ CREATE TABLE IF NOT EXISTS machines (
 );
 CREATE INDEX IF NOT EXISTS machines_last_seen_idx ON machines (last_seen DESC);
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname_os TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS mac_prefix_rules (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title TEXT NOT NULL CHECK (title <> ''),
@@ -169,7 +173,7 @@ CREATE INDEX IF NOT EXISTS winpe_driver_configs_profile_idx ON winpe_driver_conf
 
 CREATE TABLE IF NOT EXISTS boot_profiles (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','ubuntu_builtin','ubuntu_iso','windows_wim')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim')),
  title TEXT NOT NULL CHECK (btrim(title) <> '')
 );
 CREATE UNIQUE INDEX IF NOT EXISTS boot_profiles_one_ubuntu_idx ON boot_profiles (kind) WHERE kind='ubuntu_builtin';
@@ -304,7 +308,7 @@ CREATE TABLE IF NOT EXISTS image_inspections (
  storage_root TEXT NOT NULL,
  size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
  modified_at TIMESTAMPTZ NOT NULL,
- kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','ubuntu','unsupported','error')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','unsupported','error')),
  version TEXT NOT NULL DEFAULT '',
  arch TEXT NOT NULL DEFAULT '',
  summary TEXT NOT NULL DEFAULT '',
@@ -533,11 +537,16 @@ CREATE TABLE IF NOT EXISTS windows_install_images (
 
 ALTER TABLE boot_profiles DROP CONSTRAINT IF EXISTS boot_profiles_kind_check;
 ALTER TABLE boot_profiles ADD CONSTRAINT boot_profiles_kind_check
-	CHECK (kind IN ('windows_iso', 'winpe_iso', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim'));
+	CHECK (kind IN ('windows_iso', 'winpe_iso', 'custom_winpe_iso', 'custom_winpe_wim', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim'));
 
 CREATE TABLE IF NOT EXISTS windows_install_boot_profiles (
 	boot_profile_id BIGINT PRIMARY KEY REFERENCES boot_profiles(id) ON DELETE CASCADE,
 	install_image_id BIGINT NOT NULL UNIQUE REFERENCES windows_install_images(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS windows_custom_winpe_boot_profiles (
+	boot_profile_id BIGINT PRIMARY KEY REFERENCES boot_profiles(id) ON DELETE CASCADE,
+	boot_image_id BIGINT NOT NULL UNIQUE REFERENCES windows_boot_images(id) ON DELETE RESTRICT
 );
 
 ALTER TABLE windows_installation_options
@@ -554,6 +563,102 @@ SELECT 'iso', id, COALESCE(NULLIF(btrim(title), ''), 'Windows ISO #' || id::text
 FROM windows_profiles
 WHERE boot_mode = '' AND state = 'ready'
 ON CONFLICT (windows_profile_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS windows_os_driver_packs (
+	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	slug TEXT NOT NULL UNIQUE CHECK (slug ~ '^[A-Za-z0-9._-]{1,120}$'),
+	title TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	source_kind TEXT NOT NULL DEFAULT 'fs' CHECK (source_kind IN ('web', 'fs')),
+	is_common BOOLEAN NOT NULL DEFAULT FALSE,
+	model_patterns TEXT[] NOT NULL DEFAULT '{}',
+	inf_count INT NOT NULL DEFAULT 0 CHECK (inf_count >= 0),
+	file_count INT NOT NULL DEFAULT 0 CHECK (file_count >= 0),
+	size_bytes BIGINT NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+	author TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS windows_os_driver_packs_common_idx
+	ON windows_os_driver_packs (is_common DESC, lower(title), id);
+
+ALTER TABLE windows_installation_options
+	ADD COLUMN IF NOT EXISTS os_drivers_mode TEXT NOT NULL DEFAULT 'off';
+ALTER TABLE windows_installation_options
+	DROP CONSTRAINT IF EXISTS windows_installation_options_os_drivers_mode_check;
+ALTER TABLE windows_installation_options
+	ADD CONSTRAINT windows_installation_options_os_drivers_mode_check
+	CHECK (os_drivers_mode IN ('off', 'auto', 'manual'));
+ALTER TABLE windows_installation_options
+	ADD COLUMN IF NOT EXISTS os_driver_pack_ids BIGINT[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS installation_revisions (
+	installation_id BIGINT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+	version BIGINT NOT NULL CHECK (version > 0),
+	changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+	actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+	actor_name TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL CHECK (kind IN ('created', 'edited')),
+	changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
+	CHECK (kind = 'created' OR jsonb_array_length(changes) > 0),
+	PRIMARY KEY (installation_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS secure_boot_certs (
+    id BIGSERIAL PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('pending_csr', 'active', 'archived')),
+    source TEXT NOT NULL CHECK (source IN ('generated', 'csr', 'imported')),
+    owner_guid TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    issuer TEXT NOT NULL DEFAULT '',
+    cert_sha256 TEXT NOT NULL DEFAULT '',
+    cert_der BYTEA,
+    csr_pem BYTEA,
+    key_enc BYTEA NOT NULL,
+    not_before TIMESTAMPTZ,
+    not_after TIMESTAMPTZ,
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    activated_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS secure_boot_certs_one_active_idx
+    ON secure_boot_certs (state) WHERE state = 'active';
+
+CREATE UNIQUE INDEX IF NOT EXISTS secure_boot_certs_one_pending_csr_idx
+    ON secure_boot_certs (state) WHERE state = 'pending_csr';
+
+CREATE TABLE IF NOT EXISTS post_scripts (
+    id BIGSERIAL PRIMARY KEY,
+    os_kind TEXT NOT NULL CHECK (os_kind IN ('windows', 'ubuntu')),
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+    description TEXT NOT NULL DEFAULT '' CHECK (char_length(description) <= 400),
+    script_type TEXT NOT NULL CHECK (script_type IN ('Ps1', 'Cmd', 'Reg', 'Vbs', 'Sh')),
+    phase TEXT NOT NULL DEFAULT 'System',
+    content TEXT NOT NULL DEFAULT '',
+    sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS post_scripts_os_updated_idx
+    ON post_scripts (os_kind, updated_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS post_script_links (
+    post_script_id BIGINT NOT NULL REFERENCES post_scripts(id) ON DELETE CASCADE,
+    answer_kind TEXT NOT NULL CHECK (answer_kind IN ('windows', 'ubuntu')),
+    answer_id BIGINT NOT NULL CHECK (answer_id > 0),
+    slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0),
+    synced_sha256 TEXT NOT NULL CHECK (synced_sha256 ~ '^[0-9a-f]{64}$'),
+    content_sha256 TEXT NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (answer_kind, answer_id, slot_index)
+);
+
+CREATE INDEX IF NOT EXISTS post_script_links_script_idx
+    ON post_script_links (post_script_id);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,

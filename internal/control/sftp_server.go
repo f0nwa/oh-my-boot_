@@ -24,10 +24,10 @@ import (
 )
 
 var (
-	maxSFTPConcurrentConns    = 16
-	sftpHandshakeTimeout      = 15 * time.Second
-	maxSFTPAuthFailuresPerMin = 10
-	minSFTPFreeBytes   uint64 = 512 << 20
+	maxSFTPConcurrentConns           = 16
+	sftpHandshakeTimeout             = 15 * time.Second
+	maxSFTPAuthFailuresPerMin        = 10
+	minSFTPFreeBytes          uint64 = 512 << 20
 )
 
 type SFTPHooks struct {
@@ -43,11 +43,12 @@ type sftpConnInfo struct {
 }
 
 type LocalSFTPServer struct {
-	rootDir             string
-	hostKeyPath         string
-	hooks               SFTPHooks
-	sshConfig           *ssh.ServerConfig
-	hostKeyFingerprint  string
+	rootDir            string
+	osDriversRoot      string
+	hostKeyPath        string
+	hooks              SFTPHooks
+	sshConfig          *ssh.ServerConfig
+	hostKeyFingerprint string
 
 	mu           sync.Mutex
 	listener     net.Listener
@@ -74,6 +75,31 @@ func NewLocalSFTPServer(rootDir, hostKeyPath string, hooks SFTPHooks) *LocalSFTP
 	return s
 }
 
+// SetOSDriversRoot attaches a virtual /os-drivers directory backed by dir.
+func (s *LocalSFTPServer) SetOSDriversRoot(dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(dir) == "" {
+		s.osDriversRoot = ""
+		return
+	}
+	clean := filepath.Clean(dir)
+	if realDir, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = realDir
+	}
+	s.osDriversRoot = clean
+}
+
+type sftpVirtualDirEntry struct {
+	name string
+	info os.FileInfo
+}
+
+func (e sftpVirtualDirEntry) Name() string               { return e.name }
+func (e sftpVirtualDirEntry) IsDir() bool                { return e.info.IsDir() }
+func (e sftpVirtualDirEntry) Type() os.FileMode          { return e.info.Mode().Type() }
+func (e sftpVirtualDirEntry) Info() (os.FileInfo, error) { return e.info, nil }
+
 func (s *LocalSFTPServer) initHostKeyAndConfig() {
 	if err := os.MkdirAll(filepath.Dir(s.hostKeyPath), 0755); err != nil {
 		// Ignore error if directory already exists
@@ -81,7 +107,7 @@ func (s *LocalSFTPServer) initHostKeyAndConfig() {
 
 	keyData, err := os.ReadFile(s.hostKeyPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			_, priv, genErr := ed25519.GenerateKey(rand.Reader)
 			if genErr == nil {
 				block, mErr := ssh.MarshalPrivateKey(priv, "")
@@ -526,18 +552,28 @@ func (s *LocalSFTPServer) sanitizePathInternal(clientPath string, allowVeto bool
 		cleanRel = ""
 	}
 
-	absPath := filepath.Clean(filepath.Join(s.rootDir, cleanRel))
+	baseRoot := s.rootDir
+	subRel := cleanRel
+	s.mu.Lock()
+	osDriversRoot := s.osDriversRoot
+	s.mu.Unlock()
+	if osDriversRoot != "" && (cleanRel == "os-drivers" || strings.HasPrefix(cleanRel, "os-drivers/")) {
+		baseRoot = osDriversRoot
+		subRel = strings.TrimPrefix(strings.TrimPrefix(cleanRel, "os-drivers"), "/")
+	}
 
-	rel, err := filepath.Rel(s.rootDir, absPath)
+	absPath := filepath.Clean(filepath.Join(baseRoot, subRel))
+
+	rel, err := filepath.Rel(baseRoot, absPath)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.HasPrefix(rel, "../") {
 		return "", "", sftpStatusPermissionDenied
 	}
 
 	// Step-by-step Lstat check rejects any symlink component, including a
 	// dangling symlink at the leaf path before O_CREAT can follow it.
-	if cleanRel != "" {
-		curr := s.rootDir
-		for _, part := range strings.Split(filepath.ToSlash(cleanRel), "/") {
+	if subRel != "" {
+		curr := baseRoot
+		for _, part := range strings.Split(filepath.ToSlash(subRel), "/") {
 			if part == "" || part == "." {
 				continue
 			}
@@ -546,15 +582,15 @@ func (s *LocalSFTPServer) sanitizePathInternal(clientPath string, allowVeto bool
 				if fi.Mode()&os.ModeSymlink != 0 {
 					return "", "", sftpStatusPermissionDenied
 				}
-			} else if !os.IsNotExist(lerr) {
+			} else if !errors.Is(lerr, os.ErrNotExist) {
 				return "", "", sftpStatusPermissionDenied
 			}
 		}
 	}
 
-	// Verify symlinks do not escape rootDir
-	realRoot := s.rootDir
-	if r, err := filepath.EvalSymlinks(s.rootDir); err == nil {
+	// Verify symlinks do not escape baseRoot
+	realRoot := baseRoot
+	if r, err := filepath.EvalSymlinks(baseRoot); err == nil {
 		realRoot = r
 	}
 
@@ -576,7 +612,7 @@ func (s *LocalSFTPServer) sanitizePathInternal(clientPath string, allowVeto bool
 				break
 			}
 			next := filepath.Dir(curr)
-			if next == curr || len(curr) <= len(s.rootDir) {
+			if next == curr || len(curr) <= len(baseRoot) {
 				break
 			}
 			curr = next
@@ -612,6 +648,9 @@ func (s *LocalSFTPServer) isProtected(ctx context.Context, relPath string) bool 
 		return false
 	}
 	clean := filepath.Clean(strings.TrimPrefix(filepath.ToSlash(relPath), "/"))
+	if clean == "os-drivers" || strings.HasPrefix(clean, "os-drivers/") {
+		return false
+	}
 	return s.hooks.IsISOProtected(ctx, clean)
 }
 
@@ -624,6 +663,25 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 		return
 	}
 	defer rootFS.Close()
+
+	s.mu.Lock()
+	osDriversRoot := s.osDriversRoot
+	s.mu.Unlock()
+	var osDriversFS *os.Root
+	if osDriversRoot != "" {
+		if opened, err := os.OpenRoot(osDriversRoot); err == nil {
+			osDriversFS = opened
+			defer osDriversFS.Close()
+		}
+	}
+
+	resolveFS := func(rel string) (*os.Root, string, bool) {
+		if osDriversFS != nil && (rel == "os-drivers" || strings.HasPrefix(rel, "os-drivers/")) {
+			sub := strings.TrimPrefix(strings.TrimPrefix(rel, "os-drivers"), "/")
+			return osDriversFS, sub, true
+		}
+		return rootFS, rel, false
+	}
 
 	handles := make(map[string]*sftpHandleEntry)
 	var handleSeq uint64
@@ -729,17 +787,27 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				osFlags |= os.O_EXCL
 			}
 
+			targetFS, subRel, isOSDrivers := resolveFS(rel)
+			if subRel == "" {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			dirMode := os.FileMode(0770)
+			if isOSDrivers {
+				dirMode = 0775
+			}
+
 			if flags&sftpFXFCreat != 0 {
-				parentRel := filepath.Dir(rel)
+				parentRel := filepath.Dir(subRel)
 				if parentRel != "" && parentRel != "." {
-					if mkErr := rootFS.MkdirAll(parentRel, 0770); mkErr != nil {
+					if mkErr := targetFS.MkdirAll(parentRel, dirMode); mkErr != nil {
 						_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 						continue
 					}
 					curr := parentRel
 					for curr != "" && curr != "." && curr != "/" {
-						if cerr := rootFS.Chmod(curr, 0770|os.ModeSetgid); cerr != nil {
-							_ = rootFS.Chmod(curr, 0770)
+						if cerr := targetFS.Chmod(curr, dirMode|os.ModeSetgid); cerr != nil {
+							_ = targetFS.Chmod(curr, dirMode)
 						}
 						next := filepath.Dir(curr)
 						if next == curr {
@@ -750,14 +818,14 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				}
 			}
 
-			file, err := rootFS.OpenFile(rel, osFlags, 0664)
+			file, err := targetFS.OpenFile(subRel, osFlags, 0664)
 			if flags&sftpFXFCreat != 0 && err == nil {
 				_ = file.Chmod(0664)
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -797,7 +865,7 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = h.file.Close()
 				if h.isWrite {
 					_ = os.Chmod(h.absPath, 0664)
-					if strings.EqualFold(filepath.Ext(h.relPath), ".iso") {
+					if !strings.HasPrefix(h.relPath, "os-drivers/") && strings.EqualFold(filepath.Ext(h.relPath), ".iso") {
 						if s.hooks.OnISOUploaded != nil {
 							s.hooks.OnISOUploaded(ctx, h.user, h.relPath)
 						}
@@ -910,9 +978,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 			}
 			entries, err := os.ReadDir(abs)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such directory")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -920,11 +988,20 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				continue
 			}
 			var filtered []os.DirEntry
+			hasOSDrivers := false
 			for _, e := range entries {
 				if isVetoName(e.Name()) {
 					continue
 				}
+				if e.Name() == "os-drivers" {
+					hasOSDrivers = true
+				}
 				filtered = append(filtered, e)
+			}
+			if rel == "" && osDriversRoot != "" && !hasOSDrivers {
+				if fi, statErr := os.Stat(osDriversRoot); statErr == nil && fi.IsDir() {
+					filtered = append(filtered, sftpVirtualDirEntry{name: "os-drivers", info: fi})
+				}
 			}
 			seq := atomic.AddUint64(&handleSeq, 1)
 			hID := fmt.Sprintf("d%d", seq)
@@ -1001,9 +1078,9 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				fi, err = os.Lstat(abs)
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1063,11 +1140,16 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = rootFS.Remove(rel)
+			targetFS, subRel, _ := resolveFS(rel)
+			if subRel == "" {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			err = targetFS.Remove(subRel)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1115,11 +1197,17 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = rootFS.Rename(oldRel, newRel)
+			oldFS, oldSub, oldIsOS := resolveFS(oldRel)
+			_, newSub, newIsOS := resolveFS(newRel)
+			if oldIsOS != newIsOS || oldSub == "" || newSub == "" {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			err = oldFS.Rename(oldSub, newSub)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1154,14 +1242,23 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = rootFS.Mkdir(rel, 0770)
+			targetFS, subRel, isOSDrivers := resolveFS(rel)
+			if subRel == "" {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			dirMode := os.FileMode(0770)
+			if isOSDrivers {
+				dirMode = 0775
+			}
+			err = targetFS.Mkdir(subRel, dirMode)
 			if err == nil {
-				if cerr := rootFS.Chmod(rel, 0770|os.ModeSetgid); cerr != nil {
-					_ = rootFS.Chmod(rel, 0770)
+				if cerr := targetFS.Chmod(subRel, dirMode|os.ModeSetgid); cerr != nil {
+					_ = targetFS.Chmod(subRel, dirMode)
 				}
 			}
 			if err != nil {
-				if os.IsPermission(err) {
+				if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())
@@ -1196,7 +1293,12 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "protected iso")
 				continue
 			}
-			err = rootFS.Remove(rel)
+			targetFS, subRel, _ := resolveFS(rel)
+			if subRel == "" {
+				_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
+				continue
+			}
+			err = targetFS.Remove(subRel)
 			if err != nil {
 				if entries, readErr := os.ReadDir(abs); readErr == nil && len(entries) > 0 {
 					allVeto := true
@@ -1208,16 +1310,16 @@ func (s *LocalSFTPServer) handleSFTP(ctx context.Context, ch ssh.Channel, user U
 					}
 					if allVeto {
 						for _, e := range entries {
-							_ = rootFS.Remove(filepath.Join(rel, e.Name()))
+							_ = targetFS.Remove(filepath.Join(subRel, e.Name()))
 						}
-						err = rootFS.Remove(rel)
+						err = targetFS.Remove(subRel)
 					}
 				}
 			}
 			if err != nil {
-				if os.IsNotExist(err) {
+				if errors.Is(err, os.ErrNotExist) {
 					_ = sendSFTPStatus(ch, id, sftpStatusNoSuchFile, "no such file")
-				} else if os.IsPermission(err) {
+				} else if errors.Is(err, os.ErrPermission) {
 					_ = sendSFTPStatus(ch, id, sftpStatusPermissionDenied, "permission denied")
 				} else {
 					_ = sendSFTPStatus(ch, id, sftpStatusFailure, err.Error())

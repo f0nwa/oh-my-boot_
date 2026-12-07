@@ -40,7 +40,7 @@ func main() {
 		fatal(err)
 	}
 	runtime := agent.WindowsISORuntime{
-		SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs"},
+		SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs", "/mnt/omb-local"},
 		LocalRoot:   agent.LocalISORoot,
 		MountRoot:   "/mnt/omb-iso/profiles",
 		AssetRoot:   "/srv/omb/tftp/windows-profiles",

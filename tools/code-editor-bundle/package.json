@@ -1,0 +1,23 @@
+{
+  "name": "omb-code-editor-bundle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local offline bundle of CodeMirror 6 for oh my boot_ (OMB) script editors",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=iife --global-name=OMBCodeMirror --minify --target=es2020 --legal-comments=none --banner:js='/* CodeMirror 6 (MIT) — bundled for oh my boot_ (OMB), see tools/code-editor-bundle/ */' --outfile=../../internal/control/assets/codemirror.bundle.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.8.0",
+    "@codemirror/lang-json": "6.0.1",
+    "@codemirror/lang-xml": "6.1.0",
+    "@codemirror/language": "6.10.8",
+    "@codemirror/legacy-modes": "6.5.1",
+    "@codemirror/search": "6.5.9",
+    "@codemirror/state": "6.5.2",
+    "@codemirror/view": "6.36.4",
+    "@lezer/highlight": "1.2.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.1"
+  }
+}

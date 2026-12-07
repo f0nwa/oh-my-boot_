@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS storages (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  name TEXT NOT NULL UNIQUE,
- kind TEXT NOT NULL CHECK (kind IN ('local','mounted','smb','nfs')),
+ kind TEXT NOT NULL CHECK (kind IN ('local','mounted','local_dir','smb','nfs')),
  root TEXT NOT NULL UNIQUE,
  storage_key TEXT UNIQUE,
  server TEXT NOT NULL DEFAULT '',
@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS storages (
  subpath TEXT NOT NULL DEFAULT '',
  export_path TEXT NOT NULL DEFAULT '',
  nfs_version TEXT NOT NULL DEFAULT '' CHECK (nfs_version IN ('','4.1','3')),
+ host_path TEXT NOT NULL DEFAULT '',
+ mount_point TEXT NOT NULL DEFAULT '',
+ fs_type TEXT NOT NULL DEFAULT '',
  uploads_enabled BOOLEAN NOT NULL DEFAULT FALSE,
  state TEXT NOT NULL DEFAULT 'unknown' CHECK (state IN ('unknown','scanning','ready','unavailable')),
  last_error TEXT NOT NULL DEFAULT '',

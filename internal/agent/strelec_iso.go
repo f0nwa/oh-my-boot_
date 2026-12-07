@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -45,7 +46,7 @@ func inspectMountedStrelecISO(root string) (string, error) {
 	}
 	for _, version := range []string{"11", "10"} {
 		name := "SSTR/strelec" + version + "x64.wim"
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err := requireStrelecFile(root, name); err != nil {
@@ -82,16 +83,23 @@ func inspectMountedISO(root, mode string) (string, error) {
 	case ISOStrelecMode:
 		_, err := inspectMountedStrelecISO(root)
 		return "", err
+	case ISOCustomWinPEMode:
+		_, err := inspectMountedCustomWinPEISO(root)
+		return "", err
 	default:
 		return "", fmt.Errorf("unsupported ISO boot mode")
 	}
 }
 
 func isoAssetFiles(mode string) []string {
-	if mode == ISOStrelecMode {
+	switch mode {
+	case ISOStrelecMode:
 		return []string{"boot.wim", "pecmdmain.ini", "omb-setup.cmd", "bootmgr", "bootx64.efi", "BCD", "boot.sdi"}
+	case ISOCustomWinPEMode:
+		return []string{"boot.wim"}
+	default:
+		return []string{"boot.wim", "winpeshl.ini", "omb-setup.cmd"}
 	}
-	return []string{"boot.wim", "winpeshl.ini", "omb-setup.cmd"}
 }
 
 func prepareStrelecISOAssets(ctx context.Context, root, assetRoot string, id int64, template []byte, password string, commands DriverCommandRunner) error {
@@ -164,7 +172,7 @@ func prepareStrelecISOAssets(ctx context.Context, root, assetRoot string, id int
 			}
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	stage, err := os.MkdirTemp(assetRoot, ".strelec-")

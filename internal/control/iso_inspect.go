@@ -64,7 +64,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 		if records, recErr := s.imageInspections(r.Context()); recErr == nil {
 			if rec, ok := currentImageInspection(catalog, records, storageID, selected.Path); ok {
 				switch rec.Kind {
-				case "windows", "strelec":
+				case "windows", "strelec", "custom_winpe":
 					target := "/installations/new?" + url.Values{"storage_id": {strconv.FormatInt(storageID, 10)}, "path": {selected.Path}}.Encode()
 					if acceptsJSON(r) {
 						w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -110,7 +110,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			Modified:     selected.Modified,
 		})
 		kind := result.Kind
-		if probeErr != nil || (kind != "windows" && kind != "strelec" && kind != "ubuntu" && kind != "unsupported") || (kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) {
+		if probeErr != nil || (kind != "windows" && kind != "strelec" && kind != "custom_winpe" && kind != "ubuntu" && kind != "unsupported") || (kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) {
 			kind = "error"
 		}
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -137,12 +137,15 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 				ResultKind: "unsupported",
 				Summary:    "Поддерживаемая структура ISO не найдена",
 			}, nil
-		case "windows", "strelec":
+		case "windows", "strelec", "custom_winpe":
 			s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path))
 			_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=%s", storageID, selected.Path, kind))
 			summary := "Windows ISO"
-			if kind == "strelec" {
+			switch kind {
+			case "strelec":
 				summary = "WinPE Strelec"
+			case "custom_winpe":
+				summary = "WinPE · как есть"
 			}
 			target := "/installations/new?" + url.Values{"storage_id": {strconv.FormatInt(storageID, 10)}, "path": {selected.Path}}.Encode()
 			return ImageInspectResult{

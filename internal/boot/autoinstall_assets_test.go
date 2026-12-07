@@ -233,10 +233,7 @@ func TestAutoinstallPublicAssetsPrivacyAndExactPaths(t *testing.T) {
 		}
 	}
 	var events []Event
-	h, err := NewHandler(root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := newTestHandler(t, root, []byte("#!ipxe\n"), func(e Event) { events = append(events, e) })
 	for _, name := range []string{"user-data", "meta-data"} {
 		for _, method := range []string{"GET", "HEAD"} {
 			for _, remote := range []string{"10.30.0.7:1234", "192.168.10.7:1234", "[::1]:1234", "invalid"} {

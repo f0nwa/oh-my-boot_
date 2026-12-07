@@ -199,6 +199,7 @@ type Server struct {
 	SMB               SMBMountAPI
 	NFS               NFSMountAPI
 	LocalMounts       LocalMountAPI
+	DataRelocate      DataRelocateAPI
 	WindowsISO        WindowsISOAPI
 	WindowsWIM        WindowsWIMAPI
 	UbuntuISO         UbuntuISOAPI
@@ -558,6 +559,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /images/nfs/{id}/retry", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRetry)))
 	mux.HandleFunc("POST /images/nfs/{id}/remove", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRemove)))
 	mux.HandleFunc("GET /api/storages/local-disks", s.protect("admin", s.apiLocalDisks))
+	mux.HandleFunc("GET /api/storages/relocate-info", s.protect("admin", s.apiRelocateInfo))
+	mux.HandleFunc("POST /storages/relocate", s.protect("admin", withPageErrors(s.storagesPage, s.storagesRelocateStart)))
+	mux.HandleFunc("POST /storages/relocate/cleanup-old", s.protect("admin", withPageErrors(s.storagesPage, s.storagesRelocateCleanupOld)))
 	mux.HandleFunc("POST /images/local-dir", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirCreate)))
 	mux.HandleFunc("POST /images/local-dir/{id}/remove", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirRemove)))
 	mux.HandleFunc("POST /images/storages/{id}/rename", s.protect("smb", withPageErrors(s.storagesPage, s.storageRename)))
@@ -1082,6 +1086,14 @@ func (s *Server) storagesPage(w http.ResponseWriter, r *http.Request) {
 	if s.LocalMounts != nil {
 		if resp, err := s.LocalMounts.LocalDisks(r.Context()); err == nil && resp.DataRoot != nil && resp.DataRoot.DataDir != "" {
 			data.DataRoot = resp.DataRoot
+		}
+	}
+	if relAPI := s.dataRelocateAPI(); relAPI != nil {
+		if info, err := relAPI.RelocateInfo(r.Context()); err == nil {
+			data.RelocateInfo = &info
+			if data.DataRoot == nil && info.DataRoot != nil && info.DataRoot.DataDir != "" {
+				data.DataRoot = info.DataRoot
+			}
 		}
 	}
 	render(w, "storages", data)

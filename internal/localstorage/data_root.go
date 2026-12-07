@@ -12,6 +12,8 @@ import (
 const (
 	// DefaultDataRootStatePath records the active relocated data directory.
 	DefaultDataRootStatePath = "/etc/omb/data-root.json"
+	// DefaultRelocateStatusPath records the latest async relocate-data run status.
+	DefaultRelocateStatusPath = "/var/lib/omb/deployment/relocate-status.json"
 	// DataMountsDropInName is the systemd drop-in name added to OMB services.
 	DataMountsDropInName = "10-omb-data-mounts.conf"
 	// LocalMountsRoot is the parent directory for admin-attached local folders.
@@ -91,6 +93,74 @@ func SaveDataRootState(path string, st DataRootState) error {
 	tmp, err := os.CreateTemp(dir, ".data-root-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp data-root: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+// RelocateStatus records the latest asynchronous or CLI data relocation status.
+type RelocateStatus struct {
+	State      string    `json:"state"` // "running", "ok", "error"
+	TargetDir  string    `json:"target_dir,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+}
+
+// LoadRelocateStatus reads RelocateStatus from path. Missing file returns empty status.
+func LoadRelocateStatus(path string) (RelocateStatus, error) {
+	if path == "" {
+		path = DefaultRelocateStatusPath
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return RelocateStatus{}, nil
+		}
+		return RelocateStatus{}, fmt.Errorf("read relocate status: %w", err)
+	}
+	var st RelocateStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return RelocateStatus{}, fmt.Errorf("parse relocate status: %w", err)
+	}
+	return st, nil
+}
+
+// SaveRelocateStatus atomically writes RelocateStatus to path with mode 0644.
+func SaveRelocateStatus(path string, st RelocateStatus) error {
+	if path == "" {
+		path = DefaultRelocateStatusPath
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal relocate status: %w", err)
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create relocate status dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".relocate-status-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp relocate status: %w", err)
 	}
 	tmpPath := tmp.Name()
 	if _, err := tmp.Write(data); err != nil {

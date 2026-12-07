@@ -1062,6 +1062,57 @@ func HandlerWithSecureBoot(next http.Handler, manager *SecureBootManager) http.H
 	return mux
 }
 
+// HandlerWithDataRelocate exposes /data-root/* endpoints over the agent socket.
+func HandlerWithDataRelocate(next http.Handler, manager *DataRelocateManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /data-root/relocate-info", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		info, err := manager.Info(r.Context())
+		if err != nil {
+			http.Error(w, "read relocate info failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(info)
+	})
+	mux.HandleFunc("POST /data-root/relocate", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			TargetDir string `json:"target_dir"`
+		}
+		if !decodeJSONBody(w, r, &req, 8<<10, "invalid relocate request") {
+			return
+		}
+		st, err := manager.Start(r.Context(), req.TargetDir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(st)
+	})
+	mux.HandleFunc("POST /data-root/cleanup-old", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := manager.CleanupOld(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, out any, maxBytes int64, errMsg string) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	decoder.DisallowUnknownFields()

@@ -1994,3 +1994,22 @@ dialog.code-editor-dialog::backdrop{background:rgba(10,12,15,.65)}
 .ub-script-left,.ub-script-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .ub-script-actions .btn{margin:0}
 @media (max-width:760px){.ce-head,.ce-toolbar,.ce-status{padding-left:10px;padding-right:10px}.ce-shortcuts{display:none}}
+.disk-head-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.disk-head-right .btn{margin:0}
+.root-disk-strip{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.root-disk-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:12px}
+.root-disk-title{font-weight:500;color:var(--text-2)}
+.seg-bar-sm{height:5px;margin-bottom:0}
+.seg-bad{background:var(--bad)}
+.backup-strip{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.backup-strip .btn{margin:0}
+.backup-strip-info{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);flex-wrap:wrap}
+.backup-strip.is-error .backup-strip-info{color:var(--bad-text)}
+.relocate-data-dialog{width:min(580px,calc(100vw - 32px))}
+.relocate-kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:0 0 14px}
+.relocate-kv-item span{display:block;font-size:11px;color:var(--muted)}
+.relocate-kv-item strong{display:block;font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+.relocate-wait-box{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:12px 0}
+.relocate-wait-step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text)}
+.local-disk-card.is-disabled{opacity:.48;cursor:not-allowed}
+@media (max-width:600px){.relocate-kv{grid-template-columns:1fr}}

@@ -29,7 +29,7 @@ const minRelocateMarginBytes uint64 = 512 << 20 // 512 MiB
 
 // RelocateData moves OMB's four heavy data directories (iso, tftp, drivers, uefica-usb)
 // to another mounted disk via systemd bind-mounts, or reports/cleans up previous state.
-func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
+func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) (retErr error) {
 	statePath := a.resolve(localstorage.DefaultDataRootStatePath)
 
 	if opts.Status {
@@ -129,6 +129,32 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 	}
 
 	// Remember which optional services were active before stopping.
+	statusPath := filepath.Join(a.stateDir(), "relocate-status.json")
+	startedAt := a.now().UTC()
+	_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+		State:     "running",
+		TargetDir: targetDir,
+		StartedAt: startedAt,
+	})
+	defer func() {
+		if retErr != nil {
+			_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+				State:      "error",
+				TargetDir:  targetDir,
+				Error:      retErr.Error(),
+				StartedAt:  startedAt,
+				FinishedAt: a.now().UTC(),
+			})
+			return
+		}
+		_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+			State:      "ok",
+			TargetDir:  targetDir,
+			StartedAt:  startedAt,
+			FinishedAt: a.now().UTC(),
+		})
+	}()
+
 	wasDnsmasq := a.isServiceActive(ctx, "omb-dnsmasq.service")
 	wasSMBD := a.isServiceActive(ctx, "smbd.service")
 

@@ -115,6 +115,7 @@ func main() {
 		SMB:               agentClient,
 		NFS:               agentClient,
 		LocalMounts:       agentClient,
+		DataRelocate:      agentClient,
 		WindowsISO:        agentClient,
 		UbuntuISO:         agentClient,
 		WindowsAnswers:    agentClient,

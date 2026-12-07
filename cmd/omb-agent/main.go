@@ -178,6 +178,9 @@ func main() {
 		Runner:   agent.ExecDriverCommandRunner{},
 	})
 	handler = agent.HandlerWithSecureBoot(handler, secureBoot)
+	handler = agent.HandlerWithDataRelocate(handler, &agent.DataRelocateManager{
+		OnMutation: diskUsage.Invalidate,
+	})
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

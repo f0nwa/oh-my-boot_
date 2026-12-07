@@ -327,6 +327,7 @@ type pageData struct {
 	PasswordPolicy        PasswordPolicy
 	FileServer            fileServerView
 	DataRoot              *localstorage.DataRootState
+	RelocateInfo          *agent.DataRelocateInfo
 	Integrations          IntegrationsView
 	LDAPEnabled           bool
 	KeycloakEnabled       bool
@@ -531,6 +532,7 @@ func parsePages(lang string) *template.Template {
 		"installImageFilterList": installImageFilters,
 		"indexCount":             func(n int) string { return indexCountLabel(lang, n) },
 		"size":            func(n int64) string { return humanSize(lang, n) },
+		"sizeU":           func(n uint64) string { return humanSize(lang, int64(n)) },
 		"sharePct":        func(part, total int64) string { return formatSharePct(lang, part, total) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
 		"queuePos":        func(i int) int { return i + 1 },

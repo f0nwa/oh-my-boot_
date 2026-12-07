@@ -19,6 +19,7 @@ import (
 	"omb/internal/boot"
 	"omb/internal/drivers"
 	"omb/internal/images"
+	"omb/internal/localstorage"
 	"omb/internal/network"
 	"omb/internal/secureboot"
 )
@@ -667,6 +668,28 @@ func (c *AgentClient) RemoveLocalDir(ctx context.Context, key string) error {
 		return err
 	}
 	return localCall(ctx, c.http, "POST", "/local-mounts/remove", body, nil)
+}
+
+func (c *AgentClient) RelocateInfo(ctx context.Context) (agent.DataRelocateInfo, error) {
+	var resp agent.DataRelocateInfo
+	err := localCall(ctx, c.http, "GET", "/data-root/relocate-info", nil, &resp)
+	return resp, err
+}
+
+func (c *AgentClient) StartRelocate(ctx context.Context, targetDir string) (localstorage.RelocateStatus, error) {
+	body, err := json.Marshal(map[string]string{
+		"target_dir": targetDir,
+	})
+	if err != nil {
+		return localstorage.RelocateStatus{}, err
+	}
+	var st localstorage.RelocateStatus
+	err = localCall(ctx, c.http, "POST", "/data-root/relocate", body, &st)
+	return st, err
+}
+
+func (c *AgentClient) CleanupOldBackup(ctx context.Context) error {
+	return localCall(ctx, c.http, "POST", "/data-root/cleanup-old", nil, nil)
 }
 
 func localCall(ctx context.Context, client *http.Client, method, path string, body []byte, out any) error {

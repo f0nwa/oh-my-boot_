@@ -121,6 +121,38 @@ XML may contain passwords and keys. Image startup scripts, driver configuration 
 
 The folder selector appears only when storage has subfolders; otherwise uploads go to its root. The catalog lists every ISO, but finding a file does not guarantee boot support. The type is a file-name hint; media contents are checked during preparation. Each verified Ubuntu Desktop amd64 ISO is selected separately; multiple images can be used at the same time. Strelec x64 images with the `SSTR` layout are supported: OMB selects WinPE 11, or WinPE 10 when 11 is absent, enables the WIM's native PXE startup, and connects the same ISO's application payload through `ombwinpe`. WIM contents are copied unchanged. BIOS/UEFI boot managers and `boot.sdi` come from the same ISO and are supplied explicitly; its BCD is adapted to the selected WIM and wimboot's virtual paths. WinPE drivers use the same package and individual INF choices in the boot-entry form; OMB prepares a derived WIM and loads the drivers before connecting SSTR. Windows Setup answers do not apply to this source. Other recovery WinPE layouts without a known workflow, and ARM64, are not supported yet.
 
+## Target Windows OS drivers (SMB, SFTP, and local copy)
+
+In addition to WinPE drivers (network and storage injected into `boot.wim`, uploaded via the Web UI only), OMB supports injecting target Windows OS drivers (chipset, graphics, Wi-Fi, audio, etc.) during `offlineServicing` matched by SMBIOS hardware model.
+
+Unpacked drivers (`.inf`, `.sys`, `.cat`, `.dll` — not `.zip`/`.exe`) can be added in three ways:
+- via **Library → Drivers → OS Drivers (by model)** (`/drivers?tab=os`);
+- over **SMB** (`\\omb.example.invalid\os-drivers`) or **SFTP** (`sftp://omb.example.invalid:2022/os-drivers`) after enabling the local file server on **System → Storages** (`/storages`);
+- locally on the server from an already mounted SMB share (`/mnt/omb-smb/<key>`):
+
+~~~sh
+sudo rsync -rt --info=progress2 \
+  --exclude='.DS_Store' --exclude='._*' --exclude='Thumbs.db' --exclude='desktop.ini' \
+  /mnt/omb-smb/<key>/Drivers/ \
+  /var/lib/omb/os-drivers/
+
+sudo chown -R root:omb-images /var/lib/omb/os-drivers/
+sudo find /var/lib/omb/os-drivers/ -type d -exec chmod 2775 {} +
+sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
+~~~
+
+Folder rules under `/var/lib/omb/os-drivers/`:
+- top-level folder names (`slug`): ASCII letters, digits, `_`, `-`, `.` only (up to 120 characters, must not start with `.`; folders with spaces, non-ASCII characters, or symlinks are skipped);
+- arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images);
+- `_common` is automatically marked for all models;
+- after copying, click **Rescan** on `/drivers?tab=os` and refine SMBIOS model patterns if needed.
+
+## Relocating OMB data to a separate disk
+
+Heavy OMB directories (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) can be relocated to another mounted disk (for example, `/data/omb`):
+- **Via Web UI:** once a mounted disk with sufficient free space is detected, **System → Storages** (`/storages`) displays a **“Relocate data…”** button in the **Server local disk** card header. After relocation, both the OMB data disk and the `/` system disk are shown, and the previous backup can be removed with **“Delete old backup…”**.
+- **Via CLI:** `sudo omb relocate-data /data/omb`, status via `omb relocate-data --status`, cleanup via `sudo omb relocate-data --cleanup-old`.
+
 ## Diagnostics
 
 Run as root. The explicit group is needed to check Control socket access outside systemd:

@@ -65,12 +65,31 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
 
 ### Folder Rules and Rescan Discovery
 
+Example folder layout under `/var/lib/omb/os-drivers/` (root of SMB `\\<server>\os-drivers` and SFTP `/os-drivers`):
+
+```text
+os-drivers/
+├── _common/                  # shared drivers for all models
+│   ├── Chipset/
+│   └── Network/
+├── ThinkPad_T14_Intel/       # model/platform-specific pack
+│   ├── Audio/
+│   ├── Graphics/
+│   └── WLAN/
+└── Latitude_5440/
+    └── ...
+```
+
 - **Top-level folder names (`slug`):** only ASCII letters, digits, `_`, `-`, and `.` are allowed (up to 120 characters; names starting with `.` are rejected). Folders containing spaces, non-ASCII characters, or symlinks are skipped during rescanning.
 - **Subfolder layout:** drivers and `.inf` files may be nested in any subfolder structure (including non-ASCII subfolder names) — everything is indexed recursively.
-- **Contents:** upload **unpacked** drivers (`.inf`, `.sys`, `.cat`, `.dll`). `.zip` archives and `.exe`/`.msi` installers are not extracted during `offlineServicing`.
+- **Contents:** upload **unpacked** drivers (`.inf`, `.sys`, `.cat`, `.dll`). `.zip` archives and `.exe`/`.msi` installers are not extracted during `offlineServicing`. Verify unpacked `.inf` count on the server with:
+  ```bash
+  find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l
+  ```
 - **Defaults on first discovery:**
   - the `_common` folder is automatically marked as **For all models (`_common`)**;
-  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Gen4` → `ThinkPad T14 Gen4`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
+  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Intel` → `ThinkPad T14 Intel`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
+  - **Tip for same-series Intel/AMD variants:** on some vendors (such as Lenovo ThinkPad), SMBIOS `Version` is identical across Intel and AMD variants while the 4-character model prefix in `Product` differs (e.g., `21HD*` vs `21J3*`). Open **Models & properties** and match against the actual `Product` value seen under Machines.
 - **Subsequent rescans:** refresh `.inf` counts, file counts, and sizes (keeping your custom title, description, and model patterns), while folders deleted over SMB or SFTP are automatically removed from the Web UI list.
 
 ### Fast Local Copy from a Mounted SMB Share

@@ -141,11 +141,21 @@ sudo find /var/lib/omb/os-drivers/ -type d -exec chmod 2775 {} +
 sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
 ~~~
 
-Folder rules under `/var/lib/omb/os-drivers/`:
+Folder rules and example layout under `/var/lib/omb/os-drivers/`:
+
+~~~text
+os-drivers/
+├── _common/                  # shared drivers for all models
+├── ThinkPad_T14_Intel/       # model/platform-specific pack
+│   ├── Audio/
+│   └── WLAN/
+└── Latitude_5440/
+~~~
+
 - top-level folder names (`slug`): ASCII letters, digits, `_`, `-`, `.` only (up to 120 characters, must not start with `.`; folders with spaces, non-ASCII characters, or symlinks are skipped);
-- arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images);
+- arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images); verify unpacked `.inf` count with `find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l`;
 - `_common` is automatically marked for all models;
-- after copying, click **Rescan** on `/drivers?tab=os` and refine SMBIOS model patterns if needed.
+- after copying, click **Rescan** on `/drivers?tab=os` and refine SMBIOS model patterns if needed (for same-series Intel/AMD variants such as Lenovo ThinkPad, match by the 4-character `Product` prefix from Machines, e.g., `21HD*` vs `21J3*`).
 
 ## Relocating OMB data to a separate disk
 

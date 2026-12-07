@@ -2,9 +2,12 @@ package secureboot
 
 import (
 	"bytes"
+	"encoding/asn1"
 	"encoding/binary"
 	"encoding/hex"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -424,8 +427,81 @@ func TestSignPEAppendOpenSSLCompat(t *testing.T) {
 
 	// 2. Verify cryptographic PKCS#7 signature (messageDigest + RSA signature)
 	// via OpenSSL smime -verify (uses OpenSSL PKCS7_verify, same as OVMF/sbverify).
-	cmdVerify := exec.Command(opensslPath, "smime", "-verify", "-inform", "DER", "-noverify")
-	cmdVerify.Stdin = bytes.NewReader(pkcs7Bytes)
+	// OpenSSL 3.0 and LibreSSL do not strip the outer SEQUENCE tag/length of
+	// embedded spcIndirectDataContext in PKCS7_dataInit (fixed in OpenSSL 3.2+),
+	// so sbverify and OVMF pass the inner SpcIndirectDataContent octets as
+	// detached content. Mirror that here while keeping Certificates and
+	// SignerInfos byte-for-byte identical.
+	var outer asn1ContentInfo
+	if _, err := asn1.Unmarshal(pkcs7Bytes, &outer); err != nil {
+		t.Fatalf("unmarshal outer ContentInfo: %v", err)
+	}
+	var sd asn1SignedDataUnmarshal
+	if _, err := asn1.Unmarshal(outer.Content.Bytes, &sd); err != nil {
+		t.Fatalf("unmarshal SignedData: %v", err)
+	}
+	var spcRaw asn1.RawValue
+	if _, err := asn1.Unmarshal(sd.ContentInfo.Content.Bytes, &spcRaw); err != nil {
+		t.Fatalf("unmarshal SpcIndirectDataContent: %v", err)
+	}
+	type detachedContentInfo struct {
+		ContentType asn1.ObjectIdentifier
+	}
+	type detachedSignedData struct {
+		Version          int
+		DigestAlgorithms asn1.RawValue
+		ContentInfo      detachedContentInfo
+		Certificates     asn1.RawValue `asn1:"tag:0"`
+		SignerInfos      asn1.RawValue
+	}
+	// Re-marshal SignedData with only ContentInfo.Content omitted, preserving
+	// DigestAlgorithms, Certificates and SignerInfos verbatim.
+	var sdSeq []asn1.RawValue
+	rest := outer.Content.Bytes
+	var sdOuter asn1.RawValue
+	if _, err := asn1.Unmarshal(rest, &sdOuter); err != nil {
+		t.Fatalf("unmarshal SignedData sequence: %v", err)
+	}
+	for b := sdOuter.Bytes; len(b) > 0; {
+		var elem asn1.RawValue
+		var err error
+		b, err = asn1.Unmarshal(b, &elem)
+		if err != nil {
+			t.Fatalf("unmarshal SignedData element: %v", err)
+		}
+		sdSeq = append(sdSeq, elem)
+	}
+	if len(sdSeq) != 5 {
+		t.Fatalf("unexpected SignedData elements: got %d, want 5", len(sdSeq))
+	}
+	detachedSDDER, err := asn1.Marshal(detachedSignedData{
+		Version:          sd.Version,
+		DigestAlgorithms: sdSeq[1],
+		ContentInfo:      detachedContentInfo{ContentType: sd.ContentInfo.ContentType},
+		Certificates:     sdSeq[3],
+		SignerInfos:      sdSeq[4],
+	})
+	if err != nil {
+		t.Fatalf("marshal detached SignedData: %v", err)
+	}
+	detachedOuterDER, err := asn1.Marshal(asn1ContentInfo{
+		ContentType: outer.ContentType,
+		Content: asn1.RawValue{
+			Class:      asn1.ClassContextSpecific,
+			Tag:        0,
+			IsCompound: true,
+			Bytes:      detachedSDDER,
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal detached outer ContentInfo: %v", err)
+	}
+	contentPath := filepath.Join(t.TempDir(), "spc-content.bin")
+	if err := os.WriteFile(contentPath, spcRaw.Bytes, 0o600); err != nil {
+		t.Fatalf("write spc content: %v", err)
+	}
+	cmdVerify := exec.Command(opensslPath, "smime", "-verify", "-inform", "DER", "-noverify", "-binary", "-content", contentPath)
+	cmdVerify.Stdin = bytes.NewReader(detachedOuterDER)
 	outVerify, err := cmdVerify.CombinedOutput()
 	if err != nil {
 		t.Fatalf("openssl smime -verify failed: %v\noutput: %s", err, string(outVerify))

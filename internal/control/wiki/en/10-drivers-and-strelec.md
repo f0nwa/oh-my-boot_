@@ -62,6 +62,8 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
 2. Upload driver packs (up to 4 GB each via the Web UI) in any way:
    - via the Web UI (**Upload OS drivers** — ZIP archive or folder);
    - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storages) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
+4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).
 
 ### Folder Rules and Rescan Discovery
 
@@ -114,6 +116,3 @@ sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
 
 > [!NOTE]
 > If non-ASCII subfolder names on an SMB share appear as `????????`, the server is missing the `nls_utf8` kernel module. Install `sudo apt-get install -y linux-modules-extra-$(uname -r)` and restart the share `.mount` unit — `omb-agent` automatically enables `iocharset=utf8`. OVA/QCOW2 appliances include `nls_utf8` out of the box.
-
-3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
-4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).

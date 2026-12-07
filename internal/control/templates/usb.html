@@ -76,10 +76,10 @@
 </div>
 <div class="usb-panel" data-tabgroup="bios" data-panel="lenovo" hidden>
 <ol class="usb-steps">
-<li>{{t "Подключите FAT32-флешку и войдите в BIOS (F1) → Security → Secure Boot → Key Management (или Custom Mode)."}}</li>
-<li>{{t "Откройте базу db → выберите Append (добавить) → укажите omb-secureboot.cer на флешке."}}</li>
-<li>{{t "Не используйте Restore Factory Keys после добавления — это сотрёт добавленный сертификат."}}</li>
-<li>{{t "Сохраните настройки (F10) и выберите сетевую загрузку (F12)."}}</li>
+<li>{{t "Подключите FAT32-флешку и войдите в BIOS (F1) → Security → Secure Boot → Key Management (включать Custom Mode заранее на ThinkPad не требуется)."}}</li>
+<li>{{t "Откройте Authorized Signature Database (DB) → Enroll DB (на части моделей: Custom Mode → db → Append), выберите флешку и файл omb-secureboot.cer (не ._omb-secureboot.cer, если флешка готовилась на macOS)."}}</li>
+<li>{{t "В окне GUID Setting (SignatureOwner GUID) нажмите Enter — пустое значение подходит; при желании можно указать Owner GUID из «Система → Сертификаты» или любой валидный GUID. Это локальная метка владельца в NVRAM: она не уходит в сеть и не влияет на проверку подписи, работу OMB и безопасность."}}</li>
+<li>{{t "Убедитесь, что Secure Boot включён (не нажимайте Restore Factory Keys — это сотрёт добавленный сертификат), сохраните настройки (F10) и выберите сетевую загрузку (F12)."}}</li>
 </ol>
 </div>
 <div class="usb-panel" data-tabgroup="bios" data-panel="hp" hidden>

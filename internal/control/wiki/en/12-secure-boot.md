@@ -77,16 +77,20 @@ With factory `PK`/`KEK` keys enrolled, `omb-secureboot.cer` can **only** be adde
 
 Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.
 
-- **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
-- **Lenovo (ThinkPad / ThinkCentre):** BIOS → Security → Secure Boot → Key Management / Custom Mode → `db` → **Append** → `omb-secureboot.cer`.
-- **HP (EliteBook / ProBook):** BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (on some models: `Custom Mode` → `db` → **Append**) → select the USB stick and `omb-secureboot.cer` (not `._omb-secureboot.cer` if prepared on macOS). Enabling `Custom Mode` beforehand is not required on ThinkPad. Do not run **Restore Factory Keys** afterward — it erases the added certificate.
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
 
-After enrolling, boot from the [WinPE USB stick](/usb) — `omb-sbcheck.exe` inspects UEFI `db` and confirms readiness:
+#### The `GUID Setting` (`SignatureOwner GUID`) prompt on Lenovo ThinkPad
 
-```text
-Manufacturer:    LENOVO
-Model:           21HM002CRT (ThinkPad T14 Gen 4)
-Secure Boot:     on
-OMB certificate: installed in db (sha256: <8 hex chars>)
-This laptop is ready for oh my boot_ PXE with Secure Boot.
+When enrolling a raw `.cer` file, ThinkPad firmware displays a **GUID Setting** (`SignatureOwner GUID`) dialog. Simply **press Enter** (leaving the field empty / zeros), or optionally enter the `Owner GUID` shown in [System → Certificates](/certificates) (`README.txt` in the ZIP kit) or any valid GUID.
+
+- **Why firmware asks for it:** per the UEFI specification, every `EFI_SIGNATURE_DATA` entry in `db` consists of a 16-byte `SignatureOwner` GUID and the certificate payload. Packed `.esl` files already include the GUID; when importing a raw `.cer`, most BIOS implementations fill it silently, whereas Lenovo prompts the operator.
+- **What it affects:** only the local administrative label in NVRAM (shown when listing or deleting `db` entries in BIOS or via `Get-SecureBootUEFI db` / `efi-readvar`). Reusing the same GUID across all laptops is standard UEFI practice (Microsoft keys use one fixed GUID worldwide).
+- **What it does NOT affect:** `SignatureOwner GUID` is never sent over the network, is not part of cryptographic signature verification, has no effect on per-machine boot delivery in OMB, and introduces no collisions or security bypasses.
+
+After enrolling and saving (**F10**), test network boot (**F12** → `PXE IPv4`) with Secure Boot enabled. From Windows you can also verify that the certificate is present in `db` using the script from the `/usb` kit:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1
 ```

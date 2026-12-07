@@ -274,7 +274,11 @@ BIOS enrollment quick reference:
   - Dell (Latitude / Precision):
       BIOS -> Secure Boot -> Expert Key Management -> Custom Mode: On -> db -> Append from File -> omb-secureboot.cer
   - Lenovo (ThinkPad / ThinkCentre):
-      BIOS -> Security -> Secure Boot -> Key Management / Custom Mode -> db -> Append -> omb-secureboot.cer
+      BIOS (F1) -> Security -> Secure Boot -> Key Management -> Authorized Signature Database (DB) -> Enroll DB -> omb-secureboot.cer
+      (Custom Mode is not required beforehand on ThinkPad; on macOS-prepared sticks pick omb-secureboot.cer, not ._omb-secureboot.cer.
+       In the "GUID Setting" (SignatureOwner GUID) dialog simply press Enter with the empty field, or enter the Owner GUID above —
+       it is only a local NVRAM owner label and does not affect signature verification, OMB boot delivery, or security.
+       Do not run "Restore Factory Keys" afterward; press F10 to save and F12 to boot over PXE.)
   - HP (EliteBook / ProBook):
       BIOS -> Advanced -> Secure Boot Configuration -> Import Custom Secure Boot keys / Append db -> omb-secureboot.cer
   - ASUS / MSI / other UEFI:

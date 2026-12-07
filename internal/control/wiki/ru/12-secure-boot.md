@@ -77,16 +77,20 @@ sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 
 Заводские ключи Windows должны остаться в `db` — всегда выбирайте **Append** (добавить), а не **Replace** (заменить). Перед изменением сохраните текущие переменные `PK`/`KEK`/`db`/`dbx` скриптом `Check-OMB-SecureBoot.ps1 -Backup` из скачанного комплекта ZIP и убедитесь, что у вас есть ключ восстановления BitLocker.
 
-- **Dell (Latitude / Precision):** BIOS → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
-- **Lenovo (ThinkPad / ThinkCentre):** BIOS → Security → Secure Boot → Key Management / Custom Mode → `db` → **Append** → `omb-secureboot.cer`.
-- **HP (EliteBook / ProBook):** BIOS → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (на части моделей: `Custom Mode` → `db` → **Append**) → выберите флешку и `omb-secureboot.cer` (не `._omb-secureboot.cer`, если флешка готовилась на macOS). Включать `Custom Mode` заранее на ThinkPad не требуется. Не нажимайте **Restore Factory Keys** после добавления — это сотрёт ключ.
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
 
-После добавления загрузитесь с [флешки WinPE](/usb) — утилита `omb-sbcheck.exe` проверит `db` и выведет подтверждение готовности:
+#### Окно `GUID Setting` (`SignatureOwner GUID`) на Lenovo ThinkPad
 
-```text
-Manufacturer:    LENOVO
-Model:           21HM002CRT (ThinkPad T14 Gen 4)
-Secure Boot:     on
-OMB certificate: installed in db (sha256: <8 символов>)
-This laptop is ready for oh my boot_ PXE with Secure Boot.
+При добавлении сырого `.cer` прошивка ThinkPad показывает диалог **GUID Setting** (`SignatureOwner GUID`). В нём достаточно **просто нажать Enter** (оставить поле пустым / с нулями) либо при желании указать `Owner GUID` из [Система → Сертификаты](/certificates) (`README.txt` в архиве) или любой валидный GUID.
+
+- **Зачем BIOS его спрашивает:** по спецификации UEFI каждая запись `EFI_SIGNATURE_DATA` в `db` состоит из двух полей — идентификатора владельца `SignatureOwner` (16-байтный GUID) и самого сертификата. В упакованном `.esl` этот GUID уже зашит, а при импорте голого `.cer` часть прошивок подставляет его молча, тогда как Lenovo выводит поле оператору.
+- **На что влияет:** только на административную метку в NVRAM (отображается при просмотре/удалении записей `db` в BIOS и через `Get-SecureBootUEFI db` / `efi-readvar`). Одинаковый GUID на всех машинах — штатная практика UEFI (так же хранятся ключи Microsoft).
+- **На что НЕ влияет:** `SignatureOwner GUID` никогда не передаётся по сети, не участвует в криптографической проверке подписи, не влияет на индивидуальную отдачу загрузок ноутбукам в OMB и не создаёт коллизий или обхода безопасности.
+
+После добавления и сохранения настроек (**F10**) проверьте сетевую загрузку (**F12** → `PXE IPv4`) с включённым Secure Boot, а из-под Windows можно дополнительно проверить наличие сертификата в `db` скриптом из комплекта `/usb`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1
 ```

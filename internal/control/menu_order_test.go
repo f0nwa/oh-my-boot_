@@ -235,3 +235,97 @@ func TestMenuPageFolderQueryAndNavigationControls(t *testing.T) {
 		}
 	}
 }
+
+func TestMenuItemsRemoveBatchRemovesSelectedAndResetsDefault(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title:                 "oh my boot_",
+		Label:                 "Diagnostics",
+		Message:               "Ready",
+		DefaultInstallationID: 2031,
+		Items: []MenuDraftItem{
+			{InstallationID: 1017, Title: "Win11", Folder: "Windows/Tests"},
+			{InstallationID: 2031, Title: "Win10", Folder: "Windows/Tests"},
+			{InstallationID: 3001, Title: "Ubuntu", Folder: "Linux"},
+		},
+	}
+	s, published := draftServer(t, store)
+	res := menuPost(t, s, "/menu/items/remove-batch", url.Values{
+		"key": {"install_1017", "install_2031"},
+	})
+	if res.Code != http.StatusSeeOther || !strings.HasPrefix(res.Header().Get("Location"), "/menu?message=") {
+		t.Fatalf("status=%d location=%q body=%s", res.Code, res.Header().Get("Location"), res.Body.String())
+	}
+	if len(*published) != 0 {
+		t.Fatalf("batch remove must edit draft only, published=%d", len(*published))
+	}
+	if store.draft.DefaultInstallationID != 0 {
+		t.Fatalf("default installation must reset to 0, got %d", store.draft.DefaultInstallationID)
+	}
+	if len(store.draft.Items) != 1 || store.draft.Items[0].InstallationID != 3001 {
+		t.Fatalf("unexpected remaining items: %+v", store.draft.Items)
+	}
+}
+
+func TestMenuItemsRemoveBatchRejectsEmptyAndUnknownKeys(t *testing.T) {
+	store := newDraftStore(t, "operator", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{{InstallationID: 1017, Title: "A"}},
+	}
+	s, _ := draftServer(t, store)
+	for _, vals := range []url.Values{
+		{},
+		{"key": {""}},
+		{"key": {"install_9999"}},
+	} {
+		res := menuPost(t, s, "/menu/items/remove-batch", vals)
+		if res.Code < 400 || len(store.draft.Items) != 1 {
+			t.Fatalf("vals=%v status=%d items=%+v", vals, res.Code, store.draft.Items)
+		}
+	}
+}
+
+func TestMenuItemsRemoveBatchForbiddenForObserver(t *testing.T) {
+	store := newDraftStore(t, "observer", nil)
+	store.draft = &MenuDraft{
+		Title: "oh my boot_", Label: "Diagnostics", Message: "Ready",
+		Items: []MenuDraftItem{{InstallationID: 1017, Title: "A"}},
+	}
+	s, _ := draftServer(t, store)
+	res := menuPost(t, s, "/menu/items/remove-batch", url.Values{"key": {"install_1017"}})
+	if res.Code != http.StatusForbidden || len(store.draft.Items) != 1 {
+		t.Fatalf("observer status=%d items=%+v", res.Code, store.draft.Items)
+	}
+}
+
+func TestMenuTreeRendersMultiSelectControlsForEditorOnly(t *testing.T) {
+	ruBody := renderPage("menu", samplePageData(langRU))
+	for _, want := range []string{
+		`data-menu-select-enter`,
+		`data-menu-select-bar`,
+		`action="/menu/items/remove-batch"`,
+		`data-tree-check-item="install_1002"`,
+		`data-tree-check-folder="`,
+	} {
+		if !strings.Contains(ruBody, want) {
+			t.Fatalf("RU menu missing %q", want)
+		}
+	}
+
+	enBody := renderPage("menu", samplePageData(langEN))
+	for _, want := range []string{`>Choose</button>`, `Remove from menu`, `Select item`} {
+		if !strings.Contains(enBody, want) {
+			t.Fatalf("EN menu missing %q", want)
+		}
+	}
+
+	obsData := samplePageData(langRU)
+	obsData.Info.User.Role = "observer"
+	obsBody := renderPage("menu", obsData)
+	for _, forbidden := range []string{`data-menu-select-enter`, `data-menu-select-bar`, `data-tree-check-item`, `remove-batch`} {
+		if strings.Contains(obsBody, forbidden) {
+			t.Fatalf("observer menu must not contain %q", forbidden)
+		}
+	}
+}

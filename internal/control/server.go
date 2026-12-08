@@ -438,6 +438,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/menu-order.js", menuOrderScript)
 	mux.HandleFunc("POST /menu/items/{key}/move", s.protect("menu", withPageErrors(s.menuPage, s.menuItemMove)))
 	mux.HandleFunc("POST /menu/items/{key}/remove", s.protect("menu", withPageErrors(s.menuPage, s.menuItemRemove)))
+	mux.HandleFunc("POST /menu/items/remove-batch", s.protect("menu", withPageErrors(s.menuPage, s.menuItemsRemoveBatch)))
 	mux.HandleFunc("POST /menu/items/{key}/title", s.protect("menu", withPageErrors(s.menuPage, s.menuItemRename)))
 	mux.HandleFunc("GET /users", s.protect("users", s.usersPage))
 	mux.HandleFunc("POST /users/create", s.protect("users", s.userCreate))

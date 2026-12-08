@@ -119,6 +119,41 @@ func (s *Server) menuItemRemove(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) menuItemsRemoveBatch(w http.ResponseWriter, r *http.Request) {
+	msg := "Пункты убраны из меню"
+	if len(r.Form["key"]) == 1 {
+		msg = "Пункт убран из меню"
+	}
+	s.editDraft(w, r, "menu.draft.remove_batch", msg, func(d *MenuDraft) error {
+		wanted := make(map[string]bool, len(r.Form["key"]))
+		for _, k := range r.Form["key"] {
+			if k = strings.TrimSpace(k); k != "" {
+				wanted[k] = true
+			}
+		}
+		if len(wanted) == 0 {
+			return draftError("Выберите хотя бы один пункт меню")
+		}
+		kept := make([]MenuDraftItem, 0, len(d.Items))
+		removed := 0
+		for _, item := range d.Items {
+			if wanted[menuDraftItemKey(item)] {
+				if d.DefaultInstallationID == item.InstallationID {
+					d.DefaultInstallationID = 0
+				}
+				removed++
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if removed == 0 {
+			return errItemNotInMenu
+		}
+		d.Items = kept
+		return nil
+	})
+}
+
 func (s *Server) menuItemRename(w http.ResponseWriter, r *http.Request) {
 	s.editDraft(w, r, "menu.draft.title", "Пункт изменён", func(d *MenuDraft) error {
 		i := draftItemIndex(d, r.PathValue("key"))

@@ -26,10 +26,23 @@ type MachineInfo struct {
 	OSHostname            string
 	OSHostnameOS          string
 	OSHostnameAt          *time.Time
-	Hardware              *boot.InstallReportHardware
-	HardwareOS            string
-	HardwareAt            *time.Time
-	Name, Note            string
+	Hardware                *boot.InstallReportHardware
+	HardwareOS              string
+	HardwareAt              *time.Time
+	HardwarePrev            *boot.InstallReportHardware
+	HardwarePrevAt          *time.Time
+	HardwareDiff            []MachineHardwareDiffItem
+	LastReportID            int64
+	LastReportOS            string
+	LastReportAt            *time.Time
+	LastReportProblemCount  int
+	LastReportProblemPreview string
+	LastReportSetupErrCount int
+	LastReportSetupErrPreview string
+	AttentionAckReportID    int64
+	AttentionAckAt          *time.Time
+	AttentionAckBy          string
+	Name, Note              string
 	ManufacturerOverride  string
 	ProductOverride       string
 	// Manual marks a machine a person added by MAC before it ever booted.
@@ -325,7 +338,23 @@ func (s *Server) machineBook(ctx context.Context, rows []machineRow, httpEvents 
 	}
 	seen := machinesSeen(rows, httpEvents)
 	if s.Boot != nil {
-		if hwSnaps, err := s.Boot.LatestHardware(ctx); err == nil && len(hwSnaps) > 0 {
+		if summaries, err := s.Boot.LatestReportSummaries(ctx); err == nil && len(summaries) > 0 {
+			if attnStore, ok := s.Store.(MachineAttentionStore); ok {
+				_ = attnStore.SyncMachineReports(ctx, summaries)
+			}
+			var hwSnaps []boot.InstallReportHardwareSnapshot
+			for _, sum := range summaries {
+				if !sum.Hardware.IsEmpty() {
+					hwSnaps = append(hwSnaps, boot.InstallReportHardwareSnapshot{
+						MAC:       sum.MAC,
+						OSKind:    sum.OSKind,
+						CreatedAt: sum.CreatedAt,
+						Hardware:  *sum.Hardware,
+					})
+				}
+			}
+			seen = mergeSeenHardware(seen, hwSnaps)
+		} else if hwSnaps, err := s.Boot.LatestHardware(ctx); err == nil && len(hwSnaps) > 0 {
 			seen = mergeSeenHardware(seen, hwSnaps)
 		}
 	}

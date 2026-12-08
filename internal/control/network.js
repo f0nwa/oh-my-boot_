@@ -41,13 +41,24 @@
   var inpAIWindow = form.querySelector('input[name="after_install_local_boot_window"]');
   var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
   var chkAIReport = form.querySelector('input[name="after_install_report_enabled"]');
+  var attnGroup = document.getElementById('net-attention-group');
+  var attnEnabled = document.getElementById('net-attention-enabled');
+  var attnItems = document.getElementById('net-attention-items');
+  function syncAttentionState() {
+    var reportOn = !chkAIReport || chkAIReport.checked;
+    if (attnGroup) attnGroup.classList.toggle('is-disabled', !reportOn);
+    if (attnItems) attnItems.classList.toggle('is-disabled', !reportOn || (attnEnabled && !attnEnabled.checked));
+  }
+  if (chkAIReport) chkAIReport.addEventListener('change', syncAttentionState);
+  if (attnEnabled) attnEnabled.addEventListener('change', syncAttentionState);
+  syncAttentionState();
 
   var initialValues = {};
   var fieldTab = {};
   var trackedElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
   for (var i = 0; i < trackedElements.length; i++) {
     var el = trackedElements[i];
-    if (!el.name) continue;
+    if (!el.name || (el.form && el.form !== form)) continue;
     var pane = el.closest ? el.closest('[data-net-pane]') : null;
     if (pane && pane.dataset.netPane) {
       fieldTab[el.name] = pane.dataset.netPane;

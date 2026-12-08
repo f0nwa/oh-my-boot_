@@ -240,7 +240,7 @@ func (s *Server) SyncWinPEShare(ctx context.Context) error {
 }
 
 func (s *Server) networkPage(w http.ResponseWriter, r *http.Request) {
-	data := pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message")}
+	data := pageData{Info: requestInfo(r), Message: r.URL.Query().Get("message"), AttentionPolicy: s.machineAttentionPolicy(r.Context())}
 	if s.Agent != nil {
 		c, err := s.Agent.Config(r.Context())
 		if err == nil {

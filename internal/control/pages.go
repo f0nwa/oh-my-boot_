@@ -319,6 +319,7 @@ type pageData struct {
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport  *boot.InstallReportRecord
 	MachineInstallReports []boot.InstallReportSummary
+	AttentionPolicy       MachineAttentionPolicy
 	MachineTab            string
 	MachineList           *machineList
 	MacRuleList           *macRuleList
@@ -522,6 +523,7 @@ func parsePages(lang string) *template.Template {
 		"machineCol":          machineCol,
 		"hwView":              func(hw *boot.InstallReportHardware) *machineHardwareView { return buildHardwareView(hw, lang) },
 		"hwHasData":           func(hw *boot.InstallReportHardware) bool { return !hw.IsEmpty() },
+		"hwDiffLabel":         func(field string) string { return hardwareDiffFieldLabel(field, lang) },
 		"machineImportFields": func() []string { return []string{"name", "manufacturer", "product", "note"} },
 		"deref":               func(v *bool) bool { return v != nil && *v },
 		"dict": func(kv ...any) map[string]any {

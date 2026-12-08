@@ -395,6 +395,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/machines/{mac}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{mac}/dhcp-ignore", s.protect("network", withPageErrors(s.machinePage, s.machineDHCPIgnore)))
 	mux.HandleFunc("POST /events/machines/{mac}/local-boot", s.protect("images", withPageErrors(s.machinePage, s.machineLocalBoot)))
+	mux.HandleFunc("POST /events/machines/{mac}/attention/ack", s.protect("images", s.machineAttentionAck))
+	mux.HandleFunc("POST /machines/attention-policy", s.protect("admin", s.machineAttentionPolicySave))
 	mux.HandleFunc("POST /events/machines/{mac}/edit", s.protect("images", withPageErrors(s.machinePage, s.machineEdit)))
 	mux.HandleFunc("POST /events/machines/{mac}/delete", s.protect("delete", withPageErrors(s.machinePage, s.machineDelete)))
 	mux.HandleFunc("POST /sessions/smb/disconnect", s.protect("images", withPageErrors(s.nowPage, s.disconnectSMBSession)))

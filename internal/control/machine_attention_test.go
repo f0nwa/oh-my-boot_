@@ -1,0 +1,160 @@
+package control
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"omb/internal/boot"
+)
+
+func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
+	prev := sampleTestHardware()
+	cur := sampleTestHardware()
+
+	// Identical hardware produces no diff.
+	if diff := ComputeHardwareDiff(prev, cur, langRU); len(diff) != 0 {
+		t.Fatalf("expected empty diff for identical hardware, got %+v", diff)
+	}
+
+	// Upgrade RAM from 32 GB to 64 GB and swap GPU.
+	cur.RAM.TotalBytes = 64 << 30
+	cur.RAM.Modules = []boot.InstallReportRAMModule{
+		{Slot: "DIMM A1", CapacityBytes: 32 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung"},
+		{Slot: "DIMM B1", CapacityBytes: 32 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung"},
+	}
+	cur.GPUs = []boot.InstallReportGPU{
+		{Name: "NVIDIA RTX 4060", VRAMBytes: 8 << 30},
+	}
+
+	diffRU := ComputeHardwareDiff(prev, cur, langRU)
+	if len(diffRU) != 2 || diffRU[0].Field != "ram" || diffRU[1].Field != "gpus" {
+		t.Fatalf("unexpected diffRU: %+v", diffRU)
+	}
+	if !strings.Contains(diffRU[0].Before, "32 ГБ") || !strings.Contains(diffRU[0].After, "64 ГБ") {
+		t.Fatalf("unexpected RAM diff: %+v", diffRU[0])
+	}
+
+	t0 := time.Date(2026, 12, 8, 22, 15, 0, 0, time.UTC)
+	m := MachineInfo{
+		MAC:                       "bc:24:11:0a:91:c4",
+		Hardware:                  cur,
+		HardwarePrev:              prev,
+		HardwarePrevAt:            &t0,
+		HardwareDiff:              diffRU,
+		LastReportID:              15,
+		LastReportOS:              "windows",
+		LastReportAt:              &t0,
+		LastReportProblemCount:    2,
+		LastReportProblemPreview:  "PCI Device (Error)",
+		LastReportSetupErrCount:   1,
+		LastReportSetupErrPreview: "2026-12-08 Error IBS failed",
+	}
+
+	p := DefaultMachineAttentionPolicy()
+	st := EvaluateMachineAttention(m, p, langRU)
+	if !st.Active || !st.HasHardwareChange || !st.HasProblems || !st.HasSetupErr || st.Severity != "error" {
+		t.Fatalf("unexpected full attention state: %+v", st)
+	}
+	if st.Summary != "Внимание: железо, 2 PnP, setuperr" {
+		t.Fatalf("unexpected summary: %q", st.Summary)
+	}
+
+	// Disabling problems and setup_err leaves only hardware -> warn severity.
+	pHWOnly := MachineAttentionPolicy{Enabled: true, CheckHardware: true}
+	stHW := EvaluateMachineAttention(m, pHWOnly, langEN)
+	if !stHW.Active || stHW.Severity != "warn" || stHW.Summary != "Warning: hardware" {
+		t.Fatalf("unexpected hw-only state: %+v", stHW)
+	}
+
+	// Disabling globally clears attention without losing data.
+	pOff := MachineAttentionPolicy{Enabled: false, CheckHardware: true, CheckProblems: true, CheckSetupErr: true}
+	if EvaluateMachineAttention(m, pOff, langRU).Active {
+		t.Fatal("expected attention to be inactive when policy.Enabled=false")
+	}
+
+	// Acknowledging report 15 clears attention; report 16 re-triggers it.
+	m.AttentionAckReportID = 15
+	if stAck := EvaluateMachineAttention(m, p, langRU); stAck.Active || !stAck.Acknowledged {
+		t.Fatalf("expected acknowledged state, got %+v", stAck)
+	}
+	m.LastReportID = 16
+	if !EvaluateMachineAttention(m, p, langRU).Active {
+		t.Fatal("expected newer report 16 to re-trigger attention")
+	}
+}
+
+func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {
+	// 1. Top nav badge for /machines.
+	ru := formatNavBadges(navBadgeSnapshot{machinesAttention: 3}, langRU)
+	if b := ru["/machines"]; b.Level != "accent" || b.Count != 3 || !strings.Contains(b.Hint, "3") {
+		t.Fatalf("unexpected /machines nav badge RU: %+v", b)
+	}
+	en := formatNavBadges(navBadgeSnapshot{machinesAttention: 2}, langEN)
+	if b := en["/machines"]; b.Level != "accent" || b.Count != 2 || !strings.Contains(b.Hint, "Machines needing attention: 2") {
+		t.Fatalf("unexpected /machines nav badge EN: %+v", b)
+	}
+
+	// 2. Machine card renders attention banner with diff + PnP + setuperr preview + Ack button.
+	t0 := time.Date(2026, 12, 8, 22, 15, 0, 0, time.UTC)
+	prev := sampleTestHardware()
+	cur := sampleTestHardware()
+	cur.RAM.TotalBytes = 64 << 30
+	m := MachineInfo{
+		MAC:                       "bc:24:11:0a:91:c4",
+		FirstSeen:                 t0,
+		LastSeen:                  t0,
+		Hardware:                  cur,
+		HardwarePrev:              prev,
+		HardwarePrevAt:            &t0,
+		LastReportID:              9,
+		LastReportOS:              "windows",
+		LastReportAt:              &t0,
+		LastReportProblemCount:    1,
+		LastReportProblemPreview:  "Unknown Device (Unknown)",
+		LastReportSetupErrCount:   2,
+		LastReportSetupErrPreview: "2026-12-08 Error IBS Failed",
+	}
+	card := &machineCard{
+		MachineInfo: m,
+		Known:       true,
+		Attention:   EvaluateMachineAttention(m, DefaultMachineAttentionPolicy(), langRU),
+	}
+	rec := httptest.NewRecorder()
+	render(rec, "machine", pageData{
+		Info:      requestContext{User: User{Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok"},
+		MACFilter: m.MAC,
+		Machine:   card,
+	})
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="attn-banner"`,
+		`/events/machines/bc:24:11:0a:91:c4/attention/ack`,
+		"Подтвердить",
+		"Изменение оборудования",
+		"Проблемные устройства PnP",
+		"Unknown Device (Unknown)",
+		"Ошибки установки (setuperr.log)",
+		"2026-12-08 Error IBS Failed",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine card missing %q", want)
+		}
+	}
+
+	// 3. Machine list row uses dot + compact status line (no extra chips).
+	list := buildMachineListFull([]MachineInfo{m}, "", "last", nil, "", "", false, DefaultMachineAttentionPolicy(), langRU, nil, boot.AfterInstallPolicy{}, false, 0, 50)
+	if list.AttentionCount != 1 || len(list.Rows) != 1 || !list.Rows[0].Attention.Active {
+		t.Fatalf("unexpected machine list attention state: count=%d rows=%+v", list.AttentionCount, list.Rows)
+	}
+	recList := httptest.NewRecorder()
+	render(recList, "machines", pageData{
+		Info:        requestContext{User: User{Username: "admin", Role: "admin", Language: langRU}},
+		MachineList: &list,
+	})
+	listBody := recList.Body.String()
+	if !strings.Contains(listBody, `class="machine-attn-line"`) || !strings.Contains(listBody, "Требует внимания") {
+		t.Fatalf("machines page missing attention line or filter")
+	}
+}

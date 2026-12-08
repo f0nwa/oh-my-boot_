@@ -241,6 +241,25 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
 	})
+	mux.HandleFunc("GET /install-reports/summary", func(w http.ResponseWriter, r *http.Request) {
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := dataStore.LatestReportSummaries(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load report summaries", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []InstallReportMachineSummary{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
 	mux.HandleFunc("GET /install-reports/hardware", func(w http.ResponseWriter, r *http.Request) {
 		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
 		if !ok || dataStore == nil {

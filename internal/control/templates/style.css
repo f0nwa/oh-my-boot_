@@ -636,6 +636,27 @@ button[disabled]{opacity:.45;cursor:default}
 .hw-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .hw-list{display:flex;flex-direction:column;gap:4px}
 .hw-list-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.machine-attn-line{display:inline-flex;align-items:center;gap:5px;color:var(--text-2);margin-top:2px}
+.attn-banner{background:var(--draft-bg);border:1px solid var(--draft-line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+.attn-banner-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.attn-banner-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
+.attn-items{display:flex;flex-direction:column;gap:8px}
+.attn-group{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.attn-group-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.attn-group-title{font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.attn-link{font-size:12px;color:var(--accent-ink);text-decoration:none}
+.attn-link:hover{text-decoration:underline}
+.diff-list{display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+.diff-row{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px;align-items:baseline}
+@media (max-width:760px){.diff-row{grid-template-columns:1fr}}
+.diff-key{color:var(--muted);font-size:12px}
+.diff-old{color:var(--muted);text-decoration:line-through}
+.diff-arrow{color:var(--accent-ink);margin:0 6px;font-weight:600}
+.diff-new{color:var(--text);font-weight:500}
+.attn-err-preview{margin:4px 0 0;padding:6px 8px;border-radius:4px;background:var(--bad-bg);border:1px solid var(--bad-line);color:var(--bad-text);font-family:var(--mono);font-size:11.5px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+.net-attn-sub{margin:10px 0 0 22px;padding-left:14px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.net-attn-sub.is-disabled{opacity:.45;pointer-events:none}
+.net-attn-actions{margin-top:4px}
 .machine-edit form{display:grid;gap:6px;max-width:520px;margin-top:10px}.machine-edit button{justify-self:start;margin-top:8px}
 @media (max-width:760px){.machine-facts,.machine-driver-row{grid-template-columns:1fr}}
 table th a, .machine-table th a{color:inherit;text-decoration:none;white-space:nowrap}table th a:hover,table th a.sorted,.machine-table th a:hover,.machine-table th a.sorted{color:var(--text)}

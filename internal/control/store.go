@@ -835,7 +835,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 
 // Machines returns the book of machines, most recently seen first.
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,hardware_prev_json,hardware_prev_at,hardware_diff_json,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,attention_ack_report_id,attention_ack_at,attention_ack_by,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -843,8 +843,8 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	var out []MachineInfo
 	for rows.Next() {
 		var m MachineInfo
-		var rawHW []byte
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		var rawHW, rawHWPrev, rawHWDiff []byte
+		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		if len(rawHW) > 0 {
@@ -853,9 +853,138 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 				m.Hardware = &hw
 			}
 		}
+		if len(rawHWPrev) > 0 {
+			var prev boot.InstallReportHardware
+			if err := json.Unmarshal(rawHWPrev, &prev); err == nil && !prev.IsEmpty() {
+				m.HardwarePrev = &prev
+			}
+		}
+		if len(rawHWDiff) > 0 {
+			var diff []MachineHardwareDiffItem
+			if err := json.Unmarshal(rawHWDiff, &diff); err == nil && len(diff) > 0 {
+				m.HardwareDiff = diff
+			}
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// SyncMachineReports updates per-machine latest installation report summaries
+// and computes hardware diffs whenever a newer report_id arrives.
+func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallReportMachineSummary) error {
+	if len(summaries) == 0 {
+		return nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for _, sum := range summaries {
+		if sum.ReportID <= 0 || !macAddress.MatchString(sum.MAC) {
+			continue
+		}
+		var (
+			curReportID int64
+			curHWBytes  []byte
+			curHWAt     *time.Time
+			found       bool
+		)
+		err := tx.QueryRow(ctx, `SELECT last_report_id, hardware_json, hardware_at FROM machines WHERE mac=$1 FOR UPDATE`, sum.MAC).
+			Scan(&curReportID, &curHWBytes, &curHWAt)
+		if err == nil {
+			found = true
+		} else if err != pgx.ErrNoRows {
+			return err
+		}
+		if found && sum.ReportID <= curReportID {
+			continue
+		}
+		probPreview := strings.Join(sum.ProblemPreview, ", ")
+		var newHWJSON, prevHWJSON, diffJSON []byte
+		var prevHWAt *time.Time
+		if !sum.Hardware.IsEmpty() {
+			if b, err := json.Marshal(sum.Hardware); err == nil {
+				newHWJSON = b
+			}
+			if found && len(curHWBytes) > 0 {
+				var curHW boot.InstallReportHardware
+				if err := json.Unmarshal(curHWBytes, &curHW); err == nil && !curHW.IsEmpty() {
+					diff := ComputeHardwareDiff(&curHW, sum.Hardware, langRU)
+					if len(diff) > 0 {
+						prevHWJSON = curHWBytes
+						prevHWAt = curHWAt
+						if b, err := json.Marshal(diff); err == nil {
+							diffJSON = b
+						}
+					}
+				}
+			}
+		}
+		if !found {
+			_, err = tx.Exec(ctx,
+				`INSERT INTO machines (mac,first_seen,last_seen,hardware_json,hardware_os,hardware_at,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview)
+				 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+				sum.MAC, sum.CreatedAt, newHWJSON, sum.OSKind, sum.CreatedAt, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview,
+			)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE machines SET
+			   last_report_id=$2,
+			   last_report_os=$3,
+			   last_report_at=$4,
+			   last_report_problem_count=$5,
+			   last_report_problem_preview=$6,
+			   last_report_setup_err_count=$7,
+			   last_report_setup_err_preview=$8,
+			   hardware_prev_json=CASE WHEN $9::jsonb IS NOT NULL THEN $10::jsonb ELSE hardware_prev_json END,
+			   hardware_prev_at=CASE WHEN $9::jsonb IS NOT NULL THEN $11 ELSE hardware_prev_at END,
+			   hardware_diff_json=CASE WHEN $9::jsonb IS NOT NULL THEN $12::jsonb ELSE NULL END,
+			   hardware_json=CASE WHEN $9::jsonb IS NOT NULL THEN $9::jsonb ELSE hardware_json END,
+			   hardware_os=CASE WHEN $9::jsonb IS NOT NULL THEN $3 ELSE hardware_os END,
+			   hardware_at=CASE WHEN $9::jsonb IS NOT NULL THEN $4 ELSE hardware_at END
+			 WHERE mac=$1`,
+			sum.MAC, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, newHWJSON, prevHWJSON, prevHWAt, diffJSON,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s Store) MachineAttentionPolicy(ctx context.Context) (MachineAttentionPolicy, error) {
+	p := DefaultMachineAttentionPolicy()
+	err := s.Pool.QueryRow(ctx, `SELECT enabled, check_hardware, check_problems, check_setup_err FROM machine_attention_policy WHERE id=1`).
+		Scan(&p.Enabled, &p.CheckHardware, &p.CheckProblems, &p.CheckSetupErr)
+	if err == pgx.ErrNoRows {
+		return DefaultMachineAttentionPolicy(), nil
+	}
+	return p, err
+}
+
+func (s Store) SaveMachineAttentionPolicy(ctx context.Context, p MachineAttentionPolicy) error {
+	_, err := s.Pool.Exec(ctx,
+		`INSERT INTO machine_attention_policy (id, enabled, check_hardware, check_problems, check_setup_err, updated_at)
+		 VALUES (1, $1, $2, $3, $4, now())
+		 ON CONFLICT (id) DO UPDATE SET enabled=$1, check_hardware=$2, check_problems=$3, check_setup_err=$4, updated_at=now()`,
+		p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr,
+	)
+	return err
+}
+
+func (s Store) AckMachineAttention(ctx context.Context, mac string, reportID int64, actor string) error {
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE machines SET attention_ack_report_id=GREATEST(attention_ack_report_id, $2), attention_ack_at=now(), attention_ack_by=$3 WHERE mac=$1`,
+		mac, reportID, actor,
+	)
+	return err
 }
 
 // SeeMachines adds machines to the book and moves their last-seen data on.

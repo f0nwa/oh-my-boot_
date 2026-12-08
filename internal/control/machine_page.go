@@ -761,6 +761,10 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if data.Machine != nil {
+		lang := normalizeLanguage(data.Info.User.Language)
+		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, s.machineAttentionPolicy(r.Context()), lang)
+	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
 		data.Sessions[0].Download = data.Machines[0].Download
@@ -786,6 +790,7 @@ type machineCard struct {
 	ActiveHTTP     *activeHTTPTransfer
 	DHCPFlood      bool
 	DHCPFloodCount int
+	Attention      MachineAttentionState
 }
 
 // cleanMachineText trims a field typed into the machine form and checks its

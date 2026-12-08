@@ -1080,6 +1080,32 @@ func (c *BootClient) LatestHardware(ctx context.Context) ([]boot.InstallReportHa
 	return list, nil
 }
 
+// LatestReportSummaries fetches per-MAC summaries of the latest installation
+// reports from omb-boot (hardware snapshot, PnP problems, and setuperr counts).
+func (c *BootClient) LatestReportSummaries(ctx context.Context) ([]boot.InstallReportMachineSummary, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/summary", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/summary: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.InstallReportMachineSummary
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 func (c *BootClient) UbuntuSource(ctx context.Context) (autoinstall.SourceCatalog, error) {
 	var catalog autoinstall.SourceCatalog
 	err := localCall(ctx, c.http, http.MethodGet, "/ubuntu/source", nil, &catalog)

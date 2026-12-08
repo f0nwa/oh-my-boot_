@@ -36,9 +36,11 @@ type machineList struct {
 	RuleFilter *MacRule
 	HasRules   bool // the store keeps rules
 
-	BootFilter     string // "", "disk"
-	DiskBootCount  int
-	LocalBootKnown bool
+	BootFilter      string // "", "disk"
+	DiskBootCount   int
+	LocalBootKnown  bool
+	AttentionFilter bool
+	AttentionCount  int
 
 	// Pagination
 	Offset       int
@@ -50,7 +52,7 @@ type machineList struct {
 
 // Filtered reports whether the table shows only part of the list.
 func (l machineList) Filtered() bool {
-	return l.Query != "" || l.RuleFilter != nil || l.BootFilter == "disk"
+	return l.Query != "" || l.RuleFilter != nil || l.BootFilter == "disk" || l.AttentionFilter
 }
 
 type machineListRow struct {
@@ -58,6 +60,7 @@ type machineListRow struct {
 	Label         string // maker and model, else the network card's maker
 	HasModel      bool   // Label is a model rather than the network card's maker
 	LocalBootDisk bool
+	Attention     MachineAttentionState
 }
 
 // NoteShort is the note cut to fit a table cell.
@@ -169,6 +172,9 @@ func (r machineListRow) matches(query string) bool {
 	} else {
 		fields = append(fields, "меню", translate(langEN, "меню"))
 	}
+	if r.Attention.Active {
+		fields = append(fields, "Требует внимания", translate(langEN, "Требует внимания"), r.Attention.Summary)
+	}
 	if r.DHCPIgnored {
 		fields = append(fields, "Игнорируется в DHCP", translate(langEN, "Игнорируется в DHCP"))
 	}
@@ -190,15 +196,20 @@ func buildMachineList(book []MachineInfo, query, sortBy string, rules macRules, 
 }
 
 func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
+	return buildMachineListFull(book, query, sortBy, rules, ruleFilter, bootFilter, false, DefaultMachineAttentionPolicy(), langRU, marks, policy, localBootKnown, offset, limit)
+}
+
+func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, attentionFilter bool, attnPolicy MachineAttentionPolicy, lang string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
 	list := machineList{
-		Available:      true,
-		Query:          strings.TrimSpace(query),
-		Sort:           sortBy,
-		BootFilter:     normalizeMachineBootFilter(bootFilter),
-		LocalBootKnown: localBootKnown,
-		Total:          len(book),
-		Offset:         offset,
-		Limit:          limit,
+		Available:       true,
+		Query:           strings.TrimSpace(query),
+		Sort:            sortBy,
+		BootFilter:      normalizeMachineBootFilter(bootFilter),
+		LocalBootKnown:  localBootKnown,
+		AttentionFilter: attentionFilter,
+		Total:           len(book),
+		Offset:          offset,
+		Limit:           limit,
 	}
 	if list.Offset < 0 {
 		list.Offset = 0
@@ -228,11 +239,16 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 				list.DiskBootCount++
 			}
 		}
+		attn := EvaluateMachineAttention(info, attnPolicy, lang)
+		if attn.Active {
+			list.AttentionCount++
+		}
 		row := machineListRow{
 			MachineInfo:   info,
 			Label:         machineLabel(&info, info.MAC),
 			HasModel:      info.Model() != "",
 			LocalBootDisk: diskBoot,
+			Attention:     attn,
 		}
 		if info.Name != "" {
 			list.Named++
@@ -245,7 +261,8 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 			_, inRule = list.RuleFilter.MatchesMAC(info.MAC)
 		}
 		inBoot := list.BootFilter != "disk" || row.LocalBootDisk
-		if inRule && inBoot && row.matches(list.Query) {
+		inAttn := !list.AttentionFilter || row.Attention.Active
+		if inRule && inBoot && inAttn && row.matches(list.Query) {
 			list.Rows = append(list.Rows, row)
 		}
 	}
@@ -287,6 +304,9 @@ func (l machineList) SortLink(column string) string {
 	if l.BootFilter == "disk" {
 		v.Set("boot", "disk")
 	}
+	if l.AttentionFilter {
+		v.Set("attn", "1")
+	}
 	if column != "last" {
 		v.Set("sort", column)
 	}
@@ -313,6 +333,22 @@ func (l machineList) BootFilterLink(bootFilter string) string {
 	}
 	if len(v) == 0 {
 		return "/machines"
+	}
+	return "/machines?" + v.Encode()
+}
+
+// AttentionFilterLink returns the page URL narrowed to machines needing attention.
+func (l machineList) AttentionFilterLink() string {
+	v := url.Values{}
+	if l.Query != "" {
+		v.Set("q", l.Query)
+	}
+	if l.RuleFilter != nil {
+		v.Set("rule", l.RuleFilter.FilterValue())
+	}
+	v.Set("attn", "1")
+	if l.Sort != "" && l.Sort != "last" {
+		v.Set("sort", l.Sort)
 	}
 	return "/machines?" + v.Encode()
 }
@@ -380,14 +416,17 @@ func (s *Server) machinesData(r *http.Request) pageData {
 		offset = v
 	}
 	const limit = 50
+	attnFilter := q.Get("attn") == "1"
+	lang := normalizeLanguage(data.Info.User.Language)
 	machines, ok := s.refreshedBook(r.Context())
 	if ok {
 		marks, policy, localBootKnown := s.loadLocalBootContext(r.Context())
-		list := buildMachineListWithLocalBoot(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), marks, policy, localBootKnown, offset, limit)
+		attnPolicy := s.machineAttentionPolicy(r.Context())
+		list := buildMachineListFull(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), attnFilter, attnPolicy, lang, marks, policy, localBootKnown, offset, limit)
 		_, list.HasRules = s.Store.(MacRuleBook)
 		data.MachineList = &list
 	} else {
-		data.MachineList = &machineList{Query: q.Get("q"), BootFilter: normalizeMachineBootFilter(q.Get("boot")), Offset: offset, Limit: limit}
+		data.MachineList = &machineList{Query: q.Get("q"), BootFilter: normalizeMachineBootFilter(q.Get("boot")), AttentionFilter: attnFilter, Offset: offset, Limit: limit}
 	}
 	role := data.Info.User.Role
 	data.MachineList.CanEdit = ok && Allowed(role, "images")

@@ -124,11 +124,9 @@ var benignSetupErrSubstrings = []string{
 	"[setup.exe] System disks found",
 }
 
-// HasSignificantSetupErr reports whether raw setuperr.log text contains at
-// least one non-empty line other than known benign Windows Setup noise
-// (for example, Windows 11 24H2/26H2 logging "[setup.exe] System disks found"
-// at Error level on every clean installation).
-func HasSignificantSetupErr(raw string) bool {
+// SignificantSetupErrInfo counts non-benign error lines in raw setuperr.log
+// text and returns the first significant line (trimmed to 240 runes).
+func SignificantSetupErrInfo(raw string) (count int, firstLine string) {
 	for _, line := range strings.Split(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
@@ -141,11 +139,29 @@ func HasSignificantSetupErr(raw string) bool {
 				break
 			}
 		}
-		if !benign {
-			return true
+		if benign {
+			continue
+		}
+		count++
+		if firstLine == "" {
+			runes := []rune(trimmed)
+			if len(runes) > 240 {
+				firstLine = string(runes[:240]) + "…"
+			} else {
+				firstLine = trimmed
+			}
 		}
 	}
-	return false
+	return count, firstLine
+}
+
+// HasSignificantSetupErr reports whether raw setuperr.log text contains at
+// least one non-empty line other than known benign Windows Setup noise
+// (for example, Windows 11 24H2/26H2 logging "[setup.exe] System disks found"
+// at Error level on every clean installation).
+func HasSignificantSetupErr(raw string) bool {
+	count, _ := SignificantSetupErrInfo(raw)
+	return count > 0
 }
 
 // HasSignificantSetupErr reports whether the report's setuperr.log contains
@@ -187,6 +203,52 @@ type InstallReportHelloSerialLookup interface {
 	LookupRecentHelloSerial(ctx context.Context, mac string) (string, bool, error)
 }
 
+// InstallReportMachineSummary is a per-MAC summary of the latest saved
+// installation report used by omb-control to track hardware changes and
+// attention markers without transferring full driver/log payloads.
+type InstallReportMachineSummary struct {
+	MAC             string                 `json:"mac"`
+	ReportID        int64                  `json:"report_id"`
+	OSKind          string                 `json:"os_kind"`
+	CreatedAt       time.Time              `json:"created_at"`
+	Hardware        *InstallReportHardware `json:"hardware,omitempty"`
+	ProblemCount    int                    `json:"problem_count"`
+	ProblemPreview  []string               `json:"problem_preview,omitempty"`
+	SetupErrCount   int                    `json:"setup_err_count"`
+	SetupErrPreview string                 `json:"setup_err_preview,omitempty"`
+}
+
+func buildMachineReportSummary(rec InstallReportRecord) InstallReportMachineSummary {
+	s := InstallReportMachineSummary{
+		MAC:          rec.MAC,
+		ReportID:     rec.ID,
+		OSKind:       rec.OSKind,
+		CreatedAt:    rec.CreatedAt,
+		ProblemCount: len(rec.Detail.ProblemDevices),
+	}
+	if !rec.Detail.Hardware.IsEmpty() {
+		hw := *rec.Detail.Hardware
+		s.Hardware = &hw
+	}
+	for i, p := range rec.Detail.ProblemDevices {
+		if i >= 3 {
+			break
+		}
+		label := p.Name
+		if label == "" {
+			label = p.InstanceID
+		}
+		if label != "" {
+			if p.Status != "" {
+				label += " (" + p.Status + ")"
+			}
+			s.ProblemPreview = append(s.ProblemPreview, label)
+		}
+	}
+	s.SetupErrCount, s.SetupErrPreview = SignificantSetupErrInfo(rec.Detail.SetupErrLog)
+	return s
+}
+
 // InstallReportDataStore optionally persists structured installation reports
 // alongside single-use tokens.
 type InstallReportDataStore interface {
@@ -195,6 +257,7 @@ type InstallReportDataStore interface {
 	ListInstallReports(ctx context.Context, mac string, limit int) ([]InstallReportSummary, error)
 	GetInstallReport(ctx context.Context, mac string, id int64) (InstallReportRecord, bool, error)
 	LatestHardware(ctx context.Context) ([]InstallReportHardwareSnapshot, error)
+	LatestReportSummaries(ctx context.Context) ([]InstallReportMachineSummary, error)
 }
 
 // InstallReportToken tracks a single-use installation completion token issued
@@ -628,6 +691,19 @@ func (m *MemoryInstallReportTokenStore) LatestHardware(_ context.Context) ([]Ins
 	return out, nil
 }
 
+func (m *MemoryInstallReportTokenStore) LatestReportSummaries(_ context.Context) ([]InstallReportMachineSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]InstallReportMachineSummary, 0, len(m.reports))
+	for _, list := range m.reports {
+		if len(list) == 0 {
+			continue
+		}
+		out = append(out, buildMachineReportSummary(list[len(list)-1]))
+	}
+	return out, nil
+}
+
 func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportRecord) error {
 	clean, err := validateInstallReportRecord(rec)
 	if err != nil {
@@ -794,6 +870,36 @@ func (s PostgresStore) LatestHardware(ctx context.Context) ([]InstallReportHardw
 			continue
 		}
 		out = append(out, snap)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s PostgresStore) LatestReportSummaries(ctx context.Context) ([]InstallReportMachineSummary, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.Pool.Query(ctx,
+		`SELECT DISTINCT ON (mac) id, mac, os_kind, created_at, report_json
+		   FROM install_reports
+		  ORDER BY mac, created_at DESC, id DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InstallReportMachineSummary
+	for rows.Next() {
+		var rec InstallReportRecord
+		var rawJSON []byte
+		if err := rows.Scan(&rec.ID, &rec.MAC, &rec.OSKind, &rec.CreatedAt, &rawJSON); err != nil {
+			return nil, err
+		}
+		if len(rawJSON) > 0 {
+			_ = json.Unmarshal(rawJSON, &rec.Detail)
+		}
+		out = append(out, buildMachineReportSummary(rec))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

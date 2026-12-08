@@ -72,6 +72,23 @@
       });
     });
 
+    document.querySelectorAll('[data-open-report-tab]').forEach(function(link) {
+      link.addEventListener('click', function(e) {
+        var target = link.getAttribute('data-open-report-tab');
+        var reportsTabBtn = document.querySelector('[data-machine-tab="reports"]');
+        if (reportsTabBtn) {
+          reportsTabBtn.click();
+        }
+        if (target) {
+          switchReportTab(target);
+        }
+        if (typeof reportPanel.scrollIntoView === 'function') {
+          e.preventDefault();
+          reportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+
     var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
     if (historyItems.length > 1) {
       var mac = reportPanel.getAttribute('data-mac') || '';

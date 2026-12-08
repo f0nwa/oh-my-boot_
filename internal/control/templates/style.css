@@ -647,6 +647,7 @@ button[disabled]{opacity:.45;cursor:default}
 .attn-group-title{font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
 .attn-link{font-size:12px;color:var(--accent-ink);text-decoration:none}
 .attn-link:hover{text-decoration:underline}
+#machine-install-report-panel{scroll-margin-top:96px}
 .diff-list{display:flex;flex-direction:column;gap:5px;font-size:12.5px}
 .diff-row{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px;align-items:baseline}
 @media (max-width:760px){.diff-row{grid-template-columns:1fr}}

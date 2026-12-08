@@ -1020,7 +1020,10 @@ tr.is-migrating td{background:var(--draft-bg)}
 @media (prefers-reduced-motion:reduce){.async-block-loading .search-spinner{animation:none;border-color:var(--accent)}}
 
 /* Driver dependencies and library cleanup */
-.driver-config-table .driver-actions{width:1%;text-align:right;white-space:nowrap;vertical-align:middle}
+.driver-config-table .driver-actions,.driver-packages-table .driver-actions{width:1%;text-align:right;white-space:nowrap;vertical-align:middle}
+.driver-pkg-configs{display:inline-flex;flex-wrap:wrap;gap:6px;justify-content:center;font-variant-numeric:tabular-nums}
+.driver-pkg-configs a{color:var(--text);text-decoration:none}
+.driver-pkg-configs a:hover{text-decoration:underline;text-underline-offset:3px}
 .driver-config-table .driver-actions>button,.driver-package-actions>button:not(.row-menu-btn){margin-top:0;min-height:30px}
 .driver-meta{display:block;color:var(--muted);margin-top:4px}
 .driver-meta.error{color:var(--bad)}

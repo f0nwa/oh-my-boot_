@@ -450,6 +450,7 @@
   const qs = (sel) => (typeof document.querySelector === 'function' ? document.querySelector(sel) : null);
   const pkgSearchForm = qs('[data-driver-pkg-search]');
   const pkgSearchInput = document.getElementById('driver-pkg-q');
+  const pkgTableWrap = qs('[data-driver-pkg-table]');
   const pkgEmpty = document.getElementById('driver-pkg-empty');
   if (pkgSearchForm) {
     pkgSearchForm.addEventListener('submit', (ev) => ev.preventDefault());
@@ -460,11 +461,12 @@
       const cards = document.querySelectorAll('[data-driver-pkg-card]');
       let visible = 0;
       cards.forEach((card) => {
-        const text = ((card.textContent || '') + ' ' + (card.getAttribute('data-sha') || '')).toLowerCase();
+        const text = ((card.textContent || '') + ' ' + (card.getAttribute('data-sha') || '') + ' ' + (card.getAttribute('data-search') || '')).toLowerCase();
         const match = tokens.length === 0 || tokens.every((tok) => text.includes(tok));
         card.hidden = !match;
         if (match) visible++;
       });
+      if (pkgTableWrap) pkgTableWrap.hidden = visible === 0 && cards.length > 0;
       if (pkgEmpty) pkgEmpty.hidden = visible > 0 || cards.length === 0;
     };
     pkgSearchInput.addEventListener('input', filterPackages);

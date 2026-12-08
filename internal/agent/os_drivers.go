@@ -737,6 +737,32 @@ func (m *OSDriverManager) commitStagedPack(ctx context.Context, slug, stageDir s
 	return scanOSDriverDir(ctx, target, slug)
 }
 
+// CreateEmptyPack creates /var/lib/omb/os-drivers/<slug> (or returns its current scan if it already exists).
+func (m *OSDriverManager) CreateEmptyPack(ctx context.Context, slug string) (OSDriverPackScan, error) {
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	root := m.root()
+	if err := os.MkdirAll(root, 0o775); err != nil {
+		return OSDriverPackScan{}, fmt.Errorf("ensure os-drivers root: %w", err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	target := filepath.Join(root, slug)
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		return scanOSDriverDir(ctx, target, slug)
+	}
+	if err := os.MkdirAll(target, 0o775); err != nil {
+		return OSDriverPackScan{}, fmt.Errorf("create os driver pack dir: %w", err)
+	}
+	m.applyPackPermissions(target)
+	return scanOSDriverDir(ctx, target, slug)
+}
+
 // Delete removes /var/lib/omb/os-drivers/<slug>.
 func (m *OSDriverManager) Delete(ctx context.Context, slug string) error {
 	if !ValidOSDriverSlug(slug) {

@@ -46,10 +46,129 @@
     }
   }
 
-  // ===================== UPLOAD NEW PACK DIALOG (/drivers?tab=os) =====================
+  function uploadSingleSubdir(packID, subdir, fd, csrf, onProgress, txtNet) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      var url = '/drivers/os/' + encodeURIComponent(packID) + '/items/add?subdir=' + encodeURIComponent(subdir);
+      xhr.open('POST', url, true);
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      xhr.upload.onprogress = function (e) {
+        if (onProgress && e.lengthComputable && e.total > 0) {
+          onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var parsed = null;
+          try { parsed = JSON.parse(xhr.responseText); } catch (_) {}
+          resolve(parsed);
+          return;
+        }
+        var msg = 'HTTP ' + xhr.status;
+        try {
+          var errObj = JSON.parse(xhr.responseText);
+          if (errObj && errObj.error) msg = errObj.error;
+        } catch (_) {}
+        reject(new Error(msg));
+      };
+      xhr.onerror = function () {
+        reject(new Error(txtNet || 'Network error'));
+      };
+      xhr.send(fd);
+    });
+  }
+
+  function uploadSubdirQueue(packID, items, csrf, progressBar, progressText, txtUploading, txtUnpacking, txtNet) {
+    var total = items.length;
+    var lastResp = null;
+    var chain = Promise.resolve();
+    items.forEach(function (item, idx) {
+      chain = chain.then(function () {
+        var prefix = total > 1 ? '(' + (idx + 1) + '/' + total + ') ' + item.subdir + ': ' : '';
+        if (progressText) progressText.textContent = prefix + (txtUploading || 'Uploading...');
+        return uploadSingleSubdir(packID, item.subdir, item.fd, csrf, function (pct) {
+          var overall = Math.round(((idx + pct / 100) / total) * 100);
+          if (progressBar) progressBar.style.width = overall + '%';
+          if (progressText) {
+            progressText.textContent = pct < 100
+              ? prefix + (txtUploading || 'Uploading...') + ' ' + pct + '%'
+              : prefix + (txtUnpacking || 'Unpacking...');
+          }
+        }, txtNet).then(function (resp) {
+          lastResp = resp;
+        });
+      });
+    });
+    return chain.then(function () { return lastResp; });
+  }
+
+  function renderMultiZipPreview(previewEl, files) {
+    if (!previewEl) return;
+    if (!files || files.length < 2) {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      return;
+    }
+    previewEl.innerHTML = '';
+    for (var i = 0; i < files.length; i++) {
+      var chip = document.createElement('span');
+      chip.className = 'chip mono';
+      chip.textContent = files[i].name + ' → ' + (suggestSlugFromName(files[i].name) || 'drivers') + '/';
+      previewEl.appendChild(chip);
+    }
+    previewEl.hidden = false;
+  }
+
+  function buildQueueFromInputs(isFolder, zipInput, folderInput, singleSubdir) {
+    var items = [];
+    if (isFolder) {
+      var files = folderInput ? folderInput.files : null;
+      if (!files || !files.length) return items;
+      var fd = new FormData();
+      for (var i = 0; i < files.length; i++) {
+        fd.append('file', files[i], files[i].webkitRelativePath || files[i].name);
+      }
+      var rel = files[0].webkitRelativePath || files[0].name;
+      var sub = (singleSubdir || '').trim() || suggestSlugFromName(rel.split('/')[0]) || 'drivers';
+      items.push({ subdir: sub, fd: fd });
+      return items;
+    }
+    var zips = zipInput ? zipInput.files : null;
+    if (!zips || !zips.length) return items;
+    if (zips.length === 1) {
+      var fd1 = new FormData();
+      fd1.append('archive', zips[0], zips[0].name);
+      var sub1 = (singleSubdir || '').trim() || suggestSlugFromName(zips[0].name) || 'drivers';
+      items.push({ subdir: sub1, fd: fd1 });
+      return items;
+    }
+    for (var j = 0; j < zips.length; j++) {
+      var fdN = new FormData();
+      fdN.append('archive', zips[j], zips[j].name);
+      var subN = suggestSlugFromName(zips[j].name) || ('pack_' + (j + 1));
+      items.push({ subdir: subN, fd: fdN });
+    }
+    return items;
+  }
+
+  // ===================== UPLOAD / CREATE PACK DIALOG (/drivers?tab=os) =====================
   var uploadDialog = document.getElementById('os-driver-upload-dialog');
   var openUploadBtn = document.getElementById('os-driver-open-upload');
   var uploadForm = document.getElementById('os-driver-upload-form');
+  var uploadTabs = document.querySelectorAll('[data-os-upload-tab]');
+  var paneExisting = document.getElementById('os-upload-pane-existing');
+  var paneNew = document.getElementById('os-upload-pane-new');
+  var existingPackSelect = document.getElementById('os-existing-pack');
+  var existingZipRadio = document.getElementById('os-existing-kind-zip');
+  var existingFolderRadio = document.getElementById('os-existing-kind-folder');
+  var existingZipWrap = document.getElementById('os-existing-zip-wrap');
+  var existingFolderWrap = document.getElementById('os-existing-folder-wrap');
+  var existingZipInput = document.getElementById('os-existing-zip-file');
+  var existingFolderInput = document.getElementById('os-existing-folder-files');
+  var existingZipPreview = document.getElementById('os-existing-zip-preview');
+  var existingSubdirWrap = document.getElementById('os-existing-subdir-wrap');
+  var existingSubdirInput = document.getElementById('os-existing-subdir');
+
   var slugInput = document.getElementById('os-driver-slug');
   var titleInput = document.getElementById('os-driver-title');
   var descInput = document.getElementById('os-driver-desc');
@@ -62,33 +181,109 @@
   var folderInput = document.getElementById('os-driver-folder-files');
   var zipWrap = document.getElementById('os-driver-zip-wrap');
   var folderWrap = document.getElementById('os-driver-folder-wrap');
+  var newZipPreview = document.getElementById('os-driver-zip-preview');
   var progressWrap = document.getElementById('os-driver-upload-progress');
   var progressBar = document.getElementById('os-driver-upload-bar');
   var progressText = document.getElementById('os-driver-upload-status');
   var errorBox = document.getElementById('os-driver-upload-error');
   var submitBtn = document.getElementById('os-driver-upload-submit');
 
+  var activeUploadTab = uploadForm ? (uploadForm.dataset.defaultTab || 'new') : 'new';
+  var slugManuallyEdited = false;
+
+  function updateUploadSubmitLabel() {
+    if (!submitBtn || !uploadForm) return;
+    if (activeUploadTab === 'existing') {
+      submitBtn.textContent = uploadForm.dataset.txtSubmitExisting || 'Upload to pack';
+      return;
+    }
+    var hasFiles = (folderRadio && folderRadio.checked)
+      ? !!(folderInput && folderInput.files && folderInput.files.length)
+      : !!(zipInput && zipInput.files && zipInput.files.length);
+    submitBtn.textContent = hasFiles
+      ? (uploadForm.dataset.txtSubmitNewFiles || 'Create & upload')
+      : (uploadForm.dataset.txtSubmitNew || 'Create pack');
+  }
+
+  function setUploadTab(tab) {
+    activeUploadTab = tab;
+    uploadTabs.forEach(function (btn) {
+      var isAct = btn.dataset.osUploadTab === tab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    if (paneExisting) paneExisting.hidden = tab !== 'existing';
+    if (paneNew) paneNew.hidden = tab !== 'new';
+    if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
+    updateUploadSubmitLabel();
+  }
+
+  uploadTabs.forEach(function (btn) {
+    btn.addEventListener('click', function () { setUploadTab(btn.dataset.osUploadTab); });
+  });
+
+  function toggleExistingKind() {
+    if (!existingZipWrap || !existingFolderWrap) return;
+    var isFolder = existingFolderRadio && existingFolderRadio.checked;
+    existingZipWrap.hidden = isFolder;
+    existingFolderWrap.hidden = !isFolder;
+    if (isFolder && existingZipPreview) existingZipPreview.hidden = true;
+    if (existingSubdirWrap) existingSubdirWrap.hidden = !isFolder && existingZipInput && existingZipInput.files && existingZipInput.files.length > 1;
+  }
+
   function toggleUploadKind() {
     if (!zipWrap || !folderWrap) return;
     var isFolder = folderRadio && folderRadio.checked;
     zipWrap.hidden = isFolder;
     folderWrap.hidden = !isFolder;
+    if (isFolder && newZipPreview) newZipPreview.hidden = true;
+    updateUploadSubmitLabel();
   }
 
   if (openUploadBtn && uploadDialog) {
     openUploadBtn.addEventListener('click', function () {
-      if (errorBox) {
-        errorBox.hidden = true;
-        errorBox.textContent = '';
-      }
+      if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
       if (progressWrap) progressWrap.hidden = true;
       if (submitBtn) submitBtn.disabled = false;
+      slugManuallyEdited = false;
+      setUploadTab(uploadForm ? (uploadForm.dataset.defaultTab || 'new') : 'new');
       uploadDialog.showModal();
+    });
+  }
+
+  if (existingZipRadio) existingZipRadio.addEventListener('change', toggleExistingKind);
+  if (existingFolderRadio) existingFolderRadio.addEventListener('change', toggleExistingKind);
+  if (existingZipInput) {
+    existingZipInput.addEventListener('change', function () {
+      var files = existingZipInput.files;
+      renderMultiZipPreview(existingZipPreview, files);
+      if (existingSubdirWrap) existingSubdirWrap.hidden = !!(files && files.length > 1);
+      if (files && files.length === 1 && existingSubdirInput) {
+        existingSubdirInput.value = suggestSlugFromName(files[0].name);
+      }
+    });
+  }
+  if (existingFolderInput) {
+    existingFolderInput.addEventListener('change', function () {
+      if (existingFolderInput.files && existingFolderInput.files[0] && existingSubdirInput) {
+        var rel = existingFolderInput.files[0].webkitRelativePath || existingFolderInput.files[0].name;
+        existingSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
+      }
     });
   }
 
   if (zipRadio) zipRadio.addEventListener('change', toggleUploadKind);
   if (folderRadio) folderRadio.addEventListener('change', toggleUploadKind);
+  if (slugInput) {
+    slugInput.addEventListener('input', function () { slugManuallyEdited = slugInput.value.trim() !== ''; });
+  }
+  if (titleInput) {
+    titleInput.addEventListener('input', function () {
+      if (!slugManuallyEdited && slugInput) {
+        slugInput.value = suggestSlugFromName(titleInput.value);
+      }
+    });
+  }
   if (commonCheck) {
     commonCheck.addEventListener('change', function () {
       toggleCommonPatterns(commonCheck, patternsWrap);
@@ -100,118 +295,106 @@
 
   if (zipInput) {
     zipInput.addEventListener('change', function () {
-      if (zipInput.files && zipInput.files[0] && slugInput && !slugInput.value.trim()) {
+      renderMultiZipPreview(newZipPreview, zipInput.files);
+      if (zipInput.files && zipInput.files.length === 1 && slugInput && !slugInput.value.trim()) {
         slugInput.value = suggestSlugFromName(zipInput.files[0].name);
       }
+      updateUploadSubmitLabel();
     });
   }
   if (folderInput) {
     folderInput.addEventListener('change', function () {
       if (folderInput.files && folderInput.files[0] && slugInput && !slugInput.value.trim()) {
         var rel = folderInput.files[0].webkitRelativePath || folderInput.files[0].name;
-        var top = rel.split('/')[0];
-        slugInput.value = suggestSlugFromName(top);
+        slugInput.value = suggestSlugFromName(rel.split('/')[0]);
       }
+      updateUploadSubmitLabel();
     });
   }
 
   if (uploadForm) {
     uploadForm.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      if (errorBox) {
-        errorBox.hidden = true;
-        errorBox.textContent = '';
+      if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
+      var csrf = uploadForm.dataset.csrf || '';
+
+      function showErr(msg) {
+        if (submitBtn) submitBtn.disabled = false;
+        if (errorBox) { errorBox.textContent = msg; errorBox.hidden = false; }
       }
-      var slug = (slugInput ? slugInput.value : '').trim();
-      if (!slug) {
-        if (errorBox) {
-          errorBox.textContent = uploadForm.dataset.errSlug || 'Enter folder slug';
-          errorBox.hidden = false;
+
+      if (activeUploadTab === 'existing') {
+        var targetID = existingPackSelect ? existingPackSelect.value : '';
+        if (!targetID) { showErr(uploadForm.dataset.errPack || 'Select a target pack'); return; }
+        var isExFolder = existingFolderRadio && existingFolderRadio.checked;
+        var exQueue = buildQueueFromInputs(isExFolder, existingZipInput, existingFolderInput, existingSubdirInput ? existingSubdirInput.value : '');
+        if (exQueue.length === 0) {
+          showErr(isExFolder ? (uploadForm.dataset.errFiles || 'Choose folder') : (uploadForm.dataset.errZip || 'Choose ZIP archive'));
+          return;
         }
+        if (progressWrap) progressWrap.hidden = false;
+        if (progressBar) progressBar.style.width = '0%';
+        if (submitBtn) submitBtn.disabled = true;
+
+        uploadSubdirQueue(
+          targetID, exQueue, csrf, progressBar, progressText,
+          uploadForm.dataset.txtUploading, uploadForm.dataset.txtUnpacking, uploadForm.dataset.errNet
+        ).then(function () {
+          window.location.href = '/drivers/os/' + encodeURIComponent(targetID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Uploaded');
+        }).catch(function (err) {
+          showErr(err.message || (uploadForm.dataset.errNet || 'Network error'));
+        });
         return;
       }
-      var isFolder = folderRadio && folderRadio.checked;
-      var fd = new FormData();
-      if (isFolder) {
-        var files = folderInput ? folderInput.files : null;
-        if (!files || !files.length) {
-          if (errorBox) {
-            errorBox.textContent = uploadForm.dataset.errFiles || 'Choose folder';
-            errorBox.hidden = false;
-          }
-          return;
-        }
-        for (var i = 0; i < files.length; i++) {
-          var f = files[i];
-          fd.append('file', f, f.webkitRelativePath || f.name);
-        }
-      } else {
-        var zip = zipInput && zipInput.files ? zipInput.files[0] : null;
-        if (!zip) {
-          if (errorBox) {
-            errorBox.textContent = uploadForm.dataset.errZip || 'Choose ZIP archive';
-            errorBox.hidden = false;
-          }
-          return;
-        }
-        fd.append('archive', zip, zip.name);
-      }
 
-      var params = new URLSearchParams();
-      params.set('slug', slug);
-      if (titleInput && titleInput.value.trim()) params.set('title', titleInput.value.trim());
-      if (descInput && descInput.value.trim()) params.set('description', descInput.value.trim());
-      if (commonCheck && commonCheck.checked) params.set('is_common', '1');
-      if (patternsInput && patternsInput.value.trim()) params.set('model_patterns', patternsInput.value.trim());
-
-      var csrf = uploadForm.dataset.csrf || '';
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', '/drivers/os/import?' + params.toString(), true);
-      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      // Tab: New pack (optional files).
+      var slug = (slugInput ? slugInput.value : '').trim();
+      if (!slug) { showErr(uploadForm.dataset.errSlug || 'Enter folder slug'); return; }
+      var isNewFolder = folderRadio && folderRadio.checked;
+      var newQueue = buildQueueFromInputs(isNewFolder, zipInput, folderInput, '');
 
       if (progressWrap) progressWrap.hidden = false;
       if (progressBar) progressBar.style.width = '0%';
-      if (progressText) progressText.textContent = uploadForm.dataset.txtUploading || 'Uploading...';
+      if (progressText) progressText.textContent = uploadForm.dataset.txtCreating || 'Creating pack...';
       if (submitBtn) submitBtn.disabled = true;
 
-      xhr.upload.onprogress = function (e) {
-        if (e.lengthComputable && e.total > 0) {
-          var pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
-          if (progressBar) progressBar.style.width = pct + '%';
-          if (progressText) {
-            progressText.textContent = pct < 100
-              ? (uploadForm.dataset.txtUploading || 'Uploading...') + ' ' + pct + '%'
-              : (uploadForm.dataset.txtUnpacking || 'Unpacking...');
+      var body = new URLSearchParams();
+      body.set('csrf', csrf);
+      body.set('slug', slug);
+      if (titleInput && titleInput.value.trim()) body.set('title', titleInput.value.trim());
+      if (descInput && descInput.value.trim()) body.set('description', descInput.value.trim());
+      if (commonCheck && commonCheck.checked) body.set('is_common', '1');
+      if (patternsInput && patternsInput.value.trim()) body.set('model_patterns', patternsInput.value.trim());
+
+      fetch('/drivers/os/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: body.toString()
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            if (!resp.ok || !data || !data.ok || !data.pack) {
+              throw new Error((data && data.error) || ('HTTP ' + resp.status));
+            }
+            return data.pack;
+          });
+        })
+        .then(function (pack) {
+          var newID = pack.ID || pack.id;
+          if (newQueue.length === 0) {
+            window.location.href = '/drivers/os/' + encodeURIComponent(newID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtCreated || 'Created');
+            return;
           }
-        }
-      };
-
-      xhr.onload = function () {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          window.location.href = '/drivers?tab=os&message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Uploaded');
-          return;
-        }
-        if (submitBtn) submitBtn.disabled = false;
-        var msg = 'HTTP ' + xhr.status;
-        try {
-          var parsed = JSON.parse(xhr.responseText);
-          if (parsed && parsed.error) msg = parsed.error;
-        } catch (_) {}
-        if (errorBox) {
-          errorBox.textContent = msg;
-          errorBox.hidden = false;
-        }
-      };
-
-      xhr.onerror = function () {
-        if (submitBtn) submitBtn.disabled = false;
-        if (errorBox) {
-          errorBox.textContent = uploadForm.dataset.errNet || 'Network error';
-          errorBox.hidden = false;
-        }
-      };
-
-      xhr.send(fd);
+          return uploadSubdirQueue(
+            newID, newQueue, csrf, progressBar, progressText,
+            uploadForm.dataset.txtUploading, uploadForm.dataset.txtUnpacking, uploadForm.dataset.errNet
+          ).then(function () {
+            window.location.href = '/drivers/os/' + encodeURIComponent(newID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Uploaded');
+          });
+        })
+        .catch(function (err) {
+          showErr(err.message || (uploadForm.dataset.errNet || 'Network error'));
+        });
     });
   }
 
@@ -870,7 +1053,7 @@
 
     loadContents();
 
-    // Add drivers into existing pack dialog.
+    // Add drivers into existing pack dialog (supports multi-ZIP or folder).
     var addDialog = document.getElementById('os-driver-add-dialog');
     var openAddBtn = document.getElementById('os-pack-open-add');
     var addForm = document.getElementById('os-driver-add-form');
@@ -880,6 +1063,8 @@
     var addFolderWrap = document.getElementById('os-add-folder-wrap');
     var addZipInput = document.getElementById('os-add-zip-file');
     var addFolderInput = document.getElementById('os-add-folder-files');
+    var addZipPreview = document.getElementById('os-add-zip-preview');
+    var addSubdirWrap = document.getElementById('os-add-subdir-wrap');
     var addSubdirInput = document.getElementById('os-add-subdir');
     var addProgWrap = document.getElementById('os-add-progress');
     var addProgBar = document.getElementById('os-add-bar');
@@ -892,6 +1077,8 @@
       var isFolder = addFolderRadio && addFolderRadio.checked;
       addZipWrap.hidden = isFolder;
       addFolderWrap.hidden = !isFolder;
+      if (isFolder && addZipPreview) addZipPreview.hidden = true;
+      if (addSubdirWrap) addSubdirWrap.hidden = !isFolder && addZipInput && addZipInput.files && addZipInput.files.length > 1;
     }
 
     if (addZipRadio) addZipRadio.addEventListener('change', toggleAddKind);
@@ -899,13 +1086,12 @@
 
     if (openAddBtn && addDialog) {
       openAddBtn.addEventListener('click', function () {
-        if (addErrBox) {
-          addErrBox.hidden = true;
-          addErrBox.textContent = '';
-        }
+        if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
         if (addProgWrap) addProgWrap.hidden = true;
         if (addSubmitBtn) addSubmitBtn.disabled = false;
         if (addSubdirInput) addSubdirInput.value = '';
+        if (addSubdirWrap) addSubdirWrap.hidden = false;
+        if (addZipPreview) { addZipPreview.hidden = true; addZipPreview.innerHTML = ''; }
         if (addZipInput) addZipInput.value = '';
         if (addFolderInput) addFolderInput.value = '';
         addDialog.showModal();
@@ -914,14 +1100,17 @@
 
     if (addZipInput) {
       addZipInput.addEventListener('change', function () {
-        if (addZipInput.files && addZipInput.files[0] && addSubdirInput && !addSubdirInput.value.trim()) {
-          addSubdirInput.value = suggestSlugFromName(addZipInput.files[0].name);
+        var files = addZipInput.files;
+        renderMultiZipPreview(addZipPreview, files);
+        if (addSubdirWrap) addSubdirWrap.hidden = !!(files && files.length > 1);
+        if (files && files.length === 1 && addSubdirInput) {
+          addSubdirInput.value = suggestSlugFromName(files[0].name);
         }
       });
     }
     if (addFolderInput) {
       addFolderInput.addEventListener('change', function () {
-        if (addFolderInput.files && addFolderInput.files[0] && addSubdirInput && !addSubdirInput.value.trim()) {
+        if (addFolderInput.files && addFolderInput.files[0] && addSubdirInput) {
           var rel = addFolderInput.files[0].webkitRelativePath || addFolderInput.files[0].name;
           addSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
         }
@@ -931,105 +1120,40 @@
     if (addForm) {
       addForm.addEventListener('submit', function (ev) {
         ev.preventDefault();
-        if (addErrBox) {
-          addErrBox.hidden = true;
-          addErrBox.textContent = '';
-        }
-        var subdir = (addSubdirInput ? addSubdirInput.value : '').trim();
-        if (!subdir) {
+        if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
+        var isFolder = addFolderRadio && addFolderRadio.checked;
+        var queue = buildQueueFromInputs(isFolder, addZipInput, addFolderInput, addSubdirInput ? addSubdirInput.value : '');
+        if (queue.length === 0) {
           if (addErrBox) {
-            addErrBox.textContent = addForm.dataset.errSubdir || 'Enter subfolder name';
+            addErrBox.textContent = isFolder ? (addForm.dataset.errFiles || 'Choose folder') : (addForm.dataset.errZip || 'Choose ZIP archive');
             addErrBox.hidden = false;
           }
           return;
         }
-        var isFolder = addFolderRadio && addFolderRadio.checked;
-        var fd = new FormData();
-        if (isFolder) {
-          var files = addFolderInput ? addFolderInput.files : null;
-          if (!files || !files.length) {
-            if (addErrBox) {
-              addErrBox.textContent = addForm.dataset.errFiles || 'Choose folder';
-              addErrBox.hidden = false;
-            }
-            return;
-          }
-          for (var i = 0; i < files.length; i++) {
-            var f = files[i];
-            fd.append('file', f, f.webkitRelativePath || f.name);
-          }
-        } else {
-          var zip = addZipInput && addZipInput.files ? addZipInput.files[0] : null;
-          if (!zip) {
-            if (addErrBox) {
-              addErrBox.textContent = addForm.dataset.errZip || 'Choose ZIP archive';
-              addErrBox.hidden = false;
-            }
-            return;
-          }
-          fd.append('archive', zip, zip.name);
-        }
-
-        var xhr = new XMLHttpRequest();
-        var url = '/drivers/os/' + encodeURIComponent(addForm.dataset.packId || packID) + '/items/add?subdir=' + encodeURIComponent(subdir);
-        xhr.open('POST', url, true);
-        if (addForm.dataset.csrf) xhr.setRequestHeader('X-CSRF-Token', addForm.dataset.csrf);
-
         if (addProgWrap) addProgWrap.hidden = false;
         if (addProgBar) addProgBar.style.width = '0%';
-        if (addProgStatus) addProgStatus.textContent = addForm.dataset.txtUploading || 'Uploading...';
         if (addSubmitBtn) addSubmitBtn.disabled = true;
 
-        xhr.upload.onprogress = function (e) {
-          if (e.lengthComputable && e.total > 0) {
-            var pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
-            if (addProgBar) addProgBar.style.width = pct + '%';
-            if (addProgStatus) {
-              addProgStatus.textContent = pct < 100
-                ? (addForm.dataset.txtUploading || 'Uploading...') + ' ' + pct + '%'
-                : (addForm.dataset.txtUnpacking || 'Unpacking...');
-            }
-          }
-        };
-
-        xhr.onload = function () {
+        uploadSubdirQueue(
+          addForm.dataset.packId || packID, queue, addForm.dataset.csrf || '',
+          addProgBar, addProgStatus, addForm.dataset.txtUploading, addForm.dataset.txtUnpacking, addForm.dataset.errNet
+        ).then(function (lastResp) {
           if (addSubmitBtn) addSubmitBtn.disabled = false;
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              var parsed = JSON.parse(xhr.responseText);
-              if (parsed && parsed.contents) {
-                contentsState = parsed.contents;
-                selectedEntryName = subdir;
-                renderContents();
-              } else {
-                loadContents();
-              }
-            } catch (_) {
-              loadContents();
-            }
-            if (addDialog && addDialog.open) addDialog.close();
-            return;
+          if (lastResp && lastResp.contents) {
+            contentsState = lastResp.contents;
+            selectedEntryName = queue[queue.length - 1].subdir;
+            renderContents();
+          } else {
+            loadContents();
           }
-          var msg = 'HTTP ' + xhr.status;
-          try {
-            var errObj = JSON.parse(xhr.responseText);
-            if (errObj && errObj.error) msg = errObj.error;
-          } catch (_) {}
-          if (addErrBox) {
-            addErrBox.textContent = msg;
-            addErrBox.hidden = false;
-          }
-        };
-
-        xhr.onerror = function () {
+          if (addDialog && addDialog.open) addDialog.close();
+        }).catch(function (err) {
           if (addSubmitBtn) addSubmitBtn.disabled = false;
           if (addErrBox) {
-            addErrBox.textContent = addForm.dataset.errNet || 'Network error';
+            addErrBox.textContent = err.message || (addForm.dataset.errNet || 'Network error');
             addErrBox.hidden = false;
           }
-        };
-
-        xhr.send(fd);
+        });
       });
     }
   }

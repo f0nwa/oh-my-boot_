@@ -247,4 +247,16 @@ func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
 	if len(contents.Entries) != 2 || contents.Entries[0].Name != "Audio" || contents.Entries[1].Name != "Chipset" {
 		t.Fatalf("unexpected entries after delete: %+v", contents.Entries)
 	}
+
+	// CreateEmptyPack creates a new empty pack dir and is idempotent on existing dirs.
+	emptyScan, err := mgr.CreateEmptyPack(ctx, "HP_ProBook_640")
+	if err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+	if emptyScan.Slug != "HP_ProBook_640" || emptyScan.INFCount != 0 || emptyScan.FileCount != 0 {
+		t.Fatalf("unexpected empty pack scan: %+v", emptyScan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "HP_ProBook_640")); err != nil {
+		t.Fatalf("expected empty pack dir to exist: %v", err)
+	}
 }

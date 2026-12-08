@@ -922,6 +922,36 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"packs": packs})
 	})
+	mux.HandleFunc("POST /os-drivers/create", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Slug string `json:"slug"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			http.Error(w, "invalid json body", http.StatusBadRequest)
+			return
+		}
+		slug := strings.TrimSpace(req.Slug)
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.CreateEmptyPack(r.Context(), slug)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "create OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
 	mux.HandleFunc("POST /os-drivers/import", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)

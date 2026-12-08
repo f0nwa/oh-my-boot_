@@ -116,14 +116,15 @@
 <div class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
-<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-zip" value="zip" checked><span>{{t "ZIP-архив"}}</span></label>
+<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
 <label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
 </div>
-<div id="os-add-zip-wrap" class="os-upload-file-slot"><label for="os-add-zip-file" class="sr-only">{{t "ZIP-архив"}}</label><input id="os-add-zip-file" type="file" accept=".zip,application/zip"></div>
+<div id="os-add-zip-wrap" class="os-upload-file-slot"><label for="os-add-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-add-zip-file" type="file" accept=".zip,application/zip" multiple></div>
 <div id="os-add-folder-wrap" class="os-upload-file-slot" hidden><label for="os-add-folder-files" class="sr-only">{{t "Папка драйвера"}}</label><input id="os-add-folder-files" type="file" webkitdirectory multiple></div>
 </div>
+<div id="os-add-zip-preview" class="chips os-multi-preview" hidden></div>
 </div>
-<div class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки"}}</label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN" required><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Подставляется автоматически из имени архива или папки."}}</p></div>
+<div id="os-add-subdir-wrap" class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки"}}</label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN"><p class="hint">{{t "Для одного архива или папки подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p></div>
 <div id="os-add-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-add-bar" class="os-progress-bar"></div></div><p id="os-add-status" class="hint" role="status"></p></div>
 <p id="os-add-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-add-submit">{{t "Загрузить в пакет"}}</button></div>

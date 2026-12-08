@@ -510,6 +510,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /drivers/os/{id}", s.protect("view", s.osDriverPackPage))
 	mux.HandleFunc("GET /drivers/os/{id}/contents", s.protect("view", s.osDriverPackContents))
 	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
+	mux.HandleFunc("POST /drivers/os/create", s.protect("images", s.osDriverPackCreate))
 	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
 	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
 	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))

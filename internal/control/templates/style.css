@@ -1845,6 +1845,11 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-model-picker-list{display:flex;flex-wrap:wrap;gap:6px}
 .os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
 .os-upload-dialog{width:min(660px,calc(100vw - 32px))}
+.os-dlg-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 14px}
+.os-dlg-tab{display:inline-flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text-2);padding:9px 12px;margin:0 0 -1px;min-height:0;cursor:pointer;font-size:13px;font-weight:400}
+.os-dlg-tab:hover{color:var(--text);background:transparent}
+.os-dlg-tab.is-active{color:var(--text);border-bottom-color:var(--accent);font-weight:500}
+.os-multi-preview{margin-top:8px}
 .os-upload-dialog .os-upload-intro{margin:0}
 .os-upload-dialog .seg-control{align-self:stretch;flex:none;flex-wrap:nowrap;height:36px}
 .os-upload-dialog .seg-opt span{min-height:34px;height:100%;padding:0 12px}

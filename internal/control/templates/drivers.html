@@ -76,23 +76,75 @@
 {{if ne .Info.User.Role "observer"}}
 <dialog id="os-driver-upload-dialog" class="user-dialog os-upload-dialog" aria-labelledby="os-driver-upload-title">
 <div class="user-dialog-head"><h2 id="os-driver-upload-title">{{t "Загрузить драйверы ОС"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
-<form id="os-driver-upload-form" data-csrf="{{.Info.CSRF}}" data-err-slug="{{t "Укажите имя папки пакета"}}" data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}" data-err-files="{{t "Выберите папку с драйверами"}}" data-txt-uploading="{{t "Загрузка..."}}" data-txt-unpacking="{{t "Распаковка и индексация..."}}" data-txt-done="{{t "Пакет драйверов ОС загружен"}}" data-err-net="{{t "Ошибка сети при загрузке"}}">
-<p class="hint os-upload-intro">{{t "До 4 ГБ на пакет. Если архив содержит одну корневую папку, она будет развёрнута автоматически."}}</p>
+<div class="os-dlg-tabs" role="tablist">
+{{if .OSDriverPacks}}<button type="button" class="os-dlg-tab is-active" data-os-upload-tab="existing" role="tab" aria-selected="true">{{t "В существующий пакет"}}</button>{{end}}
+<button type="button" class="os-dlg-tab{{if not .OSDriverPacks}} is-active{{end}}" data-os-upload-tab="new" role="tab" aria-selected="{{if not .OSDriverPacks}}true{{else}}false{{end}}">{{t "Новый пакет"}}</button>
+</div>
+<form id="os-driver-upload-form"
+  data-csrf="{{.Info.CSRF}}"
+  data-default-tab="{{if .OSDriverPacks}}existing{{else}}new{{end}}"
+  data-err-pack="{{t "Выберите целевой пакет"}}"
+  data-err-slug="{{t "Укажите имя папки пакета"}}"
+  data-err-subdir="{{t "Укажите имя подпапки"}}"
+  data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}"
+  data-err-files="{{t "Выберите папку с драйверами"}}"
+  data-txt-creating="{{t "Создание пакета..."}}"
+  data-txt-uploading="{{t "Загрузка..."}}"
+  data-txt-unpacking="{{t "Распаковка и индексация..."}}"
+  data-txt-done="{{t "Пакет драйверов ОС загружен"}}"
+  data-txt-created="{{t "Пакет драйверов ОС создан"}}"
+  data-txt-submit-existing="{{t "Загрузить в пакет"}}"
+  data-txt-submit-new="{{t "Создать пакет"}}"
+  data-txt-submit-new-files="{{t "Создать и загрузить"}}"
+  data-err-net="{{t "Ошибка сети при загрузке"}}">
+
+{{if .OSDriverPacks}}
+<div id="os-upload-pane-existing">
+<p class="hint os-upload-intro">{{t "Драйверы добавятся в выбранный пакет отдельными подпапками; существующие папки не затронутся."}}</p>
+<div class="mt-8">
+<label for="os-existing-pack" class="os-field-label">{{t "Целевой пакет"}}</label>
+<select id="os-existing-pack">
+{{range .OSDriverPacks}}<option value="{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}} (Y:\os-drivers\{{.Slug}})</option>{{end}}
+</select>
+</div>
 <div class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
-<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архив"}}</span></label>
-<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
+<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
 </div>
-<div id="os-driver-zip-wrap" class="os-upload-file-slot"><label for="os-driver-zip-file" class="sr-only">{{t "ZIP-архив"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip"></div>
-<div id="os-driver-folder-wrap" class="os-upload-file-slot" hidden><label for="os-driver-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
+<div id="os-existing-zip-wrap" class="os-upload-file-slot"><label for="os-existing-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-existing-zip-file" type="file" accept=".zip,application/zip" multiple></div>
+<div id="os-existing-folder-wrap" class="os-upload-file-slot" hidden><label for="os-existing-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-existing-folder-files" type="file" webkitdirectory multiple></div>
+</div>
+<div id="os-existing-zip-preview" class="chips os-multi-preview" hidden></div>
+</div>
+<div id="os-existing-subdir-wrap">
+<label for="os-existing-subdir" class="os-field-label">{{t "Имя подпапки"}}</label>
+<input id="os-existing-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN">
+<p class="hint">{{t "Для одного архива или папки подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p>
 </div>
 </div>
-<div class="os-upload-grid-2">
-<div><label for="os-driver-slug" class="os-field-label">{{t "Имя папки (slug)"}}</label><input id="os-driver-slug" class="mono" type="text" maxlength="120" placeholder="ThinkPad_T14_Gen4" required><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Например: _common или Dell_Latitude_5440."}}</p></div>
+{{end}}
+
+<div id="os-upload-pane-new"{{if .OSDriverPacks}} hidden{{end}}>
+<p class="hint os-upload-intro">{{t "Можно создать пустой пакет и наполнить его позже на странице пакета или сразу прикрепить один либо несколько ZIP-архивов."}}</p>
+<div class="os-upload-grid-2 mt-8">
 <div><label for="os-driver-title" class="os-field-label">{{t "Название"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-title" type="text" maxlength="120" placeholder="Lenovo ThinkPad T14 Gen 4"></div>
+<div><label for="os-driver-slug" class="os-field-label">{{t "Имя папки (slug)"}}</label><input id="os-driver-slug" class="mono" type="text" maxlength="120" placeholder="ThinkPad_T14_Gen4"><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Например: _common или Dell_Latitude_5440."}}</p></div>
 </div>
 <div class="mt-8"><label for="os-driver-desc" class="os-field-label">{{t "Описание"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-desc" type="text" maxlength="500" placeholder="{{t "Чипсет, графика, Wi-Fi, звук"}}"></div>
+<div class="os-upload-source-box">
+<div class="os-upload-source-row">
+<div class="seg-control">
+<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
+<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+</div>
+<div id="os-driver-zip-wrap" class="os-upload-file-slot"><label for="os-driver-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip" multiple></div>
+<div id="os-driver-folder-wrap" class="os-upload-file-slot" hidden><label for="os-driver-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
+</div>
+<p class="hint">{{t "Файлы необязательны — если не выбирать, создастся пустой пакет."}}</p>
+<div id="os-driver-zip-preview" class="chips os-multi-preview" hidden></div>
+</div>
 <hr class="os-dialog-sep">
 <label class="check-inline"><input type="checkbox" id="os-driver-common"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
 <div id="os-driver-patterns-wrap" class="mt-8">
@@ -117,9 +169,11 @@
   data-lbl-empty="{{t "Ничего не найдено."}}"></div>
 {{end}}
 </div>
+</div>
+
 <div id="os-driver-upload-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-driver-upload-bar" class="os-progress-bar"></div></div><p id="os-driver-upload-status" class="hint" role="status"></p></div>
 <p id="os-driver-upload-error" class="notice error" role="alert" hidden></p>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{t "Загрузить"}}</button></div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{if .OSDriverPacks}}{{t "Загрузить в пакет"}}{{else}}{{t "Создать пакет"}}{{end}}</button></div>
 </form>
 </dialog>
 {{if .KnownMachineModels}}

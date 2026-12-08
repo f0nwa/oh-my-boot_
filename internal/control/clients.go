@@ -1200,6 +1200,7 @@ func (c *AgentClient) SetControlPort(ctx context.Context, port int) (agent.Contr
 // OSDriverAPI is the Agent interface for managing target-OS driver packs in /var/lib/omb/os-drivers.
 type OSDriverAPI interface {
 	ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error)
+	CreateOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackScan, error)
 	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	InspectOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackContents, error)
 	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
@@ -1232,6 +1233,21 @@ func (e *osDriverHTTPStatusError) Error() string {
 		return e.message
 	}
 	return fmt.Sprintf("agent returned HTTP %d", e.status)
+}
+
+func (c *AgentClient) CreateOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]string{"slug": slug})
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	var scan agent.OSDriverPackScan
+	if err := localCall(ctx, client, http.MethodPost, "/os-drivers/create", body, &scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
 }
 
 func (c *AgentClient) ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {

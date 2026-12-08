@@ -126,6 +126,62 @@ func (s *Server) osDriversScan(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/drivers?tab=os&message="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
+func (s *Server) osDriverPackCreate(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, "Хранилище драйверов ОС недоступно")
+		return
+	}
+	slug := sanitizeOSDriverSlugInput(r.FormValue("slug"))
+	if !agent.ValidOSDriverSlug(slug) {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя папки пакета (допустимы латинские буквы, цифры, «-», «_», «.»)")
+		return
+	}
+	title := strings.TrimSpace(r.FormValue("title"))
+	description := strings.TrimSpace(r.FormValue("description"))
+	isCommon := r.FormValue("is_common") == "1" || r.FormValue("is_common") == "true" || strings.EqualFold(slug, "_common")
+	patternsRaw := r.FormValue("model_patterns")
+
+	scan, err := api.CreateOSDriverPack(r.Context(), slug)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pack, err := osStore.UpsertScannedOSDriverPack(r.Context(), scan, "web", info.User.Username)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if title == "" {
+		title = pack.Title
+	}
+	var patterns []string
+	if isCommon {
+		patterns = []string{}
+	} else if strings.TrimSpace(patternsRaw) != "" {
+		patterns = parseModelPatternsText(patternsRaw)
+	} else {
+		patterns = pack.ModelPatterns
+	}
+	pack, err = osStore.UpdateOSDriverPackMetadata(r.Context(), pack.ID, title, description, isCommon, patterns)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+		log.Printf("oh my boot_: sync OS drivers policy after create: %v", err)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.create", "ok", fmt.Sprintf("id=%d slug=%s", pack.ID, pack.Slug))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":   true,
+		"id":   pack.ID,
+		"pack": pack,
+	})
+}
+
 func (s *Server) osDriversImport(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	api := s.osDriverAPI()
@@ -187,6 +243,7 @@ func (s *Server) osDriversImport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":   true,
+		"id":   pack.ID,
 		"pack": pack,
 	})
 }

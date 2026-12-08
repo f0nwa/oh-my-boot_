@@ -341,7 +341,6 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .choice-danger{border-color:var(--draft-line);background:var(--draft-bg)}.choice-danger small{color:var(--accent-ink)}
 .choice-warn{border-color:var(--draft-line);background:var(--draft-bg)}
 .step-search{margin:0 0 10px;max-width:none}
-.step-more{clear:both;margin:10px 0 0}
 .step-more-btn{margin:10px 0 0;min-height:30px;padding:4px 10px;font-size:12px}
 .choice-default .choice-title{font-weight:600}
 .choice-body .chips{margin:4px 0 2px;gap:4px}
@@ -688,6 +687,10 @@ td .mono.muted{color:var(--muted)}
 .ed-main{min-width:0;display:flex;flex-direction:column;gap:14px}
 .ed-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ed-presets .btn{margin:0;min-height:28px;font-size:12px;font-weight:400}
 .ed-section h3{font-size:13px;font-weight:600;margin:18px 0 8px}
+.ed-subtabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.ed-subtabs button{display:inline-flex;align-items:center;gap:7px;margin:0 0 -1px;min-height:34px;padding:0 12px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--text-2);font-weight:400}
+.ed-subtabs button:hover{background:transparent;color:var(--text)}
+.ed-subtabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:500}
 .ed-section .choices{margin-bottom:6px}
 .variant{margin:8px 0 4px;padding:0 0 0 12px;border-left:2px solid var(--line)}
 .ed-row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}

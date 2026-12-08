@@ -375,3 +375,79 @@ func TestEditorImportedScriptsAndCustomXMLCompactLayout(t *testing.T) {
 		t.Errorf("English editor page with imported scripts and custom XML contains Cyrillic: %q", found)
 	}
 }
+
+func TestEditorMoreOptionsSubtabsNoDetails(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+	fresh := editorGet(s, "/answers/editor").Body.String()
+	for _, forbidden := range []string{"<details", "<summary", "step-more"} {
+		if strings.Contains(fresh, forbidden) {
+			t.Errorf("answer editor must not render %q", forbidden)
+		}
+	}
+	for _, want := range []string{
+		`data-subtabs="disk"`,
+		`data-subpanel="disk:main"`,
+		`data-subpanel="disk:more"`,
+		`data-subtabs="accounts"`,
+		`data-subpanel="accounts:main"`,
+		`data-subpanel="accounts:more"`,
+		`data-subtabs="explorer"`,
+		`data-subpanel="explorer:main"`,
+		`data-subpanel="explorer:more"`,
+		`data-subtabs="look"`,
+		`data-subpanel="look:main"`,
+		`data-subpanel="look:more"`,
+	} {
+		if !strings.Contains(fresh, want) {
+			t.Errorf("expected %q in rendered editor page", want)
+		}
+	}
+
+	// Modify options in secondary sub-tabs and check both HTML badges and JSON preview marks.
+	form := labForm()
+	form.Set("PasswordExpirationSettings.$type", "UnlimitedPasswordExpirationSettings")
+	form.Set("StartPinsSettings.$type", "EmptyStartPinsSettings")
+	form.Set("TaskbarIcons.$type", "EmptyTaskbarIcons")
+	form.Set("TurnOffSystemSounds", "true")
+
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		`data-subtab-count="accounts">1</span>`,
+		`data-subtab-count="explorer">2</span>`,
+		`data-subtab-count="look">1</span>`,
+	} {
+		if !strings.Contains(posted, want) {
+			t.Errorf("expected subtab counter %q in rendered editor page", want)
+		}
+	}
+
+	previewForm := url.Values{}
+	for k, vals := range form {
+		previewForm[k] = append([]string(nil), vals...)
+	}
+	previewForm.Set("do", "preview")
+	rec := editorPost(s, "/answers/editor", previewForm)
+	var resp struct {
+		Marks map[string]struct {
+			More int `json:"more"`
+		} `json:"marks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode preview json: %v", err)
+	}
+	if resp.Marks["accounts"].More != 1 || resp.Marks["explorer"].More != 2 || resp.Marks["look"].More != 1 {
+		t.Fatalf("unexpected more counts in preview marks: %+v", resp.Marks)
+	}
+
+	// English localization check.
+	sEN, _, _ := editorServer("admin", "en")
+	freshEN := editorGet(sEN, "/answers/editor").Body.String()
+	for _, want := range []string{"Main", "Advanced", "Password policy", "Pins and icons", "Effects and input"} {
+		if !strings.Contains(freshEN, want) {
+			t.Errorf("expected English subtab label %q", want)
+		}
+	}
+	if found := cyrillic.FindAllString(freshEN, 5); len(found) > 0 {
+		t.Errorf("English editor page with subtabs contains Cyrillic: %q", found)
+	}
+}

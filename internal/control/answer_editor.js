@@ -32,6 +32,28 @@
     b.addEventListener('click', function (e) { e.preventDefault(); show(b.dataset.section); });
   });
 
+  // Step sub-tabs (Main / More).
+  function showSubtab(group, tab) {
+    var bar = form.querySelector('[data-subtabs="' + group + '"]');
+    if (!bar) return;
+    bar.querySelectorAll('[data-subtab]').forEach(function (b) {
+      var on = b.dataset.subtab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    ['main', 'more'].forEach(function (key) {
+      var panel = form.querySelector('[data-subpanel="' + group + ':' + key + '"]');
+      if (panel) panel.hidden = key !== tab;
+    });
+  }
+  form.querySelectorAll('[data-subtabs]').forEach(function (bar) {
+    var group = bar.dataset.subtabs;
+    bar.querySelectorAll('[data-subtab]').forEach(function (b) {
+      b.addEventListener('click', function () { showSubtab(group, b.dataset.subtab); });
+    });
+    showSubtab(group, 'main');
+  });
+
   // Browsers can leave a partly visible control at the edge of a scrollport.
   form.addEventListener('focusin', function (e) {
     var scroller = e.target.closest('.ed-table-wrap');
@@ -393,10 +415,17 @@
     }
     Object.keys(data.marks || {}).forEach(function (id) {
       var m = data.marks[id], el = form.querySelector('[data-mark="' + id + '"]');
-      if (!el) return;
-      el.classList.toggle('bad', m.questions > 0);
-      el.classList.toggle('chg', !m.questions && !!m.mark);
-      el.textContent = m.questions > 0 ? m.questions + ' ' + form.dataset.questions : (m.mark === 'changed' ? form.dataset.changed : (m.mark || ''));
+      if (el) {
+        el.classList.toggle('bad', m.questions > 0);
+        el.classList.toggle('chg', !m.questions && !!m.mark);
+        el.textContent = m.questions > 0 ? m.questions + ' ' + form.dataset.questions : (m.mark === 'changed' ? form.dataset.changed : (m.mark || ''));
+      }
+      var subCnt = form.querySelector('[data-subtab-count="' + id + '"]');
+      if (subCnt) {
+        var n = m.more || 0;
+        subCnt.textContent = n > 0 ? String(n) : '';
+        subCnt.hidden = n === 0;
+      }
     });
   }
   function preview() {

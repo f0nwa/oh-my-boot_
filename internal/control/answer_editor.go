@@ -41,23 +41,54 @@ type WindowsAnswerReader interface {
 // editorSection is one block of the form. Prefixes are the form fields it
 // holds, for the «изменено» marks.
 type editorSection struct {
-	ID       string
-	Title    string
-	Prefixes []string
+	ID           string
+	Title        string
+	Prefixes     []string
+	MorePrefixes []string
 	// Mark is filled per request: "", "changed" or a count; Questions is
-	// the number of warnings in the section.
-	Mark      string
-	Questions int
+	// the number of warnings in the section; MoreChanged counts modified
+	// fields in the secondary sub-tab.
+	Mark        string
+	Questions   int
+	MoreChanged int
 }
 
 var editorSections = []editorSection{
 	{ID: "language", Title: "Язык и регион", Prefixes: []string{"LanguageSettings"}},
-	{ID: "disk", Title: "Диск и установка", Prefixes: []string{"PESettings.$type", "PESettings.GeneratePESettings", "PESettings.ScriptPESetttings", "PESettings.DefaultPESettings.BypassRequirementsCheck"}},
+	{
+		ID:       "disk",
+		Title:    "Диск и установка",
+		Prefixes: []string{"PESettings.$type", "PESettings.GeneratePESettings", "PESettings.ScriptPESetttings", "PESettings.DefaultPESettings.BypassRequirementsCheck"},
+		MorePrefixes: []string{
+			"PESettings.GeneratePESettings.PagingFileSettings",
+			"PESettings.GeneratePESettings.DisableDefender",
+			"PESettings.GeneratePESettings.Disable8Dot3Names",
+			"PESettings.GeneratePESettings.CompactOs",
+			"PESettings.GeneratePESettings.SkipIntegrityCheck",
+			"PESettings.GeneratePESettings.PauseBeforeFormatting",
+			"PESettings.GeneratePESettings.PauseBeforeReboot",
+		},
+	},
 	{ID: "edition", Title: "Редакция и ключ", Prefixes: []string{"PESettings.DefaultPESettings.EditionSettings", "ActivationKey"}},
 	{ID: "name", Title: "Имя и время", Prefixes: []string{"ComputerNameSettings", "TimeZoneSettings"}},
-	{ID: "accounts", Title: "Учётные записи", Prefixes: []string{"AccountSettings", "LockoutSettings", "PasswordExpirationSettings"}},
-	{ID: "explorer", Title: "Проводник и «Пуск»", Prefixes: []string{"HideFiles", "ShowFileExtensions", "LaunchToThisPC", "ClassicContextMenu", "LeftTaskbar", "HideTaskViewButton", "ShowAllTrayIcons", "ShowEndTask", "TaskbarSearch", "DisableBingResults", "HideInfoTip", "TaskbarIcons", "StartPinsSettings", "StartTilesSettings", "DesktopIcons", "StartFolderSettings"}},
-	{ID: "look", Title: "Оформление", Prefixes: []string{"ColorSettings", "WallpaperSettings", "LockScreenSettings", "Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"}},
+	{
+		ID:           "accounts",
+		Title:        "Учётные записи",
+		Prefixes:     []string{"AccountSettings", "LockoutSettings", "PasswordExpirationSettings"},
+		MorePrefixes: []string{"LockoutSettings", "PasswordExpirationSettings"},
+	},
+	{
+		ID:           "explorer",
+		Title:        "Проводник и «Пуск»",
+		Prefixes:     []string{"HideFiles", "ShowFileExtensions", "LaunchToThisPC", "ClassicContextMenu", "LeftTaskbar", "HideTaskViewButton", "ShowAllTrayIcons", "ShowEndTask", "TaskbarSearch", "DisableBingResults", "HideInfoTip", "TaskbarIcons", "StartPinsSettings", "StartTilesSettings", "DesktopIcons", "StartFolderSettings"},
+		MorePrefixes: []string{"StartPinsSettings", "StartTilesSettings", "TaskbarIcons", "DesktopIcons", "StartFolderSettings"},
+	},
+	{
+		ID:           "look",
+		Title:        "Оформление",
+		Prefixes:     []string{"ColorSettings", "WallpaperSettings", "LockScreenSettings", "Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"},
+		MorePrefixes: []string{"Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"},
+	},
 	{ID: "network", Title: "Сеть и ВМ", Prefixes: []string{"WifiSettings", "BypassNetworkCheck", "ExpressSettings", "EnableRemoteDesktop", "VBoxGuestAdditions", "VMwareTools", "VirtIoGuestTools", "ParallelsTools", "ProcessorArchitectures"}},
 	{ID: "apps", Title: "Удаление приложений", Prefixes: []string{"Bloatwares"}},
 	{ID: "optimize", Title: "Оптимизации и защита", Prefixes: []string{"EnableLongPaths", "HardenSystemDriveAcl", "DeleteJunctions", "AllowPowerShellScripts", "DisableLastAccess", "PreventAutomaticReboot", "DisableSac", "DisableUac", "DisableSmartScreen", "DisableSystemRestore", "DisableFastStartup", "DisableAppSuggestions", "DisableWidgets", "PreventDeviceEncryption", "HideEdgeFre", "DisableEdgeStartupBoost", "MakeEdgeUninstallable", "DeleteEdgeDesktopIcon", "DisableWindowsUpdate", "DeleteWindowsOld", "UseConfigurationSet", "HidePowerShellWindows", "KeepSensitiveFiles", "UseNarrator", "DisableCoreIsolation", "DisableAutomaticRestartSignOn", "DisableWpbt", "PreventDeviceApps", "ProcessAuditSettings", "AppLockerSettings"}},
@@ -115,6 +146,16 @@ type editorView struct {
 	// Choices for the form, as upstream names them.
 	ImageLanguages, Locales, Keyboards, Geos, TimeZones, Editions, Bloatwares, DesktopIcons, StartFolders []editorOption
 	Effects, StickyKeys, MachineNames                                                                     []string
+}
+
+// MoreChanged returns the number of modified fields in a section's secondary sub-tab.
+func (v *editorView) MoreChanged(id string) int {
+	for _, s := range v.Sections {
+		if s.ID == id {
+			return s.MoreChanged
+		}
+	}
+	return 0
 }
 
 // Rows lists row numbers for a list field: the rows in the form, at least
@@ -408,6 +449,12 @@ func (v *editorView) evaluate(lang string, cfg *unattend.Config, formErr error) 
 		changed := false
 		for _, prefix := range sec.Prefixes {
 			changed = changed || !sameValues(current, defaults, prefix)
+		}
+		sec.MoreChanged = 0
+		for _, prefix := range sec.MorePrefixes {
+			if !sameValues(current, defaults, prefix) {
+				sec.MoreChanged++
+			}
 		}
 		switch {
 		case sec.ID == "apps" && len(cfg.Bloatwares) > 0:
@@ -801,7 +848,7 @@ func (s *Server) answerEditorPost(w http.ResponseWriter, r *http.Request) {
 		v.evaluate(lang, &cfg, err)
 		marks := map[string]any{}
 		for _, sec := range v.Sections {
-			marks[sec.ID] = map[string]any{"mark": sec.Mark, "questions": sec.Questions}
+			marks[sec.ID] = map[string]any{"mark": sec.Mark, "questions": sec.Questions, "more": sec.MoreChanged}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": v.Error, "summary": v.Summary, "warnings": v.Warnings, "xml": v.XML, "size": v.XMLSize, "wipes": v.WipesDisk, "marks": marks})

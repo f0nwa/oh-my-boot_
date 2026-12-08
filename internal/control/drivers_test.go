@@ -689,3 +689,71 @@ func TestDriversTableHidesReadyState(t *testing.T) {
 		t.Fatalf("expected error state and message in error config table cell:\n%s", errCellPrefix)
 	}
 }
+
+func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
+	createdAt := time.Date(2026, 12, 8, 9, 15, 0, 0, time.UTC)
+	pkg := DriverPackage{
+		SHA256:    strings.Repeat("a", 64),
+		Title:     "VirtIO SCSI",
+		Author:    "vlad",
+		CreatedAt: createdAt,
+		Inventory: drivers.Inventory{
+			SHA256: strings.Repeat("a", 64),
+			Files: []drivers.File{
+				{Path: "vioscsi.inf", Size: 8192},
+				{Path: "vioscsi.sys", Size: 262144},
+				{Path: "vioscsi.cat", Size: 16384},
+			},
+			INFs: []drivers.INF{
+				{Path: "vioscsi.inf", Architecture: "amd64", Class: "SCSIAdapter"},
+			},
+		},
+	}
+	if got, want := pkg.TotalSize(), int64(8192+262144+16384); got != want {
+		t.Fatalf("TotalSize() = %d, want %d", got, want)
+	}
+
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{
+			lang: "ru",
+			want: []string{
+				`<th class="col-mid">Загружен</th>`,
+				`1 INF · 3 файлов`,
+				humanSize("ru", pkg.TotalSize()),
+				createdAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">vlad</span>`,
+			},
+		},
+		{
+			lang: "en",
+			want: []string{
+				`<th class="col-mid">Uploaded</th>`,
+				`1 INF · 3 files`,
+				humanSize("en", pkg.TotalSize()),
+				createdAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">vlad</span>`,
+			},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "drivers", pageData{
+			Info: requestContext{
+				User: User{ID: 1, Username: "admin", Role: "admin", Language: tc.lang},
+				CSRF: "tok",
+				Path: "/drivers",
+			},
+			ActiveTab:      "winpe",
+			DriverPackages: []DriverPackage{pkg},
+			DriverUsage:    driverUsage{Available: true},
+		})
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("lang=%s: missing %q in WinPE driver packages HTML", tc.lang, want)
+			}
+		}
+	}
+}

@@ -18,6 +18,17 @@ type DriverPackage struct {
 	CreatedAt   time.Time
 }
 
+// TotalSize returns the combined uncompressed byte size of all files in the package inventory.
+func (p DriverPackage) TotalSize() int64 {
+	var total int64
+	for _, f := range p.Inventory.Files {
+		if f.Size > 0 {
+			total += f.Size
+		}
+	}
+	return total
+}
+
 // CreateDriverPackage adds a package to the catalog. It reports false when a
 // package with the same content is already there.
 func (s Store) CreateDriverPackage(ctx context.Context, inventory drivers.Inventory, title, description string) (bool, error) {

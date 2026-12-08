@@ -201,7 +201,8 @@ func TestInstallationHistoryUICardAndTable(t *testing.T) {
 		t.Fatalf("create page should not show history block: code=%d", rec.Code)
 	}
 
-	// 4. Table shows inline "Изменил ivanov" link to exact version and supports ?q=ivanov.
+	// 4. Table shows "Создана" and "Изменена" columns (without "Каталог" or inline "Автор загрузки:"),
+	// links editor to exact version, and supports ?q=ivanov.
 	rec = authedGet(t, baseSrv, "/installations?q=ivanov")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /installations?q=ivanov = %d", rec.Code)
@@ -210,6 +211,16 @@ func TestInstallationHistoryUICardAndTable(t *testing.T) {
 	wantLink := `/installations/8/edit?history_version=3#installation-revision-3`
 	if !strings.Contains(tableHTML, wantLink) || strings.Contains(tableHTML, "Win11 Legacy") {
 		t.Fatalf("expected filtered row with %q in table", wantLink)
+	}
+	for _, want := range []string{`>Создана</a></th>`, `>Изменена</a></th>`} {
+		if !strings.Contains(tableHTML, want) {
+			t.Fatalf("missing %q in /installations table", want)
+		}
+	}
+	for _, unwanted := range []string{`>Каталог</a></th>`, `Автор загрузки:`} {
+		if strings.Contains(tableHTML, unwanted) {
+			t.Fatalf("unexpected %q in /installations table", unwanted)
+		}
 	}
 
 	// 5. Opening ?history_version=2 shows v2 and "Показать последние изменения".
@@ -243,7 +254,7 @@ func TestInstallationHistoryUICardAndTable(t *testing.T) {
 	obsSrv.Store = obsStore
 	rec = authedGet(t, obsSrv, "/installations")
 	obsHTML := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(obsHTML, "Изменил ivanov") || strings.Contains(obsHTML, wantLink) {
+	if rec.Code != http.StatusOK || !strings.Contains(obsHTML, `<span class="answer-who">ivanov</span>`) || strings.Contains(obsHTML, wantLink) {
 		t.Fatalf("observer table should show plain editor without link: code=%d", rec.Code)
 	}
 	rec = authedGet(t, obsSrv, "/installations/8/edit")

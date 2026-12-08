@@ -21,35 +21,45 @@ type ResourceEdit struct {
 // editable installation scripts. The first successful event owns a
 // content-addressed resource, even when the same file is uploaded again later.
 type ResourceAuthors struct {
-	Installations      map[int64]string
-	Answers            map[int64]string
-	AnswerEdited       map[int64]ResourceEdit
-	UbuntuAnswers      map[int64]string
-	UbuntuAnswerEdited map[int64]ResourceEdit
-	Images             map[string]string
-	ImageUploadedAt    map[string]time.Time
-	Drivers             map[string]string
-	DriverPackageEdited map[string]ResourceEdit
-	DriverConfigs       map[int64]string
-	OSDriverPackEdited  map[int64]ResourceEdit
+	Installations         map[int64]string
+	InstallationCreatedAt map[int64]time.Time
+	InstallationEdited    map[int64]ResourceEdit
+	Answers               map[int64]string
+	AnswerEdited          map[int64]ResourceEdit
+	UbuntuAnswers         map[int64]string
+	UbuntuAnswerEdited    map[int64]ResourceEdit
+	Images                map[string]string
+	ImageUploadedAt       map[string]time.Time
+	Drivers               map[string]string
+	DriverPackageEdited   map[string]ResourceEdit
+	DriverConfigs         map[int64]string
+	OSDriverPackEdited    map[int64]ResourceEdit
 }
 
 func (a ResourceAuthors) clone() ResourceAuthors {
 	out := ResourceAuthors{
-		Installations:       make(map[int64]string, len(a.Installations)),
-		Answers:             make(map[int64]string, len(a.Answers)),
-		AnswerEdited:        make(map[int64]ResourceEdit, len(a.AnswerEdited)),
-		UbuntuAnswers:       make(map[int64]string, len(a.UbuntuAnswers)),
-		UbuntuAnswerEdited:  make(map[int64]ResourceEdit, len(a.UbuntuAnswerEdited)),
-		Images:              make(map[string]string, len(a.Images)),
-		ImageUploadedAt:     make(map[string]time.Time, len(a.ImageUploadedAt)),
-		Drivers:             make(map[string]string, len(a.Drivers)),
-		DriverPackageEdited: make(map[string]ResourceEdit, len(a.DriverPackageEdited)),
-		DriverConfigs:       make(map[int64]string, len(a.DriverConfigs)),
-		OSDriverPackEdited:  make(map[int64]ResourceEdit, len(a.OSDriverPackEdited)),
+		Installations:         make(map[int64]string, len(a.Installations)),
+		InstallationCreatedAt: make(map[int64]time.Time, len(a.InstallationCreatedAt)),
+		InstallationEdited:    make(map[int64]ResourceEdit, len(a.InstallationEdited)),
+		Answers:               make(map[int64]string, len(a.Answers)),
+		AnswerEdited:          make(map[int64]ResourceEdit, len(a.AnswerEdited)),
+		UbuntuAnswers:         make(map[int64]string, len(a.UbuntuAnswers)),
+		UbuntuAnswerEdited:    make(map[int64]ResourceEdit, len(a.UbuntuAnswerEdited)),
+		Images:                make(map[string]string, len(a.Images)),
+		ImageUploadedAt:       make(map[string]time.Time, len(a.ImageUploadedAt)),
+		Drivers:               make(map[string]string, len(a.Drivers)),
+		DriverPackageEdited:   make(map[string]ResourceEdit, len(a.DriverPackageEdited)),
+		DriverConfigs:         make(map[int64]string, len(a.DriverConfigs)),
+		OSDriverPackEdited:    make(map[int64]ResourceEdit, len(a.OSDriverPackEdited)),
 	}
 	for k, v := range a.Installations {
 		out.Installations[k] = v
+	}
+	for k, v := range a.InstallationCreatedAt {
+		out.InstallationCreatedAt[k] = v
+	}
+	for k, v := range a.InstallationEdited {
+		out.InstallationEdited[k] = v
 	}
 	for k, v := range a.Answers {
 		out.Answers[k] = v
@@ -216,15 +226,32 @@ func applyResourceAuthorEvent(authors *ResourceAuthors, action, detail, actor st
 			}
 		}
 		return
+	case "installation.update":
+		id, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(detail), "install_"), 10, 64)
+		if err == nil && id > 0 {
+			if authors.InstallationEdited == nil {
+				authors.InstallationEdited = map[int64]ResourceEdit{}
+			}
+			authors.InstallationEdited[id] = ResourceEdit{Actor: actor, At: at}
+		}
+		return
 	}
-	if actor == "" && action != "iso.upload" && action != "iso.download_url" && action != "iso.migrate" {
+	if actor == "" && action != "installation.create" && action != "iso.upload" && action != "iso.download_url" && action != "iso.migrate" {
 		return
 	}
 	switch action {
 	case "installation.create":
-		id, err := strconv.ParseInt(strings.TrimPrefix(detail, "install_"), 10, 64)
+		id, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(detail), "install_"), 10, 64)
 		if err == nil && id > 0 {
-			authors.Installations[id] = actor
+			if authors.InstallationCreatedAt == nil {
+				authors.InstallationCreatedAt = map[int64]time.Time{}
+			}
+			if _, exists := authors.InstallationCreatedAt[id]; !exists {
+				authors.InstallationCreatedAt[id] = at
+			}
+			if actor != "" && authors.Installations[id] == "" {
+				authors.Installations[id] = actor
+			}
 		}
 	case "windows-answer.create":
 		if id, ok := parseAuditResourceID(detail); ok {
@@ -291,14 +318,15 @@ func applyResourceAuthorEvent(authors *ResourceAuthors, action, detail, actor st
 func (s Store) ResourceAuthors(ctx context.Context) (ResourceAuthors, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT a.action,a.detail,COALESCE(u.username,''),a.occurred_at
 		FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id
-		WHERE a.result='ok' AND a.action IN ('installation.create','windows-answer.create','windows-answer.update','windows-answer.metadata','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','ubuntu-autoinstall.update','ubuntu-autoinstall.metadata','iso.upload','iso.download_url','iso.migrate','driver.import','driver-package.update','driver-config.create','os_drivers.update','os_drivers.add_items','os_drivers.delete_items')
+		WHERE a.result='ok' AND a.action IN ('installation.create','installation.update','windows-answer.create','windows-answer.update','windows-answer.metadata','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','ubuntu-autoinstall.update','ubuntu-autoinstall.metadata','iso.upload','iso.download_url','iso.migrate','driver.import','driver-package.update','driver-config.create','os_drivers.update','os_drivers.add_items','os_drivers.delete_items')
 		ORDER BY a.id`)
 	if err != nil {
 		return ResourceAuthors{}, err
 	}
 	defer rows.Close()
 	authors := ResourceAuthors{
-		Installations: map[int64]string{}, Answers: map[int64]string{}, AnswerEdited: map[int64]ResourceEdit{},
+		Installations: map[int64]string{}, InstallationCreatedAt: map[int64]time.Time{}, InstallationEdited: map[int64]ResourceEdit{},
+		Answers: map[int64]string{}, AnswerEdited: map[int64]ResourceEdit{},
 		UbuntuAnswers: map[int64]string{}, UbuntuAnswerEdited: map[int64]ResourceEdit{},
 		Images: map[string]string{}, Drivers: map[string]string{}, DriverPackageEdited: map[string]ResourceEdit{},
 		DriverConfigs: map[int64]string{}, ImageUploadedAt: map[string]time.Time{}, OSDriverPackEdited: map[int64]ResourceEdit{},

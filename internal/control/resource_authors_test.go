@@ -257,10 +257,21 @@ func TestApplyResourceAuthorEventAnswerEdits(t *testing.T) {
 		t.Fatalf("ubuntu last edit = %+v, want empty actor @ %v", got, t3)
 	}
 
+	applyResourceAuthorEvent(&authors, "installation.create", "install_42", "alice", t1)
+	applyResourceAuthorEvent(&authors, "installation.update", "install_42", "bob", t2)
+	if authors.Installations[42] != "alice" || !authors.InstallationCreatedAt[42].Equal(t1) {
+		t.Fatalf("unexpected installation create metadata: author=%q at=%v", authors.Installations[42], authors.InstallationCreatedAt[42])
+	}
+	if ed := authors.InstallationEdited[42]; ed.Actor != "bob" || !ed.At.Equal(t2) {
+		t.Fatalf("unexpected installation edit metadata: %+v", ed)
+	}
+
 	cloned := authors.clone()
 	cloned.AnswerEdited[4] = ResourceEdit{Actor: "mutated", At: t1}
 	cloned.UbuntuAnswerEdited[7] = ResourceEdit{Actor: "mutated", At: t1}
-	if authors.AnswerEdited[4].Actor != "editor2" || authors.UbuntuAnswerEdited[7].Actor != "" {
+	cloned.InstallationCreatedAt[42] = t3
+	cloned.InstallationEdited[42] = ResourceEdit{Actor: "mutated", At: t3}
+	if authors.AnswerEdited[4].Actor != "editor2" || authors.UbuntuAnswerEdited[7].Actor != "" || !authors.InstallationCreatedAt[42].Equal(t1) || authors.InstallationEdited[42].Actor != "bob" {
 		t.Fatalf("clone mutated original ResourceAuthors: %+v", authors)
 	}
 }

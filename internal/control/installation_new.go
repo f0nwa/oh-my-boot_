@@ -1161,6 +1161,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			s.InvalidateResourceAuthorsCache()
 		} else if changed {
 			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
 		}
 	} else {
 		if editID > 0 {
@@ -1201,6 +1202,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			s.InvalidateResourceAuthorsCache()
 		} else {
 			_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "installation.update", "ok", fmt.Sprintf("install_%d", item.ID))
+			s.InvalidateResourceAuthorsCache()
 		}
 	}
 	var addErr error

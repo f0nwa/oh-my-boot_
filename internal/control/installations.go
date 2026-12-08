@@ -53,7 +53,9 @@ type installationRow struct {
 	// Used counts explicit choices of this installation; LastUsed is the latest.
 	Used     int
 	LastUsed time.Time
-	// LastEdited* hold metadata of the latest 'edited' revision, if any.
+	// CreatedAt is when the installation was created (from audit_events).
+	CreatedAt time.Time
+	// LastEdited* hold metadata of the latest 'edited' revision (or audit fallback), if any.
 	LastEditedVersion int64
 	LastEditedBy      string
 	LastEditedAt      time.Time
@@ -420,6 +422,11 @@ func (s *Server) installationRows(ctx context.Context, profiles []WindowsProfile
 	}
 	for i := range rows {
 		rows[i].Author = authors.Installations[rows[i].ID]
+		rows[i].CreatedAt = authors.InstallationCreatedAt[rows[i].ID]
+		if edit, ok := authors.InstallationEdited[rows[i].ID]; ok {
+			rows[i].LastEditedBy = edit.Actor
+			rows[i].LastEditedAt = edit.At
+		}
 		if rows[i].AnswerID > 0 {
 			rows[i].AnswerAuthor = authors.Answers[rows[i].AnswerID]
 		}
@@ -612,6 +619,20 @@ func sortInstallations(rows []installationRow, sortBy, dir string) {
 	case "used":
 		sort.SliceStable(rows, func(i, j int) bool {
 			if c := compareInts(rows[i].Used, rows[j].Used, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "created":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareTimes(rows[i].CreatedAt, rows[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "updated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareTimes(rows[i].LastEditedAt, rows[j].LastEditedAt, desc); c != 0 {
 				return c < 0
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0

@@ -439,6 +439,7 @@ var englishMessages = map[string]string{
 	"Свойства пакета драйверов обновлены":                         "Driver package properties updated",
 	"Прежний":                                                     "Previous",
 	"Изменён":                                                     "Changed",
+	"Изменена":                                                    "Changed",
 	"Будет изменена":                                              "Will be changed",
 	"Источник загрузки недоступен":                                "The boot source is unavailable",
 	"Источник загрузки недоступен: %s":                            "The boot source is unavailable: %s",

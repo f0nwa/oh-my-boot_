@@ -572,6 +572,24 @@ func catalogImageKind(img images.Image) string {
 	}
 }
 
+// guessUninspectedWIMRole infers whether an uninspected .wim filename clearly
+// belongs to boot.wim or install.wim so obvious names (e.g. install.wim,
+// boot.wim, winpe.wim) do not appear duplicated on both tabs before inspection.
+// Ambiguous names (e.g. custom.wim) return "" and remain visible on both tabs.
+func guessUninspectedWIMRole(relPath string) string {
+	base := strings.ToLower(path.Base(relPath))
+	hasInstall := strings.Contains(base, "install")
+	hasBoot := strings.Contains(base, "boot") || strings.Contains(base, "winpe")
+	switch {
+	case hasInstall && !hasBoot:
+		return "install"
+	case hasBoot && !hasInstall:
+		return "boot"
+	default:
+		return ""
+	}
+}
+
 func resolveImageAdded(key string, authors ResourceAuthors, catalogByKey map[string]images.Image, fallbackAt time.Time) (*time.Time, string, string) {
 	author := authors.Images[key]
 	if uploaded, ok := authors.ImageUploadedAt[key]; ok && !uploaded.IsZero() {
@@ -729,6 +747,9 @@ func (s *Server) populateWIMImageTabs(
 		if catalogImageKind(cimg) != images.ImageKindWIM {
 			continue
 		}
+		if guessUninspectedWIMRole(cimg.Path) == "install" {
+			continue
+		}
 		key := imageAuthorKey(cimg.StorageID, cimg.Path)
 		if knownBootKeys[key] || knownInstallKeys[key] {
 			continue
@@ -800,6 +821,9 @@ func (s *Server) populateWIMImageTabs(
 		allInstall = append(allInstall, row)
 	}
 	for _, cimg := range catalogWIMs {
+		if catalogImageKind(cimg) == images.ImageKindWIM && guessUninspectedWIMRole(cimg.Path) == "boot" {
+			continue
+		}
 		key := imageAuthorKey(cimg.StorageID, cimg.Path)
 		if knownInstallKeys[key] || knownBootKeys[key] {
 			continue

@@ -285,6 +285,15 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = path.Base(img.Path)
 	}
+	var existedBefore bool
+	if existing, listErr := store.ListWindowsBootImages(r.Context()); listErr == nil {
+		for _, b := range existing {
+			if b.SourceKind == WIMSourceKindFile && b.StorageID == storageID && b.Path == img.Path {
+				existedBefore = true
+				break
+			}
+		}
+	}
 	rec, err := store.UpsertFileBootImage(r.Context(), WindowsBootImageSource{
 		StorageID:   storageID,
 		Path:        img.Path,
@@ -318,10 +327,15 @@ func (s *Server) inspectBootWIM(w http.ResponseWriter, r *http.Request) {
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer persistCancel()
 		if prepErr != nil {
-			_ = store.SetBootImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			isWrongType := errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error())
+			if isWrongType && !existedBefore {
+				_ = store.DeleteWindowsBootImage(persistCtx, rec.ID)
+			} else {
+				_ = store.SetBootImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			}
 			_ = s.Store.Audit(persistCtx, actor.ID, "boot-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
 			msg := "Не удалось проверить boot.wim. Убедитесь, что файл является загрузочным образом WinPE."
-			if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
+			if isWrongType {
 				msg = "Файл не является загрузочным образом boot.wim (отсутствует загрузочный индекс WinPE)"
 			}
 			s.recordSystemEvent(persistCtx, SystemEvent{
@@ -393,6 +407,15 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = path.Base(img.Path)
 	}
+	var existedBefore bool
+	if existing, listErr := store.ListWindowsInstallImages(r.Context()); listErr == nil {
+		for _, inst := range existing {
+			if inst.StorageID == storageID && inst.Path == img.Path {
+				existedBefore = true
+				break
+			}
+		}
+	}
 	rec, err := store.UpsertWindowsInstallImage(r.Context(), WindowsInstallImageSource{
 		StorageID:   storageID,
 		Path:        img.Path,
@@ -426,10 +449,15 @@ func (s *Server) inspectInstallWIM(w http.ResponseWriter, r *http.Request) {
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer persistCancel()
 		if prepErr != nil {
-			_ = store.SetInstallImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			isWrongType := errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error())
+			if isWrongType && !existedBefore {
+				_ = store.DeleteWindowsInstallImage(persistCtx, rec.ID)
+			} else {
+				_ = store.SetInstallImageError(persistCtx, rec.ID, "error", prepErr.Error())
+			}
 			_ = s.Store.Audit(persistCtx, actor.ID, "install-wim.inspect", "error", fmt.Sprintf("id=%d %v", rec.ID, prepErr))
 			msg := "Не удалось проверить install.wim. Убедитесь, что файл является установочным образом Windows."
-			if errors.Is(prepErr, agent.ErrInvalidWIMType) || strings.Contains(prepErr.Error(), agent.ErrInvalidWIMType.Error()) {
+			if isWrongType {
 				msg = "Файл является загрузочным образом WinPE (boot.wim), а не установочным образом install.wim"
 			}
 			s.recordSystemEvent(persistCtx, SystemEvent{

@@ -620,9 +620,16 @@ func TestImagesWIMUninspectedInlineInspectButton(t *testing.T) {
 			imgAPI.catalog.Images = append(imgAPI.catalog.Images,
 				images.Image{StorageID: 7, Path: "raw/boot.wim", Kind: images.ImageKindWIM, Size: 500 << 20, Modified: now, FirstSeenAt: &now, Present: true},
 				images.Image{StorageID: 7, Path: "raw/install.wim", Kind: images.ImageKindWIM, Size: 4 << 30, Modified: now, FirstSeenAt: &now, Present: true},
+				images.Image{StorageID: 7, Path: "raw/custom.wim", Kind: images.ImageKindWIM, Size: 600 << 20, Modified: now, FirstSeenAt: &now, Present: true},
 			)
 
 			bootPage := libraryGet(t, s, "/images?tab=boot")
+			if strings.Contains(bootPage, "raw/install.wim") {
+				t.Fatalf("boot.wim tab must not list uninspected install.wim (%s)", tc.name)
+			}
+			if !strings.Contains(bootPage, "raw/boot.wim") || !strings.Contains(bootPage, "raw/custom.wim") {
+				t.Fatalf("boot.wim tab must list uninspected boot.wim and ambiguous custom.wim (%s)", tc.name)
+			}
 			bootForm := `<form method="post" action="/images/boot/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
 			bootBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
 			if tc.wantButton {
@@ -639,6 +646,12 @@ func TestImagesWIMUninspectedInlineInspectButton(t *testing.T) {
 			}
 
 			instPage := libraryGet(t, s, "/images?tab=install")
+			if strings.Contains(instPage, "raw/boot.wim") {
+				t.Fatalf("install.wim tab must not list uninspected boot.wim (%s)", tc.name)
+			}
+			if !strings.Contains(instPage, "raw/install.wim") || !strings.Contains(instPage, "raw/custom.wim") {
+				t.Fatalf("install.wim tab must list uninspected install.wim and ambiguous custom.wim (%s)", tc.name)
+			}
 			instForm := `<form method="post" action="/images/install/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
 			instBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
 			if tc.wantButton {

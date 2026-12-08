@@ -532,6 +532,40 @@ func TestWIMInspectAndRenameHandlers(t *testing.T) {
 	if len(snap.Recent) == 0 || snap.Recent[0].State != "error" || !strings.Contains(snap.Recent[0].Error, "boot.wim") {
 		t.Fatalf("expected invalid WIM error in inspect queue, got %+v", snap.Recent)
 	}
+	// Existing record stays in store with error state when re-inspected with wrong type.
+	if len(store.installImages) != 1 || store.installImages[0].State != "error" {
+		t.Fatalf("expected existing install record to remain in error state, got %+v", store.installImages)
+	}
+}
+
+func TestWIMInspectWrongTypeRemovesFreshRecord(t *testing.T) {
+	s, store, api := newFakeWIMStore(t, "admin")
+	now := time.Now().UTC().Truncate(time.Second)
+	s.Images.(*fakeImagesAPI).catalog.Storages = []images.Storage{{ID: 7, Name: "Local", Kind: "local", Root: "/srv/omb/iso", State: "ready"}}
+	s.Images.(*fakeImagesAPI).catalog.Images = []images.Image{
+		{StorageID: 7, Path: "wim/mystery-install.wim", Size: 4 << 30, Modified: now, Present: true, Kind: images.ImageKindWIM},
+		{StorageID: 7, Path: "wim/mystery-boot.wim", Size: 500 << 20, Modified: now, Present: true, Kind: images.ImageKindWIM},
+	}
+	api.prepareBootErr = agent.ErrInvalidWIMType
+	api.prepareInstallErr = agent.ErrInvalidWIMType
+
+	resBoot := wimPost(t, s, "/images/boot/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/mystery-install.wim"}})
+	waitQueues(t, s)
+	if resBoot.Code != http.StatusSeeOther {
+		t.Fatalf("boot inspect status=%d body=%s", resBoot.Code, resBoot.Body.String())
+	}
+	if len(store.bootImages) != 0 {
+		t.Fatalf("fresh wrong-type boot inspect must not leave orphan DB row, got %+v", store.bootImages)
+	}
+
+	resInst := wimPost(t, s, "/images/install/inspect", url.Values{"storage_id": {"7"}, "path": {"wim/mystery-boot.wim"}})
+	waitQueues(t, s)
+	if resInst.Code != http.StatusSeeOther {
+		t.Fatalf("install inspect status=%d body=%s", resInst.Code, resInst.Body.String())
+	}
+	if len(store.installImages) != 0 {
+		t.Fatalf("fresh wrong-type install inspect must not leave orphan DB row, got %+v", store.installImages)
+	}
 }
 
 func TestWIMMaintenanceLockSync(t *testing.T) {

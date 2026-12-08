@@ -739,6 +739,38 @@ func (s *Server) answerEditorEdit(w http.ResponseWriter, r *http.Request) {
 	s.renderEditor(w, r, v)
 }
 
+// windowsAnswerDownload serves a stored Windows answer file as autounattend.xml.
+func (s *Server) windowsAnswerDownload(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный скрипт", http.StatusBadRequest)
+		return
+	}
+	answer, err := s.Store.WindowsAnswer(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Скрипт не найден", http.StatusNotFound)
+		return
+	}
+	if answer.State != "ready" || answer.SHA256 == "" {
+		http.Error(w, "Скрипт не готов к скачиванию", http.StatusNotFound)
+		return
+	}
+	reader, ok := s.WindowsAnswers.(WindowsAnswerReader)
+	if !ok {
+		http.Error(w, "Подготовка скриптов недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	data, err := reader.WindowsAnswerXML(r.Context(), agent.WindowsAnswerCheck{ID: answer.ID, SHA256: answer.SHA256})
+	if err != nil {
+		http.Error(w, "Не удалось прочитать файл ответов у агента", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="autounattend.xml"`)
+	_, _ = w.Write(data)
+}
+
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, v *editorView) {
 	if v.SourceID > 0 {
 		if v.SourceSHA == "" || v.SourceCreatedAt.IsZero() {

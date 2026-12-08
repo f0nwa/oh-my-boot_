@@ -485,6 +485,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /answers/{id}/inspect", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerInspect)))
 	mux.HandleFunc("GET /answers/editor", s.protect("view", s.answerEditorNew))
 	mux.HandleFunc("GET /answers/{id}/edit", s.protect("view", s.answerEditorEdit))
+	mux.HandleFunc("GET /answers/{id}/download", s.protect("view", s.windowsAnswerDownload))
 	mux.HandleFunc("POST /answers/editor", s.protect("view", s.answerEditorPost))
 	mux.HandleFunc("POST /answers/editor/save", s.protect("images", s.answerEditorSave))
 	mux.HandleFunc("GET /assets/answer_editor.js", answerEditorScript)

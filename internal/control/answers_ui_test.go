@@ -112,7 +112,7 @@ func TestAnswerRowActions(t *testing.T) {
 		data.Info.User.Role = role
 		data.AnswerFileUsage.DownloadsKnown = true
 		body := renderPage("answers", data)
-		for _, want := range []string{`popovertarget="answer-menu-5"`, `id="answer-menu-5"`, `href="/answers/5/edit"`, `<a class="answer-name" href="/answers/5/edit">`} {
+		for _, want := range []string{`popovertarget="answer-menu-5"`, `id="answer-menu-5"`, `href="/answers/5/edit"`, `href="/answers/5/download"`, `<a class="answer-name" href="/answers/5/edit">`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: missing %s", role, want)
 			}
@@ -402,5 +402,56 @@ func TestAnswerEditorsShowLastEditedMetadata(t *testing.T) {
 		if !strings.Contains(yamlBody, want) {
 			t.Fatalf("ubuntu YAML view missing %q", want)
 		}
+	}
+}
+
+func TestWindowsAnswerDownload(t *testing.T) {
+	xmlData := []byte(`<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"></unattend>`)
+	sha := strings.Repeat("a", 64)
+
+	for _, role := range []string{"admin", "operator", "observer"} {
+		s, store, ag := editorServer(role, langRU)
+		store.answers = []WindowsAnswerVariant{
+			{ID: 12, Title: "Clean", State: "ready", SHA256: sha},
+			{ID: 13, Title: "Pending", State: "pending", SHA256: ""},
+		}
+		ag.files = map[int64][]byte{12: xmlData}
+
+		res := editorGet(s, "/answers/12/download")
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s: status=%d, want 200: %s", role, res.Code, res.Body.String())
+		}
+		if got := res.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control=%q, want no-store", role, got)
+		}
+		if got := res.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/xml") {
+			t.Errorf("%s: Content-Type=%q, want application/xml", role, got)
+		}
+		if got := res.Header().Get("Content-Disposition"); got != `attachment; filename="autounattend.xml"` {
+			t.Errorf("%s: Content-Disposition=%q", role, got)
+		}
+		if got := res.Body.String(); got != string(xmlData) {
+			t.Errorf("%s: body=%q, want %q", role, got, string(xmlData))
+		}
+
+		if got := editorGet(s, "/answers/13/download"); got.Code != http.StatusNotFound {
+			t.Errorf("%s: pending status=%d, want 404", role, got.Code)
+		}
+		if got := editorGet(s, "/answers/999/download"); got.Code != http.StatusNotFound {
+			t.Errorf("%s: missing status=%d, want 404", role, got.Code)
+		}
+		if got := editorGet(s, "/answers/bad/download"); got.Code != http.StatusBadRequest {
+			t.Errorf("%s: invalid id status=%d, want 400", role, got.Code)
+		}
+	}
+
+	// Non-ready Windows answer hides download link in row menu.
+	data := samplePageData(langRU)
+	for i := range data.WindowsAnswerVariants {
+		data.WindowsAnswerVariants[i].State = "pending"
+	}
+	body := renderPage("answers", data)
+	if strings.Contains(body, `href="/answers/5/download"`) || strings.Contains(body, `href="/answers/3/download"`) {
+		t.Fatalf("pending answer should not render download link")
 	}
 }

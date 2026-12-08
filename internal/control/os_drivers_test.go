@@ -152,10 +152,9 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				CSRF: "tok",
 				Path: "/drivers",
 			},
-			ActiveTab:        "os",
-			OSDriversSMBHost: "omb.example.invalid",
-			OSDriverPacks:    packs,
-			OSDriverUsage:    usage,
+			ActiveTab:     "os",
+			OSDriverPacks: packs,
+			OSDriverUsage: usage,
 		})
 		body := rec.Body.String()
 		for _, want := range tc.want {
@@ -165,6 +164,9 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 		}
 		if strings.Contains(body, "os-pack-card") {
 			t.Errorf("lang=%s: unexpected legacy os-pack-card markup", tc.lang)
+		}
+		if strings.Contains(body, "os-access-bar") {
+			t.Errorf("lang=%s: unexpected legacy os-access-bar hint markup", tc.lang)
 		}
 	}
 }

@@ -4,27 +4,6 @@
 <a class="drivers-tab{{if eq .ActiveTab "os"}} is-active{{end}}" href="/drivers?tab=os">{{t "Драйверы ОС (по моделям)"}} <span class="tab-count">{{len .OSDriverPacks}}</span></a>
 </nav>
 {{if eq .ActiveTab "os"}}
-<section class="card os-access-bar">
-<div class="os-access-head">
-<div>
-<strong>{{t "Загрузка через веб-интерфейс, SMB или SFTP"}}</strong>
-<p class="hint">{{t "Папка _common применяется ко всем машинам. Остальные папки сопоставляются по шаблонам модели SMBIOS (с поддержкой *). Внутри WinPE каталог доступен как Y:\\os-drivers\\."}}</p>
-</div>
-</div>
-<div class="os-access-endpoints">
-<div class="os-endpoint">
-<span class="os-endpoint-label">SMB</span>
-<code class="mono">\\{{.OSDriversSMBHost}}\os-drivers</code>
-{{if .OSDriversSMBEnabled}}<button type="button" class="btn btn-sm os-copy-btn" data-copy="\\{{.OSDriversSMBHost}}\os-drivers" data-copied="{{t "Скопировано"}}">{{t "Копировать"}}</button>{{else}}<a class="hint" href="/storage">{{t "выключен в Хранилищах"}}</a>{{end}}
-</div>
-<div class="os-endpoint">
-<span class="os-endpoint-label">SFTP</span>
-<code class="mono">sftp://{{.OSDriversSMBHost}}:{{.OSDriversSFTPPort}}/os-drivers</code>
-{{if .OSDriversSFTPEnabled}}<button type="button" class="btn btn-sm os-copy-btn" data-copy="sftp://{{.OSDriversSMBHost}}:{{.OSDriversSFTPPort}}/os-drivers" data-copied="{{t "Скопировано"}}">{{t "Копировать"}}</button>{{else}}<a class="hint" href="/storage">{{t "выключен в Хранилищах"}}</a>{{end}}
-</div>
-</div>
-</section>
-
 <section>
 <h2>{{t "Пакеты драйверов ОС"}}</h2>
 {{if .OSDriverPacks}}

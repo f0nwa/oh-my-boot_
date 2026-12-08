@@ -52,6 +52,15 @@ For convenient uploading of large images (Windows, Strelec, Ubuntu) and unpacked
 - **Samba shares `[iso]` and `[os-drivers]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombwinpe]`, which is restricted to the PXE subnet.
 - **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb/images/iso` (root `/`) and the virtual `/os-drivers` directory (`/var/lib/omb/os-drivers`), blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
 
+### Protocols, ports, and directories
+
+| Protocol | Port (TCP) | Purpose | Address / directory |
+| --- | --- | --- | --- |
+| **SMB (Samba)** | `445` | ISO images (`/var/lib/omb/images/iso`) | `\\<server>\iso` (Windows) · `smb://<server>/iso` (macOS / Linux) |
+| **SMB (Samba)** | `445` | OS drivers (`/var/lib/omb/os-drivers`) | `\\<server>\os-drivers` (Windows) · `smb://<server>/os-drivers` (macOS / Linux) |
+| **SFTPv3** | `2022` (configurable in `1024–65535`) | ISO images (`/var/lib/omb/images/iso`) | `sftp://<login>@<server>:2022/` (root `/`) |
+| **SFTPv3** | `2022` (configurable in `1024–65535`) | OS drivers (`/var/lib/omb/os-drivers`) | `sftp://<login>@<server>:2022/os-drivers` |
+
 Administrators grant per-user permissions (`none` / `ro` / `rw`) on [System → Users](/users). Each permitted user sets their own separate file-access password (12+ characters) in [Account](/account), which also displays ready-to-copy connection addresses for Windows, macOS, and Linux.
 
 SFTP accepts up to 16 concurrent connections. If you reach the limit, close idle sessions or reduce your client’s number of parallel connections. For SFTP uploads, leave at least 512 MiB of free disk space in addition to the size of the file.

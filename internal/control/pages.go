@@ -423,10 +423,6 @@ type pageData struct {
 	OSDriverUsage          map[int64]OSDriverPackUsage
 	KnownMachineModels     []KnownMachineModel
 	KnownMachineModelsJSON string
-	OSDriversSMBHost       string
-	OSDriversSFTPPort     int
-	OSDriversSMBEnabled   bool
-	OSDriversSFTPEnabled  bool
 	InstallationHistory   *InstallationHistoryPage
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView

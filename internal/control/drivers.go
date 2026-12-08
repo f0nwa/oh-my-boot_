@@ -110,7 +110,6 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 			knownModels = models
 		}
 	}
-	smbHost, smbEnabled, sftpEnabled, sftpPort := s.osDriversAccessInfo(r.Context(), r)
 	render(w, "drivers", pageData{
 		Info:                   requestInfo(r),
 		Message:                r.URL.Query().Get("message"),
@@ -124,13 +123,9 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		OSDriverUsage:          osUsage,
 		KnownMachineModels:     knownModels,
 		KnownMachineModelsJSON: marshalKnownMachineModels(knownModels),
-		OSDriversSMBHost:       smbHost,
-		OSDriversSFTPPort:    sftpPort,
-		OSDriversSMBEnabled:  smbEnabled,
-		OSDriversSFTPEnabled: sftpEnabled,
-		Query:                query,
-		Sort:                 sortBy,
-		Dir:                  dir,
+		Query:                  query,
+		Sort:                   sortBy,
+		Dir:                    dir,
 	})
 }
 

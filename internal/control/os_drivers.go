@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -566,20 +565,4 @@ func writeOSDriverImportError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
-}
-
-func (s *Server) osDriversAccessInfo(ctx context.Context, r *http.Request) (host string, smbEnabled bool, sftpEnabled bool, sftpPort int) {
-	host = r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil && h != "" {
-		host = h
-	}
-	sftpPort = 2022
-	if fs, err := s.Store.FileServerSettings(ctx); err == nil {
-		smbEnabled = fs.SMBEnabled
-		sftpEnabled = fs.SFTPEnabled
-		if fs.SFTPPort > 0 {
-			sftpPort = fs.SFTPPort
-		}
-	}
-	return host, smbEnabled, sftpEnabled, sftpPort
 }

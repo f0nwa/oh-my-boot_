@@ -446,19 +446,6 @@
     });
   }
 
-  // Copy SMB/SFTP address buttons.
-  document.querySelectorAll('.os-copy-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var text = btn.dataset.copy || '';
-      if (!text || !navigator.clipboard) return;
-      navigator.clipboard.writeText(text).then(function () {
-        var orig = btn.textContent;
-        btn.textContent = btn.dataset.copied || 'Copied';
-        setTimeout(function () { btn.textContent = orig; }, 1500);
-      });
-    });
-  });
-
   // ===================== PACK DETAIL PAGE (/drivers/os/{id}) =====================
   var editCommon = document.getElementById('os-driver-edit-common');
   var editPatternsWrap = document.getElementById('os-driver-edit-patterns-wrap');

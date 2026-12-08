@@ -1845,7 +1845,6 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-model-picker-body{max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
 .os-model-picker-group-title{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 6px}
 .os-model-picker-list{display:flex;flex-wrap:wrap;gap:6px}
-.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
 .os-upload-dialog{width:min(660px,calc(100vw - 32px))}
 .os-dlg-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 14px}
 .os-dlg-tab{display:inline-flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text-2);padding:9px 12px;margin:0 0 -1px;min-height:0;cursor:pointer;font-size:13px;font-weight:400}
@@ -1870,8 +1869,11 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 @media (max-width:860px){.os-pack-props-grid,.os-contents-split{grid-template-columns:1fr}}
 @media (max-width:600px){.os-upload-grid-2{grid-template-columns:1fr}}
 .os-suggest-list{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
-.os-model-suggest-btn{cursor:pointer;border:1px solid var(--line-strong);background:transparent}
-.os-model-suggest-btn:hover{border-color:var(--accent);color:var(--accent)}
+.os-suggest-list .hint{margin:0}
+.os-suggest-list .btn,.os-model-picker-list .btn{margin-top:0;min-height:26px;padding:0 9px;font-size:12px}
+button.os-model-suggest-btn{display:inline-flex;align-items:center;justify-content:center;min-height:26px;margin:0;padding:3px 8px;border-radius:4px;border:1px solid var(--line-strong);background:var(--chip);color:var(--text-2);font-size:12px;font-weight:400;line-height:1.25;cursor:pointer}
+button.os-model-suggest-btn:hover{border-color:var(--accent);color:var(--accent);background:var(--chip)}
+button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
 .os-upload-progress{margin-top:10px}
 .os-progress-track{height:6px;border-radius:4px;background:var(--chip);overflow:hidden}
 .os-progress-bar{height:100%;width:0%;background:var(--accent);transition:width .15s linear}

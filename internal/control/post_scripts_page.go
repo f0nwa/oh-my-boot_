@@ -43,8 +43,10 @@ type postScriptRow struct {
 	ShortSHA      string
 	Lines         int
 	Bytes         int
-	UpdatedAt     time.Time
-	UpdatedAtText string
+	Author        string
+	CreatedAt     time.Time
+	UpdatedBy     string
+	EditedAt      time.Time
 	Usages        []postScriptUsageRow
 	OutdatedCount int
 	LocalCount    int
@@ -128,7 +130,13 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 		linksByScript[l.PostScriptID] = append(linksByScript[l.PostScriptID], l)
 	}
 
-	loc := serverLocation()
+	userNames := map[int64]string{}
+	if users, err := s.Store.Users(ctx); err == nil {
+		for _, u := range users {
+			userNames[u.ID] = u.Username
+		}
+	}
+
 	show := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("show")))
 	switch show {
 	case "windows", "ubuntu", "outdated":
@@ -239,10 +247,18 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 			osLabel = "Ubuntu"
 		}
 		phaseLabel := postScriptPhaseLabel(ps.OSKind, ps.Phase)
+		author := userNames[ps.CreatedBy]
+		var updatedBy string
+		var editedAt time.Time
+		if !ps.UpdatedAt.IsZero() && (ps.CreatedAt.IsZero() || ps.UpdatedAt.After(ps.CreatedAt.Add(time.Second))) {
+			editedAt = ps.UpdatedAt
+			updatedBy = userNames[ps.UpdatedBy]
+		}
 		if query != "" {
 			fields := []string{
 				ps.Name, ps.Description, ps.ScriptType, "." + ps.ScriptType,
 				ps.Content, ps.OSKind, osLabel, ps.Phase, phaseLabel, translate(langEN, phaseLabel),
+				author, updatedBy,
 			}
 			for _, u := range usages {
 				fields = append(fields, u.Title, fmt.Sprintf("#%d", u.AnswerID))
@@ -271,8 +287,10 @@ func (s *Server) postScriptsPage(w http.ResponseWriter, r *http.Request) {
 			ShortSHA:      shortSHA,
 			Lines:         lines,
 			Bytes:         len(ps.Content),
-			UpdatedAt:     ps.UpdatedAt,
-			UpdatedAtText: ps.UpdatedAt.In(loc).Format("02.01.2006 15:04"),
+			Author:        author,
+			CreatedAt:     ps.CreatedAt,
+			UpdatedBy:     updatedBy,
+			EditedAt:      editedAt,
 			Usages:        usages,
 			OutdatedCount: outdatedCount,
 			LocalCount:    localCount,

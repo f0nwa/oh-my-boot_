@@ -149,7 +149,9 @@ func TestDriversPageShowsAuthorCardAndProperties(t *testing.T) {
 
 	body := libraryGet(t, s, "/drivers")
 	for _, want := range []string{
-		`>Автор</a></th>`,
+		`>Создана</a></th>`,
+		`answer-time-cell`,
+		`<span class="answer-who">vlad</span>`,
 		`data-driver-config-open="1"`,
 		`id="driver-config-dialog-1"`,
 		`action="/drivers/configs/1/title"`,
@@ -166,6 +168,9 @@ func TestDriversPageShowsAuthorCardAndProperties(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("drivers page missing %q", want)
 		}
+	}
+	if strings.Contains(body, `2026-10-20 12:00`) {
+		t.Fatalf("drivers page should format config created date as DD.MM.YYYY HH:MM, not YYYY-MM-DD")
 	}
 
 	// Observer sees properties card without edit form or delete button.

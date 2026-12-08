@@ -191,6 +191,16 @@ func sortDriverConfigs(configs []DriverConfig, usage driverUsage, sortBy, dir st
 			}
 			return configs[i].ID < configs[j].ID
 		})
+	case "created":
+		sort.SliceStable(configs, func(i, j int) bool {
+			if c := compareTimes(configs[i].CreatedAt, configs[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(configs[i].Author, configs[j].Author, desc); c != 0 {
+				return c < 0
+			}
+			return configs[i].ID < configs[j].ID
+		})
 	case "author":
 		sort.SliceStable(configs, func(i, j int) bool {
 			if c := compareStrings(configs[i].Author, configs[j].Author, desc); c != 0 {

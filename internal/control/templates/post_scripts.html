@@ -39,7 +39,8 @@
         <th class="col-mid">{{t "ОС / Тип"}}</th>
         <th class="col-mid">{{t "Этап"}}</th>
         <th class="col-mid">{{t "Где используется"}}</th>
-        <th class="col-mid">{{t "Обновлён"}}</th>
+        <th class="col-mid">{{t "Создан"}}</th>
+        <th class="col-mid">{{t "Изменён"}}</th>
         <th class="col-right">{{t "Действия"}}</th>
       </tr>
     </thead>
@@ -66,7 +67,8 @@
           <span class="muted">{{t "Не используется"}}</span>
           {{end}}
         </td>
-        <td class="col-mid nowrap mono">{{.UpdatedAtText}}</td>
+        <td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .CreatedAt "Actor" .Author "EmptyDash" false)}}</td>
+        <td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .EditedAt "Actor" .UpdatedBy "EmptyDash" true)}}</td>
         <td class="col-right">
           <div class="row-actions-group">
             {{if and $p.CanEdit .OutdatedCount}}

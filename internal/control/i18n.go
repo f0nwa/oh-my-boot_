@@ -544,6 +544,7 @@ var englishMessages = map[string]string{
 	"Не проверен":                                            "Not validated",
 	"Выбор диска вручную":                                    "Manual disk selection",
 	"Создан":                                                 "Created",
+	"Создана":                                                "Created",
 	"Не редактировался":                                      "Not edited",
 	"Последнее изменение":                                    "Last edited",
 	"Создать файл Ubuntu":                                    "Create Ubuntu file",

@@ -3,7 +3,7 @@
 <div class="page-head">
 <div>
 <h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></h1>
-<p class="lead"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if .OSDriverPack.Author}} · {{t "Автор:"}} {{.OSDriverPack.Author}}{{end}}</p>
+{{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
 {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}

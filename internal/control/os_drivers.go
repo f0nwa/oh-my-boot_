@@ -312,6 +312,7 @@ func (s *Server) osDriverPackUpdateMetadata(w http.ResponseWriter, r *http.Reque
 		log.Printf("oh my boot_: sync OS drivers policy after metadata update: %v", err)
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.update", "ok", fmt.Sprintf("id=%d slug=%s common=%v patterns=%d", pack.ID, pack.Slug, pack.IsCommon, len(pack.ModelPatterns)))
+	s.InvalidateResourceAuthorsCache()
 	msg := "Настройки пакета драйверов ОС сохранены"
 	if normalizeLanguage(info.User.Language) == "en" {
 		msg = "OS driver pack settings saved"
@@ -358,11 +359,13 @@ func (s *Server) osDriverPackPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models, _ := osStore.KnownMachineModels(r.Context())
+	authors := s.resourceAuthors(r.Context())
 	render(w, "os_driver_pack", pageData{
 		Info:                   info,
 		Message:                r.URL.Query().Get("message"),
 		Error:                  r.URL.Query().Get("error"),
 		OSDriverPack:           pack,
+		OSDriverEdited:         authors.OSDriverPackEdited,
 		KnownMachineModels:     models,
 		KnownMachineModelsJSON: marshalKnownMachineModels(models),
 	})
@@ -438,6 +441,7 @@ func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
 	}
 	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.add_items", "ok", fmt.Sprintf("id=%d slug=%s subdir=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, subdir, updated.INFCount, updated.FileCount, updated.SizeBytes))
+	s.InvalidateResourceAuthorsCache()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
@@ -488,6 +492,7 @@ func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request)
 	}
 	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_items", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(names, ","), updated.INFCount, updated.FileCount, updated.SizeBytes))
+	s.InvalidateResourceAuthorsCache()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,

@@ -121,6 +121,7 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		ActiveTab:              activeTab,
 		OSDriverPacks:          osPacks,
 		OSDriverUsage:          osUsage,
+		OSDriverEdited:         authors.OSDriverPackEdited,
 		KnownMachineModels:     knownModels,
 		KnownMachineModelsJSON: marshalKnownMachineModels(knownModels),
 		Query:                  query,

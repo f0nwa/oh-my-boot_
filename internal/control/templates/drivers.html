@@ -29,8 +29,8 @@
 <h2>{{t "Пакеты драйверов ОС"}}</h2>
 {{if .OSDriverPacks}}
 <div class="toolbar"><form class="search" data-os-driver-search><label for="os-driver-q" class="sr-only">{{t "Поиск"}}</label><input id="os-driver-q" type="search" placeholder="{{t "Название, папка, модель SMBIOS или автор"}}" autocomplete="off"></form></div>
-<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr><th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Автор"}}</th><th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th></tr></thead><tbody>
-{{range .OSDriverPacks}}
+<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr><th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Где применяется"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Автор"}}</th><th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th></tr></thead><tbody>
+{{range .OSDriverPacks}}{{$u := index $.OSDriverUsage .ID}}
 <tr data-os-driver-row>
 <td>
 <a class="image-name-link" href="/drivers/os/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</a>
@@ -43,6 +43,9 @@
 <td class="col-mid nowrap">
 <span class="mono iso-size-main{{if not .SizeBytes}} muted{{end}}">{{size .SizeBytes}}</span>
 <small class="driver-meta">{{.INFCount}} INF · {{.FileCount}} {{t "файлов"}}</small>
+</td>
+<td class="col-mid nowrap">
+{{if $u.Manual}}{{range $u.Manual}}<div><a class="os-use-link" href="/installations/{{.ID}}/edit">{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}</a></div>{{end}}<small class="driver-meta">{{t "вручную"}}{{if $u.AutoCount}} · {{t "авто:"}} {{$u.AutoCount}}{{end}}</small>{{else if $u.AutoCount}}<span class="chip">{{t "Авто"}} · {{$u.AutoCount}} {{t "загр."}}</span>{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
 </td>
 <td class="col-mid nowrap"><span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></td>
 <td class="col-mid nowrap">{{if .Author}}{{.Author}}{{else}}<span class="muted">—</span>{{end}}</td>

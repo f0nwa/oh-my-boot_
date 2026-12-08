@@ -38,6 +38,43 @@ func (s *Server) osDriverAPI() OSDriverAPI {
 	return nil
 }
 
+// OSDriverUseRef links an OS driver pack to a Windows installation that selects it manually.
+type OSDriverUseRef struct {
+	ID    int64
+	Title string
+}
+
+// OSDriverPackUsage summarizes where one OS driver pack is used across installations.
+type OSDriverPackUsage struct {
+	Manual    []OSDriverUseRef
+	AutoCount int
+}
+
+func buildOSDriverPackUsage(packs []OSDriverPack, installations []Installation) map[int64]OSDriverPackUsage {
+	out := make(map[int64]OSDriverPackUsage, len(packs))
+	manualByPack := make(map[int64][]OSDriverUseRef)
+	autoCount := 0
+	for _, inst := range installations {
+		switch inst.OSDriversMode {
+		case OSDriversModeAuto:
+			autoCount++
+		case OSDriversModeManual:
+			ref := OSDriverUseRef{ID: inst.ID, Title: inst.Title}
+			for _, pid := range inst.OSDriverPackIDs {
+				manualByPack[pid] = append(manualByPack[pid], ref)
+			}
+		}
+	}
+	for _, p := range packs {
+		u := OSDriverPackUsage{Manual: manualByPack[p.ID]}
+		if p.IsCommon || len(p.ModelPatterns) > 0 {
+			u.AutoCount = autoCount
+		}
+		out[p.ID] = u
+	}
+	return out
+}
+
 // SyncOSDriversPolicy pushes the current OS driver packs and per-installation bindings to omb-boot.
 func (s *Server) SyncOSDriversPolicy(ctx context.Context) error {
 	if s == nil || s.Boot == nil {

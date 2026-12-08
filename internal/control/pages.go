@@ -420,6 +420,7 @@ type pageData struct {
 	ActiveTab              string
 	OSDriverPacks          []OSDriverPack
 	OSDriverPack           OSDriverPack
+	OSDriverUsage          map[int64]OSDriverPackUsage
 	KnownMachineModels     []KnownMachineModel
 	KnownMachineModelsJSON string
 	OSDriversSMBHost       string

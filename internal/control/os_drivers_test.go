@@ -83,7 +83,20 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			SizeBytes:     1500000000,
 			Author:        "operator",
 		},
+		{
+			ID:         3,
+			Slug:       "HP_Unused",
+			Title:      "HP Unused",
+			SourceKind: "web",
+			Author:     "admin",
+		},
 	}
+	usage := buildOSDriverPackUsage(packs, []Installation{
+		{ID: 10, Title: "Win11 Auto", OSDriversMode: OSDriversModeAuto},
+		{ID: 11, Title: "Win11 Auto 2", OSDriversMode: OSDriversModeAuto},
+		{ID: 12, Title: "Win11 Dell Manual", OSDriversMode: OSDriversModeManual, OSDriverPackIDs: []int64{2}},
+		{ID: 13, Title: "Win11 Off", OSDriversMode: OSDriversModeOff},
+	})
 
 	for _, tc := range []struct {
 		lang string
@@ -97,11 +110,16 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<th>Пакет</th>`,
 				`<th>Модели SMBIOS</th>`,
 				`<th class="col-mid">Состав</th>`,
+				`<th class="col-mid">Где применяется</th>`,
 				`<th class="col-mid">Источник</th>`,
 				`<th class="col-mid">Автор</th>`,
 				`data-os-driver-row`,
 				`Y:\os-drivers\_common`,
 				`Y:\os-drivers\Dell_Latitude_5440`,
+				`Авто · 2 загр.`,
+				`href="/installations/12/edit">Win11 Dell Manual</a>`,
+				`вручную · авто: 2`,
+				`Не используется`,
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Веб</span>`,
 				`<td class="col-mid nowrap">operator</td>`,
@@ -116,8 +134,11 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<th>Package</th>`,
 				`<th>SMBIOS models</th>`,
 				`<th class="col-mid">Contents</th>`,
+				`<th class="col-mid">Where used</th>`,
 				`<th class="col-mid">Source</th>`,
 				`<th class="col-mid">Author</th>`,
+				`Auto · 2 entries`,
+				`manual · auto: 2`,
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Web</span>`,
 				`Open pack`,
@@ -134,6 +155,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			ActiveTab:        "os",
 			OSDriversSMBHost: "omb.example.invalid",
 			OSDriverPacks:    packs,
+			OSDriverUsage:    usage,
 		})
 		body := rec.Body.String()
 		for _, want := range tc.want {

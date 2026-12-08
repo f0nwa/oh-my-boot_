@@ -2103,6 +2103,15 @@ dialog.code-editor-dialog::backdrop{background:rgba(10,12,15,.65)}
 .ed-code-actions .btn{margin:0}
 .ed-scripts-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
 .ed-scripts-bar .btn{margin:0}
+.ed-scripts-empty{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px;border:1px solid var(--line);border-radius:8px;background:transparent}
+.ed-scripts-empty-text strong{display:block;color:var(--text);font-size:13px;font-weight:500}
+.ed-scripts-empty-text span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.ed-scripts-empty-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ed-scripts-empty-actions .btn{margin:0}
+.ed-row-del{width:30px;height:30px;min-height:30px;margin:1px 0 0;padding:0;border-color:transparent;background:transparent;color:var(--muted);font-size:16px;line-height:1}
+.ed-row-del:hover{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.ed-scripts-undo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;padding:7px 10px;border:1px solid var(--draft-line);border-radius:6px;background:var(--draft-bg);color:var(--accent-ink);font-size:12px}
+.ed-scripts-undo .btn{margin:0}
 .ed-scripts-compact textarea[name$=".Content"]{display:none}
 .sc-name-input{width:100%;min-height:32px;font-weight:500}
 .ps-name-main{font-weight:500;color:var(--text)}

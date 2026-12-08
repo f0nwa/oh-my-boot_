@@ -54,19 +54,45 @@
     else if (bounds.right > right) scroller.scrollLeft += bounds.right - right;
   });
 
-  // New list rows: copy the last row with the next number, emptied.
+  // Scripts empty state & undo helpers.
+  var scriptsPath = 'ScriptSettings.Scripts';
+  var scriptsTable = form.querySelector('table[data-rows="' + scriptsPath + '"]');
+  var scriptsUndoBar = document.getElementById('ed-scripts-undo');
+  var deletedScript = null;
+
+  function clearScriptsUndo() {
+    deletedScript = null;
+    if (scriptsUndoBar) scriptsUndoBar.hidden = true;
+  }
+
+  function syncScriptsEmptyState() {
+    if (!scriptsTable) return;
+    var hasRows = scriptsTable.querySelectorAll('tr[data-row]').length > 0;
+    var emptyEl = form.querySelector('[data-scripts-empty]');
+    var barEl = form.querySelector('[data-scripts-bar]');
+    var wrapEl = form.querySelector('[data-scripts-table-wrap]');
+    var addEl = form.querySelector('[data-scripts-add]');
+    if (emptyEl) emptyEl.hidden = hasRows;
+    if (barEl) barEl.hidden = !hasRows;
+    if (wrapEl) wrapEl.hidden = !hasRows;
+    if (addEl) addEl.hidden = !hasRows;
+  }
+
+  // New list rows: copy template or last row with the next number, emptied.
   function addRow(path) {
     var table = form.querySelector('table[data-rows="' + path + '"]');
     if (!table) return null;
     var rows = table.querySelectorAll('tr[data-row]');
-    var last = rows[rows.length - 1];
+    var tpl = form.querySelector('template[data-row-template="' + path + '"]');
+    var source = (tpl && tpl.content && tpl.content.firstElementChild) ? tpl.content.firstElementChild : rows[rows.length - 1];
+    if (!source) return null;
     var prefix = path + '.';
     var max = -1;
     table.querySelectorAll('[name^="' + prefix + '"]').forEach(function (el) {
       var n = parseInt(el.name.slice(prefix.length), 10);
       if (n > max) max = n;
     });
-    var row = last.cloneNode(true);
+    var row = source.cloneNode(true);
     row.querySelectorAll('[name]').forEach(function (el) {
       var rest = el.name.slice(prefix.length);
       el.name = prefix + (max + 1) + rest.slice(rest.indexOf('.'));
@@ -77,7 +103,14 @@
     row.querySelectorAll('[data-loaded],[data-script-meta],[data-ps-badge]').forEach(function (el) { el.textContent = ''; });
     row.querySelectorAll('[data-ps-row-update],[data-ps-row-save]').forEach(function (el) { el.hidden = true; });
     row.querySelectorAll('input[type=file]').forEach(function (el) { el.value = ''; });
-    last.parentNode.appendChild(row);
+    row.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
+    row.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+    var parent = (rows.length > 0 && rows[rows.length - 1].parentNode) ? rows[rows.length - 1].parentNode : (table.tBodies[0] || table);
+    parent.appendChild(row);
+    if (path === scriptsPath) {
+      clearScriptsUndo();
+      syncScriptsEmptyState();
+    }
     return row;
   }
   form.querySelectorAll('[data-add]').forEach(function (b) {
@@ -88,6 +121,63 @@
       var first = row.querySelector('input,textarea');
       if (first) first.focus();
     });
+  });
+
+  form.addEventListener('click', function (e) {
+    var delBtn = e.target.closest('[data-script-delete]');
+    if (delBtn && scriptsTable) {
+      var row = delBtn.closest('tr[data-row]');
+      if (!row) return;
+      var nameIn = row.querySelector('input[name$=".Name"]');
+      var contentIn = row.querySelector('textarea[name$=".Content"]');
+      var nameVal = nameIn ? nameIn.value.trim() : '';
+      var contentVal = contentIn ? contentIn.value.trim() : '';
+      var parent = row.parentNode;
+      var nextSibling = row.nextSibling;
+      row.remove();
+      if (scriptsUndoBar && (nameVal || contentVal)) {
+        deletedScript = { row: row, parent: parent, nextSibling: nextSibling };
+        var txt = scriptsUndoBar.querySelector('[data-undo-text]');
+        if (txt) {
+          var namedTpl = scriptsUndoBar.dataset.removedNamed || '%s';
+          var unnamedTpl = scriptsUndoBar.dataset.removedUnnamed || '';
+          txt.textContent = nameVal ? namedTpl.replace('%s', nameVal) : unnamedTpl;
+        }
+        scriptsUndoBar.hidden = false;
+      } else {
+        clearScriptsUndo();
+      }
+      syncScriptsEmptyState();
+      document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
+      schedule();
+      return;
+    }
+    var undoBtn = e.target.closest('[data-scripts-undo]');
+    if (undoBtn && deletedScript) {
+      if (deletedScript.nextSibling && deletedScript.nextSibling.parentNode === deletedScript.parent) {
+        deletedScript.parent.insertBefore(deletedScript.row, deletedScript.nextSibling);
+      } else if (deletedScript.parent) {
+        deletedScript.parent.appendChild(deletedScript.row);
+      }
+      clearScriptsUndo();
+      syncScriptsEmptyState();
+      document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
+      schedule();
+    }
+  });
+
+  document.addEventListener('omb:scripts-updated', function () {
+    if (!scriptsTable) return;
+    var removedAny = false;
+    scriptsTable.querySelectorAll('tr[data-row]').forEach(function (row) {
+      var rm = row.querySelector('input[type="checkbox"][name$=".remove"]');
+      if (rm && rm.checked) {
+        row.remove();
+        removedAny = true;
+      }
+    });
+    syncScriptsEmptyState();
+    if (removedAny) schedule();
   });
 
   // Script files: the encoding by the byte order mark, else UTF-8 if the
@@ -118,6 +208,19 @@
   }
   form.addEventListener('change', function (e) {
     var input = e.target;
+    if (input.matches('[data-script-file-empty]') && input.files.length) {
+      var emptyFiles = Array.prototype.slice.call(input.files);
+      Promise.all(emptyFiles.map(function (f) { return f.arrayBuffer(); })).then(function (buffers) {
+        buffers.forEach(function (buffer, i) {
+          var target = addRow(scriptsPath);
+          if (target) fillScript(target, emptyFiles[i], decodeScript(buffer));
+        });
+        input.value = '';
+        syncScriptsEmptyState();
+        schedule();
+      });
+      return;
+    }
     if (!input.matches('[data-script-file]') || !input.files.length) return;
     var row = input.closest('tr[data-row]');
     var path = row.closest('table[data-rows]').dataset.rows;
@@ -203,6 +306,7 @@
   form.addEventListener('change', function (e) { if (e.target.matches('[data-variant]')) syncVariants(); schedule(); });
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+  syncScriptsEmptyState();
   window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
 })();

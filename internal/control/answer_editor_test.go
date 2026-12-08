@@ -264,3 +264,42 @@ func TestEditorEnglishPageHasNoRussian(t *testing.T) {
 		t.Errorf("opened file page has Russian text %q", found)
 	}
 }
+
+func TestEditorScriptsEmptyStateAndDeleteButton(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+	body := editorGet(s, "/answers/editor").Body.String()
+	if !strings.Contains(body, `data-scripts-empty`) || !strings.Contains(body, "Скрипты не добавлены") {
+		t.Fatal("expected scripts empty state block on new editor")
+	}
+	if !strings.Contains(body, `<template data-row-template="ScriptSettings.Scripts">`) {
+		t.Fatal("expected script row template for zero-row initialization")
+	}
+	if !strings.Contains(body, `data-scripts-table-wrap hidden><table class="ed-table" data-rows="ScriptSettings.Scripts"><thead>`) {
+		t.Fatal("expected scripts table wrap to start hidden when there are no scripts")
+	}
+	if !strings.Contains(body, `<tbody></tbody></table>`) {
+		t.Fatal("expected empty tbody when there are no scripts")
+	}
+
+	// When a script is present, the table is shown and includes the × delete button.
+	form := labForm()
+	form.Set("section", "scripts")
+	form.Set("ScriptSettings.Scripts.0.Name", "Setup RDP")
+	form.Set("ScriptSettings.Scripts.0.Content", "Write-Host ok")
+	form.Set("ScriptSettings.Scripts.0.Phase", "System")
+	form.Set("ScriptSettings.Scripts.0.Type", "Ps1")
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	if !strings.Contains(posted, `data-scripts-table-wrap><table class="ed-table" data-rows="ScriptSettings.Scripts">`) {
+		t.Fatal("expected scripts table wrap to be visible when scripts exist")
+	}
+	if !strings.Contains(posted, `data-script-delete`) {
+		t.Fatal("expected × delete button on script row")
+	}
+
+	// English localization check.
+	sEN, _, _ := editorServer("admin", "en")
+	bodyEN := editorGet(sEN, "/answers/editor").Body.String()
+	if !strings.Contains(bodyEN, "No scripts added") {
+		t.Fatal("expected English scripts empty state text")
+	}
+}

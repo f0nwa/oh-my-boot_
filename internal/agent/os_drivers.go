@@ -33,7 +33,205 @@ var (
 	ErrOSDriverPackTooLarge  = errors.New("OS driver pack exceeds size or file count limit")
 	ErrOSDriverPackEmpty     = errors.New("OS driver pack contains no INF driver files")
 	ErrOSDriverUnsafeArchive = errors.New("OS driver pack contains unsafe path or symlink")
+	ErrInvalidOSDriverExport = errors.New("invalid OS driver export request")
+	ErrOSDriverExportMissing = errors.New("OS driver pack or entry not found")
+	ErrOSDriverExportEmpty   = errors.New("OS driver export contains no files")
 )
+
+const maxOSDriverExportItems = 256
+
+// OSDriverExportItem selects either an entire OS driver pack (Entry == "") or
+// a single top-level subfolder/file inside that pack for streaming ZIP export.
+type OSDriverExportItem struct {
+	Slug  string `json:"slug"`
+	Entry string `json:"entry,omitempty"`
+}
+
+type preparedOSDriverFile struct {
+	diskPath    string
+	archivePath string
+	modTime     time.Time
+}
+
+// PreparedOSDriverExport holds a validated file list ready for streaming ZIP export.
+type PreparedOSDriverExport struct {
+	files []preparedOSDriverFile
+}
+
+// PrepareExport validates the requested OS driver packs/entries and collects
+// all regular non-symlink files to stream into a ZIP archive.
+func (m *OSDriverManager) PrepareExport(ctx context.Context, items []OSDriverExportItem) (*PreparedOSDriverExport, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 || len(items) > maxOSDriverExportItems {
+		return nil, ErrInvalidOSDriverExport
+	}
+	root := m.root()
+	if !filepath.IsAbs(root) {
+		return nil, fmt.Errorf("OS drivers root must be absolute")
+	}
+	rootInfo, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrOSDriverExportMissing
+	}
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("OS drivers root is unavailable")
+	}
+
+	seen := make(map[string]bool, len(items))
+	var files []preparedOSDriverFile
+	single := len(items) == 1
+
+	for _, raw := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		slug := strings.TrimSpace(raw.Slug)
+		entry := strings.TrimSpace(raw.Entry)
+		if !ValidOSDriverSlug(slug) {
+			return nil, ErrInvalidOSDriverExport
+		}
+		if entry != "" && !validOSDriverEntryName(entry) {
+			return nil, ErrInvalidOSDriverExport
+		}
+		dedupKey := strings.ToLower(slug) + "\x00" + strings.ToLower(entry)
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+
+		packDir := filepath.Join(root, slug)
+		pInfo, err := os.Lstat(packDir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrOSDriverExportMissing
+		}
+		if err != nil || !pInfo.IsDir() || pInfo.Mode()&os.ModeSymlink != 0 {
+			return nil, ErrOSDriverExportMissing
+		}
+
+		targetPath := packDir
+		archivePrefix := slug
+		if entry != "" {
+			targetPath = filepath.Join(packDir, entry)
+			tInfo, err := os.Lstat(targetPath)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, ErrOSDriverExportMissing
+			}
+			if err != nil || tInfo.Mode()&os.ModeSymlink != 0 {
+				return nil, ErrOSDriverExportMissing
+			}
+			if tInfo.Mode().IsRegular() {
+				archName := entry
+				if !single {
+					archName = slug + "/" + entry
+				}
+				files = append(files, preparedOSDriverFile{
+					diskPath:    targetPath,
+					archivePath: archName,
+					modTime:     tInfo.ModTime().UTC(),
+				})
+				continue
+			}
+			if !tInfo.IsDir() {
+				return nil, ErrOSDriverExportMissing
+			}
+			if single {
+				archivePrefix = entry
+			} else {
+				archivePrefix = slug + "/" + entry
+			}
+		}
+
+		walkErr := filepath.WalkDir(targetPath, func(p string, d fs.DirEntry, wErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if wErr != nil {
+				return wErr
+			}
+			if p == targetPath {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			rel, err := filepath.Rel(targetPath, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if isIgnoredOSDriverEntry(relSlash) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			info, err := os.Lstat(p)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			files = append(files, preparedOSDriverFile{
+				diskPath:    p,
+				archivePath: archivePrefix + "/" + relSlash,
+				modTime:     info.ModTime().UTC(),
+			})
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+
+	if len(files) == 0 {
+		return nil, ErrOSDriverExportEmpty
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].archivePath < files[j].archivePath
+	})
+	return &PreparedOSDriverExport{files: files}, nil
+}
+
+// Stream writes all prepared files into dst as a streaming ZIP archive using
+// Store (uncompressed) so multi-gigabyte driver packs stream at disk speed.
+func (e *PreparedOSDriverExport) Stream(ctx context.Context, dst io.Writer) error {
+	zw := zip.NewWriter(dst)
+	for _, item := range e.files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		st, err := os.Lstat(item.diskPath)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(item.diskPath)
+		if err != nil {
+			return err
+		}
+		hdr := &zip.FileHeader{
+			Name:     item.archivePath,
+			Method:   zip.Store,
+			Modified: item.modTime,
+		}
+		out, err := zw.CreateHeader(hdr)
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, f)
+		closeErr := f.Close()
+		if copyErr != nil || closeErr != nil {
+			return errors.Join(copyErr, closeErr)
+		}
+	}
+	return zw.Close()
+}
 
 // OSDriverPackScan describes one top-level folder under /var/lib/omb/os-drivers.
 type OSDriverPackScan struct {

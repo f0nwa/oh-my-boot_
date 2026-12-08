@@ -110,6 +110,13 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 			knownModels = models
 		}
 	}
+	osHasFiles := false
+	for _, p := range osPacks {
+		if p.FileCount > 0 {
+			osHasFiles = true
+			break
+		}
+	}
 	render(w, "drivers", pageData{
 		Info:                   requestInfo(r),
 		Message:                r.URL.Query().Get("message"),
@@ -122,6 +129,7 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		OSDriverPacks:          osPacks,
 		OSDriverUsage:          osUsage,
 		OSDriverEdited:         authors.OSDriverPackEdited,
+		OSDriversHasFiles:      osHasFiles,
 		KnownMachineModels:     knownModels,
 		KnownMachineModelsJSON: marshalKnownMachineModels(knownModels),
 		Query:                  query,

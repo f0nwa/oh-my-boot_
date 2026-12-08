@@ -6,6 +6,7 @@
 {{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
+{{if ne .Info.User.Role "observer"}}<a id="os-pack-download-btn" class="btn" href="/drivers/os/{{.OSDriverPack.ID}}/export" download{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>{{end}}
 {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
 {{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "+ Добавить драйверы"}}</button>{{end}}
 </div>
@@ -54,8 +55,10 @@
 <section class="os-pack-contents-section" id="os-pack-contents-root"
   data-pack-id="{{.OSDriverPack.ID}}"
   data-pack-slug="{{.OSDriverPack.Slug}}"
+  data-can-export="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
   data-can-delete="{{if eq .Info.User.Role "admin"}}1{{else}}0{{end}}"
   data-csrf="{{.Info.CSRF}}"
+  data-txt-download="{{t "Скачать ZIP"}}"
   data-txt-loading="{{t "Загрузка состава пакета..."}}"
   data-txt-error="{{t "Не удалось загрузить состав пакета"}}"
   data-txt-retry="{{t "Повторить"}}"

@@ -422,6 +422,7 @@ type pageData struct {
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
 	OSDriverEdited         map[int64]ResourceEdit
+	OSDriversHasFiles      bool
 	KnownMachineModels     []KnownMachineModel
 	KnownMachineModelsJSON string
 	InstallationHistory   *InstallationHistoryPage

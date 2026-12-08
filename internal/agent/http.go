@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"omb/internal/drivers"
 	"omb/internal/nfsstorage"
@@ -1073,6 +1074,36 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("POST /os-drivers/export", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Items []OSDriverExportItem `json:"items"`
+		}
+		if !decodeAgentRequest(w, r, &req, 256<<10) {
+			return
+		}
+		exp, err := manager.PrepareExport(r.Context(), req.Items)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverExport):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrOSDriverExportMissing), errors.Is(err, ErrOSDriverExportEmpty):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			default:
+				http.Error(w, "OS driver export unavailable: "+err.Error(), http.StatusServiceUnavailable)
+			}
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+		w.Header().Set("Content-Type", "application/zip")
+		if err := exp.Stream(r.Context(), w); err != nil {
+			log.Printf("OS driver export stream failed: %v", err)
+			panic(http.ErrAbortHandler)
+		}
 	})
 	mux.HandleFunc("DELETE /os-drivers/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {

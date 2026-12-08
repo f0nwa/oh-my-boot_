@@ -1216,6 +1216,7 @@ type OSDriverAPI interface {
 	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error)
 	DeleteOSDriverPack(ctx context.Context, slug string) error
+	ExportOSDrivers(ctx context.Context, items []agent.OSDriverExportItem) (io.ReadCloser, error)
 }
 
 var _ OSDriverAPI = (*AgentClient)(nil)
@@ -1342,6 +1343,33 @@ func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
 	return localCall(ctx, client, http.MethodDelete, "/os-drivers/"+url.PathEscape(slug), nil, nil)
+}
+
+func (c *AgentClient) ExportOSDrivers(ctx context.Context, items []agent.OSDriverExportItem) (io.ReadCloser, error) {
+	body, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/os-drivers/export", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Transport: c.http.Transport}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode == http.StatusNotFound {
+		_ = res.Body.Close()
+		return nil, os.ErrNotExist
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("OS driver export: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	return res.Body, nil
 }
 
 // SecureBootAgentAPI is the Agent interface for custom Secure Boot signing and verification.

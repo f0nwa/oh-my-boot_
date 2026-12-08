@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/boot"
@@ -570,4 +573,179 @@ func writeOSDriverImportError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
+}
+
+func osDriverExportContentDisposition(baseName string, now time.Time, multi bool) string {
+	if multi {
+		return fmt.Sprintf(`attachment; filename="omb-os-drivers-%s.zip"`, now.Format("2006-01-02"))
+	}
+	cleaned := strings.TrimSpace(baseName)
+	cleaned = strings.Map(func(r rune) rune {
+		if r < 0x20 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '-'
+		}
+		return r
+	}, cleaned)
+	cleaned = strings.Trim(cleaned, " .-")
+	if cleaned == "" {
+		cleaned = "os-drivers"
+	}
+	if isSafeASCIIFilename(cleaned) {
+		return fmt.Sprintf(`attachment; filename="%s.zip"`, cleaned)
+	}
+	return fmt.Sprintf(`attachment; filename="os-drivers.zip"; filename*=UTF-8''%s`, rfc5987Encode(cleaned+".zip"))
+}
+
+func (s *Server) osDriversExportAll(w http.ResponseWriter, r *http.Request) {
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		http.Error(w, "Хранилище драйверов ОС недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	packs, err := osStore.ListOSDriverPacks(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось прочитать каталог драйверов ОС", http.StatusServiceUnavailable)
+		return
+	}
+	items := make([]agent.OSDriverExportItem, 0, len(packs))
+	for _, p := range packs {
+		if p.FileCount > 0 {
+			items = append(items, agent.OSDriverExportItem{Slug: p.Slug})
+		}
+	}
+	if len(items) == 0 {
+		http.Error(w, "Нет пакетов драйверов ОС с файлами для скачивания", http.StatusNotFound)
+		return
+	}
+	s.streamOSDriversExport(w, r, items, "", true, fmt.Sprintf("count=%d mode=all", len(items)))
+}
+
+func (s *Server) osDriversExportBatch(w http.ResponseWriter, r *http.Request) {
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		http.Error(w, "Хранилище драйверов ОС недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	rawIDs := r.Form["item"]
+	if len(rawIDs) == 0 {
+		http.Error(w, "Не выбраны пакеты драйверов ОС", http.StatusBadRequest)
+		return
+	}
+	packs, err := osStore.ListOSDriverPacks(r.Context())
+	if err != nil {
+		http.Error(w, "Не удалось прочитать каталог драйверов ОС", http.StatusServiceUnavailable)
+		return
+	}
+	byID := make(map[int64]OSDriverPack, len(packs))
+	for _, p := range packs {
+		byID[p.ID] = p
+	}
+	seen := make(map[int64]bool, len(rawIDs))
+	items := make([]agent.OSDriverExportItem, 0, len(rawIDs))
+	var singleSlug string
+	for _, raw := range rawIDs {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "Некорректный идентификатор пакета", http.StatusBadRequest)
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		p, ok := byID[id]
+		if !ok {
+			http.Error(w, "Пакет драйверов ОС не найден", http.StatusNotFound)
+			return
+		}
+		if p.FileCount == 0 {
+			continue
+		}
+		items = append(items, agent.OSDriverExportItem{Slug: p.Slug})
+		singleSlug = p.Slug
+	}
+	if len(items) == 0 {
+		http.Error(w, "Выбранные пакеты драйверов ОС пусты", http.StatusNotFound)
+		return
+	}
+	multi := len(items) > 1
+	detail := fmt.Sprintf("count=%d mode=selected", len(items))
+	if !multi {
+		detail = "slug=" + singleSlug + " mode=selected"
+	}
+	s.streamOSDriversExport(w, r, items, singleSlug, multi, detail)
+}
+
+func (s *Server) osDriverPackExportOne(w http.ResponseWriter, r *http.Request) {
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		http.Error(w, "Хранилище драйверов ОС недоступно", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Некорректный идентификатор пакета", http.StatusBadRequest)
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "Пакет драйверов ОС не найден", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "Не удалось прочитать пакет драйверов ОС", http.StatusServiceUnavailable)
+		return
+	}
+	entry := strings.TrimSpace(r.URL.Query().Get("entry"))
+	if entry != "" && (strings.ContainsAny(entry, `/\`) || entry == "." || entry == "..") {
+		http.Error(w, "Некорректное имя папки или файла", http.StatusBadRequest)
+		return
+	}
+	baseName := pack.Slug
+	detail := fmt.Sprintf("id=%d slug=%s mode=single", pack.ID, pack.Slug)
+	if entry != "" {
+		baseName = pack.Slug + "-" + entry
+		detail = fmt.Sprintf("id=%d slug=%s entry=%s mode=entry", pack.ID, pack.Slug, entry)
+	}
+	s.streamOSDriversExport(w, r, []agent.OSDriverExportItem{{Slug: pack.Slug, Entry: entry}}, baseName, false, detail)
+}
+
+func (s *Server) streamOSDriversExport(w http.ResponseWriter, r *http.Request, items []agent.OSDriverExportItem, baseName string, multi bool, auditDetail string) {
+	api := s.osDriverAPI()
+	if api == nil {
+		http.Error(w, "Экспорт драйверов ОС недоступен", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.acquireDriverExportSlot() {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Слишком много одновременных выгрузок драйверов, попробуйте позже", http.StatusServiceUnavailable)
+		return
+	}
+	defer s.releaseDriverExportSlot()
+
+	userID := requestInfo(r).User.ID
+	auditCtx := context.WithoutCancel(r.Context())
+
+	body, err := api.ExportOSDrivers(r.Context(), items)
+	if err != nil {
+		_ = s.Store.Audit(auditCtx, userID, "os_drivers.export", "error", auditDetail)
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "Файлы драйверов ОС не найдены", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "Не удалось подготовить архив драйверов ОС", http.StatusServiceUnavailable)
+		return
+	}
+	defer body.Close()
+
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", osDriverExportContentDisposition(baseName, time.Now(), multi))
+
+	outcome := "ok"
+	if _, err := io.Copy(w, body); err != nil {
+		outcome = "error"
+	}
+	_ = s.Store.Audit(auditCtx, userID, "os_drivers.export", outcome, auditDetail)
 }

@@ -260,3 +260,100 @@ func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
 		t.Fatalf("expected empty pack dir to exist: %v", err)
 	}
 }
+
+func TestOSDriverManagerExport(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Create two packs with subfolders and a symlink to verify symlinks are skipped.
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("Dell_5440/Audio/hda.inf", "[Version]")
+	writeFile("Dell_5440/Audio/hda.sys", "SYS")
+	writeFile("Dell_5440/WLAN/wifi.inf", "[Version]")
+	writeFile("Dell_5440/readme.txt", "notes")
+	writeFile("_common/Net/e1d.inf", "[Version]")
+	if err := os.Symlink("/etc/passwd", filepath.Join(root, "Dell_5440", "Audio", "evil.lnk")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "Empty_Pack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	readZIP := func(items []OSDriverExportItem) map[string]string {
+		t.Helper()
+		exp, err := mgr.PrepareExport(ctx, items)
+		if err != nil {
+			t.Fatalf("PrepareExport(%+v): %v", items, err)
+		}
+		var buf bytes.Buffer
+		if err := exp.Stream(ctx, &buf); err != nil {
+			t.Fatalf("Stream(%+v): %v", items, err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatalf("zip.NewReader: %v", err)
+		}
+		got := make(map[string]string, len(zr.File))
+		for _, f := range zr.File {
+			if f.Method != zip.Store {
+				t.Fatalf("expected zip.Store for %s, got method %d", f.Name, f.Method)
+			}
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			got[f.Name] = string(b)
+		}
+		return got
+	}
+
+	// 1. Single pack export
+	single := readZIP([]OSDriverExportItem{{Slug: "Dell_5440"}})
+	if len(single) != 4 || single["Dell_5440/Audio/hda.inf"] != "[Version]" || single["Dell_5440/readme.txt"] != "notes" {
+		t.Fatalf("unexpected single pack ZIP: %+v", single)
+	}
+	if _, hasSymlink := single["Dell_5440/Audio/evil.lnk"]; hasSymlink {
+		t.Fatalf("symlink must not be exported")
+	}
+
+	// 2. Single subfolder entry export
+	sub := readZIP([]OSDriverExportItem{{Slug: "Dell_5440", Entry: "Audio"}})
+	if len(sub) != 2 || sub["Audio/hda.inf"] != "[Version]" || sub["Audio/hda.sys"] != "SYS" {
+		t.Fatalf("unexpected subfolder ZIP: %+v", sub)
+	}
+
+	// 3. Single root file entry export
+	rootFile := readZIP([]OSDriverExportItem{{Slug: "Dell_5440", Entry: "readme.txt"}})
+	if len(rootFile) != 1 || rootFile["readme.txt"] != "notes" {
+		t.Fatalf("unexpected root file ZIP: %+v", rootFile)
+	}
+
+	// 4. Multi-pack export
+	multi := readZIP([]OSDriverExportItem{{Slug: "Dell_5440"}, {Slug: "_common"}})
+	if len(multi) != 5 || multi["_common/Net/e1d.inf"] != "[Version]" {
+		t.Fatalf("unexpected multi-pack ZIP: %+v", multi)
+	}
+
+	// 5. Reject traversal / empty pack
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "../etc"}}); err == nil {
+		t.Fatal("expected error for traversal slug")
+	}
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "Dell_5440", Entry: "../_common"}}); err == nil {
+		t.Fatal("expected error for traversal entry")
+	}
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "Empty_Pack"}}); !errors.Is(err, ErrOSDriverExportEmpty) {
+		t.Fatalf("expected ErrOSDriverExportEmpty, got %v", err)
+	}
+}

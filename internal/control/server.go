@@ -508,7 +508,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("GET /drivers/os/export", s.protect("images", s.osDriversExportAll))
+	mux.HandleFunc("POST /drivers/os/export", s.protect("images", s.osDriversExportBatch))
 	mux.HandleFunc("GET /drivers/os/{id}", s.protect("view", s.osDriverPackPage))
+	mux.HandleFunc("GET /drivers/os/{id}/export", s.protect("images", s.osDriverPackExportOne))
 	mux.HandleFunc("GET /drivers/os/{id}/contents", s.protect("view", s.osDriverPackContents))
 	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
 	mux.HandleFunc("POST /drivers/os/create", s.protect("images", s.osDriverPackCreate))
@@ -709,7 +712,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			} else if r.Pattern == "POST /answers/upload" || r.Pattern == "POST /answers/{id}/inspect" {
 				r.Body = http.MaxBytesReader(w, r.Body, maxWindowsAnswerBytes+(32<<10))
 				err = r.ParseMultipartForm(2 << 20)
-			} else if r.Pattern == "POST /drivers/packages/export" {
+			} else if r.Pattern == "POST /drivers/packages/export" || r.Pattern == "POST /drivers/os/export" {
 				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				err = r.ParseForm()
 			} else if r.Pattern == "POST /certificates/secure-boot/import" || r.Pattern == "POST /certificates/secure-boot/csr/complete" {

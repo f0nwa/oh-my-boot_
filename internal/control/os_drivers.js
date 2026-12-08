@@ -740,8 +740,10 @@
   if (contentsRoot) {
     var packID = contentsRoot.dataset.packId;
     var packSlug = contentsRoot.dataset.packSlug || '';
+    var canExport = contentsRoot.dataset.canExport === '1';
     var canDelete = contentsRoot.dataset.canDelete === '1';
     var csrfToken = contentsRoot.dataset.csrf || '';
+    var packDownloadBtn = document.getElementById('os-pack-download-btn');
     var statusEl = document.getElementById('os-contents-status');
     var splitEl = document.getElementById('os-contents-split');
     var listEl = document.getElementById('os-contents-list');
@@ -765,6 +767,7 @@
 
     function updateHeaderSummary(data) {
       if (!data) return;
+      if (packDownloadBtn) packDownloadBtn.hidden = !(data.file_count > 0);
       if (infBadgeEl) infBadgeEl.textContent = (data.inf_count || 0) + ' INF';
       if (summaryEl) {
         var dirCount = (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;
@@ -870,18 +873,32 @@
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
 
-      if (canDelete) {
-        var delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-sm btn-danger-outline';
-        delBtn.textContent = cur.kind === 'dir'
-          ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
-          : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
-        delBtn.addEventListener('click', function () {
-          confirmDeleteEntry = cur.name;
-          renderContents();
-        });
-        head.appendChild(delBtn);
+      var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
+      if (showExport || canDelete) {
+        var hActs = document.createElement('div');
+        hActs.className = 'os-pack-actions';
+        if (showExport) {
+          var dlLink = document.createElement('a');
+          dlLink.className = 'btn btn-sm';
+          dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
+          dlLink.setAttribute('download', '');
+          dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
+          hActs.appendChild(dlLink);
+        }
+        if (canDelete) {
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-sm btn-danger-outline';
+          delBtn.textContent = cur.kind === 'dir'
+            ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
+            : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
+          delBtn.addEventListener('click', function () {
+            confirmDeleteEntry = cur.name;
+            renderContents();
+          });
+          hActs.appendChild(delBtn);
+        }
+        head.appendChild(hActs);
       }
       detailEl.appendChild(head);
 

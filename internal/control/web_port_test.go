@@ -249,3 +249,80 @@ func TestWebPortUsesRequestHostWhenSubstituted(t *testing.T) {
 		t.Fatalf("invalid Host should fall back to agent URL, got %+v err=%v", got, err)
 	}
 }
+
+func TestWebPortDialogRendersNewTabAndRollbackStates(t *testing.T) {
+	cp := &fakeControlPortAPI{
+		state: agent.ControlPortState{Host: "192.0.2.10", Port: 8443, Listen: "192.0.2.10:8443", URL: "https://192.0.2.10:8443"},
+	}
+
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{
+			lang: "ru",
+			want: []string{
+				`id="web-port-step-wait"`,
+				`id="web-port-step-ready"`,
+				`id="web-port-step-rollback"`,
+				`id="web-port-ready-go"`,
+				`target="_blank" rel="noopener noreferrer"`,
+				"Открыть в новой вкладке ↗",
+				"Откройте панель на новом порту",
+				"Выполнен откат порта",
+				"Выбрать другой порт",
+			},
+		},
+		{
+			lang: "en",
+			want: []string{
+				`id="web-port-step-wait"`,
+				`id="web-port-step-ready"`,
+				`id="web-port-step-rollback"`,
+				`target="_blank" rel="noopener noreferrer"`,
+				"Open in new tab ↗",
+				"Open the panel on the new port",
+				"Port rolled back",
+				"Choose another port",
+			},
+		},
+	} {
+		store := &systemTimeAuditStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Language: tc.lang, Enabled: true}},
+		}
+		s := &Server{Store: store, ListenAddr: "192.0.2.10:8443", ControlPort: cp}
+		req := httptest.NewRequest(http.MethodGet, "https://192.0.2.10:8443/system", nil)
+		req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /system (%s) status=%d", tc.lang, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET /system (%s) missing %q", tc.lang, want)
+			}
+		}
+	}
+
+	// Verify /assets/system.js uses same-origin rollback probing rather than
+	// cross-port no-cors fetch (blocked by CSP default-src 'self').
+	store := &systemTimeAuditStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Language: "ru", Enabled: true}},
+	}
+	s := &Server{Store: store, ListenAddr: "192.0.2.10:8443", ControlPort: cp}
+	req := httptest.NewRequest(http.MethodGet, "https://192.0.2.10:8443/assets/system.js", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /assets/system.js status=%d", rec.Code)
+	}
+	js := rec.Body.String()
+	if strings.Contains(js, `mode: "no-cors"`) {
+		t.Errorf("system.js must not use cross-port no-cors fetch (blocked by CSP)")
+	}
+	if !strings.Contains(js, `fetch("/login"`) || !strings.Contains(js, `showStep("rollback")`) {
+		t.Errorf("system.js missing same-origin rollback detector")
+	}
+}

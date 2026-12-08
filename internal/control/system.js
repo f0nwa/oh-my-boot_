@@ -696,6 +696,8 @@
   var form = document.getElementById("web-port-form");
   var stepForm = document.getElementById("web-port-step-form");
   var stepWait = document.getElementById("web-port-step-wait");
+  var stepReady = document.getElementById("web-port-step-ready");
+  var stepRollback = document.getElementById("web-port-step-rollback");
   var input = document.getElementById("web-port-input");
   var preview = document.getElementById("web-port-preview");
   var errBox = document.getElementById("web-port-error");
@@ -703,13 +705,22 @@
   var waitBadge = document.getElementById("web-port-wait-badge");
   var waitURL = document.getElementById("web-port-wait-url");
   var waitGo = document.getElementById("web-port-wait-go");
+  var readyBadge = document.getElementById("web-port-ready-badge");
+  var readyURL = document.getElementById("web-port-ready-url");
+  var readyGo = document.getElementById("web-port-ready-go");
+  var rollbackBadge = document.getElementById("web-port-rollback-badge");
+  var rollbackTarget = document.getElementById("web-port-rollback-target");
+  var rollbackRetry = document.getElementById("web-port-rollback-retry");
   if (!form || !input || !submitBtn) return;
 
   var currentPort = parseInt(form.getAttribute("data-current-port") || "0", 10);
   var host = window.location.hostname || form.getAttribute("data-host") || "";
   var reserved = { 8080: true, 445: true, 2022: true, 5432: true };
   var presets = dlg.querySelectorAll("[data-port-preset]");
+  var countdownTimer = null;
+  var probeStartTimer = null;
   var probeTimer = null;
+  var probeAbort = null;
 
   function isValidPort(p) {
     if (!Number.isInteger(p) || reserved[p]) return false;
@@ -729,6 +740,13 @@
     return p === 443 ? "https://" + h : "https://" + h + ":" + p;
   }
 
+  function showStep(name) {
+    if (stepForm) stepForm.hidden = name !== "form";
+    if (stepWait) stepWait.hidden = name !== "wait";
+    if (stepReady) stepReady.hidden = name !== "ready";
+    if (stepRollback) stepRollback.hidden = name !== "rollback";
+  }
+
   function syncUI() {
     var val = parseInt(input.value, 10);
     var ok = isValidPort(val);
@@ -745,17 +763,32 @@
     });
   }
 
+  function stopCountdown() {
+    if (countdownTimer) {
+      window.clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
   function stopProbe() {
+    stopCountdown();
+    if (probeStartTimer) {
+      window.clearTimeout(probeStartTimer);
+      probeStartTimer = null;
+    }
     if (probeTimer) {
       window.clearInterval(probeTimer);
       probeTimer = null;
+    }
+    if (probeAbort) {
+      try { probeAbort.abort(); } catch (e) {}
+      probeAbort = null;
     }
   }
 
   function openDialog() {
     stopProbe();
-    if (stepForm) stepForm.hidden = false;
-    if (stepWait) stepWait.hidden = true;
+    showStep("form");
     if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
     input.value = String(currentPort);
     syncUI();
@@ -772,6 +805,28 @@
       dlg.close();
     });
   });
+
+  dlg.addEventListener("close", stopProbe);
+  window.addEventListener("pagehide", stopProbe);
+
+  if (waitGo) {
+    waitGo.addEventListener("click", function (e) {
+      if (waitGo.getAttribute("aria-disabled") === "true") {
+        e.preventDefault();
+      }
+    });
+  }
+
+  if (rollbackRetry) {
+    rollbackRetry.addEventListener("click", function () {
+      stopProbe();
+      showStep("form");
+      if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+      syncUI();
+      input.focus();
+      input.select();
+    });
+  }
 
   presets.forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -814,26 +869,93 @@
         return data;
       });
     }).then(function (data) {
+      stopProbe();
+      var oldPort = data.old_port || currentPort;
       var targetPort = data.port || parseInt(input.value, 10);
       var targetURL = host ? formatURL(targetPort) : (data.url || formatURL(targetPort));
-      if (stepForm) stepForm.hidden = true;
-      if (stepWait) stepWait.hidden = false;
-      if (waitBadge) waitBadge.textContent = ":" + targetPort;
-      if (waitURL) waitURL.textContent = targetURL;
-      if (waitGo) waitGo.setAttribute("href", targetURL + "/system");
+      var targetSystemURL = targetURL + "/system";
 
-      var attempts = 0;
-      probeTimer = window.setInterval(function () {
-        attempts++;
-        if (attempts > 18) {
+      if (waitBadge) waitBadge.textContent = ":" + oldPort + " → :" + targetPort;
+      if (waitURL) waitURL.textContent = targetURL;
+      if (waitGo) {
+        waitGo.setAttribute("href", targetSystemURL);
+        waitGo.setAttribute("aria-disabled", "true");
+        waitGo.classList.add("is-disabled");
+      }
+      if (readyBadge) readyBadge.textContent = ":" + targetPort;
+      if (readyURL) readyURL.textContent = targetURL;
+      if (readyGo) readyGo.setAttribute("href", targetSystemURL);
+      if (rollbackBadge) rollbackBadge.textContent = ":" + oldPort;
+      if (rollbackTarget) rollbackTarget.textContent = ":" + targetPort;
+
+      showStep("wait");
+
+      var labelReady = (waitGo && waitGo.getAttribute("data-label-ready")) || "";
+      var secUnit = (waitGo && waitGo.getAttribute("data-sec-unit")) || "s";
+      var remaining = 3;
+      if (waitGo && labelReady) {
+        waitGo.textContent = labelReady + " (" + remaining + " " + secUnit + ")";
+      }
+      countdownTimer = window.setInterval(function () {
+        remaining--;
+        if (remaining > 0) {
+          if (waitGo && labelReady) {
+            waitGo.textContent = labelReady + " (" + remaining + " " + secUnit + ")";
+          }
+          return;
+        }
+        stopCountdown();
+        if (stepRollback && !stepRollback.hidden) return;
+        showStep("ready");
+      }, 1000);
+
+      // Same-origin rollback detector: never makes cross-port fetch (which CSP
+      // default-src 'self' and self-signed TLS reject). Instead polls the old
+      // origin after restart to detect if omb-agent rolled back to oldPort.
+      var startedAt = Date.now();
+      var sawDown = false;
+      var probeInFlight = false;
+
+      function probeOldOrigin() {
+        var elapsed = Date.now() - startedAt;
+        if (elapsed >= 26000) {
           stopProbe();
           return;
         }
-        fetch(targetURL + "/login", { mode: "no-cors", cache: "no-store" }).then(function () {
-          stopProbe();
-          window.location.href = targetURL + "/system";
-        }).catch(function () {});
-      }, 1500);
+        if (probeInFlight) return;
+        probeInFlight = true;
+
+        var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        probeAbort = ctrl;
+        var abortTimer = ctrl ? window.setTimeout(function () {
+          try { ctrl.abort(); } catch (e) {}
+        }, 1800) : null;
+
+        fetch("/login", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(function (resp) {
+          if (abortTimer) window.clearTimeout(abortTimer);
+          probeInFlight = false;
+          if (probeAbort === ctrl) probeAbort = null;
+          if (resp && resp.ok && (sawDown || (Date.now() - startedAt) >= 5000)) {
+            stopProbe();
+            showStep("rollback");
+          }
+        }).catch(function () {
+          if (abortTimer) window.clearTimeout(abortTimer);
+          probeInFlight = false;
+          if (probeAbort === ctrl) probeAbort = null;
+          sawDown = true;
+        });
+      }
+
+      probeStartTimer = window.setTimeout(function () {
+        probeOldOrigin();
+        probeTimer = window.setInterval(probeOldOrigin, 1500);
+      }, 2000);
     }).catch(function (err) {
       if (errBox) {
         errBox.textContent = err && err.message ? err.message : (form.getAttribute("data-msg-network") || "");

@@ -727,8 +727,10 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 		{
 			lang: "ru",
 			want: []string{
+				`<th class="col-mid">Конфигурации, №</th>`,
 				`<th class="col-mid">Загружен</th>`,
 				`<th class="col-mid">Изменён</th>`,
+				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
 				`1 INF · 3 файлов`,
 				humanSize("ru", pkg.TotalSize()),
 				createdAt.Local().Format("02.01.2006 15:04"),
@@ -740,8 +742,10 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 		{
 			lang: "en",
 			want: []string{
+				`<th class="col-mid">Configurations, #</th>`,
 				`<th class="col-mid">Uploaded</th>`,
 				`<th class="col-mid">Changed</th>`,
+				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
 				`1 INF · 3 files`,
 				humanSize("en", pkg.TotalSize()),
 				createdAt.Local().Format("02.01.2006 15:04"),
@@ -761,13 +765,19 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 			ActiveTab:           "winpe",
 			DriverPackages:      []DriverPackage{pkg},
 			DriverPackageEdited: authors.DriverPackageEdited,
-			DriverUsage:         driverUsage{Available: true},
+			DriverUsage: driverUsage{
+				Available: true,
+				Packages:  map[string][]int64{pkg.SHA256: {4, 6, 9}},
+			},
 		})
 		body := rec.Body.String()
 		for _, want := range tc.want {
 			if !strings.Contains(body, want) {
 				t.Errorf("lang=%s: missing %q in WinPE driver packages HTML", tc.lang, want)
 			}
+		}
+		if strings.Contains(body, `>№ 4<`) {
+			t.Errorf("lang=%s: unexpected repeated № prefix in configs column", tc.lang)
 		}
 	}
 }

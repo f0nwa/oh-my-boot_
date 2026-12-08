@@ -153,7 +153,33 @@
       .catch(() => {});
   };
 
+  const highlightConfigRow = (row, shouldScroll) => {
+    if (!row || !row.classList) return;
+    document.querySelectorAll('.driver-config-table tr.is-config-highlighted').forEach((r) => {
+      r.classList.remove('is-config-highlighted');
+    });
+    void row.offsetWidth;
+    row.classList.add('is-config-highlighted');
+    if (shouldScroll && typeof row.scrollIntoView === 'function') {
+      const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    }
+  };
+
   document.addEventListener('click', event => {
+    const configJump = event.target.closest('.driver-pkg-configs a[href^="#driver-config-"]');
+    if (configJump) {
+      const targetID = configJump.getAttribute('href').slice(1);
+      const row = document.getElementById(targetID);
+      if (row) {
+        event.preventDefault();
+        if (typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', '#' + targetID);
+        }
+        highlightConfigRow(row, true);
+      }
+      return;
+    }
     const uploadButton = event.target.closest('[data-driver-upload-open]');
     const packageButton = event.target.closest('[data-driver-package-open]');
     const configButton = event.target.closest('[data-driver-config-open]');
@@ -524,5 +550,18 @@
       ev.preventDefault();
       runCfgSearch(true);
     });
+  }
+
+  if (typeof window !== 'undefined' && window.location) {
+    const highlightFromHash = (shouldScroll) => {
+      const hash = window.location.hash || '';
+      if (!hash.startsWith('#driver-config-')) return;
+      const row = document.getElementById(hash.slice(1));
+      if (row) highlightConfigRow(row, shouldScroll);
+    };
+    highlightFromHash(false);
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('hashchange', () => highlightFromHash(true));
+    }
   }
 })();

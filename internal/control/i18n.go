@@ -394,6 +394,7 @@ var englishMessages = map[string]string{
 	"Использование не проверено":         "Usage has not been checked",
 	"Конфигурации:":                      "Configurations:",
 	"Конфигурации":                       "Configurations",
+	"Конфигурации, №":                    "Configurations, #",
 	"Не используется":                    "Not used",
 	"Удалить пакет драйверов":            "Delete driver package",
 	"Исходные файлы пакета будут удалены с сервера. Для повторного использования потребуется загрузить пакет заново.": "The package source files will be deleted from the server. Upload the package again to use it later.",

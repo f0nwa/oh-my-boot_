@@ -1021,15 +1021,25 @@ tr.is-migrating td{background:var(--draft-bg)}
 
 /* Driver dependencies and library cleanup */
 .driver-config-table .driver-actions,.driver-packages-table .driver-actions{width:1%;text-align:right;white-space:nowrap;vertical-align:middle}
-.driver-pkg-configs{display:inline-flex;flex-wrap:wrap;gap:6px;justify-content:center;font-variant-numeric:tabular-nums}
-.driver-pkg-configs a{color:var(--text);text-decoration:none}
-.driver-pkg-configs a:hover{text-decoration:underline;text-underline-offset:3px}
+.driver-pkg-configs{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;justify-content:center;font-variant-numeric:tabular-nums}
+.driver-pkg-cfg-item{display:inline-flex;align-items:baseline}
+.driver-pkg-cfg-item:not(:last-child)::after{content:",";color:var(--muted);user-select:none}
+.driver-pkg-configs a{color:var(--text);text-decoration:none;font-weight:500;padding:0 2px;border-radius:4px}
+.driver-pkg-configs a:hover{color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px}
+.driver-pkg-configs a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .driver-config-table .driver-actions>button,.driver-package-actions>button:not(.row-menu-btn){margin-top:0;min-height:30px}
 .driver-meta{display:block;color:var(--muted);margin-top:4px}
 .driver-meta.error{color:var(--bad)}
 .driver-inf+.driver-inf,.driver-use+.driver-use{margin-top:12px}
 .driver-config-table td{vertical-align:top}
-.driver-config-table tr[id]{scroll-margin-top:24px}
+.driver-config-table tr[id]{scroll-margin-top:110px}
+@keyframes driver-config-row-pulse{0%,100%{background-color:transparent;box-shadow:inset 0 2px 0 0 transparent,inset 0 -2px 0 0 transparent}16%,52%{background-color:var(--draft-bg);box-shadow:inset 0 2px 0 0 var(--accent),inset 0 -2px 0 0 var(--accent)}34%{background-color:transparent;box-shadow:inset 0 2px 0 0 var(--draft-line),inset 0 -2px 0 0 var(--draft-line)}}
+@keyframes driver-config-row-pulse-first{0%,100%{background-color:transparent;box-shadow:inset 2px 2px 0 0 transparent,inset 0 -2px 0 0 transparent}16%,52%{background-color:var(--draft-bg);box-shadow:inset 2px 2px 0 0 var(--accent),inset 0 -2px 0 0 var(--accent)}34%{background-color:transparent;box-shadow:inset 2px 2px 0 0 var(--draft-line),inset 0 -2px 0 0 var(--draft-line)}}
+@keyframes driver-config-row-pulse-last{0%,100%{background-color:transparent;box-shadow:inset -2px 2px 0 0 transparent,inset 0 -2px 0 0 transparent}16%,52%{background-color:var(--draft-bg);box-shadow:inset -2px 2px 0 0 var(--accent),inset 0 -2px 0 0 var(--accent)}34%{background-color:transparent;box-shadow:inset -2px 2px 0 0 var(--draft-line),inset 0 -2px 0 0 var(--draft-line)}}
+.driver-config-table tr.is-config-highlighted td{animation:driver-config-row-pulse 2s ease both}
+.driver-config-table tr.is-config-highlighted td:first-child{animation-name:driver-config-row-pulse-first}
+.driver-config-table tr.is-config-highlighted td:last-child{animation-name:driver-config-row-pulse-last}
+@media (prefers-reduced-motion:reduce){.driver-config-table tr.is-config-highlighted td{animation:none;background-color:var(--draft-bg)}}
 .driver-package-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;flex-wrap:wrap}
 .pkg-select-all{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2);cursor:pointer;user-select:none;margin:0}
 .pkg-select-all:hover{color:var(--text)}

@@ -31,13 +31,6 @@
   form.querySelectorAll('.ed-toc-item').forEach(function (b) {
     b.addEventListener('click', function (e) { e.preventDefault(); show(b.dataset.section); });
   });
-  form.querySelectorAll('[data-step]').forEach(function (b) {
-    b.addEventListener('click', function (e) {
-      e.preventDefault();
-      var i = order.indexOf(current.value) + Number(b.dataset.step);
-      show(order[(i + order.length) % order.length]);
-    });
-  });
 
   // Browsers can leave a partly visible control at the edge of a scrollport.
   form.addEventListener('focusin', function (e) {

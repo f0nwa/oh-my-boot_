@@ -718,7 +718,7 @@ td .mono.muted{color:var(--muted)}
 .ed-kept-actions{display:flex;align-items:center;gap:4px;flex:none}
 .ed-kept-actions .btn,.ed-kept-actions .ed-remove{margin:0}
 .ed-warn{margin:0 0 8px;padding:10px 12px;border:1px solid var(--draft-line);border-radius:8px;background:var(--draft-bg);color:var(--accent-ink);font-size:12px}.ed-warn b{color:var(--text)}
-.ed-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ed-foot .btn{margin:0}.ed-foot-note{font-size:12px}
+.ed-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ed-foot .btn{margin:0}
 .ed-side{position:sticky;top:12px;display:flex;flex-direction:column;gap:12px;min-width:0}
 .ed-tabs{display:flex;gap:2px;margin:-12px -14px 12px;padding:0 8px;border-bottom:1px solid var(--line)}
 .ed-tabs button{margin:0 0 -1px;min-height:36px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--text-2);font-weight:400}

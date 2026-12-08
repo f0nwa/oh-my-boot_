@@ -117,20 +117,6 @@ type editorView struct {
 	Effects, StickyKeys, MachineNames                                                                     []string
 }
 
-// PrevSection and NextSection are the neighbours of the shown section.
-func (v *editorView) PrevSection() string { return v.neighbour(-1) }
-func (v *editorView) NextSection() string { return v.neighbour(1) }
-
-func (v *editorView) neighbour(step int) string {
-	for i, s := range editorSections {
-		if s.ID == v.Section {
-			j := (i + step + len(editorSections)) % len(editorSections)
-			return editorSections[j].ID
-		}
-	}
-	return editorSections[0].ID
-}
-
 // Rows lists row numbers for a list field: the rows in the form, at least
 // min, and one more when «ещё строка» asked for it.
 func (v *editorView) Rows(path string, min int) []int {

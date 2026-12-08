@@ -636,7 +636,8 @@ button[disabled]{opacity:.45;cursor:default}
 .hw-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .hw-list{display:flex;flex-direction:column;gap:4px}
 .hw-list-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.machine-attn-line{display:inline-flex;align-items:center;gap:5px;color:var(--text-2);margin-top:2px}
+.machine-table .col-status{width:24px;text-align:center;padding-left:6px;padding-right:4px;vertical-align:middle}
+.machine-attn-dot{width:8px;height:8px;cursor:help}
 .attn-banner{background:var(--draft-bg);border:1px solid var(--draft-line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
 .attn-banner-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
 .attn-banner-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}

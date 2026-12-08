@@ -143,7 +143,7 @@ func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {
 		}
 	}
 
-	// 3. Machine list row uses dot + compact status line (no extra chips).
+	// 3. Machine list row uses dedicated narrow status dot column (no text or chips).
 	list := buildMachineListFull([]MachineInfo{m}, "", "last", nil, "", "", false, DefaultMachineAttentionPolicy(), langRU, nil, boot.AfterInstallPolicy{}, false, 0, 50)
 	if list.AttentionCount != 1 || len(list.Rows) != 1 || !list.Rows[0].Attention.Active {
 		t.Fatalf("unexpected machine list attention state: count=%d rows=%+v", list.AttentionCount, list.Rows)
@@ -154,7 +154,7 @@ func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {
 		MachineList: &list,
 	})
 	listBody := recList.Body.String()
-	if !strings.Contains(listBody, `class="machine-attn-line"`) || !strings.Contains(listBody, "Требует внимания") {
-		t.Fatalf("machines page missing attention line or filter")
+	if !strings.Contains(listBody, `class="col-status"`) || !strings.Contains(listBody, `machine-attn-dot`) || !strings.Contains(listBody, "Требует внимания") {
+		t.Fatalf("machines page missing status dot column or filter")
 	}
 }

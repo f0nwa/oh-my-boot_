@@ -43,16 +43,22 @@ For domain-joined Windows fleets, the repository provides `scripts/windows/Enabl
 
 Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (unsupported model/WMI), `3` (missing or wrong BIOS password), `4` (failed to suspend BitLocker), `1` (general error).
 
-## Method 2. USB certificate stick (`/usb`)
+## Method 2. Custom OMB Secure Boot certificate and FAT32 USB stick
 
-If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, use the lightweight certificate kit in [Library → USB media](/usb) (`~6 KB`, with no WinPE images or server cache). The stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
 
-1. Configure your custom certificate under [System → Certificates](/certificates).
-2. Open [Library → USB media](/usb) and download `omb-usb-cert-<sha256>.zip` or individual `omb-secureboot.cer` / `omb-secureboot.esl` files.
-3. Format a USB stick as **FAT32** (**MBR** or **GPT** — UEFI firmware file pickers only read FAT32) and extract the archive **directly to the root** without a nested folder.
-4. Append `omb-secureboot.cer` (or `.esl`) to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
+1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
+2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.
+3. On the same [System → Certificates](/certificates) page, download the lightweight `omb-secureboot-kit.zip` (`~6 KB`, with no WinPE images or server cache) or individual `omb-secureboot.cer` / `omb-secureboot.esl` files. The stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
+4. Format a USB stick as **FAT32** (**MBR** or **GPT** — UEFI firmware file pickers only read FAT32) and extract the archive **directly to the root** without a nested folder.
+5. Append `omb-secureboot.cer` (or `.esl`) to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
+6. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
 
-### Contents of `omb-usb-cert-<sha256>.zip`
+```bash
+sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
+```
+
+### Contents of `omb-secureboot-kit.zip`
 
 | File | Purpose |
 | --- | --- |
@@ -70,24 +76,11 @@ If enabling the third-party **Microsoft UEFI CA** is not permitted in your envir
   - Extract the ZIP directly to the root of the drive (for example, `E:\omb-secureboot.cer`).
 - **macOS:**
   - Disk Utility: select the drive → **Erase** → Format: **MS-DOS (FAT)**, Scheme: **GUID (GPT)** or **MBR**.
-  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-usb-cert-*.zip -d /Volumes/OMBUSB/` and eject safely.
+  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-secureboot-kit.zip -d /Volumes/OMBUSB/` and eject safely.
 - **Linux:**
   - Identify the device: `lsblk -o NAME,SIZE,MODEL,TRAN`.
   - Format as FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
-  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-usb-cert-*.zip -d /mnt && sudo umount /mnt`.
-
-## Method 3. Custom OMB Secure Boot certificate
-
-If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
-
-1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
-2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.
-3. Download the lightweight USB kit from [Library → USB media](/usb) (or `/certificates`) and append `omb-secureboot.cer` to the target machines' UEFI `db` database via BIOS Setup.
-4. To sign additional EFI binaries with the active OMB certificate from the server shell, run:
-
-```bash
-sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
-```
+  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-secureboot-kit.zip -d /mnt && sudo umount /mnt`.
 
 ### Re-issuing, re-signing, and certificate archive
 
@@ -114,7 +107,7 @@ When enrolling a raw `.cer` file, ThinkPad firmware displays a **GUID Setting** 
 - **What it affects:** only the local administrative label in NVRAM (shown when listing or deleting `db` entries in BIOS or via `Get-SecureBootUEFI db` / `efi-readvar`). Reusing the same GUID across all laptops is standard UEFI practice (Microsoft keys use one fixed GUID worldwide).
 - **What it does NOT affect:** `SignatureOwner GUID` is never sent over the network, is not part of cryptographic signature verification, has no effect on per-machine boot delivery in OMB, and introduces no collisions or security bypasses.
 
-After enrolling and saving (**F10**), test network boot (**F12** → `PXE IPv4`) with Secure Boot enabled. From Windows you can also verify that the certificate is present in `db` using the script from the `/usb` kit:
+After enrolling and saving (**F10**), test network boot (**F12** → `PXE IPv4`) with Secure Boot enabled. From Windows you can also verify that the certificate is present in `db` using the script from the downloaded kit:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1

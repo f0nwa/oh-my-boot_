@@ -3490,7 +3490,7 @@ var englishMessages = map[string]string{
 	"Распакуйте архив в корень флешки.":               "Extract the archive to the root of the USB stick.",
 	"В BIOS выберите Append в db → omb-secureboot.cer.": "In BIOS, choose Append to db → omb-secureboot.cer.",
 	"Оставьте Secure Boot включённым и грузитесь по PXE.": "Keep Secure Boot enabled and boot over PXE.",
-	"Подготовьте FAT32-флешку с сертификатом и инструкциями по платформам в «Библиотека → USB-носители» или откройте подробную справку во встроенной Wiki.": "Prepare a FAT32 USB stick with the certificate and platform instructions in \"Library → USB media\" or open the detailed guide in the built-in Wiki.",
+	"Скачайте комплект (ZIP) или .cer выше, запишите его на FAT32-флешку и добавьте в BIOS по инструкции во встроенной Wiki.": "Download the kit (ZIP) or .cer above, copy it to a FAT32 USB stick, and enroll it in BIOS following the built-in Wiki guide.",
 	"Очистить историю…":                               "Clear history…",
 	"Очистить историю версий меню?":                   "Clear menu version history?",
 	"Необратимое удаление истории":                    "Irreversible history deletion",

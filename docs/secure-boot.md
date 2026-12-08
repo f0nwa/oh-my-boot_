@@ -100,8 +100,7 @@ foreach ($name in 'PK','KEK','db','dbx') {
 - **Двойная подпись (dual-sign):** при активации OMB сохраняет оригиналы управляемых загрузчиков (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) в `/var/lib/omb/agent/secure-boot/originals` и добавляет подпись сертификатом OMB поверх существующих подписей Microsoft и iPXE. Машины с Microsoft UEFI CA и машины с сертификатом OMB в `db` продолжают загружаться одновременно. При отключении сертификата восстанавливаются исходные файлы.
 - **Хранение ключа:** закрытый ключ шифруется AES-256-GCM с помощью `/etc/omb/secrets.key` и хранится только в базе `omb_control`. На стороне агента сохраняются лишь публичные метаданные (`/var/lib/omb/agent/secure-boot/state.json`).
 - **Перевыпуск, переподпись и архив сертификатов:** при перевыпуске (генерации, завершении CSR или импорте новой пары) все управляемые загрузчики TFTP переподписываются автоматически поверх чистых заводских эталонов из `/var/lib/omb/agent/secure-boot/originals` (прежняя подпись OMB не накапливается); на ноутбуках без Microsoft 3rd-party CA потребуется добавить в `db` новый `.cer`. Кнопка «Переподписать все» используется, если загрузчики в `/srv/omb/tftp/` обновились пакетом `.deb`. Прежние сертификаты сохраняются в блоке «Архив сертификатов» (в таблице `omb_control.secure_boot_certs` с зашифрованным ключом) — оттуда можно скачать `.cer`, откатиться на прежний сертификат с автоматической переподписью загрузчиков или безвозвратно удалить запись.
-- **Экспорт для прошивки:** из панели можно скачать публичный сертификат в форматах `.cer` (DER), `.pem` и `.esl` (UEFI `EFI_SIGNATURE_LIST`) для добавления (*Append*) в базу `db` клиентских машин.
-- **Раздел «USB-носители» (`/usb`):** отдаёт лёгкий архив `omb-usb-cert-<short>.zip` (~6 КБ, без образов WinPE и без кэша на сервере) с файлами `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1` и `README.txt`, а также пошаговые инструкции по подготовке FAT32-флешки (MBR или GPT) под Windows, macOS и Linux и добавлению сертификата через меню BIOS для Dell, Lenovo, HP и ASUS/MSI. При заводских `PK`/`KEK` запись в `db` из WinPE/Windows невозможна даже при отключённом Secure Boot — сертификат добавляется вручную операцией *Append* в BIOS.
+- **Экспорт комплекта для флешки:** прямо на странице `Система → Сертификаты` (`/certificates`) можно скачать лёгкий ZIP-комплект `omb-secureboot-kit.zip` (~6 КБ, без образов WinPE и без кэша на сервере) с файлами `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1` и `README.txt`, либо отдельные `.cer`, `.esl` и `.pem` для добавления (*Append*) в базу `db` клиентских машин. При заводских `PK`/`KEK` запись в `db` из WinPE/Windows невозможна даже при отключённом Secure Boot — сертификат добавляется вручную операцией *Append* в BIOS.
 - **Подпись произвольных EFI-файлов из консоли:**
 
 ```bash
@@ -148,7 +147,7 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 Для ноутбуков в домене этот пункт можно включить из Windows скриптом через SCCM, без захода в BIOS: см. [secure-boot-sccm.md](secure-boot-sccm.md).
 
-Для машин вне домена, либо если включать сторонний Microsoft UEFI CA нежелательно, используйте собственный сертификат Secure Boot OMB и лёгкую FAT32-флешку из раздела `/usb` (см. [ниже](#подготовка-usb-флешки-с-сертификатом-omb)).
+Для машин вне домена, либо если включать сторонний Microsoft UEFI CA нежелательно, используйте собственный сертификат Secure Boot OMB и лёгкую FAT32-флешку с комплектом из `Система → Сертификаты` (см. [ниже](#подготовка-usb-флешки-с-сертификатом-omb)).
 
 Если такого пункта нет, поищите режим ключей вроде «Factory Keys» или «Restore Factory Keys»: на некоторых моделях стандартный набор уже содержит нужный ключ.
 
@@ -158,7 +157,7 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 ### Подготовка USB-флешки с сертификатом OMB
 
-Раздел **«Библиотека → USB-носители» (`/usb`)** формирует лёгкий ZIP-архив `omb-usb-cert-<short>.zip` (~6 КБ, без образов WinPE и без кэша на сервере), а также позволяет скачать отдельные файлы `omb-secureboot.cer` и `omb-secureboot.esl`. Флешка не загружается как ОС — она нужна только как носитель файла сертификата для меню BIOS.
+Раздел **«Система → Сертификаты» (`/certificates`)** формирует лёгкий ZIP-комплект `omb-secureboot-kit.zip` (~6 КБ, без образов WinPE и без кэша на сервере), а также позволяет скачать отдельные файлы `omb-secureboot.cer`, `omb-secureboot.esl` и `omb-secureboot.pem`. Флешка не загружается как ОС — она нужна только как носитель файла сертификата для меню BIOS.
 
 **Состав архива:**
 
@@ -178,11 +177,11 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
   - Распакуйте ZIP-архив в корень флешки (например, `E:\omb-secureboot.cer`).
 - **macOS:**
   - «Дисковая утилита»: выберите флешку → «Стереть» → Формат: **MS-DOS (FAT)**, Схема: **GUID (GPT)** или **MBR**.
-  - Или через Терминал: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, затем `unzip omb-usb-cert-*.zip -d /Volumes/OMBUSB/` и безопасно извлеките флешку.
+  - Или через Терминал: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, затем `unzip omb-secureboot-kit.zip -d /Volumes/OMBUSB/` и безопасно извлеките флешку.
 - **Linux:**
   - Найдите устройство: `lsblk -o NAME,SIZE,MODEL,TRAN`.
   - Отформатируйте в FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
-  - Смонтируйте и распакуйте в корень: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-usb-cert-*.zip -d /mnt && sudo umount /mnt`.
+  - Смонтируйте и распакуйте в корень: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-secureboot-kit.zip -d /mnt && sudo umount /mnt`.
 
 **Добавление сертификата в BIOS целевой машины (всегда Append, не Replace):**
 

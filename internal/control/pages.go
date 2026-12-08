@@ -313,7 +313,6 @@ type pageData struct {
 	SystemCat             string
 	SystemEventError      string
 	Editor                *editorView
-	USB                   *usbView
 	Journal               *journalView
 	Wiki                  *wikiView
 	Machine               *machineCard

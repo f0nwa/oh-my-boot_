@@ -100,8 +100,7 @@ Under **System → Certificates** you can configure an internal signing certific
 - **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
 - **Key protection:** the private key is encrypted with AES-256-GCM using `/etc/omb/secrets.key` and stored only in `omb_control`. The agent persists only public metadata (`/var/lib/omb/agent/secure-boot/state.json`).
 - **Re-issuing, re-signing, and certificate archive:** when replacing a certificate (via generation, CSR completion, or key pair import), all managed TFTP bootloaders are automatically re-signed on top of the clean stock originals from `/var/lib/omb/agent/secure-boot/originals` (previous OMB signatures do not accumulate); laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`. Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package. Previous certificates remain in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to an earlier certificate with automatic bootloader re-signing, or permanently delete the entry.
-- **Firmware export formats:** download the public certificate as `.cer` (DER), `.pem`, or `.esl` (UEFI `EFI_SIGNATURE_LIST`) to append it to client `db` databases.
-- **USB media section (`/usb`):** provides a lightweight archive `omb-usb-cert-<short>.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, together with step-by-step instructions for formatting a FAT32 USB stick (MBR or GPT) on Windows, macOS, and Linux and appending the certificate in BIOS Setup for Dell, Lenovo, HP, and ASUS/MSI. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.
+- **USB kit export:** directly under **System → Certificates** (`/certificates`) you can download the lightweight `omb-secureboot-kit.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, or individual `.cer`, `.esl`, and `.pem` files to append to client `db` databases. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.
 - **Signing arbitrary EFI binaries from the CLI:**
 
 ```bash
@@ -148,7 +147,7 @@ Any one of the three, once per machine.
 
 For domain laptops this option can be turned on from Windows with a script through SCCM, without entering the BIOS: see [secure-boot-sccm.md](secure-boot-sccm.md).
 
-For machines outside the domain, or when enabling the third-party Microsoft UEFI CA is not permitted, use the custom OMB Secure Boot certificate with a lightweight FAT32 USB stick from `/usb` (see [below](#preparing-a-fat32-usb-stick-with-the-omb-certificate)).
+For machines outside the domain, or when enabling the third-party Microsoft UEFI CA is not permitted, use the custom OMB Secure Boot certificate with a lightweight FAT32 USB stick using the kit from **System → Certificates** (see [below](#preparing-a-fat32-usb-stick-with-the-omb-certificate)).
 
 If there is no such option, look for a key mode like “Factory Keys” or “Restore Factory Keys”: on some models the standard set already contains the key.
 
@@ -158,7 +157,7 @@ If there is no such option, look for a key mode like “Factory Keys” or “Re
 
 ### Preparing a FAT32 USB stick with the OMB certificate
 
-**Library → USB media (`/usb`)** generates a lightweight ZIP archive `omb-usb-cert-<short>.zip` (~6 KB, with no WinPE images and no server cache), and also provides direct downloads for `omb-secureboot.cer` and `omb-secureboot.esl`. The USB stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
+**System → Certificates (`/certificates`)** generates a lightweight ZIP kit `omb-secureboot-kit.zip` (~6 KB, with no WinPE images and no server cache), and also provides direct downloads for `omb-secureboot.cer`, `omb-secureboot.esl`, and `omb-secureboot.pem`. The USB stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
 
 **Archive contents:**
 
@@ -178,11 +177,11 @@ If there is no such option, look for a key mode like “Factory Keys” or “Re
   - Extract the ZIP archive to the root of the drive (for example, `E:\omb-secureboot.cer`).
 - **macOS:**
   - Disk Utility: select the drive → **Erase** → Format: **MS-DOS (FAT)**, Scheme: **GUID (GPT)** or **MBR**.
-  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-usb-cert-*.zip -d /Volumes/OMBUSB/` and eject safely.
+  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-secureboot-kit.zip -d /Volumes/OMBUSB/` and eject safely.
 - **Linux:**
   - Identify the device: `lsblk -o NAME,SIZE,MODEL,TRAN`.
   - Format as FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
-  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-usb-cert-*.zip -d /mnt && sudo umount /mnt`.
+  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-secureboot-kit.zip -d /mnt && sudo umount /mnt`.
 
 **Enrolling the certificate in BIOS Setup (always Append, never Replace):**
 

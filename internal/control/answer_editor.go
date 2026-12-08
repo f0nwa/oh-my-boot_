@@ -21,7 +21,7 @@ import (
 // The answer file editor: «Библиотека → Файлы ответов → Редактор». The form
 // is unattend.FormValues of the settings; the page shows one section at a
 // time, what the file will do and the XML. Without JavaScript the section
-// links, presets and «ещё строка» are submit buttons; with it the page
+// links and «ещё строка» are submit buttons; with it the page
 // switches sections in place and asks /answers/editor (do=preview) for the
 // summary and XML as the form changes.
 
@@ -142,7 +142,6 @@ type editorView struct {
 	CanSave   bool
 	WipesDisk bool
 	AddRow    string
-	Presets   []editorOption
 	// Choices for the form, as upstream names them.
 	ImageLanguages, Locales, Keyboards, Geos, TimeZones, Editions, Bloatwares, DesktopIcons, StartFolders []editorOption
 	Effects, StickyKeys, MachineNames                                                                     []string
@@ -318,44 +317,8 @@ func (v *editorView) ExtraXMLLabel(i int) string {
 	}
 }
 
-var editorPresets = []editorOption{
-	{Value: "windows", Label: "Как Windows по умолчанию"},
-	{Value: "language-key", Label: "Только язык и ключ — диск вручную"},
-	{Value: "lab", Label: "Лаборатория: локальная учётка, автовход"},
-}
-
-func editorPreset(id string) (unattend.Config, bool) {
-	c := unattend.Default()
-	russian := unattend.UnattendedLanguageSettings{
-		ImageLanguage:      "ru-RU",
-		LocaleAndKeyboard:  unattend.LocaleAndKeyboard{Locale: "ru-RU", Keyboard: "00000419"},
-		LocaleAndKeyboard2: &unattend.LocaleAndKeyboard{Locale: "en-US", Keyboard: "00000409"},
-		GeoLocation:        "203",
-	}
-	switch id {
-	case "windows":
-	case "language-key":
-		c.LanguageSettings = russian
-		c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: false}
-		c.ExpressSettings = "Interactive"
-		c.KeepSensitiveFiles = true
-	case "lab":
-		c.LanguageSettings = russian
-		c.TimeZoneSettings = unattend.ExplicitTimeZoneSettings{TimeZone: "Russian Standard Time"}
-		c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: true}
-		c.AccountSettings = unattend.UnattendedAccountSettings{Accounts: []unattend.Account{{Name: "admin", Group: "Administrators"}}, AutoLogonSettings: unattend.OwnAutoLogonSettings{}, ObscurePasswords: true}
-		c.WifiSettings = unattend.SkipWifiSettings{}
-		c.BypassNetworkCheck = true
-		c.LaunchToThisPC = true
-		c.ShowFileExtensions = true
-	default:
-		return unattend.Config{}, false
-	}
-	return c, true
-}
-
 // editorControlFields are form fields of the page, not of the settings.
-var editorControlFields = map[string]bool{"csrf": true, "section": true, "do": true, "preset": true, "profile_id": true, "title": true, "folder": true, "source_id": true, "source_title": true, "add": true, "save_mode": true}
+var editorControlFields = map[string]bool{"csrf": true, "section": true, "do": true, "profile_id": true, "title": true, "folder": true, "source_id": true, "source_title": true, "add": true, "save_mode": true}
 
 // editorForm separates the settings fields of a posted form and drops rows
 // marked for removal.
@@ -386,7 +349,7 @@ func editorForm(posted url.Values) url.Values {
 
 func (s *Server) newEditorView(r *http.Request, form url.Values) *editorView {
 	info := requestInfo(r)
-	v := &editorView{Form: form, Section: "language", CanSave: Allowed(info.User.Role, "images"), Folder: "Windows", Presets: editorPresets}
+	v := &editorView{Form: form, Section: "language", CanSave: Allowed(info.User.Role, "images"), Folder: "Windows"}
 	if book, ok := s.Store.(MachineBook); !ok {
 	} else if machines, err := book.Machines(r.Context()); err == nil {
 		seen := map[string]bool{}
@@ -832,16 +795,11 @@ func (s *Server) editorFromPost(v *editorView, posted url.Values) {
 }
 
 // answerEditorPost handles everything but saving: switching sections,
-// presets, new rows, the JSON preview and the download.
+// new rows, the JSON preview and the download.
 func (s *Server) answerEditorPost(w http.ResponseWriter, r *http.Request) {
 	lang := normalizeLanguage(requestInfo(r).User.Language)
 	v := s.newEditorView(r, nil)
 	s.editorFromPost(v, r.PostForm)
-	if id := r.PostForm.Get("preset"); id != "" {
-		if cfg, ok := editorPreset(id); ok {
-			v.Form = unattend.FormValues(cfg)
-		}
-	}
 	switch r.PostForm.Get("do") {
 	case "preview":
 		cfg, err := unattend.ParseFormValues(v.Form)

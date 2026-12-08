@@ -26,7 +26,6 @@
 <nav class="ed-toc" aria-label="{{t "Разделы файла ответов"}}">{{range $i, $s := $v.Sections}}<button type="submit" name="section" value="{{.ID}}" formnovalidate class="ed-toc-item{{if eq .ID $v.Section}} on{{end}}" data-section="{{.ID}}"{{if eq .ID $v.Section}} aria-current="true"{{end}}><span class="ed-no">{{add1 $i}}</span><span class="ed-toc-title">{{t .Title}}</span><span class="ed-mark{{if .Questions}} bad{{else if .Mark}} chg{{end}}" data-mark="{{.ID}}">{{if .Questions}}{{.Questions}} {{t "вопр."}}{{else if eq .Mark "changed"}}{{t "изм."}}{{else}}{{.Mark}}{{end}}</span></button>{{end}}</nav>
 
 <div class="ed-main">
-<div class="ed-presets"><span class="muted">{{t "Начать с набора — заменит настройки:"}}</span>{{range $v.Presets}}<button class="btn ed-preset" name="preset" value="{{.Value}}" formnovalidate>{{t .Label}}</button>{{end}}</div>
 
 {{/* 1. Language */}}{{$p := "LanguageSettings"}}{{$u := "LanguageSettings.UnattendedLanguageSettings."}}
 <fieldset class="step ed-section" data-section="language"{{if ne $v.Section "language"}} hidden{{end}}><legend>{{t "Язык и регион"}}</legend>

@@ -82,9 +82,26 @@ func editorPost(s *Server, path string, form url.Values) *httptest.ResponseRecor
 	return res
 }
 
+func labConfig() unattend.Config {
+	c := unattend.Default()
+	c.LanguageSettings = unattend.UnattendedLanguageSettings{
+		ImageLanguage:      "ru-RU",
+		LocaleAndKeyboard:  unattend.LocaleAndKeyboard{Locale: "ru-RU", Keyboard: "00000419"},
+		LocaleAndKeyboard2: &unattend.LocaleAndKeyboard{Locale: "en-US", Keyboard: "00000409"},
+		GeoLocation:        "203",
+	}
+	c.TimeZoneSettings = unattend.ExplicitTimeZoneSettings{TimeZone: "Russian Standard Time"}
+	c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: true}
+	c.AccountSettings = unattend.UnattendedAccountSettings{Accounts: []unattend.Account{{Name: "admin", Group: "Administrators"}}, AutoLogonSettings: unattend.OwnAutoLogonSettings{}, ObscurePasswords: true}
+	c.WifiSettings = unattend.SkipWifiSettings{}
+	c.BypassNetworkCheck = true
+	c.LaunchToThisPC = true
+	c.ShowFileExtensions = true
+	return c
+}
+
 func labForm() url.Values {
-	c, _ := editorPreset("lab")
-	form := unattend.FormValues(c)
+	form := unattend.FormValues(labConfig())
 	form.Set("title", "Windows 11 Lab")
 	form.Set("folder", "Windows")
 	return form
@@ -202,7 +219,7 @@ func TestEditorRefusesFilesOver1MB(t *testing.T) {
 	}
 }
 
-func TestEditorSectionsPresetsRowsAndPreview(t *testing.T) {
+func TestEditorSectionsRowsAndPreview(t *testing.T) {
 	s, _, _ := editorServer("operator", "ru")
 	form := labForm()
 	form.Set("section", "accounts")
@@ -211,11 +228,8 @@ func TestEditorSectionsPresetsRowsAndPreview(t *testing.T) {
 	if !strings.Contains(body, `data-section="accounts">`) || !strings.Contains(body, "AccountSettings.UnattendedAccountSettings.Accounts.3.Name") {
 		t.Fatal("section or added row missing")
 	}
-	form = labForm()
-	form.Set("preset", "windows")
-	body = editorPost(s, "/answers/editor", form).Body.String()
-	if !strings.Contains(body, `value="InteractiveMicrosoftAccountSettings" data-variant checked`) {
-		t.Fatal("preset not applied")
+	if strings.Contains(body, "ed-presets") {
+		t.Fatal("preset bar should not be rendered")
 	}
 	form = labForm()
 	form.Set("do", "preview")

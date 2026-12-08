@@ -1846,12 +1846,14 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
 .os-upload-dialog{width:min(660px,calc(100vw - 32px))}
 .os-upload-dialog .os-upload-intro{margin:0}
-.os-upload-dialog .seg-control{align-self:flex-start;flex:none;flex-wrap:nowrap}
+.os-upload-dialog .seg-control{align-self:stretch;flex:none;flex-wrap:nowrap;height:36px}
+.os-upload-dialog .seg-opt span{min-height:34px;height:100%;padding:0 12px}
 .user-dialog label.seg-opt{flex-direction:row;gap:0;font-weight:400;margin:0}
 .os-upload-source-box{margin:12px 0;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
-.os-upload-source-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.os-upload-source-row{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap}
 .os-upload-file-slot{flex:1;min-width:220px}
-.os-upload-file-slot input[type=file]{width:100%;max-width:none;min-height:32px;background:var(--panel)}
+.os-upload-file-slot input[type=file]{width:100%;max-width:none;height:36px;min-height:36px;padding:4px 8px 4px 4px;line-height:26px;background:var(--panel)}
+.os-upload-file-slot input[type=file]::file-selector-button{height:26px;padding:0 10px;line-height:24px;margin-right:8px}
 .os-upload-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
 .user-dialog label.os-field-label{display:block;margin:0 0 5px;font-size:12.5px;font-weight:500;color:var(--text)}
 .user-dialog label.os-field-label .muted{font-weight:400}

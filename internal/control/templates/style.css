@@ -1524,22 +1524,30 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 #iso-source-section:not([hidden]) ~ #windows-wim-components{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .wim-panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .wim-panel-head h3{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.wim-slots-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media (max-width:720px){.wim-slots-grid{grid-template-columns:1fr}}
-.wim-slot{border:1px solid var(--line-strong);border-radius:7px;background:var(--bg);padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.wim-slot.is-override{border-color:var(--draft-line);background:var(--draft-bg)}
-.wim-slot.is-empty{border-style:dashed;border-color:var(--line-strong);background:transparent}
-.wim-slot.wim-slot-inline{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wim-slots-grid{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.wim-slot{display:grid;grid-template-columns:168px minmax(0,1fr) auto;align-items:center;gap:14px;padding:11px 14px;background:var(--panel);min-width:0}
+.wim-slot+.wim-slot{border-top:1px solid var(--line)}
+.wim-slot.is-override{background:var(--draft-bg)}
+.wim-slot.is-empty{background:transparent}
+.wim-slot.wim-slot-inline{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:11px 14px}
+.wim-slot.wim-slot-inline.is-empty{border-style:dashed;border-color:var(--line-strong);background:transparent}
 .wim-slot.wim-slot-inline .wim-slot-main{flex:1;min-width:200px}
-.wim-slot.wim-slot-inline .wim-slot-actions{margin-top:0;padding-top:0;border-top:0;flex:none}
-.wim-slot-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.wim-slot-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.wim-slot-main{display:flex;flex-direction:column;gap:4px;min-width:0}
-.wim-slot-title{font-size:13px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
-.wim-slot-path{font-size:11.5px;line-height:1.35;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wim-slot-specs{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
-.wim-slot-actions{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px;border-top:1px solid var(--line)}
+.wim-slot.wim-slot-inline .wim-slot-actions{flex:none}
+.wim-slot-role{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wim-slot-role-name{font-size:12.5px;font-weight:500;color:var(--text-2)}
+.wim-slot-role-file{font:11px/1.2 var(--mono);color:var(--muted)}
+.wim-slot-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wim-slot-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
+.wim-slot-title{font-size:13px;font-weight:500;color:var(--text);overflow-wrap:anywhere}
+.wim-slot.is-override .wim-slot-title,.wim-slot.wim-slot-inline .wim-slot-title{font-weight:600}
+.wim-slot-specs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px;color:var(--muted);min-width:0}
+.wim-spec-sep{color:var(--line-strong)}
+.wim-spec-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.wim-spec-status{display:inline-flex;align-items:center;gap:5px;color:var(--text-2)}
+.wim-spec-warn{display:inline-flex;align-items:center;gap:5px;color:var(--accent-ink)}
+.wim-slot-actions{display:flex;align-items:center;gap:6px;flex:none}
 .wim-slot-fixed{font-size:11.5px}
+@media (max-width:720px){.wim-slot{grid-template-columns:1fr;gap:8px}}
 .chip-file{background:var(--draft-bg);border:1px solid var(--draft-line);color:var(--accent-ink)}
 .chip-mono{font-family:var(--mono);font-weight:400}
 .wim-picker-dialog{width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:0;overflow:hidden}

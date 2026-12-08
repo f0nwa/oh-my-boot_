@@ -2926,6 +2926,8 @@ var englishMessages = map[string]string{
 	"Компоненты сборки Windows":                                                                              "Windows assembly components",
 	"Выберите среду загрузки boot.wim и образ установки install.wim / .esd":                                  "Select a boot.wim environment and an install.wim / .esd image",
 	"По умолчанию берутся из выбранного ISO":                                                                 "Taken from the selected ISO by default",
+	"Среда загрузки":                                                                                         "Boot environment",
+	"Образ установки":                                                                                        "Install image",
 	"Среда загрузки · boot.wim":                                                                              "Boot environment · boot.wim",
 	"Образ установки · install.wim":                                                                          "Install image · install.wim",
 	"Заменить…":                                                                                              "Replace…",

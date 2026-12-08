@@ -223,7 +223,184 @@ func (s *Server) osDriverPackUpdateMetadata(w http.ResponseWriter, r *http.Reque
 	if normalizeLanguage(info.User.Language) == "en" {
 		msg = "OS driver pack settings saved"
 	}
-	http.Redirect(w, r, "/drivers?tab=os&message="+url.QueryEscape(msg), http.StatusSeeOther)
+	target := "/drivers?tab=os&message=" + url.QueryEscape(msg)
+	if ret := strings.TrimSpace(r.FormValue("return_to")); ret == fmt.Sprintf("/drivers/os/%d", id) {
+		target = ret + "?message=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func marshalKnownMachineModels(models []KnownMachineModel) string {
+	type item struct {
+		Manufacturer string `json:"manufacturer"`
+		Product      string `json:"product"`
+		Count        int    `json:"count"`
+	}
+	out := make([]item, 0, len(models))
+	for _, m := range models {
+		out = append(out, item{Manufacturer: m.Manufacturer, Product: m.Product, Count: m.Count})
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func (s *Server) osDriverPackPage(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape("Хранилище драйверов ОС недоступно"), http.StatusSeeOther)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape("Некорректный идентификатор пакета"), http.StatusSeeOther)
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape("Пакет драйверов ОС не найден"), http.StatusSeeOther)
+		return
+	}
+	models, _ := osStore.KnownMachineModels(r.Context())
+	render(w, "os_driver_pack", pageData{
+		Info:                   info,
+		Message:                r.URL.Query().Get("message"),
+		Error:                  r.URL.Query().Get("error"),
+		OSDriverPack:           pack,
+		KnownMachineModels:     models,
+		KnownMachineModelsJSON: marshalKnownMachineModels(models),
+	})
+}
+
+func (s *Server) osDriverPackContents(w http.ResponseWriter, r *http.Request) {
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, "Хранилище драйверов ОС недоступно")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректный идентификатор пакета")
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, "Пакет драйверов ОС не найден")
+		return
+	}
+	contents, err := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(contents)
+}
+
+func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, "Хранилище драйверов ОС недоступно")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректный идентификатор пакета")
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, "Пакет драйверов ОС не найден")
+		return
+	}
+	subdir := sanitizeOSDriverSlugInput(r.URL.Query().Get("subdir"))
+	if !agent.ValidOSDriverSlug(subdir) {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя подпапки (допустимы латинские буквы, цифры, «-», «_», «.»)")
+		return
+	}
+
+	scan, err := api.AddOSDriverEntries(r.Context(), pack.Slug, subdir, r.Header.Get("Content-Type"), r.Body)
+	if finish, ok := r.Context().Value(driverUploadFinishKey{}).(func(error)); ok && finish != nil {
+		finish(err)
+	}
+	if err != nil {
+		status := http.StatusBadRequest
+		var hse *osDriverHTTPStatusError
+		if errors.As(err, &hse) && hse.status >= 400 && hse.status < 600 {
+			status = hse.status
+		}
+		writeOSDriverImportError(w, status, err.Error())
+		return
+	}
+	updated, err := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, scan)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.add_items", "ok", fmt.Sprintf("id=%d slug=%s subdir=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, subdir, updated.INFCount, updated.FileCount, updated.SizeBytes))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"pack":     updated,
+		"contents": contents,
+	})
+}
+
+func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, "Хранилище драйверов ОС недоступно")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректный идентификатор пакета")
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, "Пакет драйверов ОС не найден")
+		return
+	}
+	rawNames := r.Form["name"]
+	names := make([]string, 0, len(rawNames))
+	for _, n := range rawNames {
+		n = strings.TrimSpace(n)
+		if n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, "Не указаны элементы для удаления")
+		return
+	}
+	scan, err := api.DeleteOSDriverEntries(r.Context(), pack.Slug, names)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated, err := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, scan)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_items", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(names, ","), updated.INFCount, updated.FileCount, updated.SizeBytes))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"pack":     updated,
+		"contents": contents,
+	})
 }
 
 func (s *Server) osDriverPackDelete(w http.ResponseWriter, r *http.Request) {

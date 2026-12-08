@@ -1201,6 +1201,9 @@ func (c *AgentClient) SetControlPort(ctx context.Context, port int) (agent.Contr
 type OSDriverAPI interface {
 	ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackScan, error)
 	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	InspectOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackContents, error)
+	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error)
 	DeleteOSDriverPack(ctx context.Context, slug string) error
 }
 
@@ -1251,6 +1254,58 @@ func (c *AgentClient) ImportOSDrivers(ctx context.Context, slug, contentType str
 	}
 	var scan agent.OSDriverPackScan
 	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) InspectOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackContents, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	var res agent.OSDriverPackContents
+	if err := localCall(ctx, client, http.MethodGet, "/os-drivers/"+url.PathEscape(slug)+"/contents", nil, &res); err != nil {
+		return agent.OSDriverPackContents{}, err
+	}
+	return res, nil
+}
+
+func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?subdir=" + url.QueryEscape(subdir)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := client.Do(req)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return agent.OSDriverPackScan{}, &osDriverHTTPStatusError{status: resp.StatusCode, message: strings.TrimSpace(string(msg))}
+	}
+	var scan agent.OSDriverPackScan
+	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]any{"names": names})
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	var scan agent.OSDriverPackScan
+	if err := localCall(ctx, client, http.MethodPost, "/os-drivers/"+url.PathEscape(slug)+"/delete-entries", body, &scan); err != nil {
 		return agent.OSDriverPackScan{}, err
 	}
 	return scan, nil

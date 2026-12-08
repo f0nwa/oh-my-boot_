@@ -29,11 +29,11 @@
 <h2>{{t "Пакеты драйверов ОС"}}</h2>
 {{if .OSDriverPacks}}
 <div class="toolbar"><form class="search" data-os-driver-search><label for="os-driver-q" class="sr-only">{{t "Поиск"}}</label><input id="os-driver-q" type="search" placeholder="{{t "Название, папка, модель SMBIOS или автор"}}" autocomplete="off"></form></div>
-<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr><th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Автор"}}</th>{{if ne .Info.User.Role "observer"}}<th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th>{{end}}</tr></thead><tbody>
+<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr><th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Автор"}}</th><th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th></tr></thead><tbody>
 {{range .OSDriverPacks}}
 <tr data-os-driver-row>
 <td>
-{{if ne $.Info.User.Role "observer"}}<button type="button" class="image-name-link os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</button>{{else}}<strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong>{{end}}
+<a class="image-name-link" href="/drivers/os/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</a>
 <small class="driver-meta mono">Y:\os-drivers\{{.Slug}}</small>
 {{if .Description}}<small class="driver-meta">{{.Description}}</small>{{end}}
 </td>
@@ -46,14 +46,13 @@
 </td>
 <td class="col-mid nowrap"><span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></td>
 <td class="col-mid nowrap">{{if .Author}}{{.Author}}{{else}}<span class="muted">—</span>{{end}}</td>
-{{if ne $.Info.User.Role "observer"}}
 <td class="driver-actions nowrap">
-<div class="os-pack-actions">
-<button type="button" class="btn btn-sm os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{t "Модели и свойства"}}</button>
-{{if eq $.Info.User.Role "admin"}}<button type="button" class="btn btn-sm btn-danger-outline" data-dialog-open="os-driver-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>{{end}}
+<button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="os-driver-menu-{{.ID}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
+<div id="os-driver-menu-{{.ID}}" popover class="row-menu-popover" role="menu">
+<a class="row-menu-item" role="menuitem" href="/drivers/os/{{.ID}}" data-close-popover>{{t "Открыть пакет"}}</a>
+{{if eq $.Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-dialog-open="os-driver-delete-dialog-{{.ID}}" data-close-popover>{{t "Удалить"}}</button>{{end}}
 </div>
 </td>
-{{end}}
 </tr>
 {{end}}
 </tbody></table></div>
@@ -101,26 +100,6 @@
 <div id="os-driver-upload-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-driver-upload-bar" class="os-progress-bar"></div></div><p id="os-driver-upload-status" class="hint" role="status"></p></div>
 <p id="os-driver-upload-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{t "Загрузить"}}</button></div>
-</form>
-</dialog>
-
-<dialog id="os-driver-edit-dialog" class="user-dialog driver-upload-dialog" aria-labelledby="os-driver-edit-heading">
-<div class="user-dialog-head"><div><h2 id="os-driver-edit-heading">{{t "Модели и свойства пакета"}}</h2><p class="hint mono" id="os-driver-edit-slug"></p></div><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
-<form id="os-driver-edit-form" method="post" action="">
-<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-<div class="driver-upload-meta">
-<div><label for="os-driver-edit-title">{{t "Название"}}</label><input id="os-driver-edit-title" name="title" type="text" maxlength="120"></div>
-<div><label for="os-driver-edit-desc">{{t "Описание"}}</label><input id="os-driver-edit-desc" name="description" type="text" maxlength="500"></div>
-</div>
-<label class="check mt-10"><input type="checkbox" id="os-driver-edit-common" name="is_common" value="1"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
-<div id="os-driver-edit-patterns-wrap" class="mt-8">
-<label for="os-driver-edit-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
-<textarea id="os-driver-edit-patterns" name="model_patterns" class="mono" rows="4" placeholder="Latitude 5440&#10;21HD*"></textarea>
-{{if .KnownMachineModels}}
-<div class="os-suggest-list"><span class="hint">{{t "Модели из раздела «Машины»:"}}</span>{{range .KnownMachineModels}}<button type="button" class="chip os-model-suggest-btn" data-target="os-driver-edit-patterns" data-pattern="{{.Product}}">{{if .Manufacturer}}{{.Manufacturer}} · {{end}}{{.Product}}</button>{{end}}</div>
-{{end}}
-</div>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary">{{t "Сохранить"}}</button></div>
 </form>
 </dialog>
 {{end}}

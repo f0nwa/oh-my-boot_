@@ -47,6 +47,7 @@ type OSDriverPackStore interface {
 	OSDriverPack(ctx context.Context, id int64) (OSDriverPack, error)
 	UpsertScannedOSDriverPack(ctx context.Context, scan agent.OSDriverPackScan, sourceKind, author string) (OSDriverPack, error)
 	UpdateOSDriverPackMetadata(ctx context.Context, id int64, title, description string, isCommon bool, modelPatterns []string) (OSDriverPack, error)
+	UpdateOSDriverPackStats(ctx context.Context, id int64, scan agent.OSDriverPackScan) (OSDriverPack, error)
 	DeleteOSDriverPack(ctx context.Context, id int64) error
 	PruneMissingOSDriverPacks(ctx context.Context, presentSlugs []string) (int, error)
 	KnownMachineModels(ctx context.Context) ([]KnownMachineModel, error)
@@ -222,6 +223,34 @@ func (s Store) UpdateOSDriverPackMetadata(ctx context.Context, id int64, title, 
 		RETURNING id, slug, title, description, source_kind, is_common, model_patterns,
 		          inf_count, file_count, size_bytes, author, created_at, updated_at`,
 		id, title, description, isCommon, patterns,
+	).Scan(
+		&p.ID, &p.Slug, &p.Title, &p.Description, &p.SourceKind, &p.IsCommon, &p.ModelPatterns,
+		&p.INFCount, &p.FileCount, &p.SizeBytes, &p.Author, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if err == pgx.ErrNoRows {
+		return OSDriverPack{}, pgx.ErrNoRows
+	}
+	if err != nil {
+		return OSDriverPack{}, err
+	}
+	if p.ModelPatterns == nil {
+		p.ModelPatterns = []string{}
+	}
+	return p, nil
+}
+
+func (s Store) UpdateOSDriverPackStats(ctx context.Context, id int64, scan agent.OSDriverPackScan) (OSDriverPack, error) {
+	var p OSDriverPack
+	err := s.Pool.QueryRow(ctx, `
+		UPDATE windows_os_driver_packs
+		SET inf_count = $2,
+		    file_count = $3,
+		    size_bytes = $4,
+		    updated_at = now()
+		WHERE id = $1
+		RETURNING id, slug, title, description, source_kind, is_common, model_patterns,
+		          inf_count, file_count, size_bytes, author, created_at, updated_at`,
+		id, scan.INFCount, scan.FileCount, scan.SizeBytes,
 	).Scan(
 		&p.ID, &p.Slug, &p.Title, &p.Description, &p.SourceKind, &p.IsCommon, &p.ModelPatterns,
 		&p.INFCount, &p.FileCount, &p.SizeBytes, &p.Author, &p.CreatedAt, &p.UpdatedAt,

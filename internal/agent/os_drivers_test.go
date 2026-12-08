@@ -2,8 +2,11 @@ package agent
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,4 +159,92 @@ func writeTestZIP(dst string, files map[string]string) error {
 		}
 	}
 	return zw.Close()
+}
+
+func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Create initial pack with two subfolders + one loose file.
+	packDir := filepath.Join(root, "Lenovo_E14")
+	for rel, body := range map[string]string{
+		"Chipset/iaLPSS.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"Chipset/iaLPSS.sys": "binary-chipset",
+		"WLAN/Netwtw6e.inf":  "[Version]\nSignature=\"$Windows NT$\"\n",
+		"readme.txt":         "notes",
+	} {
+		dst := filepath.Join(packDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	contents, err := mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	if contents.INFCount != 2 || contents.FileCount != 4 || len(contents.Entries) != 3 {
+		t.Fatalf("unexpected contents summary: %+v", contents)
+	}
+	if contents.Entries[0].Name != "Chipset" || contents.Entries[0].Kind != "dir" || len(contents.Entries[0].INFs) != 1 {
+		t.Fatalf("unexpected first entry: %+v", contents.Entries[0])
+	}
+	if contents.Entries[2].Name != "readme.txt" || contents.Entries[2].Kind != "file" {
+		t.Fatalf("unexpected root file entry: %+v", contents.Entries[2])
+	}
+
+	// Add a new subfolder via multipart ZIP.
+	zipPath := filepath.Join(t.TempDir(), "audio.zip")
+	if err := writeTestZIP(zipPath, map[string]string{
+		"AudioPack/HDXRT.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"AudioPack/HDXRT.sys": "audio-driver-bytes",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	fw, err := mw.CreateFormFile("archive", "audio.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zf, err := os.Open(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(fw, zf)
+	_ = zf.Close()
+	_ = mw.Close()
+
+	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart: %v", err)
+	}
+	if scan.INFCount != 3 || scan.FileCount != 6 {
+		t.Fatalf("unexpected scan after add: %+v", scan)
+	}
+
+	// Reject traversal in DeletePackEntries.
+	if _, err := mgr.DeletePackEntries(ctx, "Lenovo_E14", []string{"../escape"}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+		t.Fatalf("expected ErrOSDriverUnsafeArchive for traversal, got %v", err)
+	}
+
+	// Delete WLAN and readme.txt.
+	scan, err = mgr.DeletePackEntries(ctx, "Lenovo_E14", []string{"WLAN", "readme.txt"})
+	if err != nil {
+		t.Fatalf("DeletePackEntries: %v", err)
+	}
+	if scan.INFCount != 2 || scan.FileCount != 4 {
+		t.Fatalf("unexpected scan after delete: %+v", scan)
+	}
+	contents, err = mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack after delete: %v", err)
+	}
+	if len(contents.Entries) != 2 || contents.Entries[0].Name != "Audio" || contents.Entries[1].Name != "Chipset" {
+		t.Fatalf("unexpected entries after delete: %+v", contents.Entries)
+	}
 }

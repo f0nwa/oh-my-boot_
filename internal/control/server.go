@@ -507,8 +507,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("GET /drivers/os/{id}", s.protect("view", s.osDriverPackPage))
+	mux.HandleFunc("GET /drivers/os/{id}/contents", s.protect("view", s.osDriverPackContents))
 	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
 	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
+	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
+	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))
 	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
 	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
@@ -649,7 +653,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					http.Error(w, "Форма больше 512 КиБ", http.StatusRequestEntityTooLarge)
 					return
 				}
-			} else if r.Pattern == "POST /drivers/os/import" {
+			} else if r.Pattern == "POST /drivers/os/import" || r.Pattern == "POST /drivers/os/{id}/items/add" {
 				csrf := r.Header.Get("X-CSRF-Token")
 				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
 					s.rejectCSRF(w, r, user, action)

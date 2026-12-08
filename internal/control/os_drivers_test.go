@@ -105,6 +105,8 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Веб</span>`,
 				`<td class="col-mid nowrap">operator</td>`,
+				`href="/drivers/os/2"`,
+				`popovertarget="os-driver-menu-2"`,
 				`id="os-driver-delete-dialog-2"`,
 			},
 		},
@@ -118,6 +120,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<th class="col-mid">Author</th>`,
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Web</span>`,
+				`Open pack`,
 			},
 		},
 	} {
@@ -140,6 +143,82 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 		}
 		if strings.Contains(body, "os-pack-card") {
 			t.Errorf("lang=%s: unexpected legacy os-pack-card markup", tc.lang)
+		}
+	}
+}
+
+func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
+	pack := OSDriverPack{
+		ID:            7,
+		Slug:          "Lenovo_E14_intel",
+		Title:         "Lenovo E14 intel",
+		Description:   "Чипсет и Wi-Fi",
+		SourceKind:    "fs",
+		ModelPatterns: []string{"*Lenovo E14 intel*"},
+		INFCount:      88,
+		FileCount:     1918,
+		SizeBytes:     3600000000,
+		Author:        "admin",
+	}
+	models := []KnownMachineModel{
+		{Manufacturer: "LENOVO", Product: "21HD0012RT", Count: 4},
+		{Manufacturer: "LENOVO", Product: "21HD0045US", Count: 3},
+	}
+
+	for _, tc := range []struct {
+		lang string
+		role string
+		want []string
+		deny []string
+	}{
+		{
+			lang: "ru",
+			role: "admin",
+			want: []string{
+				`href="/drivers?tab=os"`,
+				`Модели и свойства`,
+				`Состав и файлы`,
+				`id="os-pack-contents-root"`,
+				`data-can-delete="1"`,
+				`id="os-model-smart-suggest"`,
+				`id="os-model-picker-dialog"`,
+				`id="os-driver-add-dialog"`,
+				`id="os-driver-delete-pack-dialog"`,
+			},
+		},
+		{
+			lang: "en",
+			role: "observer",
+			want: []string{
+				`OS Drivers (by model)`,
+				`Models &amp; properties`,
+				`Contents &amp; files`,
+				`data-can-delete="0"`,
+				`data-readonly="1"`,
+			},
+			deny: []string{
+				`id="os-driver-add-dialog"`,
+				`id="os-driver-delete-pack-dialog"`,
+			},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "os_driver_pack", pageData{
+			Info:                   requestContext{User: User{ID: 1, Username: "admin", Role: tc.role, Language: tc.lang}, CSRF: "tok", Path: "/drivers/os/7"},
+			OSDriverPack:           pack,
+			KnownMachineModels:     models,
+			KnownMachineModelsJSON: marshalKnownMachineModels(models),
+		})
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("lang=%s role=%s: missing %q", tc.lang, tc.role, want)
+			}
+		}
+		for _, deny := range tc.deny {
+			if strings.Contains(body, deny) {
+				t.Errorf("lang=%s role=%s: unexpected %q", tc.lang, tc.role, deny)
+			}
 		}
 	}
 }

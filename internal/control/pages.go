@@ -417,10 +417,12 @@ type pageData struct {
 	DriverPackages        []DriverPackage
 	DriverUsage           driverUsage
 	DriverConfigs         []DriverConfig
-	ActiveTab             string
-	OSDriverPacks         []OSDriverPack
-	KnownMachineModels    []KnownMachineModel
-	OSDriversSMBHost      string
+	ActiveTab              string
+	OSDriverPacks          []OSDriverPack
+	OSDriverPack           OSDriverPack
+	KnownMachineModels     []KnownMachineModel
+	KnownMachineModelsJSON string
+	OSDriversSMBHost       string
 	OSDriversSFTPPort     int
 	OSDriversSMBEnabled   bool
 	OSDriversSFTPEnabled  bool

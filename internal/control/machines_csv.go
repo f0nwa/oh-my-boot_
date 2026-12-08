@@ -27,7 +27,7 @@ const (
 )
 
 // machineCSVHeader is the column order of the exported file.
-var machineCSVHeader = []string{"MAC", "Имя", "Имя хоста", "Производитель", "Модель", "Серийный номер", "UUID", "Заметка", "Впервые", "Последний раз"}
+var machineCSVHeader = []string{"MAC", "Имя", "Имя хоста", "Производитель", "Модель", "Серийный номер", "UUID", "CPU", "RAM", "Накопители", "Видеокарта", "Заметка", "Впервые", "Последний раз"}
 
 // machineCSVColumns maps column titles a file may use to the fields that can
 // be loaded. Titles are compared in lower case, in Russian or English.
@@ -95,7 +95,8 @@ func (s *Server) machinesCSV(w http.ResponseWriter, r *http.Request) {
 		if row.Manual {
 			last = ""
 		}
-		_ = out.Write([]string{row.MAC, csvSafe(row.Name), csvSafe(row.OSHostname), csvSafe(row.Maker()), csvSafe(row.Model()), csvSafe(row.Serial), csvSafe(row.UUID), csvSafe(row.Note), stamp(row.FirstSeen), last})
+		cpu, ram, storage, gpu := formatHardwareCSV(row.Hardware, lang)
+		_ = out.Write([]string{row.MAC, csvSafe(row.Name), csvSafe(row.OSHostname), csvSafe(row.Maker()), csvSafe(row.Model()), csvSafe(row.Serial), csvSafe(row.UUID), csvSafe(cpu), csvSafe(ram), csvSafe(storage), csvSafe(gpu), csvSafe(row.Note), stamp(row.FirstSeen), last})
 	}
 	out.Flush()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")

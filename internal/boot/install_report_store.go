@@ -47,11 +47,77 @@ type InstallReportProblemDevice struct {
 	InstanceID string `json:"instance_id,omitempty"`
 }
 
+// InstallReportCPU describes the machine processor collected on first OS boot.
+type InstallReportCPU struct {
+	Model   string `json:"model,omitempty"`
+	Cores   int    `json:"cores,omitempty"`
+	Threads int    `json:"threads,omitempty"`
+	Sockets int    `json:"sockets,omitempty"`
+}
+
+// InstallReportRAMModule describes a single physical RAM module (DIMM/SO-DIMM).
+type InstallReportRAMModule struct {
+	Slot          string `json:"slot,omitempty"`
+	CapacityBytes int64  `json:"capacity_bytes,omitempty"`
+	Type          string `json:"type,omitempty"`
+	SpeedMHz      int    `json:"speed_mhz,omitempty"`
+	Manufacturer  string `json:"manufacturer,omitempty"`
+}
+
+// InstallReportRAM describes system memory collected on first OS boot.
+type InstallReportRAM struct {
+	TotalBytes int64                    `json:"total_bytes,omitempty"`
+	Type       string                   `json:"type,omitempty"`
+	SpeedMHz   int                      `json:"speed_mhz,omitempty"`
+	Modules    []InstallReportRAMModule `json:"modules,omitempty"`
+}
+
+// InstallReportDisk describes a physical storage drive (excluding USB/virtual media).
+type InstallReportDisk struct {
+	Model     string `json:"model,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+	BusType   string `json:"bus_type,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+}
+
+// InstallReportGPU describes a video adapter collected on first OS boot.
+type InstallReportGPU struct {
+	Name      string `json:"name,omitempty"`
+	VRAMBytes int64  `json:"vram_bytes,omitempty"`
+}
+
+// InstallReportHardware holds the machine hardware configuration snapshot.
+type InstallReportHardware struct {
+	CPU   *InstallReportCPU   `json:"cpu,omitempty"`
+	RAM   *InstallReportRAM   `json:"ram,omitempty"`
+	Disks []InstallReportDisk `json:"disks,omitempty"`
+	GPUs  []InstallReportGPU  `json:"gpus,omitempty"`
+}
+
+// IsEmpty reports whether no hardware information was collected.
+func (h *InstallReportHardware) IsEmpty() bool {
+	if h == nil {
+		return true
+	}
+	hasCPU := h.CPU != nil && (h.CPU.Model != "" || h.CPU.Cores > 0 || h.CPU.Threads > 0)
+	hasRAM := h.RAM != nil && (h.RAM.TotalBytes > 0 || h.RAM.Type != "" || len(h.RAM.Modules) > 0)
+	return !hasCPU && !hasRAM && len(h.Disks) == 0 && len(h.GPUs) == 0
+}
+
+// InstallReportHardwareSnapshot is the latest hardware snapshot for a MAC.
+type InstallReportHardwareSnapshot struct {
+	MAC       string                `json:"mac"`
+	OSKind    string                `json:"os_kind"`
+	CreatedAt time.Time             `json:"created_at"`
+	Hardware  InstallReportHardware `json:"hardware"`
+}
+
 // InstallReportDetail holds the structured payload collected on first OS boot.
 type InstallReportDetail struct {
 	Drivers        []InstallReportDriver        `json:"drivers,omitempty"`
 	ProblemDevices []InstallReportProblemDevice `json:"problem_devices,omitempty"`
 	SetupErrLog    string                       `json:"setuperr_log,omitempty"`
+	Hardware       *InstallReportHardware       `json:"hardware,omitempty"`
 }
 
 var benignSetupErrSubstrings = []string{
@@ -128,6 +194,7 @@ type InstallReportDataStore interface {
 	LatestInstallReport(ctx context.Context, mac string) (InstallReportRecord, bool, error)
 	ListInstallReports(ctx context.Context, mac string, limit int) ([]InstallReportSummary, error)
 	GetInstallReport(ctx context.Context, mac string, id int64) (InstallReportRecord, bool, error)
+	LatestHardware(ctx context.Context) ([]InstallReportHardwareSnapshot, error)
 }
 
 // InstallReportToken tracks a single-use installation completion token issued
@@ -540,6 +607,27 @@ func (m *MemoryInstallReportTokenStore) GetInstallReport(_ context.Context, mac 
 	return InstallReportRecord{}, false, nil
 }
 
+func (m *MemoryInstallReportTokenStore) LatestHardware(_ context.Context) ([]InstallReportHardwareSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []InstallReportHardwareSnapshot
+	for _, list := range m.reports {
+		for i := len(list) - 1; i >= 0; i-- {
+			rec := list[i]
+			if !rec.Detail.Hardware.IsEmpty() {
+				out = append(out, InstallReportHardwareSnapshot{
+					MAC:       rec.MAC,
+					OSKind:    rec.OSKind,
+					CreatedAt: rec.CreatedAt,
+					Hardware:  *rec.Detail.Hardware,
+				})
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportRecord) error {
 	clean, err := validateInstallReportRecord(rec)
 	if err != nil {
@@ -673,4 +761,42 @@ func (s PostgresStore) GetInstallReport(ctx context.Context, mac string, id int6
 		_ = json.Unmarshal(rawJSON, &rec.Detail)
 	}
 	return rec, true, nil
+}
+
+func (s PostgresStore) LatestHardware(ctx context.Context) ([]InstallReportHardwareSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.Pool.Query(ctx,
+		`SELECT DISTINCT ON (mac) mac, os_kind, created_at, report_json->'hardware'
+		   FROM install_reports
+		  WHERE report_json ? 'hardware'
+		    AND jsonb_typeof(report_json->'hardware') = 'object'
+		  ORDER BY mac, created_at DESC, id DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InstallReportHardwareSnapshot
+	for rows.Next() {
+		var snap InstallReportHardwareSnapshot
+		var rawHW []byte
+		if err := rows.Scan(&snap.MAC, &snap.OSKind, &snap.CreatedAt, &rawHW); err != nil {
+			return nil, err
+		}
+		if len(rawHW) == 0 {
+			continue
+		}
+		if err := json.Unmarshal(rawHW, &snap.Hardware); err != nil {
+			continue
+		}
+		if snap.Hardware.IsEmpty() {
+			continue
+		}
+		out = append(out, snap)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

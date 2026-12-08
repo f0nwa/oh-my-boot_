@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"omb/internal/boot"
 	"omb/internal/network"
 
 	"github.com/jackc/pgx/v5"
@@ -833,7 +835,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 
 // Machines returns the book of machines, most recently seen first.
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -841,8 +843,15 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	var out []MachineInfo
 	for rows.Next() {
 		var m MachineInfo
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		var rawHW []byte
+		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
+		}
+		if len(rawHW) > 0 {
+			var hw boot.InstallReportHardware
+			if err := json.Unmarshal(rawHW, &hw); err == nil && !hw.IsEmpty() {
+				m.Hardware = &hw
+			}
 		}
 		out = append(out, m)
 	}
@@ -864,8 +873,19 @@ func (s Store) SeeMachines(ctx context.Context, seen []MachineSeen) error {
 			at := m.OSHostnameAt
 			osHostAt = &at
 		}
-		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		var hwJSON []byte
+		var hwAt *time.Time
+		if !m.Hardware.IsEmpty() {
+			if raw, err := json.Marshal(m.Hardware); err == nil {
+				hwJSON = raw
+				if !m.HardwareAt.IsZero() {
+					at := m.HardwareAt
+					hwAt = &at
+				}
+			}
+		}
+		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (mac) DO UPDATE SET
  manual=false,
  first_seen=LEAST(machines.first_seen,EXCLUDED.first_seen),
@@ -880,8 +900,11 @@ ON CONFLICT (mac) DO UPDATE SET
  detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at),
  os_hostname=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname ELSE machines.os_hostname END,
  os_hostname_os=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname_os ELSE machines.os_hostname_os END,
- os_hostname_at=CASE WHEN EXCLUDED.os_hostname<>'' THEN GREATEST(machines.os_hostname_at,EXCLUDED.os_hostname_at) ELSE machines.os_hostname_at END`,
-			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt)
+ os_hostname_at=CASE WHEN EXCLUDED.os_hostname<>'' THEN GREATEST(machines.os_hostname_at,EXCLUDED.os_hostname_at) ELSE machines.os_hostname_at END,
+ hardware_json=CASE WHEN EXCLUDED.hardware_json IS NOT NULL AND EXCLUDED.hardware_at>=COALESCE(machines.hardware_at,'-infinity') THEN EXCLUDED.hardware_json ELSE machines.hardware_json END,
+ hardware_os=CASE WHEN EXCLUDED.hardware_json IS NOT NULL AND EXCLUDED.hardware_at>=COALESCE(machines.hardware_at,'-infinity') THEN EXCLUDED.hardware_os ELSE machines.hardware_os END,
+ hardware_at=CASE WHEN EXCLUDED.hardware_json IS NOT NULL THEN GREATEST(machines.hardware_at,EXCLUDED.hardware_at) ELSE machines.hardware_at END`,
+			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt, hwJSON, m.HardwareOS, hwAt)
 	}
 	results := s.Pool.SendBatch(ctx, batch)
 	defer results.Close()

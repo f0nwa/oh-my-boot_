@@ -747,6 +747,13 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 	if s.Boot != nil {
 		if rep, err := s.Boot.LatestInstallReport(r.Context(), mac); err == nil {
 			data.MachineInstallReport = rep
+			if data.Machine != nil && data.Machine.Hardware.IsEmpty() && rep != nil && !rep.Detail.Hardware.IsEmpty() {
+				hw := *rep.Detail.Hardware
+				at := rep.CreatedAt
+				data.Machine.Hardware = &hw
+				data.Machine.HardwareOS = rep.OSKind
+				data.Machine.HardwareAt = &at
+			}
 		}
 		if data.MachineInstallReport != nil {
 			if list, err := s.Boot.ListInstallReports(r.Context(), mac); err == nil {
@@ -873,6 +880,7 @@ type machineInstallReportPayload struct {
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
 	HasSetupErr      bool                     `json:"has_setup_err"`
+	Hardware         *machineHardwareView     `json:"hardware,omitempty"`
 	Detail           boot.InstallReportDetail `json:"detail"`
 }
 
@@ -902,6 +910,10 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
+	lang := langRU
+	if rc, ok := r.Context().Value(ctxKey{}).(requestContext); ok {
+		lang = normalizeLanguage(rc.User.Language)
+	}
 	payload := machineInstallReportPayload{
 		ID:               rep.ID,
 		MAC:              rep.MAC,
@@ -912,6 +924,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
 		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
+		Hardware:         buildHardwareView(rep.Detail.Hardware, lang),
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

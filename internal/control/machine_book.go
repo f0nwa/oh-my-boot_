@@ -26,6 +26,9 @@ type MachineInfo struct {
 	OSHostname            string
 	OSHostnameOS          string
 	OSHostnameAt          *time.Time
+	Hardware              *boot.InstallReportHardware
+	HardwareOS            string
+	HardwareAt            *time.Time
 	Name, Note            string
 	ManufacturerOverride  string
 	ProductOverride       string
@@ -55,6 +58,9 @@ type MachineSeen struct {
 	OSHostname            string
 	OSHostnameOS          string
 	OSHostnameAt          time.Time // zero without an install_complete report
+	Hardware              *boot.InstallReportHardware
+	HardwareOS            string
+	HardwareAt            time.Time // zero without a hardware report
 }
 
 // MachineEdit is what a person may change about a machine.
@@ -255,7 +261,7 @@ func (c *machineBookCache) changed(seen []MachineSeen) []MachineSeen {
 	var out []MachineSeen
 	for _, s := range seen {
 		old, ok := c.written[s.MAC]
-		if ok && s.At.Sub(old.At) < time.Minute && s.IP == old.IP && s.Firmware == old.Firmware && !s.DetectedAt.After(old.DetectedAt) && !s.OSHostnameAt.After(old.OSHostnameAt) && s.OSHostname == old.OSHostname && s.Serial == old.Serial {
+		if ok && s.At.Sub(old.At) < time.Minute && s.IP == old.IP && s.Firmware == old.Firmware && !s.DetectedAt.After(old.DetectedAt) && !s.OSHostnameAt.After(old.OSHostnameAt) && s.OSHostname == old.OSHostname && s.Serial == old.Serial && !s.HardwareAt.After(old.HardwareAt) {
 			continue
 		}
 		out = append(out, s)
@@ -277,6 +283,39 @@ func (c *machineBookCache) forget(mac string) {
 	delete(c.written, mac)
 }
 
+func mergeSeenHardware(seen []MachineSeen, snaps []boot.InstallReportHardwareSnapshot) []MachineSeen {
+	if len(snaps) == 0 {
+		return seen
+	}
+	idxByMAC := make(map[string]int, len(seen))
+	for i, s := range seen {
+		idxByMAC[s.MAC] = i
+	}
+	for _, snap := range snaps {
+		if snap.Hardware.IsEmpty() || !macAddress.MatchString(snap.MAC) {
+			continue
+		}
+		hw := snap.Hardware
+		if idx, ok := idxByMAC[snap.MAC]; ok {
+			if snap.CreatedAt.After(seen[idx].HardwareAt) {
+				seen[idx].Hardware = &hw
+				seen[idx].HardwareOS = snap.OSKind
+				seen[idx].HardwareAt = snap.CreatedAt
+			}
+			continue
+		}
+		seen = append(seen, MachineSeen{
+			MAC:        snap.MAC,
+			At:         snap.CreatedAt,
+			Hardware:   &hw,
+			HardwareOS: snap.OSKind,
+			HardwareAt: snap.CreatedAt,
+		})
+		idxByMAC[snap.MAC] = len(seen) - 1
+	}
+	return seen
+}
+
 // machineBook records what the logs show and returns the book by MAC; nil
 // when the store keeps no book.
 func (s *Server) machineBook(ctx context.Context, rows []machineRow, httpEvents []boot.Event) map[string]MachineInfo {
@@ -284,7 +323,13 @@ func (s *Server) machineBook(ctx context.Context, rows []machineRow, httpEvents 
 	if !ok {
 		return nil
 	}
-	if changed := s.bookCache.changed(machinesSeen(rows, httpEvents)); len(changed) > 0 {
+	seen := machinesSeen(rows, httpEvents)
+	if s.Boot != nil {
+		if hwSnaps, err := s.Boot.LatestHardware(ctx); err == nil && len(hwSnaps) > 0 {
+			seen = mergeSeenHardware(seen, hwSnaps)
+		}
+	}
+	if changed := s.bookCache.changed(seen); len(changed) > 0 {
 		if err := book.SeeMachines(ctx, changed); err == nil {
 			s.bookCache.remember(changed)
 		}

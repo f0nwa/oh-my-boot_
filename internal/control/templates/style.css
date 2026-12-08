@@ -628,6 +628,14 @@ button[disabled]{opacity:.45;cursor:default}
 .machine-card{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin-bottom:20px;display:flex;flex-direction:column;gap:12px}
 .machine-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;margin:0}
 .machine-facts dt{color:var(--muted)}.machine-facts dd{margin:0;overflow-wrap:anywhere}.machine-facts .pre{white-space:pre-wrap}
+.machine-hw-section{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.machine-hw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.machine-hw-title{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.machine-hw-ubuntu{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.hw-dimm-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.hw-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.hw-list{display:flex;flex-direction:column;gap:4px}
+.hw-list-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .machine-edit form{display:grid;gap:6px;max-width:520px;margin-top:10px}.machine-edit button{justify-self:start;margin-top:8px}
 @media (max-width:760px){.machine-facts,.machine-driver-row{grid-template-columns:1fr}}
 table th a, .machine-table th a{color:inherit;text-decoration:none;white-space:nowrap}table th a:hover,table th a.sorted,.machine-table th a:hover,.machine-table th a.sorted{color:var(--text)}

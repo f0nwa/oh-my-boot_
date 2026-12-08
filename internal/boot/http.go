@@ -386,6 +386,23 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	installReportHandler := handleInstallReport(publisher, record)
 	mux.HandleFunc("/boot/install-report", installReportHandler)
 	mux.HandleFunc("/boot/ir", installReportHandler)
+	mux.HandleFunc("/boot/ir-script.ps1", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = w.Write([]byte(WindowsInstallReportScript))
+	})
 	assetSem := make(chan struct{}, maxConcurrentAssetTransfers)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

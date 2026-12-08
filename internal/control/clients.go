@@ -1054,6 +1054,32 @@ func (c *BootClient) InstallReportByID(ctx context.Context, mac string, id int64
 	return &rec, nil
 }
 
+// LatestHardware fetches the latest hardware configuration snapshots per MAC
+// from omb-boot install_reports.
+func (c *BootClient) LatestHardware(ctx context.Context) ([]boot.InstallReportHardwareSnapshot, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/hardware", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /install-reports/hardware: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.InstallReportHardwareSnapshot
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 func (c *BootClient) UbuntuSource(ctx context.Context) (autoinstall.SourceCatalog, error) {
 	var catalog autoinstall.SourceCatalog
 	err := localCall(ctx, c.http, http.MethodGet, "/ubuntu/source", nil, &catalog)

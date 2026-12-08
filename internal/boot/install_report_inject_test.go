@@ -27,12 +27,12 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	if !strings.Contains(s, "bcdedit /set {fwbootmgr}") {
 		t.Fatal("lost UEFI boot order command")
 	}
-	if !strings.Contains(s, "OMB first-boot install report (1/8)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>9</Order>") {
-		t.Fatalf("expected Orders 2..9 report commands, got:\n%s", s)
+	if !strings.Contains(s, "OMB first-boot install report (1/6)") || !strings.Contains(s, "<Order>2</Order>") || !strings.Contains(s, "<Order>7</Order>") {
+		t.Fatalf("expected Orders 2..7 report commands, got:\n%s", s)
 	}
-	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-8]/8\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
-	if len(matches) != 8 {
-		t.Fatalf("expected 8 injected Path elements, got %d:\n%s", len(matches), s)
+	matches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-6]/6\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(s, -1)
+	if len(matches) != 6 {
+		t.Fatalf("expected 6 injected Path elements, got %d:\n%s", len(matches), s)
 	}
 	var paths []string
 	for _, m := range matches {
@@ -44,12 +44,9 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	}
 	joined := strings.Join(paths, "\n")
 	for _, want := range []string{
-		"Get-PnpDevice -PresentOnly",
-		"gcim Win32_PnPSignedDriver",
-		"gcim Win32_BIOS -EA 0",
-		"s=$sn",
-		"Panther\\setuperr.log",
-		"[Text.Encoding]::UTF8.GetBytes",
+		"http://10.30.0.10:8080/boot/ir-script.ps1",
+		WindowsInstallReportScriptSHA256(),
+		"Get-FileHash $p -Algorithm SHA256",
 		"foreach($i in 1..18){",
 		"http://10.30.0.10:8080/boot/ir?t=tok_test_12345678901234567890123456789012",
 		"schtasks /Delete /TN OMBReport /F",
@@ -58,6 +55,23 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("injected commands missing %q:\n%s", want, joined)
+		}
+	}
+	for _, want := range []string{
+		"Get-PnpDevice -PresentOnly",
+		"Win32_PnPSignedDriver",
+		"Win32_BIOS",
+		"Win32_Processor",
+		"Win32_PhysicalMemory",
+		"SMBIOSMemoryType",
+		"Get-PhysicalDisk",
+		"Win32_VideoController",
+		"HardwareInformation.qwMemorySize",
+		`Panther\setuperr.log`,
+		"[Text.Encoding]::UTF8.GetBytes",
+	} {
+		if !strings.Contains(WindowsInstallReportScript, want) {
+			t.Fatalf("WindowsInstallReportScript missing %q", want)
 		}
 	}
 	if strings.Contains(joined, "|%{") {
@@ -70,9 +84,9 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 		t.Fatalf("GenerateInstallReportToken: %v", err)
 	}
 	withMaxHost := injectWindowsInstallReport(baseXML, "255.255.255.255:65535", rawTok)
-	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-8]/8\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
-	if len(maxMatches) != 8 {
-		t.Fatalf("expected 8 injected commands for max-length host+token, got %d", len(maxMatches))
+	maxMatches := regexp.MustCompile(`<Description>OMB first-boot install report \([1-6]/6\)</Description>\s*<Path>([^<]+)</Path>`).FindAllStringSubmatch(string(withMaxHost), -1)
+	if len(maxMatches) != 6 {
+		t.Fatalf("expected 6 injected commands for max-length host+token, got %d", len(maxMatches))
 	}
 	for _, m := range maxMatches {
 		p := html.UnescapeString(m[1])
@@ -109,7 +123,7 @@ func TestInjectUbuntuInstallReportAddsSystemdUnit(t *testing.T) {
 		t.Fatalf("decode script: %v", err)
 	}
 	sh := string(decoded)
-	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "curl", "python3", "systemctl disable omb-install-report.service"} {
+	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "dmidecode", "lsblk", "lspci", "mem_info_vram_total", "nvidia-smi", "curl", "python3", "systemctl disable omb-install-report.service"} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("ubuntu script missing %q:\n%s", want, sh)
 		}

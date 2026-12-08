@@ -521,6 +521,8 @@ func parsePages(lang string) *template.Template {
 		"sysEventLinkLabel":   systemEventLinkLabel,
 		"machineStage":        machineStageLabel,
 		"machineCol":          machineCol,
+		"hwView":              func(hw *boot.InstallReportHardware) *machineHardwareView { return buildHardwareView(hw, lang) },
+		"hwHasData":           func(hw *boot.InstallReportHardware) bool { return !hw.IsEmpty() },
 		"machineImportFields": func() []string { return []string{"name", "manufacturer", "product", "note"} },
 		"deref":               func(v *bool) bool { return v != nil && *v },
 		"dict": func(kv ...any) map[string]any {

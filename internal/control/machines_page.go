@@ -156,6 +156,7 @@ func (r machineListRow) matches(query string) bool {
 		r.Name, r.OSHostname, r.MAC, r.Label,
 		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version,
 		r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Firmware, r.Note,
+		r.HardwareSearchText(),
 	}
 	switch r.NetworkDriver {
 	case "snp":
@@ -350,7 +351,7 @@ func (s *Server) refreshedBook(ctx context.Context) ([]MachineInfo, bool) {
 			dhcp = v
 		}
 	}
-	if len(httpEvents) > 0 || len(dhcp) > 0 {
+	if len(httpEvents) > 0 || len(dhcp) > 0 || s.Boot != nil {
 		rows := machineRowsWith(httpEvents, dhcp, installLog{}, nil, time.Now())
 		s.machineBook(ctx, rows, httpEvents)
 	}

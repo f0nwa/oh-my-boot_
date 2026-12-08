@@ -381,3 +381,131 @@ func TestInstallReportSerialFallbackAndUbuntuPersistence(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallReportHardwareAndScriptEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager(filepath.Join(dir, "access.json"), "192.0.2.0/24"))
+	pub.SetAfterInstall(NewAfterInstallManager(filepath.Join(dir, "after-install.json")))
+	tokenStore := NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokenStore)
+
+	handler, err := NewDynamicHandler(dir, pub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlHandler := ControlHandler(pub, nil, nil)
+
+	// 1. GET /boot/ir-script.ps1 is allowed from PXE subnet and blocked outside.
+	reqScript := httptest.NewRequest(http.MethodGet, "/boot/ir-script.ps1", nil)
+	reqScript.RemoteAddr = "192.0.2.50:4444"
+	resScript := httptest.NewRecorder()
+	handler.ServeHTTP(resScript, reqScript)
+	if resScript.Code != http.StatusOK || resScript.Body.String() != WindowsInstallReportScript {
+		t.Fatalf("GET /boot/ir-script.ps1 status=%d len=%d", resScript.Code, resScript.Body.Len())
+	}
+
+	reqScript403 := httptest.NewRequest(http.MethodGet, "/boot/ir-script.ps1", nil)
+	reqScript403.RemoteAddr = "198.51.100.10:4444"
+	resScript403 := httptest.NewRecorder()
+	handler.ServeHTTP(resScript403, reqScript403)
+	if resScript403.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 outside PXE subnet, got %d", resScript403.Code)
+	}
+
+	// 2. Submit Windows and Ubuntu reports with hardware payloads.
+	winTok, ok := issueInstallReportToken(t.Context(), pub, "bc:24:11:52:02:60", "192.0.2.60:1234", 10, InstallReportOSWindows)
+	if !ok {
+		t.Fatal("failed to issue Windows token")
+	}
+	winBody := `{
+		"h":"WS-CAD-02",
+		"s":"PF4A91K2",
+		"hw":{
+			"cpu":{"model":"Intel Core i7-12700","cores":12,"threads":20,"sockets":1},
+			"ram":{
+				"total_bytes":34359738368,
+				"type":"DDR5",
+				"speed_mhz":4800,
+				"modules":[
+					{"slot":"DIMM A1","capacity_bytes":17179869184,"type":"DDR5","speed_mhz":4800,"manufacturer":"Samsung"},
+					{"slot":"DIMM B1","capacity_bytes":17179869184,"type":"DDR5","speed_mhz":4800,"manufacturer":"Samsung"}
+				]
+			},
+			"disks":[
+				{"model":"Samsung MZVL21T0HCLR","size_bytes":1024209543168,"bus_type":"nvme","media_type":"SSD"}
+			],
+			"gpus":[
+				{"name":"NVIDIA RTX A2000 12GB","vram_bytes":12884901888}
+			]
+		}
+	}`
+	reqWin := httptest.NewRequest(http.MethodPost, "/boot/ir?t="+winTok, strings.NewReader(winBody))
+	reqWin.RemoteAddr = "192.0.2.60:5555"
+	resWin := httptest.NewRecorder()
+	handler.ServeHTTP(resWin, reqWin)
+	if resWin.Code != http.StatusOK {
+		t.Fatalf("POST /boot/ir status=%d body=%s", resWin.Code, resWin.Body.String())
+	}
+
+	ubuTok, ok := issueInstallReportToken(t.Context(), pub, "bc:24:11:52:02:61", "192.0.2.61:1234", 11, InstallReportOSUbuntu)
+	if !ok {
+		t.Fatal("failed to issue Ubuntu token")
+	}
+	ubuBody := `{
+		"token":"` + ubuTok + `",
+		"hostname":"ubuntu-srv-01",
+		"serial":"VM-LAB-01",
+		"hardware":{
+			"cpu":{"model":"AMD EPYC 7543","cores":4,"threads":4,"sockets":1},
+			"ram":{"total_bytes":8589934592,"type":"DDR4","modules":{"slot":"DIMM 0","capacity_bytes":8589934592,"type":"DDR4"}},
+			"disks":{"model":"QEMU HARDDISK","size_bytes":68719476736,"bus_type":"virtio","media_type":"SSD"},
+			"gpus":{"name":"Red Hat QXL","vram_bytes":0}
+		}
+	}`
+	reqUbu := httptest.NewRequest(http.MethodPost, "/boot/install-report", strings.NewReader(ubuBody))
+	reqUbu.RemoteAddr = "192.0.2.61:5555"
+	resUbu := httptest.NewRecorder()
+	handler.ServeHTTP(resUbu, reqUbu)
+	if resUbu.Code != http.StatusOK {
+		t.Fatalf("POST /boot/install-report status=%d body=%s", resUbu.Code, resUbu.Body.String())
+	}
+
+	// 3. GET /install-reports/hardware returns both snapshots normalized.
+	resHW := httptest.NewRecorder()
+	controlHandler.ServeHTTP(resHW, httptest.NewRequest(http.MethodGet, "/install-reports/hardware", nil))
+	if resHW.Code != http.StatusOK {
+		t.Fatalf("GET /install-reports/hardware status=%d body=%s", resHW.Code, resHW.Body.String())
+	}
+	var snaps []InstallReportHardwareSnapshot
+	if err := json.Unmarshal(resHW.Body.Bytes(), &snaps); err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 hardware snapshots, got %d: %+v", len(snaps), snaps)
+	}
+	byMAC := map[string]InstallReportHardwareSnapshot{}
+	for _, s := range snaps {
+		byMAC[s.MAC] = s
+	}
+	winSnap := byMAC["bc:24:11:52:02:60"]
+	if winSnap.Hardware.CPU == nil || winSnap.Hardware.CPU.Model != "Intel Core i7-12700" || winSnap.Hardware.CPU.Cores != 12 {
+		t.Fatalf("unexpected win CPU: %+v", winSnap.Hardware.CPU)
+	}
+	if winSnap.Hardware.RAM == nil || winSnap.Hardware.RAM.Type != "DDR5" || len(winSnap.Hardware.RAM.Modules) != 2 {
+		t.Fatalf("unexpected win RAM: %+v", winSnap.Hardware.RAM)
+	}
+	if len(winSnap.Hardware.Disks) != 1 || winSnap.Hardware.Disks[0].BusType != "NVMe" {
+		t.Fatalf("unexpected win Disks: %+v", winSnap.Hardware.Disks)
+	}
+	if len(winSnap.Hardware.GPUs) != 1 || winSnap.Hardware.GPUs[0].VRAMBytes != 12884901888 {
+		t.Fatalf("unexpected win GPUs: %+v", winSnap.Hardware.GPUs)
+	}
+	ubuSnap := byMAC["bc:24:11:52:02:61"]
+	if ubuSnap.Hardware.RAM == nil || len(ubuSnap.Hardware.RAM.Modules) != 1 || len(ubuSnap.Hardware.Disks) != 1 || ubuSnap.Hardware.Disks[0].BusType != "VirtIO" {
+		t.Fatalf("unexpected ubuntu hardware: %+v", ubuSnap.Hardware)
+	}
+}

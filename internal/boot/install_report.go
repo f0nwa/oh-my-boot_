@@ -21,6 +21,9 @@ const (
 	maxInstallReportDrivers        = 200
 	maxInstallReportProblemDevices = 64
 	maxInstallReportSetupErrBytes  = 16 << 10
+	maxInstallReportRAMModules     = 32
+	maxInstallReportDisks          = 32
+	maxInstallReportGPUs           = 16
 )
 
 type rawInstallReportDriver struct {
@@ -47,6 +50,47 @@ type rawInstallReportProblemDevice struct {
 	InstanceID   string `json:"instance_id"`
 }
 
+type rawInstallReportCPU struct {
+	Model   string `json:"model"`
+	Cores   int    `json:"cores"`
+	Threads int    `json:"threads"`
+	Sockets int    `json:"sockets"`
+}
+
+type rawInstallReportRAMModule struct {
+	Slot          string `json:"slot"`
+	CapacityBytes int64  `json:"capacity_bytes"`
+	Type          string `json:"type"`
+	SpeedMHz      int    `json:"speed_mhz"`
+	Manufacturer  string `json:"manufacturer"`
+}
+
+type rawInstallReportRAM struct {
+	TotalBytes int64           `json:"total_bytes"`
+	Type       string          `json:"type"`
+	SpeedMHz   int             `json:"speed_mhz"`
+	Modules    json.RawMessage `json:"modules"`
+}
+
+type rawInstallReportDisk struct {
+	Model     string `json:"model"`
+	SizeBytes int64  `json:"size_bytes"`
+	BusType   string `json:"bus_type"`
+	MediaType string `json:"media_type"`
+}
+
+type rawInstallReportGPU struct {
+	Name      string `json:"name"`
+	VRAMBytes int64  `json:"vram_bytes"`
+}
+
+type rawInstallReportHardware struct {
+	CPU   *rawInstallReportCPU `json:"cpu"`
+	RAM   *rawInstallReportRAM `json:"ram"`
+	Disks json.RawMessage      `json:"disks"`
+	GPUs  json.RawMessage      `json:"gpus"`
+}
+
 type installReportRequest struct {
 	Token          string          `json:"token"`
 	Hostname       string          `json:"hostname"`
@@ -59,6 +103,8 @@ type installReportRequest struct {
 	ProblemDevices json.RawMessage `json:"problem_devices"`
 	ShortSetupErr  *string         `json:"e"`
 	SetupErrLog    *string         `json:"setuperr_log"`
+	ShortHardware  json.RawMessage `json:"hw"`
+	Hardware       json.RawMessage `json:"hardware"`
 }
 
 func firstNonEmpty(a, b string) string {
@@ -142,7 +188,150 @@ func decodeFlexArray[T any](raw json.RawMessage) []T {
 func (r installReportRequest) hasDetail() bool {
 	return len(r.ShortDrivers) > 0 || len(r.Drivers) > 0 ||
 		len(r.ShortProblems) > 0 || len(r.ProblemDevices) > 0 ||
-		r.ShortSetupErr != nil || r.SetupErrLog != nil
+		r.ShortSetupErr != nil || r.SetupErrLog != nil ||
+		len(r.ShortHardware) > 0 || len(r.Hardware) > 0
+}
+
+func normalizeBusType(raw string) string {
+	v := sanitizeReportField(raw, 24)
+	switch strings.ToLower(v) {
+	case "nvme":
+		return "NVMe"
+	case "sata":
+		return "SATA"
+	case "sas":
+		return "SAS"
+	case "virtio":
+		return "VirtIO"
+	case "scsi":
+		return "SCSI"
+	case "raid":
+		return "RAID"
+	case "ide", "ata":
+		return "ATA"
+	case "mmc":
+		return "MMC"
+	case "usb":
+		return "USB"
+	case "", "unknown", "unspecified", "0":
+		return ""
+	default:
+		return v
+	}
+}
+
+func normalizeMediaType(raw string) string {
+	v := sanitizeReportField(raw, 24)
+	switch strings.ToLower(v) {
+	case "ssd", "solid state drive", "nvme":
+		return "SSD"
+	case "hdd", "hard disk drive":
+		return "HDD"
+	case "", "unknown", "unspecified", "0":
+		return ""
+	default:
+		return v
+	}
+}
+
+func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var src rawInstallReportHardware
+	if err := json.Unmarshal(raw, &src); err != nil {
+		return nil
+	}
+	hw := &InstallReportHardware{}
+	if src.CPU != nil {
+		cpu := &InstallReportCPU{
+			Model:   sanitizeReportField(src.CPU.Model, 160),
+			Cores:   max(0, min(src.CPU.Cores, 1024)),
+			Threads: max(0, min(src.CPU.Threads, 4096)),
+			Sockets: max(0, min(src.CPU.Sockets, 64)),
+		}
+		if cpu.Model != "" || cpu.Cores > 0 || cpu.Threads > 0 {
+			hw.CPU = cpu
+		}
+	}
+	if src.RAM != nil {
+		ram := &InstallReportRAM{
+			TotalBytes: max(int64(0), src.RAM.TotalBytes),
+			Type:       sanitizeReportField(src.RAM.Type, 24),
+			SpeedMHz:   max(0, min(src.RAM.SpeedMHz, 100000)),
+		}
+		var modSum int64
+		for _, m := range decodeFlexArray[rawInstallReportRAMModule](src.RAM.Modules) {
+			if len(ram.Modules) >= maxInstallReportRAMModules {
+				break
+			}
+			capBytes := max(int64(0), m.CapacityBytes)
+			slot := sanitizeReportField(m.Slot, 48)
+			mtype := sanitizeReportField(m.Type, 24)
+			speed := max(0, min(m.SpeedMHz, 100000))
+			maker := cleanSMBIOSValue(sanitizeReportField(m.Manufacturer, 64))
+			if capBytes <= 0 && slot == "" && maker == "" {
+				continue
+			}
+			modSum += capBytes
+			if ram.Type == "" && mtype != "" {
+				ram.Type = mtype
+			}
+			if ram.SpeedMHz == 0 && speed > 0 {
+				ram.SpeedMHz = speed
+			}
+			ram.Modules = append(ram.Modules, InstallReportRAMModule{
+				Slot:          slot,
+				CapacityBytes: capBytes,
+				Type:          mtype,
+				SpeedMHz:      speed,
+				Manufacturer:  maker,
+			})
+		}
+		if modSum > 0 && (ram.TotalBytes == 0 || modSum > ram.TotalBytes) {
+			ram.TotalBytes = modSum
+		}
+		if ram.TotalBytes > 0 || ram.Type != "" || len(ram.Modules) > 0 {
+			hw.RAM = ram
+		}
+	}
+	for _, d := range decodeFlexArray[rawInstallReportDisk](src.Disks) {
+		if len(hw.Disks) >= maxInstallReportDisks {
+			break
+		}
+		model := sanitizeReportField(d.Model, 160)
+		size := max(int64(0), d.SizeBytes)
+		bus := normalizeBusType(d.BusType)
+		media := normalizeMediaType(d.MediaType)
+		if model == "" && size <= 0 {
+			continue
+		}
+		hw.Disks = append(hw.Disks, InstallReportDisk{
+			Model:     model,
+			SizeBytes: size,
+			BusType:   bus,
+			MediaType: media,
+		})
+	}
+	for _, g := range decodeFlexArray[rawInstallReportGPU](src.GPUs) {
+		if len(hw.GPUs) >= maxInstallReportGPUs {
+			break
+		}
+		name := sanitizeReportField(g.Name, 160)
+		vram := max(int64(0), g.VRAMBytes)
+		if name == "" {
+			continue
+		}
+		hw.GPUs = append(hw.GPUs, InstallReportGPU{
+			Name:      name,
+			VRAMBytes: vram,
+		})
+	}
+	if hw.IsEmpty() {
+		return nil
+	}
+	return hw
 }
 
 func (r installReportRequest) sanitizeDetail() InstallReportDetail {
@@ -203,6 +392,11 @@ func (r installReportRequest) sanitizeDetail() InstallReportDetail {
 		rawLog = *r.SetupErrLog
 	}
 	detail.SetupErrLog = sanitizeReportLog(rawLog, maxInstallReportSetupErrBytes)
+	rawHW := r.ShortHardware
+	if len(rawHW) == 0 {
+		rawHW = r.Hardware
+	}
+	detail.Hardware = sanitizeHardware(rawHW)
 	return detail
 }
 

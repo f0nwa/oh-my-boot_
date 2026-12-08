@@ -20,8 +20,9 @@ type MachineInfo struct {
 	FirstSeen, LastSeen   time.Time
 	LastIP, Firmware      string
 	Manufacturer, Product string // from SMBIOS, reported by the menu
-	Version               string // SMBIOS Type 1 version (e.g. Lenovo ThinkPad model name)
-	Serial, UUID          string
+	Version                   string // SMBIOS Type 1 version (e.g. Lenovo ThinkPad model name)
+	BIOSVersion               string // SMBIOS Type 0 BIOS version (from /boot/hello or install report)
+	Serial, UUID              string
 	DetectedAt            *time.Time
 	OSHostname            string
 	OSHostnameOS          string
@@ -66,6 +67,7 @@ type MachineSeen struct {
 	At                    time.Time
 	Manufacturer, Product string
 	Version               string
+	BIOSVersion           string
 	Serial, UUID          string
 	DetectedAt            time.Time // zero without a hello report
 	OSHostname            string
@@ -172,16 +174,16 @@ func cleanMachineSMBIOS(v string) string {
 }
 
 // helloDetails reads a /boot/hello request logged by Boot.
-func helloDetails(e boot.Event) (manufacturer, product, version, serial, uuid string, ok bool) {
+func helloDetails(e boot.Event) (manufacturer, product, version, bios, serial, uuid string, ok bool) {
 	if e.Kind != "hello" {
-		return "", "", "", "", "", false
+		return "", "", "", "", "", "", false
 	}
 	_, raw, _ := strings.Cut(e.Path, "?")
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", "", "", "", false
+		return "", "", "", "", "", "", false
 	}
-	return cleanMachineSMBIOS(q.Get("manufacturer")), cleanMachineSMBIOS(q.Get("product")), cleanMachineSMBIOS(q.Get("version")), cleanMachineSMBIOS(q.Get("serial")), cleanMachineSMBIOS(q.Get("uuid")), true
+	return cleanMachineSMBIOS(q.Get("manufacturer")), cleanMachineSMBIOS(q.Get("product")), cleanMachineSMBIOS(q.Get("version")), cleanMachineSMBIOS(q.Get("bios")), cleanMachineSMBIOS(q.Get("serial")), cleanMachineSMBIOS(q.Get("uuid")), true
 }
 
 // installCompleteDetails reads hostname, OS kind and optional serial number
@@ -224,9 +226,9 @@ func machinesSeen(rows []machineRow, httpEvents []boot.Event) []MachineSeen {
 		if !ok {
 			continue
 		}
-		if manufacturer, product, version, serial, uuid, ok := helloDetails(e); ok {
+		if manufacturer, product, version, bios, serial, uuid, ok := helloDetails(e); ok {
 			if e.At.After(seen.DetectedAt) {
-				seen.Manufacturer, seen.Product, seen.Version, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, version, serial, uuid, e.At
+				seen.Manufacturer, seen.Product, seen.Version, seen.BIOSVersion, seen.Serial, seen.UUID, seen.DetectedAt = manufacturer, product, version, bios, serial, uuid, e.At
 			}
 			continue
 		}

@@ -18,6 +18,12 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 		t.Fatalf("expected empty diff for identical hardware, got %+v", diff)
 	}
 
+	// BIOS version update must NOT trigger hardware diff.
+	cur.BIOS = &boot.InstallReportBIOS{Version: "N3XET56W (1.31)", Date: "2026-11-01"}
+	if diff := ComputeHardwareDiff(prev, cur, langRU); len(diff) != 0 {
+		t.Fatalf("expected BIOS update to produce no hardware diff, got %+v", diff)
+	}
+
 	// Upgrade RAM from 32 GB to 64 GB and swap GPU.
 	cur.RAM.TotalBytes = 64 << 30
 	cur.RAM.Modules = []boot.InstallReportRAMModule{
@@ -82,6 +88,33 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 	m.LastReportID = 16
 	if !EvaluateMachineAttention(m, p, langRU).Active {
 		t.Fatal("expected newer report 16 to re-trigger attention")
+	}
+
+	// Extended attention triggers: disk health (error), battery wear (<60%, warn), Secure Boot disabled (warn).
+	hwExt := sampleTestHardware()
+	hwExt.Disks[0].HealthStatus = "Warning"
+	hwExt.Battery.HealthPct = 48
+	hwExt.Security.SecureBoot = "disabled"
+	mExt := MachineInfo{
+		MAC:          "bc:24:11:0a:91:c5",
+		Hardware:     hwExt,
+		LastReportID: 20,
+		LastReportOS: "windows",
+		LastReportAt: &t0,
+	}
+	stExt := EvaluateMachineAttention(mExt, DefaultMachineAttentionPolicy(), langRU)
+	if !stExt.Active || !stExt.HasDiskHealth || !stExt.HasBatteryWear || !stExt.HasSecureBootOff || stExt.Severity != "error" {
+		t.Fatalf("unexpected extended attention state: %+v", stExt)
+	}
+	if len(stExt.DiskHealthIssues) != 1 || stExt.BatteryHealthPct != 48 {
+		t.Fatalf("unexpected disk/battery details: %+v", stExt)
+	}
+	// Turning off disk check leaves battery + Secure Boot -> warn.
+	pNoDisk := DefaultMachineAttentionPolicy()
+	pNoDisk.CheckDiskHealth = false
+	stWarn := EvaluateMachineAttention(mExt, pNoDisk, langEN)
+	if !stWarn.Active || stWarn.HasDiskHealth || !stWarn.HasBatteryWear || !stWarn.HasSecureBootOff || stWarn.Severity != "warn" {
+		t.Fatalf("unexpected warn-only extended state: %+v", stWarn)
 	}
 }
 

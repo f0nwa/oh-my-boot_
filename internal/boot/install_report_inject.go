@@ -28,7 +28,64 @@ try {
     $e = [string]$raw
   }
 } catch {}
-$sn = [string](Get-CimInstance Win32_BIOS -EA 0).SerialNumber
+$bios = Get-CimInstance Win32_BIOS -EA 0
+$sn = [string]$bios.SerialNumber
+$biosObj = $null
+if ($bios) {
+  $bver = ([string]$bios.SMBIOSBIOSVersion).Trim()
+  $bdate = ''
+  try {
+    if ($bios.ReleaseDate) { $bdate = ([datetime]$bios.ReleaseDate).ToString('yyyy-MM-dd') }
+  } catch {}
+  if ($bver -or $bdate) { $biosObj = @{ version = $bver; date = $bdate } }
+}
+
+$boardObj = $null
+try {
+  $bb = Get-CimInstance Win32_BaseBoard -EA 0
+  if ($bb) {
+    $bm = ([string]$bb.Manufacturer).Trim()
+    $bp = ([string]$bb.Product).Trim()
+    if ($bm -or $bp) { $boardObj = @{ manufacturer = $bm; product = $bp } }
+  }
+} catch {}
+
+$osObj = $null
+try {
+  $wos = Get-CimInstance Win32_OperatingSystem -EA 0
+  $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -EA 0
+  $osName = if ($wos) { ([string]$wos.Caption).Trim() } else { '' }
+  $osVer = if ($cv -and $cv.DisplayVersion) { ([string]$cv.DisplayVersion).Trim() } else { '' }
+  $osBld = if ($wos) { ([string]$wos.BuildNumber).Trim() } else { '' }
+  if ($osBld -and $cv -and $null -ne $cv.UBR) { $osBld = "$osBld.$($cv.UBR)" }
+  if ($osName -or $osVer -or $osBld) { $osObj = @{ name = $osName; version = $osVer; build = $osBld } }
+} catch {}
+
+$secObj = $null
+try {
+  $sbState = ''
+  try {
+    $sb = Confirm-SecureBootUEFI -EA Stop
+    $sbState = if ($sb) { 'enabled' } else { 'disabled' }
+  } catch {
+    if ($_.Exception.Message -match 'not supported|Cmdlet not supported') { $sbState = 'unsupported' }
+  }
+  $tpmPres = $false; $tpmRdy = $false; $tpmVer = ''
+  try {
+    $tpm = Get-Tpm -EA 0
+    if ($tpm) {
+      $tpmPres = [bool]$tpm.TpmPresent
+      $tpmRdy = [bool]$tpm.TpmReady
+    }
+    $wtpm = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -EA 0
+    if ($wtpm -and $wtpm.SpecVersion) {
+      $tpmVer = (([string]$wtpm.SpecVersion).Split(',')[0]).Trim()
+    }
+  } catch {}
+  if ($sbState -or $tpmPres -or $tpmVer) {
+    $secObj = @{ secure_boot = $sbState; tpm_present = $tpmPres; tpm_ready = $tpmRdy; tpm_version = $tpmVer }
+  }
+} catch {}
 
 $cpuObj = $null
 try {
@@ -105,10 +162,11 @@ try {
   if ($pds.Count -gt 0) {
     foreach ($pd in $pds) {
       $diskList += @{
-        model      = ([string]$pd.FriendlyName).Trim()
-        size_bytes = [int64]$pd.Size
-        bus_type   = [string]$pd.BusType
-        media_type = [string]$pd.MediaType
+        model         = ([string]$pd.FriendlyName).Trim()
+        size_bytes    = [int64]$pd.Size
+        bus_type      = [string]$pd.BusType
+        media_type    = [string]$pd.MediaType
+        health_status = [string]$pd.HealthStatus
       }
     }
   } else {
@@ -170,11 +228,55 @@ try {
   }
 } catch {}
 
+$batObj = $null
+try {
+  $bsd = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -EA 0 | Select-Object -First 1
+  $bfc = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -EA 0 | Select-Object -First 1
+  $bcc = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryCycleCount -EA 0 | Select-Object -First 1
+  if ($bsd -and $bfc -and [int64]$bsd.DesignedCapacity -gt 0 -and [int64]$bfc.FullChargedCapacity -gt 0) {
+    $des = [int64]$bsd.DesignedCapacity
+    $ful = [int64]$bfc.FullChargedCapacity
+    $pct = [int][math]::Round(($ful * 100.0) / $des)
+    if ($pct -gt 100) { $pct = 100 }
+    $cyc = if ($bcc -and $bcc.CycleCount) { [int]$bcc.CycleCount } else { 0 }
+    $batObj = @{
+      name        = ([string]$bsd.DeviceName).Trim()
+      design_mwh  = $des
+      full_mwh    = $ful
+      health_pct  = $pct
+      cycle_count = $cyc
+    }
+  }
+} catch {}
+
+$nicList = @()
+try {
+  foreach ($na in @(Get-NetAdapter -Physical -EA 0 | Select-Object -First 16)) {
+    $mac = ([string]$na.MacAddress).Trim()
+    $desc = ([string]$na.InterfaceDescription).Trim()
+    if (-not $desc -and -not $mac) { continue }
+    $mt = [string]$na.PhysicalMediaType
+    if (-not $mt) { $mt = [string]$na.MediaType }
+    $nicList += @{
+      name        = ([string]$na.Name).Trim()
+      description = $desc
+      mac         = $mac
+      media_type  = $mt
+    }
+  }
+} catch {}
+
 $hw = @{
-  cpu   = $cpuObj
-  ram   = $ramObj
-  disks = $diskList
-  gpus  = $gpuList
+  bios        = $biosObj
+  motherboard = $boardObj
+  os          = $osObj
+  security    = $secObj
+  cpu         = $cpuObj
+  ram         = $ramObj
+  disks       = $diskList
+  gpus        = $gpuList
+  battery     = $batObj
+  nics        = $nicList
 }
 $payload = @{
   h  = $env:COMPUTERNAME
@@ -433,7 +535,111 @@ def collect_gpus():
         gpus.append({"name": name, "vram_bytes": vram})
     return gpus
 
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+def collect_bios():
+    ver = read_text("/sys/class/dmi/id/bios_version")
+    dt = read_text("/sys/class/dmi/id/bios_date")
+    if ver or dt:
+        return {"version": ver, "date": dt}
+    return None
+
+def collect_board():
+    maker = read_text("/sys/class/dmi/id/board_vendor")
+    prod = read_text("/sys/class/dmi/id/board_name")
+    if maker or prod:
+        return {"manufacturer": maker, "product": prod}
+    return None
+
+def collect_os():
+    kv = {}
+    for line in read_text("/etc/os-release").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip().strip('"')
+    name = kv.get("PRETTY_NAME") or kv.get("NAME") or ""
+    ver = kv.get("VERSION_ID") or ""
+    bld = run(["uname", "-r"]).strip()
+    if name or ver or bld:
+        return {"name": name, "version": ver, "build": bld}
+    return None
+
+def collect_security():
+    sb = ""
+    if os.path.isdir("/sys/firmware/efi"):
+        p = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+        try:
+            data = open(p, "rb").read()
+            if len(data) >= 5:
+                sb = "enabled" if data[4] == 1 else "disabled"
+        except Exception:
+            pass
+    else:
+        sb = "unsupported"
+    tpm_ver = read_text("/sys/class/tpm/tpm0/tpm_version_major")
+    tpm_pres = bool(tpm_ver) or os.path.exists("/dev/tpm0") or os.path.exists("/dev/tpmrm0")
+    if tpm_ver == "2":
+        tpm_ver = "2.0"
+    if sb or tpm_pres or tpm_ver:
+        return {"secure_boot": sb, "tpm_present": tpm_pres, "tpm_ready": tpm_pres, "tpm_version": tpm_ver}
+    return None
+
+def collect_battery():
+    for bp in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+        des = read_text(os.path.join(bp, "energy_full_design"))
+        ful = read_text(os.path.join(bp, "energy_full"))
+        des_mwh = int(des) // 1000 if des.isdigit() else 0
+        ful_mwh = int(ful) // 1000 if ful.isdigit() else 0
+        if des_mwh <= 0 or ful_mwh <= 0:
+            cd = read_text(os.path.join(bp, "charge_full_design"))
+            cf = read_text(os.path.join(bp, "charge_full"))
+            vn = read_text(os.path.join(bp, "voltage_min_design")) or read_text(os.path.join(bp, "voltage_now"))
+            if cd.isdigit() and cf.isdigit() and vn.isdigit():
+                des_mwh = (int(cd) * int(vn)) // 10**9
+                ful_mwh = (int(cf) * int(vn)) // 10**9
+        if des_mwh > 0 and ful_mwh > 0:
+            pct = min(100, int(round(ful_mwh * 100.0 / des_mwh)))
+            cyc_s = read_text(os.path.join(bp, "cycle_count"))
+            cyc = int(cyc_s) if cyc_s.isdigit() else 0
+            bname = read_text(os.path.join(bp, "model_name")) or os.path.basename(bp)
+            return {"name": bname, "design_mwh": des_mwh, "full_mwh": ful_mwh, "health_pct": pct, "cycle_count": cyc}
+    return None
+
+def collect_nics():
+    nics = []
+    for np in sorted(glob.glob("/sys/class/net/*")):
+        if not os.path.exists(os.path.join(np, "device")):
+            continue
+        iface = os.path.basename(np)
+        mac = read_text(os.path.join(np, "address"))
+        media = "Wi-Fi" if os.path.isdir(os.path.join(np, "wireless")) else "Ethernet"
+        desc = iface
+        try:
+            slot = os.path.basename(os.path.realpath(os.path.join(np, "device")))
+            out = run(["lspci", "-s", slot, "-mm"])
+            cols = re.findall(r'"([^"]*)"|(\S+)', out.strip())
+            vals = [a or b for a, b in cols]
+            if len(vals) >= 4:
+                desc = (vals[2] + " " + vals[3]).strip()
+        except Exception:
+            pass
+        nics.append({"name": iface, "description": desc, "mac": mac, "media_type": media})
+    return nics[:16]
+
 hw = {}
+bios = collect_bios()
+if bios: hw["bios"] = bios
+board = collect_board()
+if board: hw["motherboard"] = board
+os_info = collect_os()
+if os_info: hw["os"] = os_info
+sec = collect_security()
+if sec: hw["security"] = sec
 cpu = collect_cpu()
 if cpu: hw["cpu"] = cpu
 ram = collect_ram()
@@ -442,6 +648,10 @@ disks = collect_disks()
 if disks: hw["disks"] = disks
 gpus = collect_gpus()
 if gpus: hw["gpus"] = gpus
+bat = collect_battery()
+if bat: hw["battery"] = bat
+nics = collect_nics()
+if nics: hw["nics"] = nics
 
 body = json.dumps({
     "token": os.environ["OMB_TOKEN"],

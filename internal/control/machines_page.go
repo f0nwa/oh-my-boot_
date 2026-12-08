@@ -157,7 +157,7 @@ func macDigits(v string) string {
 func (r machineListRow) matches(query string) bool {
 	fields := []string{
 		r.Name, r.OSHostname, r.MAC, r.Label,
-		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version,
+		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version, r.BIOSVersion,
 		r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Firmware, r.Note,
 		r.HardwareSearchText(),
 	}

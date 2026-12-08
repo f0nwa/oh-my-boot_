@@ -73,10 +73,11 @@ type rawInstallReportRAM struct {
 }
 
 type rawInstallReportDisk struct {
-	Model     string `json:"model"`
-	SizeBytes int64  `json:"size_bytes"`
-	BusType   string `json:"bus_type"`
-	MediaType string `json:"media_type"`
+	Model        string `json:"model"`
+	SizeBytes    int64  `json:"size_bytes"`
+	BusType      string `json:"bus_type"`
+	MediaType    string `json:"media_type"`
+	HealthStatus string `json:"health_status"`
 }
 
 type rawInstallReportGPU struct {
@@ -84,11 +85,55 @@ type rawInstallReportGPU struct {
 	VRAMBytes int64  `json:"vram_bytes"`
 }
 
+type rawInstallReportBIOS struct {
+	Version string `json:"version"`
+	Date    string `json:"date"`
+}
+
+type rawInstallReportMotherboard struct {
+	Manufacturer string `json:"manufacturer"`
+	Product      string `json:"product"`
+}
+
+type rawInstallReportOSInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Build   string `json:"build"`
+}
+
+type rawInstallReportSecurity struct {
+	SecureBoot string `json:"secure_boot"`
+	TPMPresent bool   `json:"tpm_present"`
+	TPMReady   bool   `json:"tpm_ready"`
+	TPMVersion string `json:"tpm_version"`
+}
+
+type rawInstallReportBattery struct {
+	Name       string `json:"name"`
+	DesignMWh  int64  `json:"design_mwh"`
+	FullMWh    int64  `json:"full_mwh"`
+	HealthPct  int    `json:"health_pct"`
+	CycleCount int    `json:"cycle_count"`
+}
+
+type rawInstallReportNIC struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	MAC         string `json:"mac"`
+	MediaType   string `json:"media_type"`
+}
+
 type rawInstallReportHardware struct {
-	CPU   *rawInstallReportCPU `json:"cpu"`
-	RAM   *rawInstallReportRAM `json:"ram"`
-	Disks json.RawMessage      `json:"disks"`
-	GPUs  json.RawMessage      `json:"gpus"`
+	BIOS        *rawInstallReportBIOS        `json:"bios"`
+	Motherboard *rawInstallReportMotherboard `json:"motherboard"`
+	OS          *rawInstallReportOSInfo      `json:"os"`
+	Security    *rawInstallReportSecurity    `json:"security"`
+	CPU         *rawInstallReportCPU         `json:"cpu"`
+	RAM         *rawInstallReportRAM         `json:"ram"`
+	Disks       json.RawMessage              `json:"disks"`
+	GPUs        json.RawMessage              `json:"gpus"`
+	Battery     *rawInstallReportBattery     `json:"battery"`
+	NICs        json.RawMessage              `json:"nics"`
 }
 
 type installReportRequest struct {
@@ -234,6 +279,43 @@ func normalizeMediaType(raw string) string {
 	}
 }
 
+func normalizeHealthStatus(raw string) string {
+	switch strings.ToLower(sanitizeReportField(raw, 24)) {
+	case "healthy", "ok", "passed":
+		return "Healthy"
+	case "warning", "degraded", "predictive failure":
+		return "Warning"
+	case "unhealthy", "failed", "bad", "error":
+		return "Unhealthy"
+	default:
+		return ""
+	}
+}
+
+func normalizeSecureBootState(raw string) string {
+	switch strings.ToLower(sanitizeReportField(raw, 24)) {
+	case "enabled", "on", "true", "1":
+		return "enabled"
+	case "disabled", "off", "false", "0":
+		return "disabled"
+	case "unsupported", "legacy", "bios":
+		return "unsupported"
+	default:
+		return ""
+	}
+}
+
+func normalizeNICMedia(raw string) string {
+	v := strings.ToLower(sanitizeReportField(raw, 32))
+	if strings.Contains(v, "wi-fi") || strings.Contains(v, "wifi") || strings.Contains(v, "802.11") || strings.Contains(v, "wireless") {
+		return "Wi-Fi"
+	}
+	if v != "" {
+		return "Ethernet"
+	}
+	return ""
+}
+
 func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -244,6 +326,40 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 		return nil
 	}
 	hw := &InstallReportHardware{}
+	if src.BIOS != nil {
+		ver := cleanSMBIOSValue(sanitizeReportField(src.BIOS.Version, 128))
+		dt := sanitizeReportField(src.BIOS.Date, 32)
+		if ver != "" || dt != "" {
+			hw.BIOS = &InstallReportBIOS{Version: ver, Date: dt}
+		}
+	}
+	if src.Motherboard != nil {
+		maker := cleanSMBIOSValue(sanitizeReportField(src.Motherboard.Manufacturer, 120))
+		prod := cleanSMBIOSValue(sanitizeReportField(src.Motherboard.Product, 120))
+		if maker != "" || prod != "" {
+			hw.Motherboard = &InstallReportMotherboard{Manufacturer: maker, Product: prod}
+		}
+	}
+	if src.OS != nil {
+		name := sanitizeReportField(src.OS.Name, 160)
+		ver := sanitizeReportField(src.OS.Version, 64)
+		bld := sanitizeReportField(src.OS.Build, 64)
+		if name != "" || ver != "" || bld != "" {
+			hw.OS = &InstallReportOSInfo{Name: name, Version: ver, Build: bld}
+		}
+	}
+	if src.Security != nil {
+		sb := normalizeSecureBootState(src.Security.SecureBoot)
+		tpmVer := sanitizeReportField(src.Security.TPMVersion, 32)
+		if sb != "" || src.Security.TPMPresent || tpmVer != "" {
+			hw.Security = &InstallReportSecurity{
+				SecureBoot: sb,
+				TPMPresent: src.Security.TPMPresent,
+				TPMReady:   src.Security.TPMReady,
+				TPMVersion: tpmVer,
+			}
+		}
+	}
 	if src.CPU != nil {
 		cpu := &InstallReportCPU{
 			Model:   sanitizeReportField(src.CPU.Model, 160),
@@ -308,10 +424,11 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 			continue
 		}
 		hw.Disks = append(hw.Disks, InstallReportDisk{
-			Model:     model,
-			SizeBytes: size,
-			BusType:   bus,
-			MediaType: media,
+			Model:        model,
+			SizeBytes:    size,
+			BusType:      bus,
+			MediaType:    media,
+			HealthStatus: normalizeHealthStatus(d.HealthStatus),
 		})
 	}
 	for _, g := range decodeFlexArray[rawInstallReportGPU](src.GPUs) {
@@ -326,6 +443,46 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 		hw.GPUs = append(hw.GPUs, InstallReportGPU{
 			Name:      name,
 			VRAMBytes: vram,
+		})
+	}
+	if src.Battery != nil {
+		design := max(int64(0), src.Battery.DesignMWh)
+		full := max(int64(0), src.Battery.FullMWh)
+		pct := max(0, min(src.Battery.HealthPct, 100))
+		if pct == 0 && design > 0 && full > 0 {
+			pct = int((full*100 + design/2) / design)
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		cycles := max(0, min(src.Battery.CycleCount, 100000))
+		bname := sanitizeReportField(src.Battery.Name, 96)
+		if design > 0 || full > 0 || pct > 0 {
+			hw.Battery = &InstallReportBattery{
+				Name:       bname,
+				DesignMWh:  design,
+				FullMWh:    full,
+				HealthPct:  pct,
+				CycleCount: cycles,
+			}
+		}
+	}
+	for _, n := range decodeFlexArray[rawInstallReportNIC](src.NICs) {
+		if len(hw.NICs) >= 16 {
+			break
+		}
+		name := sanitizeReportField(n.Name, 64)
+		desc := sanitizeReportField(n.Description, 160)
+		mac, _ := NormalizeMAC(strings.ReplaceAll(strings.TrimSpace(n.MAC), "-", ":"))
+		media := normalizeNICMedia(n.MediaType)
+		if desc == "" && name == "" && mac == "" {
+			continue
+		}
+		hw.NICs = append(hw.NICs, InstallReportNIC{
+			Name:        name,
+			Description: desc,
+			MAC:         mac,
+			MediaType:   media,
 		})
 	}
 	if hw.IsEmpty() {

@@ -74,10 +74,11 @@ type InstallReportRAM struct {
 
 // InstallReportDisk describes a physical storage drive (excluding USB/virtual media).
 type InstallReportDisk struct {
-	Model     string `json:"model,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-	BusType   string `json:"bus_type,omitempty"`
-	MediaType string `json:"media_type,omitempty"`
+	Model        string `json:"model,omitempty"`
+	SizeBytes    int64  `json:"size_bytes,omitempty"`
+	BusType      string `json:"bus_type,omitempty"`
+	MediaType    string `json:"media_type,omitempty"`
+	HealthStatus string `json:"health_status,omitempty"`
 }
 
 // InstallReportGPU describes a video adapter collected on first OS boot.
@@ -86,12 +87,62 @@ type InstallReportGPU struct {
 	VRAMBytes int64  `json:"vram_bytes,omitempty"`
 }
 
+// InstallReportBIOS describes the firmware BIOS version and release date.
+type InstallReportBIOS struct {
+	Version string `json:"version,omitempty"`
+	Date    string `json:"date,omitempty"`
+}
+
+// InstallReportMotherboard describes the system baseboard.
+type InstallReportMotherboard struct {
+	Manufacturer string `json:"manufacturer,omitempty"`
+	Product      string `json:"product,omitempty"`
+}
+
+// InstallReportOSInfo describes the installed OS edition and build.
+type InstallReportOSInfo struct {
+	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"`
+	Build   string `json:"build,omitempty"`
+}
+
+// InstallReportSecurity describes Secure Boot and TPM status observed in the OS.
+type InstallReportSecurity struct {
+	SecureBoot string `json:"secure_boot,omitempty"` // "enabled", "disabled", "unsupported"
+	TPMPresent bool   `json:"tpm_present,omitempty"`
+	TPMReady   bool   `json:"tpm_ready,omitempty"`
+	TPMVersion string `json:"tpm_version,omitempty"`
+}
+
+// InstallReportBattery describes laptop battery health and wear.
+type InstallReportBattery struct {
+	Name       string `json:"name,omitempty"`
+	DesignMWh  int64  `json:"design_mwh,omitempty"`
+	FullMWh    int64  `json:"full_mwh,omitempty"`
+	HealthPct  int    `json:"health_pct,omitempty"`
+	CycleCount int    `json:"cycle_count,omitempty"`
+}
+
+// InstallReportNIC describes a physical network adapter (Ethernet or Wi-Fi).
+type InstallReportNIC struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	MAC         string `json:"mac,omitempty"`
+	MediaType   string `json:"media_type,omitempty"` // "Ethernet", "Wi-Fi"
+}
+
 // InstallReportHardware holds the machine hardware configuration snapshot.
 type InstallReportHardware struct {
-	CPU   *InstallReportCPU   `json:"cpu,omitempty"`
-	RAM   *InstallReportRAM   `json:"ram,omitempty"`
-	Disks []InstallReportDisk `json:"disks,omitempty"`
-	GPUs  []InstallReportGPU  `json:"gpus,omitempty"`
+	BIOS        *InstallReportBIOS        `json:"bios,omitempty"`
+	Motherboard *InstallReportMotherboard `json:"motherboard,omitempty"`
+	OS          *InstallReportOSInfo      `json:"os,omitempty"`
+	Security    *InstallReportSecurity    `json:"security,omitempty"`
+	CPU         *InstallReportCPU         `json:"cpu,omitempty"`
+	RAM         *InstallReportRAM         `json:"ram,omitempty"`
+	Disks       []InstallReportDisk       `json:"disks,omitempty"`
+	GPUs        []InstallReportGPU        `json:"gpus,omitempty"`
+	Battery     *InstallReportBattery     `json:"battery,omitempty"`
+	NICs        []InstallReportNIC        `json:"nics,omitempty"`
 }
 
 // IsEmpty reports whether no hardware information was collected.
@@ -99,9 +150,14 @@ func (h *InstallReportHardware) IsEmpty() bool {
 	if h == nil {
 		return true
 	}
+	hasBIOS := h.BIOS != nil && (h.BIOS.Version != "" || h.BIOS.Date != "")
+	hasBoard := h.Motherboard != nil && (h.Motherboard.Manufacturer != "" || h.Motherboard.Product != "")
+	hasOS := h.OS != nil && (h.OS.Name != "" || h.OS.Version != "" || h.OS.Build != "")
+	hasSec := h.Security != nil && (h.Security.SecureBoot != "" || h.Security.TPMPresent || h.Security.TPMVersion != "")
 	hasCPU := h.CPU != nil && (h.CPU.Model != "" || h.CPU.Cores > 0 || h.CPU.Threads > 0)
 	hasRAM := h.RAM != nil && (h.RAM.TotalBytes > 0 || h.RAM.Type != "" || len(h.RAM.Modules) > 0)
-	return !hasCPU && !hasRAM && len(h.Disks) == 0 && len(h.GPUs) == 0
+	hasBat := h.Battery != nil && (h.Battery.DesignMWh > 0 || h.Battery.FullMWh > 0 || h.Battery.HealthPct > 0)
+	return !hasBIOS && !hasBoard && !hasOS && !hasSec && !hasCPU && !hasRAM && !hasBat && len(h.Disks) == 0 && len(h.GPUs) == 0 && len(h.NICs) == 0
 }
 
 // InstallReportHardwareSnapshot is the latest hardware snapshot for a MAC.

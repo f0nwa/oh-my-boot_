@@ -144,6 +144,7 @@ ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_setup_err_preview TEXT
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_report_id BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_at TIMESTAMPTZ;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS bios_version TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS machine_attention_policy (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -151,9 +152,15 @@ CREATE TABLE IF NOT EXISTS machine_attention_policy (
     check_hardware BOOLEAN NOT NULL DEFAULT TRUE,
     check_problems BOOLEAN NOT NULL DEFAULT TRUE,
     check_setup_err BOOLEAN NOT NULL DEFAULT TRUE,
+    check_disk_health BOOLEAN NOT NULL DEFAULT TRUE,
+    check_battery BOOLEAN NOT NULL DEFAULT TRUE,
+    check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO machine_attention_policy (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_disk_health BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_battery BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE TABLE IF NOT EXISTS mac_prefix_rules (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title TEXT NOT NULL CHECK (title <> ''),

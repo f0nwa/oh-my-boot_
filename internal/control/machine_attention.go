@@ -15,18 +15,24 @@ import (
 // MachineAttentionPolicy controls which post-install report signals raise the
 // "Needs attention" marker on /machines, machine cards, and the top navigation.
 type MachineAttentionPolicy struct {
-	Enabled       bool
-	CheckHardware bool
-	CheckProblems bool
-	CheckSetupErr bool
+	Enabled         bool
+	CheckHardware   bool
+	CheckProblems   bool
+	CheckSetupErr   bool
+	CheckDiskHealth bool
+	CheckBattery    bool
+	CheckSecureBoot bool
 }
 
 func DefaultMachineAttentionPolicy() MachineAttentionPolicy {
 	return MachineAttentionPolicy{
-		Enabled:       true,
-		CheckHardware: true,
-		CheckProblems: true,
-		CheckSetupErr: true,
+		Enabled:         true,
+		CheckHardware:   true,
+		CheckProblems:   true,
+		CheckSetupErr:   true,
+		CheckDiskHealth: true,
+		CheckBattery:    true,
+		CheckSecureBoot: true,
 	}
 }
 
@@ -44,6 +50,11 @@ type MachineAttentionState struct {
 	HasHardwareChange bool
 	HasProblems       bool
 	HasSetupErr       bool
+	HasDiskHealth     bool
+	HasBatteryWear    bool
+	HasSecureBootOff  bool
+	DiskHealthIssues  []string
+	BatteryHealthPct  int
 	Severity          string // "error", "warn", or ""
 	Summary           string
 	Diff              []MachineHardwareDiffItem
@@ -162,7 +173,28 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	hasHW := p.CheckHardware && len(diff) > 0
 	hasProb := p.CheckProblems && m.LastReportProblemCount > 0
 	hasErr := p.CheckSetupErr && m.LastReportSetupErrCount > 0
-	if !hasHW && !hasProb && !hasErr {
+	var diskIssues []string
+	if p.CheckDiskHealth && m.Hardware != nil {
+		for _, d := range m.Hardware.Disks {
+			if d.HealthStatus == "Warning" || d.HealthStatus == "Unhealthy" {
+				lbl := d.Model
+				if lbl == "" {
+					lbl = translate(lang, "Диск")
+				}
+				diskIssues = append(diskIssues, lbl+" ("+d.HealthStatus+")")
+			}
+		}
+	}
+	hasDisk := len(diskIssues) > 0
+	batPct := 0
+	hasBat := false
+	if p.CheckBattery && m.Hardware != nil && m.Hardware.Battery != nil && m.Hardware.Battery.HealthPct > 0 && m.Hardware.Battery.HealthPct < 60 {
+		hasBat = true
+		batPct = m.Hardware.Battery.HealthPct
+	}
+	hasSBOff := p.CheckSecureBoot && m.Hardware != nil && m.Hardware.Security != nil && m.Hardware.Security.SecureBoot == "disabled"
+
+	if !hasHW && !hasProb && !hasErr && !hasDisk && !hasBat && !hasSBOff {
 		return st
 	}
 	if m.AttentionAckReportID >= m.LastReportID {
@@ -175,10 +207,15 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	st.HasHardwareChange = hasHW
 	st.HasProblems = hasProb
 	st.HasSetupErr = hasErr
+	st.HasDiskHealth = hasDisk
+	st.DiskHealthIssues = diskIssues
+	st.HasBatteryWear = hasBat
+	st.BatteryHealthPct = batPct
+	st.HasSecureBootOff = hasSBOff
 	if hasHW {
 		st.Diff = diff
 	}
-	if hasProb || hasErr {
+	if hasProb || hasErr || hasDisk {
 		st.Severity = "error"
 	} else {
 		st.Severity = "warn"
@@ -186,6 +223,15 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	var reasons []string
 	if hasHW {
 		reasons = append(reasons, translate(lang, "железо"))
+	}
+	if hasDisk {
+		reasons = append(reasons, translate(lang, "диск"))
+	}
+	if hasBat {
+		reasons = append(reasons, fmt.Sprintf("%s %d%%", translate(lang, "батарея"), batPct))
+	}
+	if hasSBOff {
+		reasons = append(reasons, "Secure Boot")
 	}
 	if hasProb {
 		reasons = append(reasons, fmt.Sprintf("%d PnP", m.LastReportProblemCount))
@@ -250,17 +296,20 @@ func (s *Server) machineAttentionPolicySave(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p := MachineAttentionPolicy{
-		Enabled:       r.FormValue("attention_enabled") == "1",
-		CheckHardware: r.FormValue("attention_check_hardware") == "1",
-		CheckProblems: r.FormValue("attention_check_problems") == "1",
-		CheckSetupErr: r.FormValue("attention_check_setup_err") == "1",
+		Enabled:         r.FormValue("attention_enabled") == "1",
+		CheckHardware:   r.FormValue("attention_check_hardware") == "1",
+		CheckProblems:   r.FormValue("attention_check_problems") == "1",
+		CheckSetupErr:   r.FormValue("attention_check_setup_err") == "1",
+		CheckDiskHealth: r.FormValue("attention_check_disk_health") == "1",
+		CheckBattery:    r.FormValue("attention_check_battery") == "1",
+		CheckSecureBoot: r.FormValue("attention_check_secure_boot") == "1",
 	}
 	if err := store.SaveMachineAttentionPolicy(r.Context(), p); err != nil {
 		http.Error(w, "Не удалось сохранить настройки контроля машин.", http.StatusInternalServerError)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "machine.attention_policy.update", "ok",
-		fmt.Sprintf("enabled=%t hardware=%t problems=%t setup_err=%t", p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr))
+		fmt.Sprintf("enabled=%t hardware=%t problems=%t setup_err=%t disk_health=%t battery=%t secure_boot=%t", p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.CheckSecureBoot))
 	s.RefreshNavBadges(r.Context())
 	http.Redirect(w, r, "/network?message="+url.QueryEscape("Настройки контроля машин сохранены.")+"#tab-after", http.StatusSeeOther)
 }

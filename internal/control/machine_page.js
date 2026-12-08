@@ -124,10 +124,16 @@
         ubuntuSummary: reportPanel.getAttribute('data-i18n-ubuntu-summary') || 'Ubuntu first boot confirmed.',
         hostnameLabel: reportPanel.getAttribute('data-i18n-hostname-label') || 'Hostname:',
         serialLabel: reportPanel.getAttribute('data-i18n-serial-label') || 'Serial number:',
+        os: reportPanel.getAttribute('data-i18n-os') || 'OS',
+        bios: reportPanel.getAttribute('data-i18n-bios') || 'BIOS',
+        motherboard: reportPanel.getAttribute('data-i18n-motherboard') || 'Motherboard',
+        security: reportPanel.getAttribute('data-i18n-security') || 'Security',
         cpu: reportPanel.getAttribute('data-i18n-cpu') || 'Processor',
         ram: reportPanel.getAttribute('data-i18n-ram') || 'Memory (RAM)',
         disks: reportPanel.getAttribute('data-i18n-disks') || 'Storage',
         gpu: reportPanel.getAttribute('data-i18n-gpu') || 'Graphics',
+        battery: reportPanel.getAttribute('data-i18n-battery') || 'Battery',
+        nics: reportPanel.getAttribute('data-i18n-nics') || 'Network adapters',
         noHardware: reportPanel.getAttribute('data-i18n-no-hardware') || 'Hardware details were not reported.'
       };
 
@@ -262,11 +268,38 @@
 
       function buildHardwareDL(hw) {
         var dl = el('dl', 'machine-facts machine-hw-facts');
-        function addRow(label, buildDD) {
+        function addRow(label, buildDD, ddClass) {
           dl.appendChild(el('dt', '', label));
-          var dd = document.createElement('dd');
+          var dd = el('dd', ddClass || '');
           buildDD(dd);
           dl.appendChild(dd);
+        }
+        function stateChipClass(base, state) {
+          if (state === 'ok') return base + ' chip-ok';
+          if (state === 'warn') return base + ' chip-accent';
+          if (state === 'bad') return base + ' chip-bad';
+          return base;
+        }
+        if (hw.os) {
+          addRow(i18n.os, function(dd) { dd.textContent = hw.os; });
+        }
+        if (hw.bios) {
+          addRow(i18n.bios, function(dd) { dd.textContent = hw.bios; }, 'mono');
+        }
+        if (hw.motherboard) {
+          addRow(i18n.motherboard, function(dd) { dd.textContent = hw.motherboard; });
+        }
+        if (hw.secure_boot_label || hw.tpm_label) {
+          addRow(i18n.security, function(dd) {
+            var chips = el('div', 'hw-chips');
+            if (hw.secure_boot_label) {
+              chips.appendChild(el('span', stateChipClass('chip', hw.secure_boot_state), hw.secure_boot_label));
+            }
+            if (hw.tpm_label) {
+              chips.appendChild(el('span', 'chip', hw.tpm_label));
+            }
+            dd.appendChild(chips);
+          });
         }
         addRow(i18n.cpu, function(dd) {
           if (hw.cpu_model || hw.cpu_cores) {
@@ -304,6 +337,7 @@
               if (d.model) item.appendChild(el('span', '', d.model));
               if (d.size) item.appendChild(el('span', 'chip mono', d.size));
               if (d.kind) item.appendChild(el('span', 'chip', d.kind));
+              if (d.health) item.appendChild(el('span', stateChipClass('chip', d.health_state), d.health));
               list.appendChild(item);
             });
             dd.appendChild(list);
@@ -326,6 +360,25 @@
             dd.appendChild(el('span', 'muted', '—'));
           }
         });
+        if (hw.battery_label) {
+          addRow(i18n.battery, function(dd) {
+            dd.appendChild(el('span', stateChipClass('chip mono', hw.battery_state), hw.battery_label));
+          });
+        }
+        var nics = Array.isArray(hw.nics) ? hw.nics : [];
+        if (nics.length) {
+          addRow(i18n.nics, function(dd) {
+            var list = el('div', 'hw-list');
+            nics.forEach(function(n) {
+              var item = el('div', 'hw-list-item');
+              if (n.description) item.appendChild(el('span', '', n.description));
+              if (n.mac) item.appendChild(el('span', 'chip mono', n.mac));
+              if (n.media_type) item.appendChild(el('span', 'chip', n.media_type));
+              list.appendChild(item);
+            });
+            dd.appendChild(list);
+          });
+        }
         return dl;
       }
 

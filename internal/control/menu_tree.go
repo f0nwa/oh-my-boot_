@@ -93,7 +93,7 @@ var menuTheme = menuLookMarker + menuLook + "\n" +
 // menuHello reports the machine's maker, model, serial and UUID from SMBIOS
 // to Boot (relative to the menu's own address, so /boot/hello) and frees the
 // empty answer. A failure only skips the report.
-const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&version=${smbios/1.6.0:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform}&mac=${netX/mac} && imgfree omb-hello || echo -n\n"
+const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&version=${smbios/1.6.0:uristring}&bios=${smbios/0.5.0:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform}&mac=${netX/mac} && imgfree omb-hello || echo -n\n"
 
 // menuGate checks with Boot whether this MAC is marked for local-disk boot.
 // Any failure keeps omb_gate=menu so the normal menu is shown.

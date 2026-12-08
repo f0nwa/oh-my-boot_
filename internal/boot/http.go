@@ -761,7 +761,7 @@ func privateWinPEScript(name string) bool {
 }
 
 // HelloFields are the machine details the menu reports to /boot/hello.
-var HelloFields = []string{"manufacturer", "product", "version", "serial", "uuid", "platform"}
+var HelloFields = []string{"manufacturer", "product", "version", "bios", "serial", "uuid", "platform"}
 
 // helloPath keeps the known fields of a hello request, each cut to 128
 // characters, as the logged path.

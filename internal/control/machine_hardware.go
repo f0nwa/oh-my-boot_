@@ -213,13 +213,49 @@ func hardwareSearchText(hw *boot.InstallReportHardware) string {
 	}
 	cpuRU, ramRU, storRU, gpuRU := formatHardwareCSV(hw, langRU)
 	cpuEN, ramEN, storEN, gpuEN := formatHardwareCSV(hw, langEN)
-	return strings.Join([]string{cpuRU, ramRU, storRU, gpuRU, cpuEN, ramEN, storEN, gpuEN}, " ")
+	parts := []string{cpuRU, ramRU, storRU, gpuRU, cpuEN, ramEN, storEN, gpuEN}
+	if hw.BIOS != nil {
+		parts = append(parts, hw.BIOS.Version, hw.BIOS.Date)
+	}
+	if hw.Motherboard != nil {
+		parts = append(parts, hw.Motherboard.Manufacturer, hw.Motherboard.Product)
+	}
+	if hw.OS != nil {
+		parts = append(parts, hw.OS.Name, hw.OS.Version, hw.OS.Build)
+	}
+	if hw.Security != nil {
+		if hw.Security.SecureBoot != "" {
+			parts = append(parts, "secure boot", hw.Security.SecureBoot)
+			if hw.Security.SecureBoot == "enabled" {
+				parts = append(parts, "включён")
+			} else if hw.Security.SecureBoot == "disabled" {
+				parts = append(parts, "выключен")
+			}
+		}
+		if hw.Security.TPMPresent || hw.Security.TPMVersion != "" {
+			parts = append(parts, "TPM", hw.Security.TPMVersion)
+		}
+	}
+	for _, d := range hw.Disks {
+		if d.HealthStatus != "" {
+			parts = append(parts, d.HealthStatus)
+		}
+	}
+	if hw.Battery != nil {
+		parts = append(parts, hw.Battery.Name, fmt.Sprintf("%d%%", hw.Battery.HealthPct))
+	}
+	for _, n := range hw.NICs {
+		parts = append(parts, n.Name, n.Description, n.MAC, n.MediaType)
+	}
+	return strings.Join(parts, " ")
 }
 
 type machineHardwareDiskView struct {
-	Model string `json:"model,omitempty"`
-	Size  string `json:"size,omitempty"`
-	Kind  string `json:"kind,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Size        string `json:"size,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Health      string `json:"health,omitempty"`
+	HealthState string `json:"health_state,omitempty"` // "ok", "warn", "bad"
 }
 
 type machineHardwareGPUView struct {
@@ -227,14 +263,29 @@ type machineHardwareGPUView struct {
 	VRAM string `json:"vram,omitempty"`
 }
 
+type machineHardwareNICView struct {
+	Description string `json:"description,omitempty"`
+	MAC         string `json:"mac,omitempty"`
+	MediaType   string `json:"media_type,omitempty"`
+}
+
 type machineHardwareView struct {
-	CPUModel   string                    `json:"cpu_model,omitempty"`
-	CPUCores   string                    `json:"cpu_cores,omitempty"`
-	RAMTotal   string                    `json:"ram_total,omitempty"`
-	RAMType    string                    `json:"ram_type,omitempty"`
-	RAMModules []string                  `json:"ram_modules,omitempty"`
-	Disks      []machineHardwareDiskView `json:"disks,omitempty"`
-	GPUs       []machineHardwareGPUView  `json:"gpus,omitempty"`
+	OS              string                    `json:"os,omitempty"`
+	BIOS            string                    `json:"bios,omitempty"`
+	Motherboard     string                    `json:"motherboard,omitempty"`
+	SecureBootLabel string                    `json:"secure_boot_label,omitempty"`
+	SecureBootState string                    `json:"secure_boot_state,omitempty"` // "ok", "warn", "muted"
+	TPMLabel        string                    `json:"tpm_label,omitempty"`
+	CPUModel        string                    `json:"cpu_model,omitempty"`
+	CPUCores        string                    `json:"cpu_cores,omitempty"`
+	RAMTotal        string                    `json:"ram_total,omitempty"`
+	RAMType         string                    `json:"ram_type,omitempty"`
+	RAMModules      []string                  `json:"ram_modules,omitempty"`
+	Disks           []machineHardwareDiskView `json:"disks,omitempty"`
+	GPUs            []machineHardwareGPUView  `json:"gpus,omitempty"`
+	BatteryLabel    string                    `json:"battery_label,omitempty"`
+	BatteryState    string                    `json:"battery_state,omitempty"` // "ok", "warn", "bad"
+	NICs            []machineHardwareNICView  `json:"nics,omitempty"`
 }
 
 func buildHardwareView(hw *boot.InstallReportHardware, lang string) *machineHardwareView {
@@ -242,6 +293,68 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string) *machineHard
 		return nil
 	}
 	v := &machineHardwareView{}
+	if hw.OS != nil {
+		var parts []string
+		if hw.OS.Name != "" {
+			parts = append(parts, hw.OS.Name)
+		}
+		if hw.OS.Version != "" && !strings.Contains(hw.OS.Name, hw.OS.Version) {
+			parts = append(parts, hw.OS.Version)
+		}
+		osStr := strings.Join(parts, " ")
+		if hw.OS.Build != "" {
+			if osStr != "" {
+				osStr += " · " + hw.OS.Build
+			} else {
+				osStr = hw.OS.Build
+			}
+		}
+		v.OS = osStr
+	}
+	if hw.BIOS != nil {
+		if hw.BIOS.Version != "" && hw.BIOS.Date != "" {
+			v.BIOS = hw.BIOS.Version + " · " + hw.BIOS.Date
+		} else if hw.BIOS.Version != "" {
+			v.BIOS = hw.BIOS.Version
+		} else {
+			v.BIOS = hw.BIOS.Date
+		}
+	}
+	if hw.Motherboard != nil {
+		if hw.Motherboard.Manufacturer != "" && hw.Motherboard.Product != "" {
+			v.Motherboard = hw.Motherboard.Manufacturer + " " + hw.Motherboard.Product
+		} else if hw.Motherboard.Product != "" {
+			v.Motherboard = hw.Motherboard.Product
+		} else {
+			v.Motherboard = hw.Motherboard.Manufacturer
+		}
+	}
+	if hw.Security != nil {
+		switch hw.Security.SecureBoot {
+		case "enabled":
+			v.SecureBootLabel = "Secure Boot: " + translate(lang, "включён")
+			v.SecureBootState = "ok"
+		case "disabled":
+			v.SecureBootLabel = "Secure Boot: " + translate(lang, "выключен")
+			v.SecureBootState = "warn"
+		case "unsupported":
+			v.SecureBootLabel = "Secure Boot: Legacy BIOS"
+			v.SecureBootState = "muted"
+		}
+		if hw.Security.TPMPresent || hw.Security.TPMVersion != "" {
+			ver := hw.Security.TPMVersion
+			if ver == "" {
+				ver = "TPM"
+			} else {
+				ver = "TPM " + ver
+			}
+			if hw.Security.TPMReady {
+				v.TPMLabel = ver + " (" + translate(lang, "готов") + ")"
+			} else {
+				v.TPMLabel = ver
+			}
+		}
+	}
 	if hw.CPU != nil {
 		v.CPUModel = hw.CPU.Model
 		v.CPUCores = formatCPUCoresThreads(hw.CPU, lang)
@@ -256,16 +369,58 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string) *machineHard
 		}
 	}
 	for _, d := range hw.Disks {
-		v.Disks = append(v.Disks, machineHardwareDiskView{
-			Model: d.Model,
-			Size:  formatDiskSizeBytes(d.SizeBytes, lang),
-			Kind:  formatDiskKind(d),
-		})
+		dv := machineHardwareDiskView{
+			Model:  d.Model,
+			Size:   formatDiskSizeBytes(d.SizeBytes, lang),
+			Kind:   formatDiskKind(d),
+			Health: d.HealthStatus,
+		}
+		switch d.HealthStatus {
+		case "Healthy":
+			dv.HealthState = "ok"
+		case "Warning":
+			dv.HealthState = "warn"
+		case "Unhealthy":
+			dv.HealthState = "bad"
+		}
+		v.Disks = append(v.Disks, dv)
 	}
 	for _, g := range hw.GPUs {
 		v.GPUs = append(v.GPUs, machineHardwareGPUView{
 			Name: g.Name,
 			VRAM: formatBinaryMemBytes(g.VRAMBytes, lang),
+		})
+	}
+	if hw.Battery != nil && (hw.Battery.HealthPct > 0 || hw.Battery.DesignMWh > 0) {
+		var parts []string
+		if hw.Battery.HealthPct > 0 {
+			parts = append(parts, fmt.Sprintf("%d%%", hw.Battery.HealthPct))
+		}
+		if hw.Battery.FullMWh > 0 && hw.Battery.DesignMWh > 0 {
+			whUnit := translate(lang, "Вт·ч")
+			parts = append(parts, fmt.Sprintf("%.1f / %.1f %s", float64(hw.Battery.FullMWh)/1000.0, float64(hw.Battery.DesignMWh)/1000.0, whUnit))
+		}
+		if hw.Battery.CycleCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", hw.Battery.CycleCount, translate(lang, "цикл.")))
+		}
+		v.BatteryLabel = strings.Join(parts, " · ")
+		if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < 40 {
+			v.BatteryState = "bad"
+		} else if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < 60 {
+			v.BatteryState = "warn"
+		} else {
+			v.BatteryState = "ok"
+		}
+	}
+	for _, n := range hw.NICs {
+		desc := n.Description
+		if desc == "" {
+			desc = n.Name
+		}
+		v.NICs = append(v.NICs, machineHardwareNICView{
+			Description: desc,
+			MAC:         n.MAC,
+			MediaType:   n.MediaType,
 		})
 	}
 	return v

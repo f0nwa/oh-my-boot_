@@ -270,7 +270,7 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 	for _, e := range httpEvents {
 		if e.Kind == "hello" {
 			text := "Машина сообщила о себе"
-			if manufacturer, product, version, serial, _, ok := helloDetails(e); ok {
+			if manufacturer, product, version, _, serial, _, ok := helloDetails(e); ok {
 				raw := strings.TrimSpace(strings.Join([]string{manufacturer, product}, " "))
 				if version != "" && !strings.EqualFold(version, product) {
 					raw = strings.TrimSpace(raw + " (" + version + ")")

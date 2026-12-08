@@ -175,13 +175,13 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 		if !ok {
 			info = MachineInfo{MAC: row.MAC, Rule: rules.match(row.MAC)}
 		}
-		if searchMatch(query, row.MAC, row.IP, row.Firmware, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
+		if searchMatch(query, row.MAC, row.IP, row.Firmware, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.BIOSVersion, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
 			add(machineSearchResult(row.MAC, row.IP, row.Choice, info))
 		}
 	}
 	// Machines only the book still remembers.
 	for _, info := range book {
-		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
+		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.BIOSVersion, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
 			add(machineSearchResult(info.MAC, info.LastIP, "", info))
 		}
 	}

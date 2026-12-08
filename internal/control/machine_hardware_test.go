@@ -34,6 +34,36 @@ func sampleTestHardware() *boot.InstallReportHardware {
 		GPUs: []boot.InstallReportGPU{
 			{Name: "NVIDIA RTX A2000 12GB", VRAMBytes: 12 << 30},
 		},
+		BIOS: &boot.InstallReportBIOS{
+			Version: "N3XET55W (1.30)",
+			Date:    "2026-08-15",
+		},
+		Motherboard: &boot.InstallReportMotherboard{
+			Manufacturer: "LENOVO",
+			Product:      "21HM002CRT",
+		},
+		OS: &boot.InstallReportOSInfo{
+			Name:    "Windows 11 Pro",
+			Version: "24H2",
+			Build:   "26100.2894",
+		},
+		Security: &boot.InstallReportSecurity{
+			SecureBoot: "enabled",
+			TPMPresent: true,
+			TPMReady:   true,
+			TPMVersion: "2.0",
+		},
+		Battery: &boot.InstallReportBattery{
+			Name:       "5B10W518",
+			HealthPct:  84,
+			FullMWh:    48200,
+			DesignMWh:  57000,
+			CycleCount: 112,
+		},
+		NICs: []boot.InstallReportNIC{
+			{Name: "Ethernet", Description: "Intel I219-LM", MAC: "bc:24:11:0a:91:c4", MediaType: "Ethernet"},
+			{Name: "Wi-Fi", Description: "Intel Wi-Fi 6E AX211", MAC: "aa:bb:cc:dd:ee:ff", MediaType: "Wi-Fi"},
+		},
 	}
 }
 
@@ -58,16 +88,30 @@ func TestMachineHardwareSearchAndCSV(t *testing.T) {
 		},
 	}
 
-	// 1. Multi-token search on /machines finds by CPU, DDR, RAM, disk and GPU.
-	for _, q := range []string{"i7-12700", "DDR5", "32 ГБ", "32 GB", "MZVL21T0HCLR", "RTX A2000", "NVMe Samsung"} {
+	// 1. Multi-token search on /machines finds by CPU, DDR, RAM, disk, GPU, BIOS, motherboard, OS, TPM, Secure Boot, battery, and NIC.
+	for _, q := range []string{
+		"i7-12700", "DDR5", "32 ГБ", "32 GB", "MZVL21T0HCLR", "RTX A2000", "NVMe Samsung",
+		"N3XET55W", "21HM002CRT", "26100.2894", "TPM 2.0", "Secure Boot", "AX211", "aa:bb:cc:dd:ee:ff",
+	} {
 		list := buildMachineList([]MachineInfo{store.machines[mac]}, q, "last", nil, "", 0, 50)
 		if len(list.Rows) != 1 {
 			t.Fatalf("query %q expected 1 match, got %d", q, len(list.Rows))
 		}
 	}
 
-	// 2. CSV export includes CPU, RAM, Storage and Graphics columns and re-import ignores them.
+	// 1b. Global search (⌘K /search) finds machines by BIOS, motherboard, OS build, TPM, and NIC.
 	srv := &Server{Store: store}
+	for _, q := range []string{"N3XET55W", "21HM002CRT", "26100.2894", "AX211"} {
+		sreq := httptest.NewRequest(http.MethodGet, "/search?q="+q, nil)
+		sreq.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		sres := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(sres, sreq)
+		if sres.Code != http.StatusOK || !strings.Contains(sres.Body.String(), mac) {
+			t.Fatalf("global /search?q=%s expected machine %s, status=%d body=%s", q, mac, sres.Code, sres.Body.String())
+		}
+	}
+
+	// 2. CSV export includes CPU, RAM, Storage and Graphics columns and re-import ignores them.
 	req := httptest.NewRequest(http.MethodGet, "/machines.csv", nil)
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
@@ -154,6 +198,14 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 		"NVMe SSD",
 		"NVIDIA RTX A2000 12GB",
 		"12 ГБ VRAM",
+		"Windows 11 Pro 24H2 · 26100.2894",
+		"N3XET55W (1.30) · 2026-08-15",
+		"LENOVO 21HM002CRT",
+		"Secure Boot: включён",
+		"TPM 2.0 (готов)",
+		"84% · 48.2 / 57.0 Вт·ч · 112 цикл.",
+		"Intel Wi-Fi 6E AX211",
+		"aa:bb:cc:dd:ee:ff",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("machine page RU missing %q", want)
@@ -165,7 +217,12 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 	recEN := httptest.NewRecorder()
 	render(recEN, "machine", data)
 	bodyEN := recEN.Body.String()
-	for _, want := range []string{"Hardware", "CPU", "Memory (RAM)", "Storage", "Graphics", "12C / 20T", "32 GB", "12 GB VRAM"} {
+	for _, want := range []string{
+		"Hardware", "CPU", "Memory (RAM)", "Storage", "Graphics",
+		"12C / 20T", "32 GB", "12 GB VRAM",
+		"Motherboard", "Security", "Secure Boot: enabled", "TPM 2.0 (ready)",
+		"Battery", "84% · 48.2 / 57.0 Wh · 112 cycles", "Network adapters",
+	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("machine page EN missing %q", want)
 		}

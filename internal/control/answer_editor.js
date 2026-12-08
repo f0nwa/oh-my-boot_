@@ -54,15 +54,27 @@
     else if (bounds.right > right) scroller.scrollLeft += bounds.right - right;
   });
 
-  // Scripts empty state & undo helpers.
+  // Scripts & custom components empty state & undo helpers.
   var scriptsPath = 'ScriptSettings.Scripts';
   var scriptsTable = form.querySelector('table[data-rows="' + scriptsPath + '"]');
   var scriptsUndoBar = document.getElementById('ed-scripts-undo');
   var deletedScript = null;
 
+  var componentsPath = 'Components';
+  var componentsTable = form.querySelector('table[data-rows="' + componentsPath + '"]');
+  var componentsUndoBar = document.getElementById('ed-components-undo');
+  var deletedComponent = null;
+
+  var deletedKept = {};
+
   function clearScriptsUndo() {
     deletedScript = null;
     if (scriptsUndoBar) scriptsUndoBar.hidden = true;
+  }
+
+  function clearComponentsUndo() {
+    deletedComponent = null;
+    if (componentsUndoBar) componentsUndoBar.hidden = true;
   }
 
   function syncScriptsEmptyState() {
@@ -76,6 +88,28 @@
     if (barEl) barEl.hidden = !hasRows;
     if (wrapEl) wrapEl.hidden = !hasRows;
     if (addEl) addEl.hidden = !hasRows;
+  }
+
+  function syncComponentsEmptyState() {
+    if (!componentsTable) return;
+    var hasRows = componentsTable.querySelectorAll('tr[data-row]').length > 0;
+    var emptyEl = form.querySelector('[data-components-empty]');
+    var hintEl = form.querySelector('[data-components-hint]');
+    var wrapEl = form.querySelector('[data-components-table-wrap]');
+    var addEl = form.querySelector('[data-components-add]');
+    if (emptyEl) emptyEl.hidden = hasRows;
+    if (hintEl) hintEl.hidden = !hasRows;
+    if (wrapEl) wrapEl.hidden = !hasRows;
+    if (addEl) addEl.hidden = !hasRows;
+  }
+
+  function syncKeptBlock(kind) {
+    var block = form.querySelector('[data-kept-block="' + kind + '"]');
+    if (!block) return;
+    var count = block.querySelectorAll('[data-kept-row]').length;
+    var badge = block.querySelector('[data-kept-count]');
+    if (badge) badge.textContent = String(count);
+    block.hidden = count === 0;
   }
 
   // New list rows: copy template or last row with the next number, emptied.
@@ -110,6 +144,9 @@
     if (path === scriptsPath) {
       clearScriptsUndo();
       syncScriptsEmptyState();
+    } else if (path === componentsPath) {
+      clearComponentsUndo();
+      syncComponentsEmptyState();
     }
     return row;
   }
@@ -162,6 +199,83 @@
       clearScriptsUndo();
       syncScriptsEmptyState();
       document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
+      schedule();
+      return;
+    }
+    var compDelBtn = e.target.closest('[data-component-delete]');
+    if (compDelBtn && componentsTable) {
+      var compRow = compDelBtn.closest('tr[data-row]');
+      if (!compRow) return;
+      var compIn = compRow.querySelector('input[name$=".Key.Component"]');
+      var valIn = compRow.querySelector('textarea[name$=".Value"]');
+      var compName = compIn ? compIn.value.trim() : '';
+      var compVal = valIn ? valIn.value.trim() : '';
+      var compParent = compRow.parentNode;
+      var compNext = compRow.nextSibling;
+      compRow.remove();
+      if (componentsUndoBar && (compName || compVal)) {
+        deletedComponent = { row: compRow, parent: compParent, nextSibling: compNext };
+        var cTxt = componentsUndoBar.querySelector('[data-undo-text]');
+        if (cTxt) {
+          var cNamedTpl = componentsUndoBar.dataset.removedNamed || '%s';
+          var cUnnamedTpl = componentsUndoBar.dataset.removedUnnamed || '';
+          cTxt.textContent = compName ? cNamedTpl.replace('%s', compName) : cUnnamedTpl;
+        }
+        componentsUndoBar.hidden = false;
+      } else {
+        clearComponentsUndo();
+      }
+      syncComponentsEmptyState();
+      schedule();
+      return;
+    }
+    var compUndoBtn = e.target.closest('[data-components-undo]');
+    if (compUndoBtn && deletedComponent) {
+      if (deletedComponent.nextSibling && deletedComponent.nextSibling.parentNode === deletedComponent.parent) {
+        deletedComponent.parent.insertBefore(deletedComponent.row, deletedComponent.nextSibling);
+      } else if (deletedComponent.parent) {
+        deletedComponent.parent.appendChild(deletedComponent.row);
+      }
+      clearComponentsUndo();
+      syncComponentsEmptyState();
+      schedule();
+      return;
+    }
+    var keptDelBtn = e.target.closest('[data-kept-delete]');
+    if (keptDelBtn) {
+      var keptRow = keptDelBtn.closest('[data-kept-row]');
+      var keptBlock = keptDelBtn.closest('[data-kept-block]');
+      if (!keptRow || !keptBlock) return;
+      var kind = keptBlock.dataset.keptBlock;
+      deletedKept[kind] = { row: keptRow, parent: keptRow.parentNode, nextSibling: keptRow.nextSibling };
+      keptRow.remove();
+      var kUndoBar = form.querySelector('[data-kept-undo="' + kind + '"]');
+      if (kUndoBar) {
+        var kTxt = kUndoBar.querySelector('[data-undo-text]');
+        if (kTxt) {
+          var kTpl = kUndoBar.dataset.removedNamed || '%s';
+          kTxt.textContent = kTpl.replace('%s', keptDelBtn.dataset.keptLabel || '');
+        }
+        kUndoBar.hidden = false;
+      }
+      syncKeptBlock(kind);
+      schedule();
+      return;
+    }
+    var keptRestoreBtn = e.target.closest('[data-kept-restore]');
+    if (keptRestoreBtn) {
+      var rKind = keptRestoreBtn.dataset.keptRestore;
+      var saved = deletedKept[rKind];
+      if (!saved) return;
+      if (saved.nextSibling && saved.nextSibling.parentNode === saved.parent) {
+        saved.parent.insertBefore(saved.row, saved.nextSibling);
+      } else if (saved.parent) {
+        saved.parent.appendChild(saved.row);
+      }
+      delete deletedKept[rKind];
+      var rUndoBar = form.querySelector('[data-kept-undo="' + rKind + '"]');
+      if (rUndoBar) rUndoBar.hidden = true;
+      syncKeptBlock(rKind);
       schedule();
     }
   });
@@ -307,6 +421,7 @@
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
   syncScriptsEmptyState();
+  syncComponentsEmptyState();
   window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
 })();

@@ -242,13 +242,53 @@ func (v *editorView) KeptShort() []string {
 	return out
 }
 
-// Fragment shows a kept XML element in one line.
-func (v *editorView) Fragment(xml string) string {
-	s := strings.Join(strings.Fields(xml), " ")
-	if len([]rune(s)) > 160 {
-		s = string([]rune(s)[:160]) + "…"
+// ScriptPhaseLabel returns a short Russian label for an imported script phase.
+func (v *editorView) ScriptPhaseLabel(phase string) string {
+	switch phase {
+	case "System":
+		return "Система"
+	case "FirstLogon":
+		return "Первый вход"
+	case "UserOnce":
+		return "Каждый пользователь"
+	case "DefaultUser":
+		return "Профиль по умолчанию"
+	default:
+		return phase
 	}
-	return s
+}
+
+// CodeLines returns the number of lines in s (0 if empty).
+func (v *editorView) CodeLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(strings.ReplaceAll(s, "\r\n", "\n"), "\n") + 1
+}
+
+// CodeBytes returns the UTF-8 byte length of s for humanSize formatting.
+func (v *editorView) CodeBytes(s string) int64 {
+	return int64(len(s))
+}
+
+// ExtraXMLLabel returns the component/path label for an ExtraXML row, or empty for root elements.
+func (v *editorView) ExtraXMLLabel(i int) string {
+	pass := v.V(v.Row("ExtraXML", i, "Pass"))
+	if pass == "" {
+		return ""
+	}
+	comp := v.V(v.Row("ExtraXML", i, "Component"))
+	path := v.V(v.Row("ExtraXML", i, "Path"))
+	switch {
+	case comp != "" && path != "":
+		return comp + " / " + path
+	case comp != "":
+		return comp
+	case path != "":
+		return path
+	default:
+		return pass
+	}
 }
 
 var editorPresets = []editorOption{

@@ -409,6 +409,7 @@
     langChip.hidden = isScripts;
     uploadLabel.hidden = session.readOnly;
     applyBtn.hidden = session.readOnly;
+    cancelBtn.textContent = session.readOnly ? tr('close', 'Close') : tr('cancel', 'Cancel');
 
     if (isScripts) {
       nameInput.value = item.name || '';
@@ -814,7 +815,47 @@
     table.querySelectorAll('tr[data-row]').forEach(updateRowMeta);
   }
 
+  function openPreview(btn, doc) {
+    openerBtn = btn;
+    var lang = btn.dataset.lang || 'text';
+    var title = btn.dataset.title || tr('editor_title', 'Code editor');
+    session = {
+      mode: 'single',
+      textarea: null,
+      filename: btn.dataset.filename || ('preview.' + (lang === 'xml' ? 'xml' : lang === 'powershell' ? 'ps1' : 'txt')),
+      maxBytes: 0,
+      readOnly: true,
+      active: 0,
+      items: [{
+        doc: doc || '',
+        origDoc: doc || '',
+        lang: lang,
+        phase: '', origPhase: '',
+        type: '', origType: '',
+        removed: false, origRemoved: false,
+        cmState: null
+      }]
+    };
+    titleEl.textContent = title;
+    dirtyChip.hidden = true;
+    unsavedBar.hidden = true;
+    tabsBar.hidden = true;
+    dialog.showModal();
+    syncToolbarForActive();
+    if (ensureCM(session.items[0])) {
+      cm.focus();
+    }
+  }
+
   document.addEventListener('click', function (e) {
+    var pBtn = e.target.closest('[data-code-preview]');
+    if (pBtn) {
+      e.preventDefault();
+      var keptRow = pBtn.closest('[data-kept-row]');
+      var field = keptRow && keptRow.querySelector('input[name$=".Content"], input[name$=".XML"]');
+      if (field) openPreview(pBtn, field.value || '');
+      return;
+    }
     var sBtn = e.target.closest('[data-code-editor-scripts]');
     if (sBtn) {
       e.preventDefault();

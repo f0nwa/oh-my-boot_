@@ -303,3 +303,75 @@ func TestEditorScriptsEmptyStateAndDeleteButton(t *testing.T) {
 		t.Fatal("expected English scripts empty state text")
 	}
 }
+
+func TestEditorImportedScriptsAndCustomXMLCompactLayout(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+
+	// Empty custom components state on a fresh editor page.
+	fresh := editorGet(s, "/answers/editor").Body.String()
+	if !strings.Contains(fresh, "Кодировки UTF-8, UTF-16 и Windows-1251 определяются автоматически.") {
+		t.Fatal("expected shortened encoding hint in scripts section")
+	}
+	if !strings.Contains(fresh, `data-components-empty`) || !strings.Contains(fresh, "Свои компоненты не добавлены") {
+		t.Fatal("expected custom components empty state block")
+	}
+	if !strings.Contains(fresh, `<template data-row-template="Components">`) {
+		t.Fatal("expected custom component row template")
+	}
+	if !strings.Contains(fresh, `data-components-table-wrap hidden><table class="ed-table" data-rows="Components"><thead>`) {
+		t.Fatal("expected custom components table wrap to start hidden when empty")
+	}
+
+	// ImportedScripts + ExtraXML + custom Components present.
+	form := labForm()
+	form.Set("section", "scripts")
+	form.Set("ImportedScripts.0.Name", "Specialize.ps1")
+	form.Set("ImportedScripts.0.Phase", "System")
+	form.Set("ImportedScripts.0.Content", "Write-Host 'one'\nWrite-Host 'two'")
+	form.Set("ExtraXML.0.Pass", "oobeSystem")
+	form.Set("ExtraXML.0.Component", "Microsoft-Windows-Shell-Setup")
+	form.Set("ExtraXML.0.Path", "OOBE")
+	form.Set("ExtraXML.0.XML", "<HideEULAPage>true</HideEULAPage>\n<ProtectYourPC>3</ProtectYourPC>")
+	form.Set("Components.0.Key.Component", "Microsoft-Windows-Deployment")
+	form.Set("Components.0.Key.Pass", "specialize")
+	form.Set("Components.0.Value", "<RunSynchronous/>")
+
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		`data-kept-block="ImportedScripts"`,
+		`data-kept-undo="ImportedScripts"`,
+		`data-kept-label="Specialize.ps1"`,
+		`<span class="chip">Система</span>`,
+		`data-code-preview data-lang="powershell" data-title="Specialize.ps1"`,
+		`data-kept-block="ExtraXML"`,
+		`data-kept-undo="ExtraXML"`,
+		`Microsoft-Windows-Shell-Setup / OOBE`,
+		`<span class="chip mono">oobeSystem</span>`,
+		`data-code-preview data-lang="xml" data-title="Microsoft-Windows-Shell-Setup / OOBE"`,
+		`data-components-table-wrap><table class="ed-table" data-rows="Components">`,
+		`data-component-delete`,
+	} {
+		if !strings.Contains(posted, want) {
+			t.Errorf("expected %q in rendered editor page", want)
+		}
+	}
+
+	// English localization check for both sections.
+	sEN, _, _ := editorServer("admin", "en")
+	postedEN := editorPost(sEN, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		"UTF-8, UTF-16, and Windows-1251 encodings are detected automatically.",
+		"From the original file",
+		"Read-only · kept on build",
+		"Read-only · overrides form settings",
+		"No custom components added",
+		"Add component",
+	} {
+		if !strings.Contains(postedEN, want) {
+			t.Errorf("expected English text %q in rendered editor page", want)
+		}
+	}
+	if found := cyrillic.FindAllString(postedEN, 5); len(found) > 0 {
+		t.Errorf("English editor page with imported scripts and custom XML contains Cyrillic: %q", found)
+	}
+}

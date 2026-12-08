@@ -481,11 +481,13 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	store.authors.Images[imageAuthorKey(5, "wims/win11-corp.wim")] = "bob"
 	store.authors.ImageUploadedAt[imageAuthorKey(5, "wims/win11-corp.wim")] = instUploaded
 
+	bootSHA := strings.Repeat("b", 64)
+	instSHA := strings.Repeat("c", 64)
 	imgAPI := s.Images.(*fakeImagesAPI)
 	imgAPI.catalog.Images = append(imgAPI.catalog.Images,
-		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, FirstSeenAt: &bootUploaded, Present: true},
+		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, FirstSeenAt: &bootUploaded, Present: true, SHA256: bootSHA},
 		images.Image{StorageID: 5, Path: "winpe/adk-winpe11-x64.wim", Kind: images.ImageKindWIM, Size: 392 << 20, Modified: now, FirstSeenAt: &bootDiscovered, Present: true},
-		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, FirstSeenAt: &instUploaded, Present: true},
+		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, FirstSeenAt: &instUploaded, Present: true, SHA256: instSHA},
 		images.Image{StorageID: 7, Path: "wims/win11-multi.esd", Kind: images.ImageKindESD, Size: 5 << 30, Modified: now, FirstSeenAt: &instDiscovered, Present: true},
 	)
 
@@ -507,6 +509,9 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	if strings.Contains(isoPage, "win11-corp.wim") || strings.Contains(isoPage, "adk-winpe11-x64.wim") {
 		t.Fatalf("ISO tab must not list .wim/.esd files")
 	}
+	if strings.Contains(isoPage, `<th class="col-mid">SHA-256</th>`) {
+		t.Fatalf("ISO tab must not add SHA-256 table column")
+	}
 
 	// 2. boot.wim tab
 	bootPage := libraryGet(t, s, "/images?tab=boot")
@@ -522,6 +527,9 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		"10.0.26100",
 		"Отдельные",
 		"Из ISO",
+		`<th class="col-mid">SHA-256</th>`,
+		`data-full="` + bootSHA + `"`,
+		`data-full="` + strings.Repeat("d", 64) + `"`,
 		`<th class="col-mid">Добавлен</th>`,
 		`datetime="` + bootUploaded.Format(time.RFC3339) + `"`,
 		"Загружен · alice",
@@ -560,6 +568,9 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		".wim",
 		".esd",
 		" · NAS",
+		`<th class="col-mid">SHA-256</th>`,
+		`data-full="` + instSHA + `"`,
+		`title="В очереди на расчёт"`,
 		`<th class="col-mid">Добавлен</th>`,
 		`datetime="` + instUploaded.Format(time.RFC3339) + `"`,
 		"Загружен · bob",
@@ -629,6 +640,9 @@ func TestImagesWIMUninspectedInlineInspectButton(t *testing.T) {
 			}
 			if !strings.Contains(bootPage, "raw/boot.wim") || !strings.Contains(bootPage, "raw/custom.wim") {
 				t.Fatalf("boot.wim tab must list uninspected boot.wim and ambiguous custom.wim (%s)", tc.name)
+			}
+			if tc.lang == langRU && !strings.Contains(bootPage, `title="В очереди на расчёт"`) {
+				t.Fatalf("boot.wim tab missing queued SHA-256 indicator (%s)", tc.name)
 			}
 			bootForm := `<form method="post" action="/images/boot/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
 			bootBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`

@@ -193,10 +193,10 @@
 </div>
 
 <aside class="ed-side">
-<div class="summary ed-panel"><div class="ed-tabs" role="tablist"><button type="button" class="on" data-tab="summary" role="tab">{{t "Что получится"}}</button><button type="button" data-tab="xml" role="tab">XML</button><button type="button" data-tab="questions" role="tab">{{t "Вопросы"}} <span id="ed-qcount">{{len $v.Warnings}}</span></button></div>
+<div class="summary ed-panel"><div class="ed-tabs" role="tablist"><button type="button" class="on" data-tab="summary" role="tab">{{t "Что получится"}}</button><button type="button" data-tab="questions" role="tab">{{t "Вопросы"}} <span id="ed-qcount">{{len $v.Warnings}}</span></button><button type="button" class="ed-tab-xml" data-code-preview data-preview-source="#ed-xml" data-lang="xml" data-title="autounattend.xml" data-filename="autounattend.xml" data-jsonly hidden><svg class="ce-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>XML</button></div>
 <div data-panel="summary"><ul class="ed-say" id="ed-summary">{{range $v.Summary}}<li><span class="k">{{.Label}}</span><span{{if .Danger}} class="ed-danger"{{end}}>{{.Text}}</span></li>{{end}}</ul></div>
-<div data-panel="xml" hidden><pre class="ed-xml" id="ed-xml">{{$v.XML}}</pre><p class="hint" id="ed-xmlsize">{{size $v.XMLSize}}</p></div>
 <div data-panel="questions" hidden><ul class="ed-say" id="ed-questions">{{range $v.Warnings}}<li>{{.Text}}</li>{{else}}<li class="muted">{{t "Вопросов нет."}}</li>{{end}}</ul></div>
+<pre id="ed-xml" hidden>{{$v.XML}}</pre>
 </div>
 <div class="ed-warn" id="ed-wipes"{{if not $v.WipesDisk}} hidden{{end}}><b>{{t "Стирает диск."}}</b> {{t "Пункт меню с этим файлом получит метку «WIPES DISK»."}}</div>
 <div class="summary ed-save">{{if $v.CanSave}}<h2>{{t "Сохранить скрипт"}}</h2>

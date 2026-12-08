@@ -378,7 +378,6 @@
 
   // Live preview.
   var xml = document.getElementById('ed-xml');
-  var lastLines = new Set(xml.textContent.split('\n'));
   var timer = null, seq = 0;
   function text(el, s) { el.textContent = s; }
   function li(label, value, danger) {
@@ -400,18 +399,8 @@
     else { var none = document.createElement('li'); none.className = 'muted'; none.textContent = form.dataset.noquestions; questions.replaceChildren(none); }
     text(document.getElementById('ed-qcount'), String(warnings.length));
     document.getElementById('ed-wipes').hidden = !data.wipes;
-    if (data.xml) {
-      var lines = data.xml.split('\n');
-      xml.replaceChildren.apply(xml, lines.map(function (line) {
-        var s = document.createElement('span');
-        s.textContent = line + '\n';
-        if (!lastLines.has(line)) s.className = 'hl';
-        return s;
-      }));
-      lastLines = new Set(lines);
-      var first = xml.querySelector('.hl');
-      if (first) xml.scrollTop = Math.max(0, first.offsetTop - xml.offsetTop - 40);
-      text(document.getElementById('ed-xmlsize'), Math.max(1, Math.round(data.size / 1024)) + ' KB');
+    if (data.xml && xml) {
+      xml.textContent = data.xml;
     }
     Object.keys(data.marks || {}).forEach(function (id) {
       var m = data.marks[id], el = form.querySelector('[data-mark="' + id + '"]');

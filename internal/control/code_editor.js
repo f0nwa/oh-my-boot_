@@ -851,6 +851,11 @@
     var pBtn = e.target.closest('[data-code-preview]');
     if (pBtn) {
       e.preventDefault();
+      if (pBtn.dataset.previewSource) {
+        var src = document.querySelector(pBtn.dataset.previewSource);
+        if (src) openPreview(pBtn, src.value !== undefined ? src.value : (src.textContent || ''));
+        return;
+      }
       var keptRow = pBtn.closest('[data-kept-row]');
       var field = keptRow && keptRow.querySelector('input[name$=".Content"], input[name$=".XML"]');
       if (field) openPreview(pBtn, field.value || '');

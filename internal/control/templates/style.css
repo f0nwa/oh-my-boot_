@@ -726,11 +726,10 @@ td .mono.muted{color:var(--muted)}
 .ed-tabs button{margin:0 0 -1px;min-height:36px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--text-2);font-weight:400}
 .ed-tabs button:hover{background:transparent;color:var(--text)}
 .ed-tabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:500}
+.ed-tabs .ed-tab-xml{margin-left:auto;display:inline-flex;align-items:center;gap:5px}
 .ed-say{list-style:none;margin:0;padding:0}.ed-say li{display:flex;gap:10px;padding:7px 0;border-top:1px solid var(--line)}.ed-say li:first-child{border-top:0;padding-top:0}
 .ed-say .k{width:84px;flex:none;color:var(--muted);font-size:12px}
 .ed-danger{color:var(--accent-ink);font-weight:500}
-.ed-xml{tab-size:2;margin:0;max-height:min(62vh,640px);overflow:auto;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-family:var(--mono);font-size:11.5px;line-height:1.5;white-space:pre;color:var(--text-2)}
-.ed-xml .hl{background:var(--draft-bg);color:var(--text)}
 .ed-save h2{margin:0 0 4px}.ed-save label:first-of-type{margin-top:4px}.ed-save input,.ed-save select{max-width:none}.ed-save .btn-wide+.btn-wide{margin-top:8px}
 .ed-savebtn{margin-top:14px}
 .ed-banner{display:flex;gap:12px;align-items:flex-start;margin:0 0 16px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.ed-banner .dot{margin-top:5px}.ed-banner .chips{margin-top:6px}

@@ -231,6 +231,9 @@ func TestEditorSectionsRowsAndPreview(t *testing.T) {
 	if strings.Contains(body, "ed-presets") {
 		t.Fatal("preset bar should not be rendered")
 	}
+	if !strings.Contains(body, `data-code-preview data-preview-source="#ed-xml" data-lang="xml" data-title="autounattend.xml"`) {
+		t.Fatal("expected XML button to open CodeMirror preview")
+	}
 	form = labForm()
 	form.Set("do", "preview")
 	res := editorPost(s, "/answers/editor", form)

@@ -472,12 +472,21 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	}
 	// Also add the WIM/ESD files into catalog so they are recognized as present
 	// and verify they do NOT appear on the ISO tab.
+	bootUploaded := time.Date(2026, 11, 21, 9, 15, 0, 0, time.UTC)
+	bootDiscovered := time.Date(2026, 11, 22, 14, 30, 0, 0, time.UTC)
+	instUploaded := time.Date(2026, 11, 23, 11, 45, 0, 0, time.UTC)
+	instDiscovered := time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC)
+	store.authors.Images[imageAuthorKey(5, "winpe/win11-26h2-boot.wim")] = "alice"
+	store.authors.ImageUploadedAt[imageAuthorKey(5, "winpe/win11-26h2-boot.wim")] = bootUploaded
+	store.authors.Images[imageAuthorKey(5, "wims/win11-corp.wim")] = "bob"
+	store.authors.ImageUploadedAt[imageAuthorKey(5, "wims/win11-corp.wim")] = instUploaded
+
 	imgAPI := s.Images.(*fakeImagesAPI)
 	imgAPI.catalog.Images = append(imgAPI.catalog.Images,
-		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, Present: true},
-		images.Image{StorageID: 5, Path: "winpe/adk-winpe11-x64.wim", Kind: images.ImageKindWIM, Size: 392 << 20, Modified: now, Present: true},
-		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, Present: true},
-		images.Image{StorageID: 7, Path: "wims/win11-multi.esd", Kind: images.ImageKindESD, Size: 5 << 30, Modified: now, Present: true},
+		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, FirstSeenAt: &bootUploaded, Present: true},
+		images.Image{StorageID: 5, Path: "winpe/adk-winpe11-x64.wim", Kind: images.ImageKindWIM, Size: 392 << 20, Modified: now, FirstSeenAt: &bootDiscovered, Present: true},
+		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, FirstSeenAt: &instUploaded, Present: true},
+		images.Image{StorageID: 7, Path: "wims/win11-multi.esd", Kind: images.ImageKindESD, Size: 5 << 30, Modified: now, FirstSeenAt: &instDiscovered, Present: true},
 	)
 
 	// 1. ISO tab (default)
@@ -513,6 +522,12 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		"10.0.26100",
 		"Отдельные",
 		"Из ISO",
+		`<th class="col-mid">Добавлен</th>`,
+		`datetime="` + bootUploaded.Format(time.RFC3339) + `"`,
+		"Загружен · alice",
+		`datetime="` + bootDiscovered.Format(time.RFC3339) + `"`,
+		"Обнаружен",
+		"Загружен · vlad",
 	} {
 		if !strings.Contains(bootPage, want) {
 			t.Fatalf("boot.wim tab missing %q", want)
@@ -528,6 +543,10 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	if !strings.Contains(bootISOOnly, "boot.wim · Windows 11 Pro") || strings.Contains(bootISOOnly, "ADK WinPE 11 (чистый)") {
 		t.Fatalf("boot.wim ?show=iso filter failed")
 	}
+	bootByAuthor := libraryGet(t, s, "/images?tab=boot&q=alice")
+	if !strings.Contains(bootByAuthor, "Win11 26H2 Universal Boot") || strings.Contains(bootByAuthor, "ADK WinPE 11 (чистый)") {
+		t.Fatalf("boot.wim search by author failed")
+	}
 
 	// 3. install.wim tab
 	instPage := libraryGet(t, s, "/images?tab=install")
@@ -541,10 +560,19 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		".wim",
 		".esd",
 		" · NAS",
+		`<th class="col-mid">Добавлен</th>`,
+		`datetime="` + instUploaded.Format(time.RFC3339) + `"`,
+		"Загружен · bob",
+		`datetime="` + instDiscovered.Format(time.RFC3339) + `"`,
+		"Обнаружен",
 	} {
 		if !strings.Contains(instPage, want) {
 			t.Fatalf("install.wim tab missing %q", want)
 		}
+	}
+	instByAuthor := libraryGet(t, s, "/images?tab=install&q=bob")
+	if !strings.Contains(instByAuthor, "Windows 11 Corp Gold") || strings.Contains(instByAuthor, "Windows 11 24H2 Multi") {
+		t.Fatalf("install.wim search by author failed")
 	}
 	if strings.Contains(instPage, "<th>Хранилище</th>") {
 		t.Fatalf("install.wim tab must not render separate Storage column")

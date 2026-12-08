@@ -149,6 +149,9 @@ type bootWIMRow struct {
 	MaintenanceActiveClients int
 	Downloads                []imageDownload
 	DeleteBlockedReason      string
+	AddedAt                  *time.Time
+	AddedVia                 string
+	Author                   string
 }
 
 func (r bootWIMRow) MatchesFilter(show string) bool {
@@ -184,6 +187,9 @@ type installWIMRow struct {
 	MaintenanceActiveClients int
 	Downloads                []imageDownload
 	DeleteBlockedReason      string
+	AddedAt                  *time.Time
+	AddedVia                 string
+	Author                   string
 }
 
 func (r installWIMRow) MatchesFilter(show string) bool {

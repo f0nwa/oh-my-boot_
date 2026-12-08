@@ -553,7 +553,7 @@ func (s *Server) imagesLibraryData(r *http.Request) pageData {
 		sortImages(data.ISOImages, data.Sort, data.Dir)
 	}
 
-	s.populateWIMImageTabs(r.Context(), &data, catalogWIMs, catalogByKey, storagesByID, profilesByID, sources, usageErr, diskReport, maintLookup, drainCounts)
+	s.populateWIMImageTabs(r.Context(), &data, catalogWIMs, catalogByKey, storagesByID, profilesByID, sources, authors, usageErr, diskReport, maintLookup, drainCounts)
 	return data
 }
 
@@ -572,6 +572,22 @@ func catalogImageKind(img images.Image) string {
 	}
 }
 
+func resolveImageAdded(key string, authors ResourceAuthors, catalogByKey map[string]images.Image, fallbackAt time.Time) (*time.Time, string, string) {
+	author := authors.Images[key]
+	if uploaded, ok := authors.ImageUploadedAt[key]; ok && !uploaded.IsZero() {
+		t := uploaded
+		return &t, "Загружен", author
+	}
+	if cimg, ok := catalogByKey[key]; ok && cimg.FirstSeenAt != nil {
+		return cimg.FirstSeenAt, "Обнаружен", author
+	}
+	if !fallbackAt.IsZero() {
+		t := fallbackAt
+		return &t, "Обнаружен", author
+	}
+	return nil, "", author
+}
+
 func (s *Server) populateWIMImageTabs(
 	ctx context.Context,
 	data *pageData,
@@ -580,6 +596,7 @@ func (s *Server) populateWIMImageTabs(
 	storagesByID map[int64]images.Storage,
 	profilesByID map[int64]WindowsProfile,
 	sources InstallationMenuSources,
+	authors ResourceAuthors,
 	usageErr error,
 	diskReport *agent.DiskUsageReport,
 	maintLookup maintenanceLookup,
@@ -667,10 +684,16 @@ func (s *Server) populateWIMImageTabs(
 				if row.Size == 0 && diskReport != nil && diskReport.WindowsProfiles[p.ID] > 0 {
 					row.Size = diskReport.WindowsProfiles[p.ID]
 				}
+				isoKey := imageAuthorKey(p.StorageID, p.Path)
+				row.AddedAt, row.AddedVia, row.Author = resolveImageAdded(isoKey, authors, catalogByKey, b.CreatedAt)
+			} else if !b.CreatedAt.IsZero() {
+				created := b.CreatedAt
+				row.AddedAt, row.AddedVia = &created, "Обнаружен"
 			}
 			row.Downloads = append(append([]imageDownload(nil), bootByIDUses[b.ID]...), isoBootByProfileUses[b.WindowsProfileID]...)
 		} else {
 			key := imageAuthorKey(b.StorageID, b.Path)
+			row.AddedAt, row.AddedVia, row.Author = resolveImageAdded(key, authors, catalogByKey, b.CreatedAt)
 			if st, ok := storagesByID[b.StorageID]; ok {
 				row.StorageName = st.Name
 				row.StorageBlocked = st.State == "unavailable" || st.State == "scanning" || st.State == "unknown"
@@ -728,6 +751,7 @@ func (s *Server) populateWIMImageTabs(
 			row.Maintenance = true
 			row.MaintenanceInherited = inherited
 		}
+		row.AddedAt, row.AddedVia, row.Author = resolveImageAdded(key, authors, catalogByKey, time.Time{})
 		allBoot = append(allBoot, row)
 	}
 	data.HasAnyBootWIMImages = len(allBoot) > 0
@@ -755,6 +779,7 @@ func (s *Server) populateWIMImageTabs(
 			Error:          inst.Error,
 			Present:        true,
 		}
+		row.AddedAt, row.AddedVia, row.Author = resolveImageAdded(key, authors, catalogByKey, inst.CreatedAt)
 		if cimg, ok := catalogByKey[key]; ok {
 			row.Present = cimg.Present
 			row.SHA256 = cimg.SHA256
@@ -803,6 +828,7 @@ func (s *Server) populateWIMImageTabs(
 			row.Maintenance = true
 			row.MaintenanceInherited = inherited
 		}
+		row.AddedAt, row.AddedVia, row.Author = resolveImageAdded(key, authors, catalogByKey, time.Time{})
 		allInstall = append(allInstall, row)
 	}
 	data.HasAnyInstallWIMImages = len(allInstall) > 0
@@ -862,6 +888,7 @@ func bootWIMMatchesQuery(row bootWIMRow, query string) bool {
 	parts := []string{
 		row.Title, row.Path, row.SourceISOPath, row.StorageName,
 		row.VersionArch, row.State, stateLabel, translate(langEN, stateLabel), row.Error,
+		row.Author, row.AddedVia, translate(langEN, row.AddedVia),
 	}
 	for _, d := range row.Downloads {
 		parts = append(parts, d.Title)
@@ -874,6 +901,7 @@ func installWIMMatchesQuery(row installWIMRow, query string) bool {
 	parts := []string{
 		row.Title, row.Path, row.InstallFile, row.Editions, row.StorageName,
 		row.VersionArch, row.State, stateLabel, translate(langEN, stateLabel), row.Error,
+		row.Author, row.AddedVia, translate(langEN, row.AddedVia),
 	}
 	for _, d := range row.Downloads {
 		parts = append(parts, d.Title)

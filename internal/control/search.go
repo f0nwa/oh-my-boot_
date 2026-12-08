@@ -344,6 +344,24 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 				}
 			}
 		}
+		if swStore := s.softwareStore(); swStore != nil {
+			if pkgs, err := swStore.ListSoftwarePackages(r.Context()); err == nil {
+				for _, pkg := range pkgs {
+					if matchQueryTokens(query, pkg.Name, pkg.Slug, pkg.Description, pkg.InstallCommand, pkg.DestDirWindows, pkg.DestDirUbuntu, pkg.TargetOS) {
+						sub := pkg.Slug + " · " + humanSize(info.User.Language, pkg.TotalBytes)
+						if pkg.Description != "" {
+							sub += " · " + pkg.Description
+						}
+						add(searchResult{
+							Kind:  "ПО и файлы",
+							Title: pkg.Name,
+							Sub:   sub,
+							Href:  fmt.Sprintf("/software/%d", pkg.ID),
+						})
+					}
+				}
+			}
+		}
 		if psStore, ok := s.postScriptStore(); ok {
 			if scripts, err := psStore.ListPostScripts(r.Context(), ""); err == nil {
 				for _, ps := range scripts {

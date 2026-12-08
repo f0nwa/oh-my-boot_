@@ -38,8 +38,10 @@ type MachineInfo struct {
 	LastReportAt            *time.Time
 	LastReportProblemCount  int
 	LastReportProblemPreview string
-	LastReportSetupErrCount int
-	LastReportSetupErrPreview string
+	LastReportSetupErrCount         int
+	LastReportSetupErrPreview       string
+	LastReportSoftwareFailedCount   int
+	LastReportSoftwareFailedPreview string
 	AttentionAckReportID    int64
 	AttentionAckAt          *time.Time
 	AttentionAckBy          string

@@ -22,6 +22,7 @@ type Publisher struct {
 	access              *AccessPolicyManager
 	afterInstall        *AfterInstallManager
 	osDrivers           *OSDriversManager
+	software            *SoftwareManager
 	localBootStore      LocalBootStore
 	installReportTokens InstallReportTokenStore
 }
@@ -44,6 +45,26 @@ func (p *Publisher) OSDrivers() *OSDriversManager {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.osDrivers
+}
+
+// SetSoftware attaches the post-install software policy manager.
+func (p *Publisher) SetSoftware(m *SoftwareManager) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.software = m
+	p.mu.Unlock()
+}
+
+// Software returns the attached post-install software policy manager, if any.
+func (p *Publisher) Software() *SoftwareManager {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.software
 }
 
 // SetInstallReportTokenStore attaches the store for single-use install report tokens.

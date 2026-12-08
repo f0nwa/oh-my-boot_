@@ -19,20 +19,22 @@ type MachineAttentionPolicy struct {
 	CheckHardware   bool
 	CheckProblems   bool
 	CheckSetupErr   bool
-	CheckDiskHealth bool
-	CheckBattery    bool
-	CheckSecureBoot bool
+	CheckDiskHealth     bool
+	CheckBattery        bool
+	CheckSecureBoot     bool
+	CheckSoftwareErrors bool
 }
 
 func DefaultMachineAttentionPolicy() MachineAttentionPolicy {
 	return MachineAttentionPolicy{
-		Enabled:         true,
-		CheckHardware:   true,
-		CheckProblems:   true,
-		CheckSetupErr:   true,
-		CheckDiskHealth: true,
-		CheckBattery:    true,
-		CheckSecureBoot: true,
+		Enabled:             true,
+		CheckHardware:       true,
+		CheckProblems:       true,
+		CheckSetupErr:       true,
+		CheckDiskHealth:     true,
+		CheckBattery:        true,
+		CheckSecureBoot:     true,
+		CheckSoftwareErrors: true,
 	}
 }
 
@@ -53,6 +55,7 @@ type MachineAttentionState struct {
 	HasDiskHealth     bool
 	HasBatteryWear    bool
 	HasSecureBootOff  bool
+	HasSoftwareErrors bool
 	DiskHealthIssues  []string
 	BatteryHealthPct  int
 	Severity          string // "error", "warn", or ""
@@ -193,8 +196,9 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 		batPct = m.Hardware.Battery.HealthPct
 	}
 	hasSBOff := p.CheckSecureBoot && m.Hardware != nil && m.Hardware.Security != nil && m.Hardware.Security.SecureBoot == "disabled"
+	hasSWErr := p.CheckSoftwareErrors && m.LastReportSoftwareFailedCount > 0
 
-	if !hasHW && !hasProb && !hasErr && !hasDisk && !hasBat && !hasSBOff {
+	if !hasHW && !hasProb && !hasErr && !hasDisk && !hasBat && !hasSBOff && !hasSWErr {
 		return st
 	}
 	if m.AttentionAckReportID >= m.LastReportID {
@@ -212,10 +216,11 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	st.HasBatteryWear = hasBat
 	st.BatteryHealthPct = batPct
 	st.HasSecureBootOff = hasSBOff
+	st.HasSoftwareErrors = hasSWErr
 	if hasHW {
 		st.Diff = diff
 	}
-	if hasProb || hasErr || hasDisk {
+	if hasProb || hasErr || hasDisk || hasSWErr {
 		st.Severity = "error"
 	} else {
 		st.Severity = "warn"
@@ -238,6 +243,9 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	}
 	if hasErr {
 		reasons = append(reasons, "setuperr")
+	}
+	if hasSWErr {
+		reasons = append(reasons, fmt.Sprintf("%s (%d)", translate(lang, "ПО"), m.LastReportSoftwareFailedCount))
 	}
 	st.Summary = translate(lang, "Внимание:") + " " + strings.Join(reasons, ", ")
 	return st
@@ -300,9 +308,10 @@ func (s *Server) machineAttentionPolicySave(w http.ResponseWriter, r *http.Reque
 		CheckHardware:   r.FormValue("attention_check_hardware") == "1",
 		CheckProblems:   r.FormValue("attention_check_problems") == "1",
 		CheckSetupErr:   r.FormValue("attention_check_setup_err") == "1",
-		CheckDiskHealth: r.FormValue("attention_check_disk_health") == "1",
-		CheckBattery:    r.FormValue("attention_check_battery") == "1",
-		CheckSecureBoot: r.FormValue("attention_check_secure_boot") == "1",
+		CheckDiskHealth:     r.FormValue("attention_check_disk_health") == "1",
+		CheckBattery:        r.FormValue("attention_check_battery") == "1",
+		CheckSecureBoot:     r.FormValue("attention_check_secure_boot") == "1",
+		CheckSoftwareErrors: r.FormValue("attention_check_software_errors") == "1",
 	}
 	if err := store.SaveMachineAttentionPolicy(r.Context(), p); err != nil {
 		http.Error(w, "Не удалось сохранить настройки контроля машин.", http.StatusInternalServerError)

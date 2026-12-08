@@ -450,6 +450,14 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				Bytes:       driverPkgBytes,
 			})
 		}
+		if report.SoftwareBytes > 0 {
+			view.Artifacts = append(view.Artifacts, serverArtifactRow{
+				Category: artifactCategoryDrivers,
+				Title:    "ПО и файлы для пост-установки",
+				Links:    []artifactLink{{Label: "ПО и файлы", Href: "/software", IsSection: true}},
+				Bytes:    report.SoftwareBytes,
+			})
+		}
 
 		var ubuntuBytes int64
 		var ubuntuCount int

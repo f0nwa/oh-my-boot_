@@ -1361,12 +1361,52 @@
       }
     }
 
+    var swStep = document.getElementById("software-packages-step");
+    if (swStep) {
+      var showSW = !!(windows || isUbuntu);
+      swStep.hidden = !showSW;
+      swStep.disabled = !showSW;
+      text("software-packages-step-no", windows ? "6" : "4");
+      var swSelect = document.getElementById("sw-picker-select");
+      var swList = document.getElementById("sw-order-list");
+      var targetOS = windows ? "windows" : (isUbuntu ? "ubuntu" : "");
+      if (swSelect && targetOS) {
+        var selectedSet = {};
+        if (swList) {
+          swList.querySelectorAll("[data-sw-row]").forEach(function (row) {
+            selectedSet[row.dataset.swRow] = true;
+          });
+        }
+        for (var oi = 1; oi < swSelect.options.length; oi++) {
+          var opt = swSelect.options[oi];
+          var optOS = opt.dataset.os || "any";
+          var compat = optOS === "any" || optOS === targetOS;
+          opt.hidden = !compat || !!selectedSet[opt.value];
+          opt.disabled = opt.hidden;
+        }
+        if (swSelect.selectedIndex > 0 && swSelect.options[swSelect.selectedIndex].disabled) {
+          swSelect.value = "";
+        }
+      }
+      if (swList) {
+        var rows = swList.querySelectorAll("[data-sw-row]");
+        rows.forEach(function (row, idx) {
+          var numEl = row.querySelector("[data-sw-num]");
+          if (numEl) numEl.textContent = String(idx + 1);
+          var upBtn = row.querySelector("[data-sw-up]");
+          var downBtn = row.querySelector("[data-sw-down]");
+          if (upBtn) upBtn.disabled = idx === 0;
+          if (downBtn) downBtn.disabled = idx === rows.length - 1;
+        });
+      }
+    }
+
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
       var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE;
       aiStep.hidden = isServiceWinPE;
       aiStep.disabled = isServiceWinPE;
-      text("after-install-step-no", windows ? "6" : isUbuntu ? "4" : "3");
+      text("after-install-step-no", windows ? "7" : isUbuntu ? "5" : "3");
       var winNoAnswer = !!(windows && (!answer || answer.value === "0"));
       var aiClientRow = document.getElementById("after-install-client-row");
       var aiWinHint = document.getElementById("after-install-win-no-answer-hint");
@@ -1433,6 +1473,97 @@
       if (resetBtn.dataset.wimReset === "boot" && bootInput) bootInput.value = "0";
       if (resetBtn.dataset.wimReset === "install" && instInput) instInput.value = "0";
       update();
+      return;
+    }
+    var swAddBtn = e.target.closest("#sw-picker-add");
+    if (swAddBtn) {
+      e.preventDefault();
+      var swSel = document.getElementById("sw-picker-select");
+      var swList = document.getElementById("sw-order-list");
+      if (swSel && swList && swSel.value) {
+        var opt = swSel.options[swSel.selectedIndex];
+        var row = document.createElement("div");
+        row.className = "sw-order-row";
+        row.dataset.swRow = opt.value;
+        row.dataset.os = opt.dataset.os || "any";
+        var hid = document.createElement("input");
+        hid.type = "hidden";
+        hid.name = "software_package_ids";
+        hid.value = opt.value;
+        var num = document.createElement("span");
+        num.className = "sw-num";
+        num.setAttribute("data-sw-num", "");
+        var main = document.createElement("div");
+        main.className = "sw-order-main";
+        var strong = document.createElement("strong");
+        strong.textContent = opt.dataset.name || opt.textContent;
+        var sub = document.createElement("div");
+        sub.className = "muted mono";
+        sub.textContent = opt.dataset.size || "";
+        main.appendChild(strong);
+        main.appendChild(sub);
+        var chip = document.createElement("span");
+        chip.className = opt.dataset.ctx === "user" ? "chip chip-accent" : "chip";
+        chip.textContent = opt.dataset.ctx === "user" ? (en ? "On logon" : "При входе") : (en ? "System" : "Система");
+        var acts = document.createElement("div");
+        acts.className = "sw-order-actions";
+        var bUp = document.createElement("button");
+        bUp.type = "button";
+        bUp.className = "btn btn-sm";
+        bUp.setAttribute("data-sw-up", "");
+        bUp.textContent = "↑";
+        var bDown = document.createElement("button");
+        bDown.type = "button";
+        bDown.className = "btn btn-sm";
+        bDown.setAttribute("data-sw-down", "");
+        bDown.textContent = "↓";
+        var bRem = document.createElement("button");
+        bRem.type = "button";
+        bRem.className = "btn btn-sm";
+        bRem.setAttribute("data-sw-remove", "");
+        bRem.textContent = "×";
+        acts.appendChild(bUp);
+        acts.appendChild(bDown);
+        acts.appendChild(bRem);
+        row.appendChild(hid);
+        row.appendChild(num);
+        row.appendChild(main);
+        row.appendChild(chip);
+        row.appendChild(acts);
+        swList.appendChild(row);
+        swSel.value = "";
+        update();
+      }
+      return;
+    }
+    var swUp = e.target.closest("[data-sw-up]");
+    if (swUp) {
+      e.preventDefault();
+      var rUp = swUp.closest("[data-sw-row]");
+      if (rUp && rUp.previousElementSibling) {
+        rUp.parentNode.insertBefore(rUp, rUp.previousElementSibling);
+        update();
+      }
+      return;
+    }
+    var swDown = e.target.closest("[data-sw-down]");
+    if (swDown) {
+      e.preventDefault();
+      var rDown = swDown.closest("[data-sw-row]");
+      if (rDown && rDown.nextElementSibling) {
+        rDown.parentNode.insertBefore(rDown.nextElementSibling, rDown);
+        update();
+      }
+      return;
+    }
+    var swRem = e.target.closest("[data-sw-remove]");
+    if (swRem) {
+      e.preventDefault();
+      var rRem = swRem.closest("[data-sw-row]");
+      if (rRem) {
+        rRem.remove();
+        update();
+      }
       return;
     }
     var moreBtn = e.target.closest("[data-step-more]");

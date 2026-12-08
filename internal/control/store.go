@@ -835,7 +835,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 
 // Machines returns the book of machines, most recently seen first.
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,bios_version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,hardware_prev_json,hardware_prev_at,hardware_diff_json,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,attention_ack_report_id,attention_ack_at,attention_ack_by,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,bios_version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,hardware_prev_json,hardware_prev_at,hardware_diff_json,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,last_report_software_failed_count,last_report_software_failed_preview,attention_ack_report_id,attention_ack_at,attention_ack_by,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -844,7 +844,7 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	for rows.Next() {
 		var m MachineInfo
 		var rawHW, rawHWPrev, rawHWDiff []byte
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.LastReportSoftwareFailedCount, &m.LastReportSoftwareFailedPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		if len(rawHW) > 0 {
@@ -927,11 +927,12 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 				}
 			}
 		}
+		swFailPreview := strings.Join(sum.SoftwareFailedNames, "; ")
 		if !found {
 			_, err = tx.Exec(ctx,
-				`INSERT INTO machines (mac,first_seen,last_seen,bios_version,hardware_json,hardware_os,hardware_at,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview)
-				 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-				sum.MAC, sum.CreatedAt, biosVer, newHWJSON, sum.OSKind, sum.CreatedAt, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview,
+				`INSERT INTO machines (mac,first_seen,last_seen,bios_version,hardware_json,hardware_os,hardware_at,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,last_report_software_failed_count,last_report_software_failed_preview)
+				 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+				sum.MAC, sum.CreatedAt, biosVer, newHWJSON, sum.OSKind, sum.CreatedAt, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, sum.SoftwareFailedCount, swFailPreview,
 			)
 			if err != nil {
 				return err
@@ -953,9 +954,11 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 			   hardware_json=CASE WHEN $9::jsonb IS NOT NULL THEN $9::jsonb ELSE hardware_json END,
 			   hardware_os=CASE WHEN $9::jsonb IS NOT NULL THEN $3 ELSE hardware_os END,
 			   hardware_at=CASE WHEN $9::jsonb IS NOT NULL THEN $4 ELSE hardware_at END,
-			   bios_version=CASE WHEN $13 <> '' THEN $13 ELSE bios_version END
+			   bios_version=CASE WHEN $13 <> '' THEN $13 ELSE bios_version END,
+			   last_report_software_failed_count=$14,
+			   last_report_software_failed_preview=$15
 			 WHERE mac=$1`,
-			sum.MAC, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, newHWJSON, prevHWJSON, prevHWAt, diffJSON, biosVer,
+			sum.MAC, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, newHWJSON, prevHWJSON, prevHWAt, diffJSON, biosVer, sum.SoftwareFailedCount, swFailPreview,
 		)
 		if err != nil {
 			return err
@@ -966,8 +969,8 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 
 func (s Store) MachineAttentionPolicy(ctx context.Context) (MachineAttentionPolicy, error) {
 	p := DefaultMachineAttentionPolicy()
-	err := s.Pool.QueryRow(ctx, `SELECT enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot FROM machine_attention_policy WHERE id=1`).
-		Scan(&p.Enabled, &p.CheckHardware, &p.CheckProblems, &p.CheckSetupErr, &p.CheckDiskHealth, &p.CheckBattery, &p.CheckSecureBoot)
+	err := s.Pool.QueryRow(ctx, `SELECT enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot, check_software_errors FROM machine_attention_policy WHERE id=1`).
+		Scan(&p.Enabled, &p.CheckHardware, &p.CheckProblems, &p.CheckSetupErr, &p.CheckDiskHealth, &p.CheckBattery, &p.CheckSecureBoot, &p.CheckSoftwareErrors)
 	if err == pgx.ErrNoRows {
 		return DefaultMachineAttentionPolicy(), nil
 	}
@@ -976,10 +979,10 @@ func (s Store) MachineAttentionPolicy(ctx context.Context) (MachineAttentionPoli
 
 func (s Store) SaveMachineAttentionPolicy(ctx context.Context, p MachineAttentionPolicy) error {
 	_, err := s.Pool.Exec(ctx,
-		`INSERT INTO machine_attention_policy (id, enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot, updated_at)
-		 VALUES (1, $1, $2, $3, $4, $5, $6, $7, now())
-		 ON CONFLICT (id) DO UPDATE SET enabled=$1, check_hardware=$2, check_problems=$3, check_setup_err=$4, check_disk_health=$5, check_battery=$6, check_secure_boot=$7, updated_at=now()`,
-		p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.CheckSecureBoot,
+		`INSERT INTO machine_attention_policy (id, enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot, check_software_errors, updated_at)
+		 VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now())
+		 ON CONFLICT (id) DO UPDATE SET enabled=$1, check_hardware=$2, check_problems=$3, check_setup_err=$4, check_disk_health=$5, check_battery=$6, check_secure_boot=$7, check_software_errors=$8, updated_at=now()`,
+		p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.CheckSecureBoot, p.CheckSoftwareErrors,
 	)
 	return err
 }

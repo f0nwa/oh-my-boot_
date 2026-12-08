@@ -136,6 +136,16 @@ type rawInstallReportHardware struct {
 	NICs        json.RawMessage              `json:"nics"`
 }
 
+type rawInstallReportSoftware struct {
+	Slug       string `json:"slug"`
+	Name       string `json:"name"`
+	Context    string `json:"context"`
+	Status     string `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms"`
+	Message    string `json:"message"`
+}
+
 type installReportRequest struct {
 	Token          string          `json:"token"`
 	Hostname       string          `json:"hostname"`
@@ -150,6 +160,8 @@ type installReportRequest struct {
 	SetupErrLog    *string         `json:"setuperr_log"`
 	ShortHardware  json.RawMessage `json:"hw"`
 	Hardware       json.RawMessage `json:"hardware"`
+	ShortSoftware  json.RawMessage `json:"sw"`
+	Software       json.RawMessage `json:"software"`
 }
 
 func firstNonEmpty(a, b string) string {
@@ -554,6 +566,44 @@ func (r installReportRequest) sanitizeDetail() InstallReportDetail {
 		rawHW = r.Hardware
 	}
 	detail.Hardware = sanitizeHardware(rawHW)
+
+	rawSW := r.ShortSoftware
+	if len(rawSW) == 0 {
+		rawSW = r.Software
+	}
+	for _, item := range decodeFlexArray[rawInstallReportSoftware](rawSW) {
+		if len(detail.Software) >= 64 {
+			break
+		}
+		slug := sanitizeReportField(item.Slug, 64)
+		name := sanitizeReportField(item.Name, 160)
+		if slug == "" && name == "" {
+			continue
+		}
+		ctxKind := strings.ToLower(strings.TrimSpace(item.Context))
+		if ctxKind != SoftwareContextUser {
+			ctxKind = SoftwareContextSystem
+		}
+		st := strings.ToLower(strings.TrimSpace(item.Status))
+		switch st {
+		case "installed", "copied", "staged_for_user", "failed":
+		default:
+			st = "failed"
+		}
+		dur := item.DurationMs
+		if dur < 0 {
+			dur = 0
+		}
+		detail.Software = append(detail.Software, InstallReportSoftwareResult{
+			Slug:       slug,
+			Name:       name,
+			Context:    ctxKind,
+			Status:     st,
+			ExitCode:   item.ExitCode,
+			DurationMs: dur,
+			Message:    sanitizeReportField(item.Message, 300),
+		})
+	}
 	return detail
 }
 
@@ -633,7 +683,11 @@ func resolveInstallReportMAC(ctx context.Context, store InstallReportTokenStore,
 }
 
 func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicitMAC, remoteAddr string, installationID int64, osKind string) (string, bool) {
-	if publisher == nil || !publisher.AfterInstall().InstallReportEnabled() {
+	if publisher == nil {
+		return "", false
+	}
+	hasSoftware := publisher.Software().HasPackagesForInstallation(installationID)
+	if !publisher.AfterInstall().InstallReportEnabled() && !hasSoftware {
 		return "", false
 	}
 	store := publisher.InstallReportTokens()
@@ -648,6 +702,10 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 	if err != nil {
 		return "", false
 	}
+	ttl := InstallReportTokenTTL
+	if hasSoftware {
+		ttl = time.Duration(SoftwareInstallTokenTTL) * time.Second
+	}
 	now := time.Now().UTC()
 	if err := store.CreateInstallReportToken(ctx, InstallReportToken{
 		TokenHash:      hash,
@@ -655,7 +713,7 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 		InstallationID: installationID,
 		OSKind:         osKind,
 		CreatedAt:      now,
-		ExpiresAt:      now.Add(InstallReportTokenTTL),
+		ExpiresAt:      now.Add(ttl),
 	}); err != nil {
 		return "", false
 	}

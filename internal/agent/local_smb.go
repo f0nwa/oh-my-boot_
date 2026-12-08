@@ -106,6 +106,7 @@ type LocalSMBManager struct {
 	StatePath        string
 	LocalISORoot     string
 	OSDriversRoot    string
+	SoftwareRoot     string
 	CustomConfDir    string
 	ControlEnvPath   string
 	Runner           CommandRunner
@@ -193,6 +194,13 @@ func (m *LocalSMBManager) osDriversRoot() string {
 	return DefaultOSDriversRoot
 }
 
+func (m *LocalSMBManager) softwareRoot() string {
+	if m.SoftwareRoot != "" {
+		return m.SoftwareRoot
+	}
+	return DefaultSoftwareRoot
+}
+
 func (m *LocalSMBManager) customConfDir() string {
 	if m.CustomConfDir != "" {
 		return m.CustomConfDir
@@ -249,7 +257,7 @@ func validateCustomSMBFile(path string) error {
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
 			switch sec {
-			case "global", "ombwinpe", "ombisos", "iso", "os-drivers":
+			case "global", "ombwinpe", "ombisos", "iso", "os-drivers", "software":
 				return fmt.Errorf("forbidden section [%s]", sec)
 			}
 			continue
@@ -410,6 +418,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "os-drivers")
+		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "software")
 		if len(customIncludes) > 0 {
 			if err := m.enableAndReloadSMBD(ctx); err != nil {
 				restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
@@ -471,6 +480,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		userMapPath:   m.userMapPath(),
 		isoRoot:       m.localISORoot(),
 		osDriversRoot: m.osDriversRoot(),
+		softwareRoot:  m.softwareRoot(),
 		readOnlyAll:   cfg.ReadOnlyAll,
 		users:         users,
 	})
@@ -483,6 +493,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 		userMapPath:    m.userMapPath(),
 		isoRoot:        m.localISORoot(),
 		osDriversRoot:  m.osDriversRoot(),
+		softwareRoot:   m.softwareRoot(),
 		readOnlyAll:    cfg.ReadOnlyAll,
 		users:          users,
 		customIncludes: customIncludes,
@@ -502,6 +513,7 @@ func (m *LocalSMBManager) ApplyConfig(ctx context.Context, cfg LocalSMBConfig) e
 	if validCount == 0 {
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "iso")
 		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "os-drivers")
+		_, _ = runner.Run(ctx, "", "smbcontrol", "smbd", "close-share", "software")
 	}
 	if err := m.enableAndReloadSMBD(ctx); err != nil {
 		restoreLocalSMBSnapshots(smbSnap, mapSnap, stateSnap)
@@ -821,6 +833,7 @@ type renderSMBOptions struct {
 	userMapPath    string
 	isoRoot        string
 	osDriversRoot  string
+	softwareRoot   string
 	readOnlyAll    bool
 	users          []LocalSMBUser
 	customIncludes []string
@@ -920,6 +933,40 @@ func renderEnabledSMBConf(opts renderSMBOptions) string {
 	b.WriteString("\n")
 	b.WriteString("[os-drivers]\n")
 	fmt.Fprintf(&b, "   path = %s\n", osDriversRoot)
+	b.WriteString("   browseable = yes\n")
+	if opts.readOnlyAll {
+		b.WriteString("   read only = yes\n")
+	} else {
+		b.WriteString("   read only = no\n")
+	}
+	b.WriteString("   guest ok = no\n")
+	if len(validUsers) == 0 {
+		b.WriteString("   available = no\n")
+	} else {
+		fmt.Fprintf(&b, "   valid users = %s\n", strings.Join(validUsers, " "))
+		if len(readList) > 0 {
+			fmt.Fprintf(&b, "   read list = %s\n", strings.Join(readList, " "))
+		}
+		if len(writeList) > 0 {
+			fmt.Fprintf(&b, "   write list = %s\n", strings.Join(writeList, " "))
+		}
+	}
+	b.WriteString("   force user = omb-images\n")
+	b.WriteString("   force group = omb-images\n")
+	b.WriteString("   create mask = 0664\n")
+	b.WriteString("   force create mode = 0664\n")
+	b.WriteString("   directory mask = 2775\n")
+	b.WriteString("   force directory mode = 2775\n")
+	b.WriteString("   veto files = /._*/.DS_Store/Thumbs.db/desktop.ini/\n")
+	b.WriteString("   delete veto files = yes\n")
+
+	softwareRoot := opts.softwareRoot
+	if softwareRoot == "" {
+		softwareRoot = DefaultSoftwareRoot
+	}
+	b.WriteString("\n")
+	b.WriteString("[software]\n")
+	fmt.Fprintf(&b, "   path = %s\n", softwareRoot)
 	b.WriteString("   browseable = yes\n")
 	if opts.readOnlyAll {
 		b.WriteString("   read only = yes\n")

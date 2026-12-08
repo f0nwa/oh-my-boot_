@@ -325,6 +325,8 @@ type pageData struct {
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
 	PostScripts           *postScriptsPageData
+	Software              *softwarePageData
+	SoftwareDetail        *softwareDetailPageData
 	Info                  requestContext
 	CSRF                  string
 	Lang                  string
@@ -425,6 +427,8 @@ type pageData struct {
 	DriverConfigs         []DriverConfig
 	ActiveTab              string
 	OSDriverPacks          []OSDriverPack
+	SoftwarePackages       []SoftwarePackage
+	SelectedSoftware       []SoftwarePackage
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
 	DriverPackageEdited    map[string]ResourceEdit

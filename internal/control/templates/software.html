@@ -1,0 +1,212 @@
+{{define "software"}}{{template "top" .}}{{$p := .Software}}
+<div class="page-head">
+  <div>
+    <h1>{{t "ПО и файлы"}}</h1>
+    <p class="lead">{{t "Централизованные пакеты и дистрибутивы для автоматической доставки и установки после развёртывания ОС."}}</p>
+  </div>
+  <div class="page-head-actions">
+    {{if $p.SMBShareHint}}<span class="chip mono" title="{{t "Локальная шара SMB включена"}}">SMB: {{$p.SMBShareHint}}</span>{{end}}
+    {{if $p.CanEdit}}
+    <form method="post" action="/software/sync" class="inline">
+      <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+      <button type="submit" class="btn">↻ {{t "Синхронизировать с диском"}}</button>
+    </form>
+    <button type="button" class="btn btn-primary" data-sw-new>+ {{t "Создать пакет"}}</button>
+    {{end}}
+  </div>
+</div>
+
+{{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
+{{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+
+<div class="toolbar">
+  <form method="get" action="/software" class="search search-form">
+    {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
+    <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, slug, команде, пути, автору…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
+  </form>
+  <div class="filters">
+    <a href="/software{{if $p.Query}}?q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "all"}} class="active"{{end}}>{{t "Все"}} <span class="mono">{{$p.TotalAll}}</span></a>
+    <a href="/software?show=windows{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "windows"}} class="active"{{end}}>Windows <span class="mono">{{$p.TotalWindows}}</span></a>
+    <a href="/software?show=ubuntu{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "ubuntu"}} class="active"{{end}}>Ubuntu <span class="mono">{{$p.TotalUbuntu}}</span></a>
+    <a href="/software?show=any{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "any"}} class="active"{{end}}>{{t "Любая"}} <span class="mono">{{$p.TotalAny}}</span></a>
+  </div>
+</div>
+
+{{if $p.Rows}}
+<form method="post" action="/software/delete-batch" id="software-batch-form">
+  <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+  <div class="table-wrap">
+    <table class="lib-table">
+      <thead>
+        <tr>
+          {{if $p.CanDelete}}<th class="col-check"><input type="checkbox" data-bulk-all aria-label="{{t "Выбрать все"}}"></th>{{end}}
+          <th>{{t "Пакет"}}</th>
+          <th class="col-mid">{{t "ОС и контекст"}}</th>
+          <th>{{t "Действие и состав"}}</th>
+          <th class="col-mid">{{t "Где используется"}}</th>
+          <th class="col-mid">{{t "Создан"}}</th>
+          <th class="col-mid">{{t "Изменён"}}</th>
+          <th class="col-right">{{t "Действия"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range $p.Rows}}
+        <tr>
+          {{if $p.CanDelete}}
+          <td class="col-check">
+            {{if .CanDelete}}<input type="checkbox" name="id" value="{{.ID}}" data-bulk-item aria-label="{{.Name}}">{{end}}
+          </td>
+          {{end}}
+          <td>
+            <a class="lib-title-link" href="/software/{{.ID}}">{{.Name}}</a>
+            <div class="muted mono">{{.Slug}} · {{.SizeLabel}}</div>
+          </td>
+          <td class="col-mid">
+            <span class="chip">{{t .OSLabel}}</span>
+            {{if eq .ExecContext "user"}}
+              <span class="chip chip-accent">{{t "При входе пользователя"}}</span>
+            {{else}}
+              <span class="chip">{{t "Система"}}</span>
+            {{end}}
+          </td>
+          <td>
+            <div><strong>{{t .ActionLabel}}</strong>{{if .ActionDetail}} · <span class="mono">{{.ActionDetail}}</span>{{end}}</div>
+            <div class="muted">{{t "Файлов"}}: <span class="mono">{{.FileCount}}</span>{{if .Description}} · {{.Description}}{{end}}</div>
+          </td>
+          <td class="col-mid">
+            {{if .Usages}}
+              {{range $i, $u := .Usages}}{{if $i}}, {{end}}<a href="/installations/{{$u.ID}}/edit">{{$u.Title}}</a>{{end}}
+            {{else}}
+              <span class="muted">{{t "Не используется"}}</span>
+            {{end}}
+          </td>
+          <td class="col-mid">
+            <div class="answer-time-cell">{{.CreatedAt.Format "02.01.2006 15:04"}}</div>
+            <div class="answer-who">{{if .CreatedBy}}{{.CreatedBy}}{{else}}—{{end}}</div>
+          </td>
+          <td class="col-mid">
+            {{if .UpdatedAt}}
+              <div class="answer-time-cell">{{.UpdatedAt.Format "02.01.2006 15:04"}}</div>
+              <div class="answer-who">{{if .UpdatedBy}}{{.UpdatedBy}}{{else}}—{{end}}</div>
+            {{else}}
+              <span class="muted">—</span>
+            {{end}}
+          </td>
+          <td class="col-right">
+            <div class="row-actions-group">
+              <button type="button" class="btn btn-sm row-menu-trigger" popovertarget="sw-menu-{{.ID}}" aria-label="{{t "Действия"}}">☰</button>
+              <div id="sw-menu-{{.ID}}" class="row-menu-popover" popover>
+                <a class="row-menu-item" href="/software/{{.ID}}" data-close-popover>{{t "Открыть пакет"}}</a>
+                {{if gt .FileCount 0}}<a class="row-menu-item" href="/software/{{.ID}}/export" data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}
+                {{if .CanDelete}}
+                <button type="submit" form="sw-del-{{.ID}}" class="row-menu-item row-menu-danger" data-close-popover>{{t "Удалить"}}</button>
+                {{end}}
+              </div>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</form>
+{{range $p.Rows}}{{if .CanDelete}}
+<form id="sw-del-{{.ID}}" method="post" action="/software/{{.ID}}/delete" hidden>
+  <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
+</form>
+{{end}}{{end}}
+{{else}}
+<div class="card empty-state">
+  <p>{{t "Пакеты ПО и файлов ещё не добавлены."}}</p>
+  {{if $p.CanEdit}}
+  <p class="muted">{{t "Создайте первый пакет или положите папку с файлами в локальную шару SMB и нажмите «Синхронизировать с диском»."}}</p>
+  {{end}}
+</div>
+{{end}}
+
+{{if $p.CanEdit}}
+<dialog id="software-create-dialog" class="user-dialog">
+  <div class="dialog-head">
+    <h2>{{t "Новый пакет ПО и файлов"}}</h2>
+    <button type="button" class="dialog-close" data-dialog-close aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <form method="post" action="/software/create" id="software-create-form" data-sw-form>
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div class="field">
+      <label for="sw-new-name">{{t "Название пакета"}}</label>
+      <input id="sw-new-name" name="name" required maxlength="120" placeholder="7-Zip 24.09 (x64)">
+    </div>
+    <div class="field">
+      <label for="sw-new-slug">{{t "Каталог (slug)"}}</label>
+      <input id="sw-new-slug" name="slug" class="mono" required maxlength="64" pattern="[a-z0-9][a-z0-9._-]*" placeholder="7zip-x64">
+      <p class="hint">{{t "Строчные латинские буквы, цифры, «-», «_», «.». Создаётся каталог /var/lib/omb/software/<slug>."}}</p>
+    </div>
+    <div class="grid grid-2">
+      <div class="field">
+        <label for="sw-new-os">{{t "Целевая ОС"}}</label>
+        <select id="sw-new-os" name="target_os">
+          <option value="windows">Windows</option>
+          <option value="ubuntu">Ubuntu</option>
+          <option value="any">{{t "Любая"}}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="sw-new-act">{{t "Действие на клиенте"}}</label>
+        <select id="sw-new-act" name="action_mode">
+          <option value="install">{{t "Установить командой"}}</option>
+          <option value="copy">{{t "Только скопировать файлы"}}</option>
+          <option value="copy_and_install">{{t "Скопировать и установить"}}</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="sw-new-ctx">{{t "Контекст выполнения"}}</label>
+      <select id="sw-new-ctx" name="exec_context">
+        <option value="system">{{t "Система (при старте ОС, от SYSTEM/root)"}}</option>
+        <option value="user">{{t "Пользователь (при первом входе, Active Setup / XDG)"}}</option>
+      </select>
+    </div>
+    <div class="field" data-sw-first-user hidden>
+      <label class="check-inline">
+        <input type="checkbox" name="first_user_only" value="1">
+        <span>{{t "Только для первого вошедшего пользователя (удалить кэш после запуска)"}}</span>
+      </label>
+    </div>
+    <div class="field" data-sw-dest-win hidden>
+      <label for="sw-new-dw">{{t "Каталог назначения (Windows)"}}</label>
+      <input id="sw-new-dw" name="dest_dir_windows" class="mono" placeholder="C:\Users\Public\Desktop\Install">
+    </div>
+    <div class="field" data-sw-dest-ubu hidden>
+      <label for="sw-new-du">{{t "Каталог назначения (Ubuntu)"}}</label>
+      <input id="sw-new-du" name="dest_dir_ubuntu" class="mono" placeholder="/home/*/Desktop/Install">
+    </div>
+    <div data-sw-cmd-block>
+      <div class="field">
+        <label for="sw-new-cmd">{{t "Команда установки"}}</label>
+        <input id="sw-new-cmd" name="install_command" class="mono" placeholder="msiexec /i setup.msi /qn">
+      </div>
+      <div class="grid grid-2">
+        <div class="field">
+          <label for="sw-new-codes">{{t "Коды успешного завершения"}}</label>
+          <input id="sw-new-codes" name="success_codes" class="mono" value="0,3010">
+        </div>
+        <div class="field">
+          <label for="sw-new-to">{{t "Таймаут, с"}}</label>
+          <input id="sw-new-to" name="timeout_seconds" type="number" min="10" max="7200" value="600">
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="sw-new-desc">{{t "Описание"}}</label>
+      <input id="sw-new-desc" name="description" maxlength="400">
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-dialog-close>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-primary">{{t "Создать пакет"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+<script src="/assets/software.js" defer></script>
+{{template "bottom" .}}{{end}}

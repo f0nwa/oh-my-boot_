@@ -19,7 +19,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=-/var/lib/omb/images/iso -/var/lib/omb/os-drivers
+ReadWritePaths=-/var/lib/omb/images/iso -/var/lib/omb/os-drivers -/var/lib/omb/software
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]

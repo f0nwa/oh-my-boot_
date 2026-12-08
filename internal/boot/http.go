@@ -386,6 +386,8 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	installReportHandler := handleInstallReport(publisher, record)
 	mux.HandleFunc("/boot/install-report", installReportHandler)
 	mux.HandleFunc("/boot/ir", installReportHandler)
+	mux.HandleFunc("/boot/software/manifest", handleSoftwareManifest(publisher))
+	mux.HandleFunc("/boot/software/file/", handleSoftwareFile(publisher, transfers, record))
 	mux.HandleFunc("/boot/ir-script.ps1", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")

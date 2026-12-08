@@ -168,6 +168,28 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.Current())
 	})
+	mux.HandleFunc("GET /software/policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p.Software().Current())
+	})
+	mux.HandleFunc("PUT /software/policy", func(w http.ResponseWriter, r *http.Request) {
+		m := p.Software()
+		if m == nil {
+			http.Error(w, "software policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var policy SoftwarePolicy
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&policy); err != nil {
+			http.Error(w, "invalid software policy payload", http.StatusBadRequest)
+			return
+		}
+		if err := m.Update(policy); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m.Current())
+	})
 	mux.HandleFunc("GET /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
 		store := p.LocalBootStore()
 		if store == nil {

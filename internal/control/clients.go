@@ -949,6 +949,15 @@ func (c *BootClient) SetOSDriversPolicy(ctx context.Context, policy boot.OSDrive
 	return localCall(ctx, c.http, http.MethodPut, "/os-drivers/policy", body, nil)
 }
 
+// SetSoftwarePolicy pushes the post-install software packages and per-installation bindings to omb-boot.
+func (c *BootClient) SetSoftwarePolicy(ctx context.Context, policy boot.SoftwarePolicy) error {
+	body, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/software/policy", body, nil)
+}
+
 // LocalBootMarks returns all MAC local-boot marks currently held by omb-boot.
 func (c *BootClient) LocalBootMarks(ctx context.Context) ([]boot.LocalBootMark, error) {
 	var marks []boot.LocalBootMark
@@ -1420,6 +1429,110 @@ func (c *AgentClient) ExportOSDrivers(ctx context.Context, items []agent.OSDrive
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
 		_ = res.Body.Close()
 		return nil, fmt.Errorf("OS driver export: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	return res.Body, nil
+}
+
+// SoftwareAPI is the Agent interface for managing post-install software packages in /var/lib/omb/software.
+type SoftwareAPI interface {
+	ScanAllSoftware(ctx context.Context) ([]agent.SoftwarePackageScan, error)
+	ScanSoftwarePackage(ctx context.Context, slug string) (agent.SoftwarePackageScan, error)
+	EnsureSoftwarePackageDir(ctx context.Context, slug string) error
+	UploadSoftwareFiles(ctx context.Context, slug string, unpackZIP bool, contentType string, body io.Reader) (agent.SoftwarePackageScan, error)
+	DeleteSoftwareEntry(ctx context.Context, slug, relPath string) (agent.SoftwarePackageScan, error)
+	DeleteSoftwarePackage(ctx context.Context, slug string) error
+	ExportSoftwarePackage(ctx context.Context, slug string) (io.ReadCloser, error)
+}
+
+var _ SoftwareAPI = (*AgentClient)(nil)
+
+func (c *AgentClient) ScanAllSoftware(ctx context.Context) ([]agent.SoftwarePackageScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 5 * time.Minute}
+	var scans []agent.SoftwarePackageScan
+	if err := localCall(ctx, client, http.MethodGet, "/software/scan", nil, &scans); err != nil {
+		return nil, err
+	}
+	return scans, nil
+}
+
+func (c *AgentClient) ScanSoftwarePackage(ctx context.Context, slug string) (agent.SoftwarePackageScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 5 * time.Minute}
+	var scan agent.SoftwarePackageScan
+	if err := localCall(ctx, client, http.MethodGet, "/software/"+url.PathEscape(slug)+"/scan", nil, &scan); err != nil {
+		return agent.SoftwarePackageScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) EnsureSoftwarePackageDir(ctx context.Context, slug string) error {
+	return localCall(ctx, c.http, http.MethodPost, "/software/"+url.PathEscape(slug)+"/ensure", nil, nil)
+}
+
+func (c *AgentClient) UploadSoftwareFiles(ctx context.Context, slug string, unpackZIP bool, contentType string, body io.Reader) (agent.SoftwarePackageScan, error) {
+	u := "http://unix/software/" + url.PathEscape(slug) + "/upload"
+	if unpackZIP {
+		u += "?unpack_zip=1"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
+	if err != nil {
+		return agent.SoftwarePackageScan{}, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	client := &http.Client{Transport: c.http.Transport}
+	resp, err := client.Do(req)
+	if err != nil {
+		return agent.SoftwarePackageScan{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return agent.SoftwarePackageScan{}, fmt.Errorf("software upload: %d %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var scan agent.SoftwarePackageScan
+	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.SoftwarePackageScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) DeleteSoftwareEntry(ctx context.Context, slug, relPath string) (agent.SoftwarePackageScan, error) {
+	var scan agent.SoftwarePackageScan
+	u := "/software/" + url.PathEscape(slug) + "/entry?path=" + url.QueryEscape(relPath)
+	if err := localCall(ctx, c.http, http.MethodDelete, u, nil, &scan); err != nil {
+		return agent.SoftwarePackageScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) DeleteSoftwarePackage(ctx context.Context, slug string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	return localCall(ctx, client, http.MethodDelete, "/software/"+url.PathEscape(slug), nil, nil)
+}
+
+func (c *AgentClient) ExportSoftwarePackage(ctx context.Context, slug string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/software/"+url.PathEscape(slug)+"/export", nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Transport: c.http.Transport}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode == http.StatusNotFound {
+		_ = res.Body.Close()
+		return nil, os.ErrNotExist
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("software export: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	return res.Body, nil
 }

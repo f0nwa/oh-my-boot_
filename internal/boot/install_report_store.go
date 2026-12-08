@@ -168,12 +168,24 @@ type InstallReportHardwareSnapshot struct {
 	Hardware  InstallReportHardware `json:"hardware"`
 }
 
+// InstallReportSoftwareResult describes the outcome of one post-install software package.
+type InstallReportSoftwareResult struct {
+	Slug       string `json:"slug"`
+	Name       string `json:"name,omitempty"`
+	Context    string `json:"context,omitempty"` // "system" | "user"
+	Status     string `json:"status"`            // "installed" | "copied" | "staged_for_user" | "failed"
+	ExitCode   int    `json:"exit_code,omitempty"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
 // InstallReportDetail holds the structured payload collected on first OS boot.
 type InstallReportDetail struct {
-	Drivers        []InstallReportDriver        `json:"drivers,omitempty"`
-	ProblemDevices []InstallReportProblemDevice `json:"problem_devices,omitempty"`
-	SetupErrLog    string                       `json:"setuperr_log,omitempty"`
-	Hardware       *InstallReportHardware       `json:"hardware,omitempty"`
+	Drivers        []InstallReportDriver         `json:"drivers,omitempty"`
+	ProblemDevices []InstallReportProblemDevice  `json:"problem_devices,omitempty"`
+	SetupErrLog    string                        `json:"setuperr_log,omitempty"`
+	Hardware       *InstallReportHardware        `json:"hardware,omitempty"`
+	Software       []InstallReportSoftwareResult `json:"software,omitempty"`
 }
 
 var benignSetupErrSubstrings = []string{
@@ -270,8 +282,10 @@ type InstallReportMachineSummary struct {
 	Hardware        *InstallReportHardware `json:"hardware,omitempty"`
 	ProblemCount    int                    `json:"problem_count"`
 	ProblemPreview  []string               `json:"problem_preview,omitempty"`
-	SetupErrCount   int                    `json:"setup_err_count"`
-	SetupErrPreview string                 `json:"setup_err_preview,omitempty"`
+	SetupErrCount       int                    `json:"setup_err_count"`
+	SetupErrPreview     string                 `json:"setup_err_preview,omitempty"`
+	SoftwareFailedCount int                    `json:"software_failed_count,omitempty"`
+	SoftwareFailedNames []string               `json:"software_failed_names,omitempty"`
 }
 
 func buildMachineReportSummary(rec InstallReportRecord) InstallReportMachineSummary {
@@ -302,6 +316,21 @@ func buildMachineReportSummary(rec InstallReportRecord) InstallReportMachineSumm
 		}
 	}
 	s.SetupErrCount, s.SetupErrPreview = SignificantSetupErrInfo(rec.Detail.SetupErrLog)
+	for _, sw := range rec.Detail.Software {
+		if sw.Status == "failed" {
+			s.SoftwareFailedCount++
+			if len(s.SoftwareFailedNames) < 5 {
+				label := sw.Name
+				if label == "" {
+					label = sw.Slug
+				}
+				if sw.Message != "" {
+					label += " (" + sw.Message + ")"
+				}
+				s.SoftwareFailedNames = append(s.SoftwareFailedNames, label)
+			}
+		}
+	}
 	return s
 }
 
@@ -453,6 +482,24 @@ func (m *MemoryInstallReportTokenStore) CreateInstallReportToken(_ context.Conte
 	return nil
 }
 
+// InstallReportTokenPeeker validates an active token without consuming it.
+type InstallReportTokenPeeker interface {
+	PeekInstallReportToken(ctx context.Context, tokenHash string, now time.Time) (InstallReportToken, bool, error)
+}
+
+func (m *MemoryInstallReportTokenStore) PeekInstallReportToken(_ context.Context, tokenHash string, now time.Time) (InstallReportToken, bool, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.tokens[strings.ToLower(strings.TrimSpace(tokenHash))]
+	if !ok || !tok.ExpiresAt.After(now) || tok.UsedAt != nil {
+		return InstallReportToken{}, false, nil
+	}
+	return tok, true, nil
+}
+
 func (m *MemoryInstallReportTokenStore) ConsumeInstallReportToken(_ context.Context, tokenHash string, now time.Time) (InstallReportToken, InstallReportConsumeResult, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -506,6 +553,32 @@ func (s PostgresStore) CreateInstallReportToken(ctx context.Context, tok Install
 		_, _ = s.Pool.Exec(ctx, `DELETE FROM install_report_tokens WHERE expires_at < $1`, cutoff)
 	}
 	return nil
+}
+
+func (s PostgresStore) PeekInstallReportToken(ctx context.Context, tokenHash string, now time.Time) (InstallReportToken, bool, error) {
+	hash := strings.ToLower(strings.TrimSpace(tokenHash))
+	if len(hash) != 64 {
+		return InstallReportToken{}, false, nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var tok InstallReportToken
+	err := s.Pool.QueryRow(ctx,
+		`SELECT token_hash, mac, installation_id, os_kind, created_at, expires_at
+		 FROM install_report_tokens
+		 WHERE token_hash = $1 AND expires_at > $2 AND used_at IS NULL`,
+		hash, now.UTC(),
+	).Scan(&tok.TokenHash, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstallReportToken{}, false, nil
+	}
+	if err != nil {
+		return InstallReportToken{}, false, err
+	}
+	return tok, true, nil
 }
 
 func (s PostgresStore) ConsumeInstallReportToken(ctx context.Context, tokenHash string, now time.Time) (InstallReportToken, InstallReportConsumeResult, error) {

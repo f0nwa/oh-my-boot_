@@ -302,6 +302,7 @@ func (m *SystemEventMonitor) checkBoot(ctx context.Context, store SystemEventSto
 	if known && !prev {
 		_ = m.server.SyncBootAfterInstall(ctx)
 		_ = m.server.SyncOSDriversPolicy(ctx)
+		_ = m.server.SyncSoftwarePolicy(ctx)
 	}
 	return ev, true
 }

@@ -131,18 +131,25 @@ func main() {
 			WindowsAnswers:       windows.AnswerRoot,
 			UbuntuSources:        filepath.Join(ubuntu.AssetRoot, "ubuntu-sources"),
 			Drivers:              driverManager.Root,
+			Software:             agent.DefaultSoftwareRoot,
 		},
 	}
 	_ = os.MkdirAll("/etc/samba/omb-custom.d", 0o755)
+	_ = os.MkdirAll(agent.DefaultSoftwareRoot, 0o775)
 	localSMB := &agent.LocalSMBManager{
 		SMBConfPath:      "/etc/samba/smb.conf",
 		UserMapPath:      "/etc/omb/samba-usermap.conf",
 		NetworkStatePath: *state,
 		LocalISORoot:     filepath.Join(agent.LocalISORoot, "iso"),
 		OSDriversRoot:    agent.DefaultOSDriversRoot,
+		SoftwareRoot:     agent.DefaultSoftwareRoot,
 		CustomConfDir:    "/etc/samba/omb-custom.d",
 		ControlEnvPath:   agent.DefaultControlEnvPath,
 		Runner:           agent.ExecDriverCommandRunner{},
+	}
+	softwareMgr := &agent.SoftwareManager{
+		Root:       agent.DefaultSoftwareRoot,
+		OnMutation: diskUsage.Invalidate,
 	}
 	osDrivers := &agent.OSDriverManager{
 		Root:        agent.DefaultOSDriversRoot,
@@ -171,6 +178,7 @@ func main() {
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)
 	handler = agent.HandlerWithOSDrivers(handler, osDrivers)
+	handler = agent.HandlerWithSoftware(handler, softwareMgr)
 	handler = agent.HandlerWithLocalMounts(handler, localMounts)
 	handler = agent.HandlerWithControlPort(handler, &agent.ControlPortManager{
 		EnvPath:  agent.DefaultControlEnvPath,

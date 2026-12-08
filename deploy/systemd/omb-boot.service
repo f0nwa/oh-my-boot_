@@ -19,7 +19,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadOnlyPaths=/srv/omb/tftp -/var/lib/omb/windows-driver-configs
+ReadOnlyPaths=/srv/omb/tftp -/var/lib/omb/windows-driver-configs -/var/lib/omb/software
 ReadWritePaths=/srv/omb/tftp/ubuntu-autoinstall
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

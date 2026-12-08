@@ -660,6 +660,30 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 			data.OSDriverPacks = packs
 		}
 	}
+	if swStore := s.softwareStore(); swStore != nil {
+		if pkgs, err := swStore.ListSoftwarePackages(r.Context()); err == nil {
+			data.SoftwarePackages = pkgs
+			byID := make(map[int64]SoftwarePackage, len(pkgs))
+			for _, p := range pkgs {
+				byID[p.ID] = p
+			}
+			var selIDs []int64
+			if data.Form != nil && len(data.Form["software_package_ids"]) > 0 {
+				for _, raw := range data.Form["software_package_ids"] {
+					if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
+						selIDs = append(selIDs, pid)
+					}
+				}
+			} else if data.EditInstallationID > 0 {
+				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.EditInstallationID)
+			}
+			for _, pid := range selIDs {
+				if p, ok := byID[pid]; ok {
+					data.SelectedSoftware = append(data.SelectedSoftware, p)
+				}
+			}
+		}
+	}
 	normalizeDriverForm(data.Form, data.PackageChoices)
 	render(w, "installation_new", data)
 }
@@ -1219,6 +1243,16 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	locked = false
 	_ = s.SyncBootAfterInstall(r.Context())
 	_ = s.SyncOSDriversPolicy(r.Context())
+	if swStore := s.softwareStore(); swStore != nil {
+		var swIDs []int64
+		for _, raw := range r.Form["software_package_ids"] {
+			if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
+				swIDs = append(swIDs, pid)
+			}
+		}
+		_ = swStore.SetInstallationSoftwarePackages(r.Context(), item.ID, swIDs)
+	}
+	_ = s.SyncSoftwarePolicy(r.Context())
 	if !addToMenu {
 		needsPreparation = s.needsDownloadPreparation(r.Context(), item)
 	}

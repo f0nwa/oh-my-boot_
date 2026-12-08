@@ -2206,3 +2206,20 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .relocate-wait-step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text)}
 .local-disk-card.is-disabled{opacity:.48;cursor:not-allowed}
 @media (max-width:600px){.relocate-kv{grid-template-columns:1fr}}
+
+/* Software repository (/software) and installation software picker */
+.sw-picker-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.sw-picker-bar select { min-width: 260px; flex: 1 1 260px; max-width: 480px; }
+.sw-order-list { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.sw-order-list:empty::before { content: attr(data-empty-label); display: block; padding: 12px 14px; color: var(--muted); font-size: 12.5px; }
+.sw-order-row { display: grid; grid-template-columns: 26px 1fr auto auto; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.sw-order-row:last-child { border-bottom: none; }
+.sw-num { width: 22px; height: 22px; border-radius: 4px; background: var(--chip); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--text-2); }
+.sw-order-main { min-width: 0; }
+.sw-order-actions { display: flex; gap: 4px; }
+.sw-user-box { padding: 10px 12px; background: var(--draft-bg); border: 1px solid var(--draft-line); border-radius: 6px; }
+.card-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.card-head-row h2 { margin: 0; }
+.breadcrumb { font-size: 12px; margin-bottom: 4px; color: var(--muted); }
+.breadcrumb a { color: var(--muted); text-decoration: none; }
+.breadcrumb a:hover { color: var(--text); }

@@ -211,6 +211,7 @@ type Server struct {
 	DriverExport      DriverPackageExportAPI
 	DriverConfigs     DriverConfigAPI
 	OSDrivers         OSDriverAPI
+	Software          SoftwareAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
@@ -524,6 +525,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
 	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
+	mux.HandleFunc("GET /software", s.protect("view", s.softwarePage))
+	mux.HandleFunc("POST /software/create", s.protect("menu", s.softwareCreate))
+	mux.HandleFunc("POST /software/sync", s.protect("menu", s.softwareSyncDisk))
+	mux.HandleFunc("POST /software/delete-batch", s.protect("delete", s.softwareDeleteBatch))
+	mux.HandleFunc("GET /software/{id}", s.protect("view", s.softwareDetailPage))
+	mux.HandleFunc("POST /software/{id}/update", s.protect("menu", s.softwareUpdate))
+	mux.HandleFunc("POST /software/{id}/upload", s.protect("menu", s.softwareUpload))
+	mux.HandleFunc("POST /software/{id}/scan", s.protect("menu", s.softwareRescanOne))
+	mux.HandleFunc("POST /software/{id}/files/delete", s.protect("menu", s.softwareDeleteEntry))
+	mux.HandleFunc("GET /software/{id}/export", s.protect("view", s.softwareExport))
+	mux.HandleFunc("POST /software/{id}/delete", s.protect("delete", s.softwareDelete))
+	mux.HandleFunc("GET /assets/software.js", s.softwareScript)
 	mux.HandleFunc("GET /images/storages/{id}/folders", s.protect("view", s.imagesFolders))
 	mux.HandleFunc("POST /images/upload/{id}", s.protect("images", s.imagesUpload))
 	mux.HandleFunc("POST /images/url/probe", s.protect("images", s.imagesURLProbe))
@@ -659,6 +672,18 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					http.Error(w, "Форма больше 512 КиБ", http.StatusRequestEntityTooLarge)
 					return
 				}
+			} else if r.Pattern == "POST /software/{id}/upload" {
+				csrf := r.Header.Get("X-CSRF-Token")
+				if csrf == "" {
+					csrf = r.URL.Query().Get("csrf")
+				}
+				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
+					s.rejectCSRF(w, r, user, action)
+					return
+				}
+				headerCSRF = true
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
+				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxSoftwarePackageBytes+(16<<20))
 			} else if r.Pattern == "POST /drivers/os/import" || r.Pattern == "POST /drivers/os/{id}/items/add" {
 				csrf := r.Header.Get("X-CSRF-Token")
 				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {

@@ -1,0 +1,223 @@
+{{define "software_detail"}}{{template "top" .}}{{$d := .SoftwareDetail}}{{$pkg := $d.Pkg}}
+<div class="page-head">
+  <div>
+    <div class="breadcrumb"><a href="/software">← {{t "ПО и файлы"}}</a></div>
+    <h1>{{$pkg.Name}}</h1>
+    <p class="lead">
+      <span class="mono">/var/lib/omb/software/{{$pkg.Slug}}</span> · {{$d.SizeLabel}} · {{t "Файлов"}}: <span class="mono">{{$pkg.FileCount}}</span>
+    </p>
+  </div>
+  <div class="page-head-actions">
+    {{if gt $pkg.FileCount 0}}
+      <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
+    {{end}}
+    {{if $d.CanDelete}}
+      <button type="button" class="btn btn-danger-outline" data-sw-delete-open>{{t "Удалить пакет"}}</button>
+    {{end}}
+  </div>
+</div>
+
+{{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
+{{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2>{{t "Параметры пакета"}}</h2>
+    <form method="post" action="/software/{{$pkg.ID}}/update" data-sw-form>
+      <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+      <div class="grid grid-2">
+        <div class="field">
+          <label for="sw-edit-name">{{t "Название пакета"}}</label>
+          <input id="sw-edit-name" name="name" value="{{$pkg.Name}}" required maxlength="120"{{if not $d.CanEdit}} disabled{{end}}>
+        </div>
+        <div class="field">
+          <label for="sw-edit-os">{{t "Целевая ОС"}}</label>
+          <select id="sw-edit-os" name="target_os"{{if not $d.CanEdit}} disabled{{end}}>
+            <option value="windows"{{if eq $pkg.TargetOS "windows"}} selected{{end}}>Windows</option>
+            <option value="ubuntu"{{if eq $pkg.TargetOS "ubuntu"}} selected{{end}}>Ubuntu</option>
+            <option value="any"{{if eq $pkg.TargetOS "any"}} selected{{end}}>{{t "Любая"}}</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="field">
+          <label for="sw-edit-act">{{t "Действие на клиенте"}}</label>
+          <select id="sw-edit-act" name="action_mode"{{if not $d.CanEdit}} disabled{{end}}>
+            <option value="install"{{if eq $pkg.ActionMode "install"}} selected{{end}}>{{t "Установить командой"}}</option>
+            <option value="copy"{{if eq $pkg.ActionMode "copy"}} selected{{end}}>{{t "Только скопировать файлы"}}</option>
+            <option value="copy_and_install"{{if eq $pkg.ActionMode "copy_and_install"}} selected{{end}}>{{t "Скопировать и установить"}}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sw-edit-ctx">{{t "Контекст выполнения"}}</label>
+          <select id="sw-edit-ctx" name="exec_context"{{if not $d.CanEdit}} disabled{{end}}>
+            <option value="system"{{if eq $pkg.ExecContext "system"}} selected{{end}}>{{t "Система (при старте ОС, от SYSTEM/root)"}}</option>
+            <option value="user"{{if eq $pkg.ExecContext "user"}} selected{{end}}>{{t "Пользователь (при первом входе, Active Setup / XDG)"}}</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field sw-user-box" data-sw-first-user{{if ne $pkg.ExecContext "user"}} hidden{{end}}>
+        <label class="check-inline">
+          <input type="checkbox" name="first_user_only" value="1"{{if $pkg.FirstUserOnly}} checked{{end}}{{if not $d.CanEdit}} disabled{{end}}>
+          <span>{{t "Только для первого вошедшего пользователя (удалить кэш после запуска)"}}</span>
+        </label>
+        <p class="hint">{{t "Если снято — файлы остаются в локальном кэше, и каждый новый пользователь на машине получит пакет при первом входе."}}</p>
+      </div>
+
+      <div class="field" data-sw-dest-win>
+        <label for="sw-edit-dw">{{t "Каталог назначения (Windows)"}}</label>
+        <input id="sw-edit-dw" name="dest_dir_windows" class="mono" value="{{$pkg.DestDirWindows}}" placeholder="C:\Users\Public\Desktop\Install"{{if not $d.CanEdit}} disabled{{end}}>
+      </div>
+      <div class="field" data-sw-dest-ubu>
+        <label for="sw-edit-du">{{t "Каталог назначения (Ubuntu)"}}</label>
+        <input id="sw-edit-du" name="dest_dir_ubuntu" class="mono" value="{{$pkg.DestDirUbuntu}}" placeholder="/home/*/Desktop/Install"{{if not $d.CanEdit}} disabled{{end}}>
+      </div>
+
+      <div data-sw-cmd-block>
+        <div class="field">
+          <label for="sw-edit-cmd">{{t "Команда установки"}}</label>
+          <input id="sw-edit-cmd" name="install_command" class="mono" value="{{$pkg.InstallCommand}}" placeholder="msiexec /i setup.msi /qn"{{if not $d.CanEdit}} disabled{{end}}>
+          <p class="hint">{{t "Рабочий каталог — папка с файлами пакета. Доступна переменная OMB_PKG_DIR."}}</p>
+        </div>
+        <div class="grid grid-2">
+          <div class="field">
+            <label for="sw-edit-codes">{{t "Коды успешного завершения"}}</label>
+            <input id="sw-edit-codes" name="success_codes" class="mono" value="{{$pkg.SuccessCodes}}"{{if not $d.CanEdit}} disabled{{end}}>
+          </div>
+          <div class="field">
+            <label for="sw-edit-to">{{t "Таймаут, с"}}</label>
+            <input id="sw-edit-to" name="timeout_seconds" type="number" min="10" max="7200" value="{{$pkg.TimeoutSeconds}}"{{if not $d.CanEdit}} disabled{{end}}>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="sw-edit-desc">{{t "Описание"}}</label>
+        <input id="sw-edit-desc" name="description" value="{{$pkg.Description}}" maxlength="400"{{if not $d.CanEdit}} disabled{{end}}>
+      </div>
+
+      {{if $d.Usages}}
+      <div class="field">
+        <label>{{t "Используется в загрузках"}}</label>
+        <div>
+          {{range $i, $u := $d.Usages}}{{if $i}}, {{end}}<a href="/installations/{{$u.ID}}/edit">{{$u.Title}}</a>{{end}}
+        </div>
+      </div>
+      {{end}}
+
+      {{if $d.CanEdit}}
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{t "Сохранить изменения"}}</button>
+      </div>
+      {{end}}
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head-row">
+      <h2>{{t "Файлы пакета"}} <span class="tab-count">{{$pkg.FileCount}}</span></h2>
+      {{if $d.CanEdit}}
+      <div class="actions">
+        <form method="post" action="/software/{{$pkg.ID}}/scan" class="inline">
+          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+          <button type="submit" class="btn btn-sm">↻ {{t "Обновить с диска"}}</button>
+        </form>
+        <button type="button" class="btn btn-sm" data-sw-upload-open>+ {{t "Загрузить файлы / ZIP"}}</button>
+      </div>
+      {{end}}
+    </div>
+
+    {{if $d.SMBShareHint}}
+    <div class="notice">
+      <div>
+        <strong>{{t "Крупные файлы через SMB"}}:</strong>
+        <div class="mono">{{$d.SMBShareHint}}</div>
+      </div>
+    </div>
+    {{end}}
+
+    {{if $pkg.Files}}
+    <div class="table-wrap">
+      <table class="lib-table">
+        <thead>
+          <tr>
+            <th>{{t "Файл"}}</th>
+            <th class="col-mid">{{t "Размер"}}</th>
+            <th class="col-mid">SHA-256</th>
+            {{if $d.CanEdit}}<th class="col-right"></th>{{end}}
+          </tr>
+        </thead>
+        <tbody>
+          {{range $pkg.Files}}
+          <tr>
+            <td class="mono">{{.Path}}</td>
+            <td class="col-mid mono">{{size .Size}}</td>
+            <td class="col-mid">{{template "sha_chip" .SHA256}}</td>
+            {{if $d.CanEdit}}
+            <td class="col-right">
+              <form method="post" action="/software/{{$pkg.ID}}/files/delete" class="inline">
+                <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
+                <input type="hidden" name="path" value="{{.Path}}">
+                <button type="submit" class="btn btn-sm" title="{{t "Удалить файл"}}">×</button>
+              </form>
+            </td>
+            {{end}}
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="muted">{{t "В пакете пока нет файлов. Загрузите установщик через браузер или скопируйте в каталог пакета по SMB и нажмите «Обновить с диска»."}}</p>
+    {{end}}
+
+    <p class="hint">{{t "При замене файла SHA-256 пересчитывается автоматически, и связанные загрузки сразу раздают новую версию без перепубликации меню."}}</p>
+  </section>
+</div>
+
+{{if $d.CanEdit}}
+<dialog id="software-upload-dialog" class="user-dialog">
+  <div class="dialog-head">
+    <h2>{{t "Загрузить файлы в пакет"}}</h2>
+    <button type="button" class="dialog-close" data-dialog-close aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <form method="post" action="/software/{{$pkg.ID}}/upload?csrf={{.Info.CSRF}}" enctype="multipart/form-data">
+    <div class="field">
+      <label class="check-inline">
+        <input type="checkbox" name="unpack_zip" value="1">
+        <span>{{t "Распаковать загруженные ZIP-архивы внутрь пакета"}}</span>
+      </label>
+    </div>
+    <div class="field">
+      <label for="sw-up-files">{{t "Выберите файлы или ZIP-архив"}}</label>
+      <input id="sw-up-files" type="file" name="file" multiple required>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-dialog-close>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-primary">{{t "Загрузить"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{if $d.CanDelete}}
+<dialog id="software-delete-dialog" class="user-dialog">
+  <div class="dialog-head">
+    <h2>{{t "Удалить пакет"}}</h2>
+    <button type="button" class="dialog-close" data-dialog-close aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <p>{{t "Пакет и все его файлы на диске будут удалены без возможности восстановления."}}</p>
+  <form method="post" action="/software/{{$pkg.ID}}/delete">
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-dialog-close>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger-outline">{{t "Удалить пакет"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+<script src="/assets/software.js" defer></script>
+{{template "bottom" .}}{{end}}

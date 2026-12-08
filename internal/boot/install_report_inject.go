@@ -278,6 +278,127 @@ $hw = @{
   battery     = $batObj
   nics        = $nicList
 }
+$swResults = @()
+try {
+  $uObj = [Uri]$Url
+  $baseUrl = "$($uObj.Scheme)://$($uObj.Authority)"
+  $tok = ''
+  foreach ($kv in ($uObj.Query.TrimStart('?') -split '&')) {
+    if ($kv -like 't=*') { $tok = $kv.Substring(2); break }
+  }
+  if ($tok) {
+    $manifest = $null
+    foreach ($try in 1..6) {
+      try {
+        $manifest = Invoke-RestMethod -Method Get -TimeoutSec 15 "$baseUrl/boot/software/manifest?token=$tok"
+        break
+      } catch { Start-Sleep -Seconds 5 }
+    }
+    if ($manifest -and $manifest.packages) {
+      foreach ($pkg in @($manifest.packages)) {
+        $swTimer = [Diagnostics.Stopwatch]::StartNew()
+        $slug = [string]$pkg.slug
+        $name = [string]$pkg.name
+        $ctxMode = if ($pkg.exec_context -eq 'user') { 'user' } else { 'system' }
+        $actMode = [string]$pkg.action_mode
+        $destDir = [Environment]::ExpandEnvironmentVariables(([string]$pkg.dest_dir_windows).Trim())
+        $cmdLine = ([string]$pkg.install_command).Trim()
+        $timeoutSec = if ($pkg.timeout_seconds -gt 0) { [int]$pkg.timeout_seconds } else { 600 }
+        $okCodes = @(0, 3010)
+        if ($pkg.success_codes -and @($pkg.success_codes).Count -gt 0) { $okCodes = @($pkg.success_codes | ForEach-Object { [int]$_ }) }
+        $workDir = ''
+        $cleanupWork = $false
+        if ($ctxMode -eq 'user') {
+          $workDir = Join-Path $env:ProgramData ("OMB\user-packages\$slug")
+        } elseif (($actMode -eq 'copy' -or $actMode -eq 'copy_and_install') -and $destDir) {
+          $workDir = $destDir
+        } else {
+          $workDir = Join-Path $env:WINDIR ("Temp\omb-sw\$slug")
+          $cleanupWork = $true
+        }
+        try {
+          New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+          $dlErr = ''
+          foreach ($f in @($pkg.files)) {
+            $rel = ([string]$f.path).TrimStart('/')
+            if (-not $rel) { continue }
+            $dstFile = Join-Path $workDir ($rel -replace '/', '\')
+            New-Item -ItemType Directory -Path (Split-Path $dstFile -Parent) -Force | Out-Null
+            $encPath = (($rel -split '/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/'
+            $fUrl = "$baseUrl/boot/software/file/$slug/$encPath" + "?token=$tok"
+            $okFile = $false
+            for ($a = 1; $a -le 3; $a++) {
+              try {
+                Invoke-WebRequest -Uri $fUrl -OutFile $dstFile -UseBasicParsing -TimeoutSec 300
+                if ($f.sha256) {
+                  $got = (Get-FileHash -Path $dstFile -Algorithm SHA256).Hash.ToLowerInvariant()
+                  if ($got -ne ([string]$f.sha256).ToLowerInvariant()) { throw "SHA-256 mismatch for $rel" }
+                }
+                $okFile = $true
+                break
+              } catch {
+                $dlErr = $_.Exception.Message
+                Start-Sleep -Seconds 3
+              }
+            }
+            if (-not $okFile) { throw "Download failed: $dlErr" }
+          }
+          if ($ctxMode -eq 'user') {
+            $runScript = Join-Path $workDir 'omb-run.ps1'
+            $lines = @('$ErrorActionPreference = ''SilentlyContinue''', ('$env:OMB_PKG_DIR = ''' + $workDir + ''''), "Set-Location '$workDir'")
+            if (($actMode -eq 'copy' -or $actMode -eq 'copy_and_install') -and $destDir) {
+              $lines += ('New-Item -ItemType Directory -Path "' + $destDir + '" -Force | Out-Null')
+              $lines += ('Get-ChildItem -LiteralPath ''' + $workDir + ''' -Exclude ''omb-run.ps1'' | Copy-Item -Destination "' + $destDir + '" -Recurse -Force')
+            }
+            if (($actMode -eq 'install' -or $actMode -eq 'copy_and_install') -and $cmdLine) {
+              $escCmd = $cmdLine -replace '"', '\"'
+              $lines += ('Start-Process -FilePath ''cmd.exe'' -ArgumentList ''/c ' + $escCmd + ''' -WorkingDirectory ''' + $workDir + ''' -Wait -WindowStyle Hidden')
+            }
+            if ($pkg.first_user_only) {
+              $lines += ('Set-Location $env:TEMP; Remove-Item -LiteralPath ''' + $workDir + ''' -Recurse -Force -EA 0')
+            }
+            Set-Content -Path $runScript -Value ($lines -join [Environment]::NewLine) -Encoding UTF8
+            $stub = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $runScript + '"'
+            if ($pkg.first_user_only) {
+              & icacls.exe $workDir /grant "*S-1-5-32-545:(OI)(CI)M" /T /Q | Out-Null
+              Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Name "OMB-$slug" -Value $stub
+            } else {
+              $asKey = "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\OMB-$slug"
+              New-Item -Path $asKey -Force | Out-Null
+              Set-ItemProperty -Path $asKey -Name '(Default)' -Value $name
+              Set-ItemProperty -Path $asKey -Name 'StubPath' -Value $stub
+              Set-ItemProperty -Path $asKey -Name 'Version' -Value ([DateTime]::UtcNow.ToString('yyyy,MM,dd,HHmm'))
+              Set-ItemProperty -Path $asKey -Name 'IsInstalled' -Value 1 -Type DWord
+            }
+            $swTimer.Stop()
+            $swResults += @{ slug = $slug; name = $name; context = 'user'; status = 'staged_for_user'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = $workDir }
+          } elseif ($actMode -eq 'copy') {
+            $swTimer.Stop()
+            $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'copied'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = $workDir }
+          } else {
+            $env:OMB_PKG_DIR = $workDir
+            $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $cmdLine) -WorkingDirectory $workDir -PassThru -WindowStyle Hidden
+            $exited = $proc.WaitForExit($timeoutSec * 1000)
+            $swTimer.Stop()
+            if (-not $exited) {
+              try { $proc.Kill() } catch {}
+              $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'failed'; exit_code = -1; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "timeout after ${timeoutSec}s" }
+            } elseif ($okCodes -contains $proc.ExitCode) {
+              $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'installed'; exit_code = $proc.ExitCode; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "exit $($proc.ExitCode)" }
+            } else {
+              $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'failed'; exit_code = $proc.ExitCode; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "exit $($proc.ExitCode)" }
+            }
+          }
+        } catch {
+          $swTimer.Stop()
+          $swResults += @{ slug = $slug; name = $name; context = $ctxMode; status = 'failed'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = [string]$_.Exception.Message }
+        } finally {
+          if ($cleanupWork -and $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force -EA 0 }
+        }
+      }
+    }
+  }
+} catch {}
 $payload = @{
   h  = $env:COMPUTERNAME
   s  = $sn
@@ -285,6 +406,7 @@ $payload = @{
   u  = $u
   e  = $e
   hw = $hw
+  sw = $swResults
 }
 $body = [Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 5 -Compress))
 foreach ($i in 1..18) {
@@ -653,11 +775,134 @@ if bat: hw["battery"] = bat
 nics = collect_nics()
 if nics: hw["nics"] = nics
 
+def run_software_packages():
+    import hashlib, shutil, urllib.parse
+    results = []
+    report_url = os.environ.get("OMB_URL", "")
+    token = os.environ.get("OMB_TOKEN", "")
+    if not report_url or not token:
+        return results
+    pu = urllib.parse.urlparse(report_url)
+    base_url = f"{pu.scheme}://{pu.netloc}"
+    manifest = None
+    for _ in range(6):
+        try:
+            with urllib.request.urlopen(f"{base_url}/boot/software/manifest?token={urllib.parse.quote(token)}", timeout=15) as resp:
+                manifest = json.loads(resp.read().decode("utf-8"))
+                break
+        except Exception:
+            time.sleep(5)
+    if not manifest or not manifest.get("packages"):
+        return results
+    for pkg in manifest["packages"]:
+        t0 = time.monotonic()
+        slug = str(pkg.get("slug") or "")
+        name = str(pkg.get("name") or slug)
+        ctx_mode = "user" if pkg.get("exec_context") == "user" else "system"
+        act_mode = str(pkg.get("action_mode") or "install")
+        dest_dir = str(pkg.get("dest_dir_ubuntu") or "").strip()
+        cmd_line = str(pkg.get("install_command") or "").strip()
+        timeout_sec = int(pkg.get("timeout_seconds") or 600)
+        ok_codes = [int(c) for c in (pkg.get("success_codes") or [0])]
+        cleanup_work = False
+        if ctx_mode == "user":
+            work_dir = f"/var/lib/omb-client/user-packages/{slug}"
+        elif act_mode in ("copy", "copy_and_install") and dest_dir and "*" not in dest_dir:
+            work_dir = dest_dir
+        else:
+            work_dir = f"/tmp/omb-sw-{slug}"
+            cleanup_work = True
+        try:
+            os.makedirs(work_dir, exist_ok=True)
+            for f in (pkg.get("files") or []):
+                rel = str(f.get("path") or "").lstrip("/")
+                if not rel:
+                    continue
+                dst = os.path.join(work_dir, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                enc_rel = "/".join(urllib.parse.quote(p) for p in rel.split("/"))
+                f_url = f"{base_url}/boot/software/file/{slug}/{enc_rel}?token={urllib.parse.quote(token)}"
+                ok_file = False
+                last_err = ""
+                for _ in range(3):
+                    try:
+                        h = hashlib.sha256()
+                        with urllib.request.urlopen(f_url, timeout=300) as resp, open(dst, "wb") as out:
+                            while True:
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                                h.update(chunk)
+                        want = str(f.get("sha256") or "").lower()
+                        if want and h.hexdigest().lower() != want:
+                            raise ValueError(f"SHA-256 mismatch for {rel}")
+                        ok_file = True
+                        break
+                    except Exception as ex:
+                        last_err = str(ex)
+                        time.sleep(3)
+                if not ok_file:
+                    raise RuntimeError(f"Download failed: {last_err}")
+            if ctx_mode == "user":
+                run_sh = os.path.join(work_dir, "omb-run.sh")
+                first_only = bool(pkg.get("first_user_only"))
+                script_lines = [
+                    "#!/bin/sh",
+                    f'MARKER="$HOME/.local/state/omb/pkg-{slug}.done"',
+                    '[ -f "$MARKER" ] && exit 0',
+                    'mkdir -p "$HOME/.local/state/omb"',
+                    f'export OMB_PKG_DIR="{work_dir}"',
+                    f'cd "{work_dir}" || exit 0',
+                ]
+                if act_mode in ("copy", "copy_and_install") and dest_dir:
+                    script_lines.append(f'mkdir -p "{dest_dir}" && cp -r "{work_dir}"/* "{dest_dir}"/ 2>/dev/null || true')
+                if act_mode in ("install", "copy_and_install") and cmd_line:
+                    script_lines.append(cmd_line)
+                script_lines.append('touch "$MARKER"')
+                if first_only:
+                    script_lines.append(f'rm -rf "{work_dir}" "/etc/xdg/autostart/omb-pkg-{slug}.desktop" 2>/dev/null || true')
+                with open(run_sh, "w", encoding="utf-8") as sf:
+                    sf.write("\n".join(script_lines) + "\n")
+                os.chmod(run_sh, 0o755)
+                os.makedirs("/etc/xdg/autostart", exist_ok=True)
+                desktop = f"/etc/xdg/autostart/omb-pkg-{slug}.desktop"
+                with open(desktop, "w", encoding="utf-8") as df:
+                    df.write(f"[Desktop Entry]\nType=Application\nName=OMB {name}\nExec={run_sh}\nX-GNOME-Autostart-enabled=true\n")
+                if first_only:
+                    os.chmod(work_dir, 0o777)
+                    os.chmod(desktop, 0o666)
+                results.append({"slug": slug, "name": name, "context": "user", "status": "staged_for_user", "duration_ms": int((time.monotonic() - t0) * 1000), "message": work_dir})
+            elif act_mode == "copy":
+                if "*" in dest_dir:
+                    for target_dir in glob.glob(dest_dir):
+                        os.makedirs(target_dir, exist_ok=True)
+                        shutil.copytree(work_dir, target_dir, dirs_exist_ok=True)
+                results.append({"slug": slug, "name": name, "context": "system", "status": "copied", "duration_ms": int((time.monotonic() - t0) * 1000), "message": dest_dir or work_dir})
+            else:
+                env = os.environ.copy()
+                env["OMB_PKG_DIR"] = work_dir
+                proc = subprocess.run(["bash", "-lc", cmd_line], cwd=work_dir, env=env, timeout=timeout_sec)
+                dur = int((time.monotonic() - t0) * 1000)
+                if proc.returncode in ok_codes:
+                    results.append({"slug": slug, "name": name, "context": "system", "status": "installed", "exit_code": proc.returncode, "duration_ms": dur, "message": f"exit {proc.returncode}"})
+                else:
+                    results.append({"slug": slug, "name": name, "context": "system", "status": "failed", "exit_code": proc.returncode, "duration_ms": dur, "message": f"exit {proc.returncode}"})
+        except Exception as ex:
+            results.append({"slug": slug, "name": name, "context": ctx_mode, "status": "failed", "duration_ms": int((time.monotonic() - t0) * 1000), "message": str(ex)[:280]})
+        finally:
+            if cleanup_work:
+                shutil.rmtree(work_dir, ignore_errors=True)
+    return results
+
+sw_results = run_software_packages()
+
 body = json.dumps({
     "token": os.environ["OMB_TOKEN"],
     "hostname": os.environ["OMB_HOST"],
     "serial": os.environ["OMB_SERIAL"],
     "hardware": hw,
+    "software": sw_results,
 }).encode("utf-8")
 
 for _ in range(18):

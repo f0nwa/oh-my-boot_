@@ -556,6 +556,13 @@ func (e *MigrationEngine) CancelMigration(id string) error {
 		e.mu.Unlock()
 		return ErrMigrationNotFound
 	}
+	if job.State == "ready_to_rebind" {
+		job.State = "canceled"
+		job.UpdatedAt = time.Now()
+		e.clearActiveLocked(job)
+		e.mu.Unlock()
+		return nil
+	}
 	if job.State != "copying" {
 		e.mu.Unlock()
 		return fmt.Errorf("cannot cancel migration in state %s", job.State)
@@ -566,6 +573,29 @@ func (e *MigrationEngine) CancelMigration(id string) error {
 	if cancel != nil {
 		cancel()
 	}
+	return nil
+}
+
+// FailMigration transitions a migration awaiting rebind into a terminal failed state
+// with the given error message and releases its active lock without deleting any files.
+func (e *MigrationEngine) FailMigration(id, errMsg string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	job, ok := e.jobs[id]
+	if !ok {
+		return ErrMigrationNotFound
+	}
+	if job.State != "ready_to_rebind" && job.State != "rebinding" {
+		return fmt.Errorf("cannot fail migration in state %s", job.State)
+	}
+	msg := strings.TrimSpace(errMsg)
+	if msg == "" {
+		msg = "rebind failed"
+	}
+	job.State = "failed"
+	job.Error = msg
+	job.UpdatedAt = time.Now()
+	e.clearActiveLocked(job)
 	return nil
 }
 

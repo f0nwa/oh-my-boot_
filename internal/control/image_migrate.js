@@ -151,13 +151,39 @@
     }
   });
 
+  function clearRowMigrating(row) {
+    if (!row) return;
+    delete row.dataset.migrationId;
+    row.classList?.remove?.('is-migrating');
+    const libStatus = row.querySelector?.('.image-library-status');
+    if (libStatus) libStatus.hidden = false;
+    const migStatus = row.querySelector?.('.image-migrating-status');
+    if (migStatus) migStatus.hidden = true;
+    const menuBtn = row.querySelector?.('.row-menu-btn');
+    if (menuBtn) {
+      menuBtn.disabled = false;
+      menuBtn.removeAttribute('title');
+    }
+  }
+
   document.addEventListener('omb:operations', ({ detail }) => {
+    const runningKeys = new Set();
     for (const op of detail.items) {
       if (op.kind !== 'migration' || op.state !== 'running') continue;
+      runningKeys.add(`${op.meta.storage_id}:${op.meta.path}`);
       const row = findRow(op.meta.storage_id, op.meta.path);
       const id = op.id.slice('mig:'.length);
       if (row?.dataset.migrationId && row.dataset.migrationId !== id) continue;
       setRowMigrating(row, op.percent, op.stage, id);
+    }
+    for (const op of detail.items) {
+      if (op.kind !== 'migration' || (op.state !== 'error' && op.state !== 'canceled')) continue;
+      if (runningKeys.has(`${op.meta.storage_id}:${op.meta.path}`)) continue;
+      const row = findRow(op.meta.storage_id, op.meta.path);
+      if (!row) continue;
+      const id = op.id.slice('mig:'.length);
+      if (row.dataset.migrationId && row.dataset.migrationId !== id) continue;
+      clearRowMigrating(row);
     }
   });
 })();

@@ -3,6 +3,7 @@ package images
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 )
 
@@ -102,6 +103,30 @@ func (s *Server) getMigration(w http.ResponseWriter, r *http.Request) {
 func (s *Server) cancelMigration(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := s.migrations.CancelMigration(id); err != nil {
+		if errors.Is(err, ErrMigrationNotFound) {
+			http.Error(w, "migration not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) failMigration(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Error string `json:"error"`
+	}
+	if r.Body != nil {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+	}
+	if err := s.migrations.FailMigration(id, req.Error); err != nil {
 		if errors.Is(err, ErrMigrationNotFound) {
 			http.Error(w, "migration not found", http.StatusNotFound)
 			return

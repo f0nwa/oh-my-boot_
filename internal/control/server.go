@@ -115,6 +115,7 @@ type ImagesAPI interface {
 	ListMigrations(ctx context.Context) ([]*images.MigrationJob, error)
 	GetMigration(ctx context.Context, id string) (*images.MigrationJob, error)
 	CancelMigration(ctx context.Context, id string) error
+	FailMigration(ctx context.Context, id, errMsg string) error
 	CommitDeleteSource(ctx context.Context, id string) error
 }
 

@@ -304,27 +304,50 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		}
 	}
 	if targetRoot == "" {
-		return fmt.Errorf("целевой корень хранилища %d не найден", job.TargetStorageID)
+		err := fmt.Errorf("целевой корень хранилища %d не найден", job.TargetStorageID)
+		c.markRebindFailed(ctx, jobID, err.Error())
+		return err
+	}
+
+	var targetSize int64
+	var targetModified time.Time
+	for _, img := range catalog.Images {
+		if img.StorageID == job.TargetStorageID && img.Path == job.Path && img.Present {
+			targetSize = img.Size
+			targetModified = img.Modified
+			break
+		}
 	}
 
 	// 1. Rebind in agent: Windows
 	profiles, err := c.store.WindowsProfiles(ctx)
 	if err != nil {
-		_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-		return fmt.Errorf("не удалось прочитать профили Windows: %w", err)
+		retErr := fmt.Errorf("не удалось прочитать профили Windows: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 	if c.windowsISO != nil {
 		for _, p := range profiles {
 			if p.StorageID == job.SourceStorageID && p.Path == job.Path {
+				reqSize, reqMod := targetSize, targetModified
+				if reqSize <= 0 {
+					reqSize = p.Size
+				}
+				if reqMod.IsZero() {
+					reqMod = p.Modified
+				}
 				req := agent.WindowsISORequest{
 					ID:           p.ID,
 					StorageRoot:  targetRoot,
 					RelativePath: job.Path,
+					Size:         reqSize,
+					Modified:     reqMod,
 					BootMode:     p.BootMode,
 				}
 				if _, err := c.windowsISO.RebindWindowsISO(ctx, req); err != nil {
-					_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-					return fmt.Errorf("ошибка перепривязки Windows ISO в агенте: %w", err)
+					retErr := fmt.Errorf("ошибка перепривязки Windows ISO в агенте: %w", err)
+					c.markRebindFailed(ctx, jobID, retErr.Error())
+					return retErr
 				}
 			}
 		}
@@ -334,8 +357,9 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 	if c.ubuntuISO != nil {
 		rows, err := c.store.Pool.Query(ctx, `SELECT boot_profile_id, sha256 FROM ubuntu_sources WHERE storage_id=$1 AND path=$2`, job.SourceStorageID, job.Path)
 		if err != nil {
-			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-			return fmt.Errorf("не удалось прочитать источники Ubuntu: %w", err)
+			retErr := fmt.Errorf("не удалось прочитать источники Ubuntu: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
 		}
 		type ubSource struct {
 			bootProfileID int64
@@ -346,30 +370,39 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 			var u ubSource
 			if err := rows.Scan(&u.bootProfileID, &u.digest); err != nil {
 				rows.Close()
-				_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-				return fmt.Errorf("не удалось разобрать источник Ubuntu: %w", err)
+				retErr := fmt.Errorf("не удалось разобрать источник Ubuntu: %w", err)
+				c.markRebindFailed(ctx, jobID, retErr.Error())
+				return retErr
 			}
 			ubs = append(ubs, u)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-			return fmt.Errorf("ошибка чтения источников Ubuntu: %w", err)
+			retErr := fmt.Errorf("ошибка чтения источников Ubuntu: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
 		}
 		rows.Close()
 
 		for _, u := range ubs {
+			reqSize, reqMod := targetSize, targetModified
+			if reqSize <= 0 {
+				reqSize = job.TotalBytes
+			}
 			req := agent.UbuntuISORequest{
 				WindowsISORequest: agent.WindowsISORequest{
 					ID:           u.bootProfileID,
 					StorageRoot:  targetRoot,
 					RelativePath: job.Path,
+					Size:         reqSize,
+					Modified:     reqMod,
 				},
 				SHA256: u.digest,
 			}
 			if err := c.ubuntuISO.RebindUbuntuISO(ctx, req); err != nil {
-				_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-				return fmt.Errorf("ошибка перепривязки Ubuntu ISO в агенте: %w", err)
+				retErr := fmt.Errorf("ошибка перепривязки Ubuntu ISO в агенте: %w", err)
+				c.markRebindFailed(ctx, jobID, retErr.Error())
+				return retErr
 			}
 		}
 	}
@@ -384,21 +417,30 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 	if wimAPI != nil && c.store.Pool != nil {
 		installImgs, err := c.store.ListWindowsInstallImages(ctx)
 		if err != nil {
-			_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-			return fmt.Errorf("не удалось прочитать образы install.wim: %w", err)
+			retErr := fmt.Errorf("не удалось прочитать образы install.wim: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
 		}
 		for _, img := range installImgs {
 			if img.StorageID == job.SourceStorageID && img.Path == job.Path && img.State == "ready" {
+				reqSize, reqMod := targetSize, targetModified
+				if reqSize <= 0 {
+					reqSize = img.Size
+				}
+				if reqMod.IsZero() {
+					reqMod = img.Modified
+				}
 				req := agent.WindowsInstallImageRequest{
 					ID:           img.ID,
 					StorageRoot:  targetRoot,
 					RelativePath: job.Path,
-					Size:         img.Size,
-					Modified:     img.Modified,
+					Size:         reqSize,
+					Modified:     reqMod,
 				}
 				if _, err := wimAPI.PrepareInstallImage(ctx, req); err != nil {
-					_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, err.Error())
-					return fmt.Errorf("ошибка перепривязки install.wim в агенте: %w", err)
+					retErr := fmt.Errorf("ошибка перепривязки install.wim в агенте: %w", err)
+					c.markRebindFailed(ctx, jobID, retErr.Error())
+					return retErr
 				}
 			}
 		}
@@ -407,16 +449,33 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 	// 3. PostgreSQL Transactional Rebind
 	tx, err := c.store.Pool.Begin(ctx)
 	if err != nil {
+		c.markRebindFailed(ctx, jobID, err.Error())
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE windows_profiles
-		SET storage_id=$1, storage_root=$2
-		WHERE storage_id=$3 AND path=$4`,
-		job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить windows_profiles: %w", err)
+	hasTargetStat := targetSize > 0 && !targetModified.IsZero()
+
+	if hasTargetStat {
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_profiles
+			SET storage_id=$1, storage_root=$2, size_bytes=$3, modified_at=$4
+			WHERE storage_id=$5 AND path=$6`,
+			job.TargetStorageID, targetRoot, targetSize, targetModified, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_profiles: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_profiles
+			SET storage_id=$1, storage_root=$2
+			WHERE storage_id=$3 AND path=$4`,
+			job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_profiles: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -424,23 +483,49 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		SET storage_id=$1
 		WHERE storage_id=$2 AND path=$3`,
 		job.TargetStorageID, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить ubuntu_sources: %w", err)
+		retErr := fmt.Errorf("не удалось обновить ubuntu_sources: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE windows_boot_images
-		SET storage_id=$1, storage_root=$2
-		WHERE source_kind='file' AND storage_id=$3 AND path=$4`,
-		job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить windows_boot_images: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE windows_install_images
-		SET storage_id=$1, storage_root=$2
-		WHERE storage_id=$3 AND path=$4`,
-		job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить windows_install_images: %w", err)
+	if hasTargetStat {
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_boot_images
+			SET storage_id=$1, storage_root=$2, size_bytes=$3, modified_at=$4
+			WHERE source_kind='file' AND storage_id=$5 AND path=$6`,
+			job.TargetStorageID, targetRoot, targetSize, targetModified, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_boot_images: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_install_images
+			SET storage_id=$1, storage_root=$2, size_bytes=$3, modified_at=$4
+			WHERE storage_id=$5 AND path=$6`,
+			job.TargetStorageID, targetRoot, targetSize, targetModified, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_install_images: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_boot_images
+			SET storage_id=$1, storage_root=$2
+			WHERE source_kind='file' AND storage_id=$3 AND path=$4`,
+			job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_boot_images: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE windows_install_images
+			SET storage_id=$1, storage_root=$2
+			WHERE storage_id=$3 AND path=$4`,
+			job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить windows_install_images: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
 	}
 
 	// Move image display name
@@ -449,22 +534,42 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		SELECT $1, path, name FROM image_names WHERE storage_id=$2 AND path=$3
 		ON CONFLICT(storage_id, path) DO UPDATE SET name=EXCLUDED.name`,
 		job.TargetStorageID, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить image_names: %w", err)
+		retErr := fmt.Errorf("не удалось обновить image_names: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM image_names WHERE storage_id=$1 AND path=$2`, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось удалить старый image_names: %w", err)
+		retErr := fmt.Errorf("не удалось удалить старый image_names: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 
 	// Move image inspection
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO image_inspections(storage_id, path, storage_root, size_bytes, modified_at, kind, version, arch, summary, wim_info)
-		SELECT $1, path, $2, size_bytes, modified_at, kind, version, arch, summary, wim_info FROM image_inspections WHERE storage_id=$3 AND path=$4
-		ON CONFLICT(storage_id, path) DO UPDATE SET storage_root=EXCLUDED.storage_root, size_bytes=EXCLUDED.size_bytes, modified_at=EXCLUDED.modified_at, kind=EXCLUDED.kind`,
-		job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось обновить image_inspections: %w", err)
+	if hasTargetStat {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO image_inspections(storage_id, path, storage_root, size_bytes, modified_at, kind, version, arch, summary, wim_info)
+			SELECT $1, path, $2, $3, $4, kind, version, arch, summary, wim_info FROM image_inspections WHERE storage_id=$5 AND path=$6
+			ON CONFLICT(storage_id, path) DO UPDATE SET storage_root=EXCLUDED.storage_root, size_bytes=EXCLUDED.size_bytes, modified_at=EXCLUDED.modified_at, kind=EXCLUDED.kind, version=EXCLUDED.version, arch=EXCLUDED.arch, summary=EXCLUDED.summary, wim_info=EXCLUDED.wim_info`,
+			job.TargetStorageID, targetRoot, targetSize, targetModified, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить image_inspections: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO image_inspections(storage_id, path, storage_root, size_bytes, modified_at, kind, version, arch, summary, wim_info)
+			SELECT $1, path, $2, size_bytes, modified_at, kind, version, arch, summary, wim_info FROM image_inspections WHERE storage_id=$3 AND path=$4
+			ON CONFLICT(storage_id, path) DO UPDATE SET storage_root=EXCLUDED.storage_root, size_bytes=EXCLUDED.size_bytes, modified_at=EXCLUDED.modified_at, kind=EXCLUDED.kind, version=EXCLUDED.version, arch=EXCLUDED.arch, summary=EXCLUDED.summary, wim_info=EXCLUDED.wim_info`,
+			job.TargetStorageID, targetRoot, job.SourceStorageID, job.Path); err != nil {
+			retErr := fmt.Errorf("не удалось обновить image_inspections: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM image_inspections WHERE storage_id=$1 AND path=$2`, job.SourceStorageID, job.Path); err != nil {
-		return fmt.Errorf("не удалось удалить старый image_inspections: %w", err)
+		retErr := fmt.Errorf("не удалось удалить старый image_inspections: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 
 	// Record audit event iso.migrate to preserve original author and upload date
@@ -472,15 +577,21 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		INSERT INTO audit_events(actor_id, action, result, detail, occurred_at)
 		VALUES((SELECT user_id FROM image_migrations WHERE id=$1), 'iso.migrate', 'ok', $2, NOW())`,
 		jobID, fmt.Sprintf("%d %d %s", job.SourceStorageID, job.TargetStorageID, job.Path)); err != nil {
-		return fmt.Errorf("не удалось записать audit_events: %w", err)
+		retErr := fmt.Errorf("не удалось записать audit_events: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE image_migrations SET state='completed', updated_at=NOW() WHERE id=$1`, jobID); err != nil {
-		return fmt.Errorf("не удалось обновить статус image_migrations: %w", err)
+		retErr := fmt.Errorf("не удалось обновить статус image_migrations: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("не удалось зафиксировать транзакцию перепривязки: %w", err)
+		retErr := fmt.Errorf("не удалось зафиксировать транзакцию перепривязки: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
 	}
 	if c.onRebind != nil {
 		c.onRebind()
@@ -488,6 +599,15 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 
 	// 4. Commit delete source on images engine
 	return c.finishDeleteSource(ctx, job)
+}
+
+func (c *MigrationCoordinator) markRebindFailed(ctx context.Context, jobID, errMsg string) {
+	if c.store.Pool != nil {
+		_, _ = c.store.Pool.Exec(ctx, `UPDATE image_migrations SET state='failed', error=$2, updated_at=NOW() WHERE id=$1`, jobID, errMsg)
+	}
+	if !isNilProvider(c.images) {
+		_ = c.images.FailMigration(ctx, jobID, errMsg)
+	}
 }
 
 func (c *MigrationCoordinator) finishDeleteSource(ctx context.Context, job *images.MigrationJob) error {

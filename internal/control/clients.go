@@ -554,6 +554,16 @@ func (c *ImagesClient) CancelMigration(ctx context.Context, id string) error {
 	return localCall(ctx, c.http, http.MethodDelete, "/images/migrations/"+url.PathEscape(id), nil, nil)
 }
 
+func (c *ImagesClient) FailMigration(ctx context.Context, id, errMsg string) error {
+	body, err := json.Marshal(struct {
+		Error string `json:"error"`
+	}{Error: errMsg})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPost, "/images/migrations/"+url.PathEscape(id)+"/fail", body, nil)
+}
+
 func (c *ImagesClient) CommitDeleteSource(ctx context.Context, id string) error {
 	return localCall(ctx, c.longClient(), http.MethodPost, "/images/migrations/"+url.PathEscape(id)+"/commit-delete-source", nil, nil)
 }

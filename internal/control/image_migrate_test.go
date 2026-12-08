@@ -61,6 +61,15 @@ func (m *migrationMockImages) CancelMigration(_ context.Context, id string) erro
 	return errors.New("not found")
 }
 
+func (m *migrationMockImages) FailMigration(_ context.Context, id, errMsg string) error {
+	if j, ok := m.migrations[id]; ok {
+		j.State = "failed"
+		j.Error = errMsg
+		return nil
+	}
+	return errors.New("not found")
+}
+
 func (m *migrationMockImages) CommitDeleteSource(_ context.Context, id string) error {
 	m.committed = append(m.committed, id)
 	if j, ok := m.migrations[id]; ok {
@@ -819,5 +828,174 @@ func TestImageMigrateRebindFailsOnDBError(t *testing.T) {
 	}
 	if len(mockImg.committed) != 0 {
 		t.Fatalf("source ISO must not be deleted on rebind DB error, committed=%v", mockImg.committed)
+	}
+	if got, _ := mockImg.GetMigration(ctx, job.ID); got.State != "failed" || got.Error == "" {
+		t.Fatalf("expected images migration to transition to failed with error, got %+v", got)
+	}
+}
+
+type strictRebindAgent struct {
+	migrationMockAgent
+	failWinErr error
+}
+
+func (a *strictRebindAgent) RebindWindowsISO(_ context.Context, req agent.WindowsISORequest) (agent.WindowsISOResult, error) {
+	if a.failWinErr != nil {
+		return agent.WindowsISOResult{}, a.failWinErr
+	}
+	if req.Size <= 0 || req.Modified.IsZero() {
+		return agent.WindowsISOResult{}, errors.New("local API /windows-iso/rebind: 400 invalid Windows ISO source")
+	}
+	a.reboundWin = append(a.reboundWin, req)
+	return agent.WindowsISOResult{InstallFile: "install.wim"}, nil
+}
+
+func TestImageMigrateRebindPassesTargetSizeAndModifiedAndUpdatesDB(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := context.Background()
+
+	oldMod := time.Date(2026, 11, 25, 9, 34, 0, 0, time.UTC)
+	newMod := time.Date(2026, 12, 8, 11, 14, 0, 0, time.UTC)
+	const isoSize = int64(4 << 30)
+
+	mockImg := &migrationMockImages{
+		fakeImagesAPI: fakeImagesAPI{
+			catalog: images.Catalog{
+				Storages: []images.Storage{
+					{ID: 1, Name: "SMB", Kind: "smb", Root: "/mnt/omb-smb/share", State: "ready", Uploads: true},
+					{ID: 2, Name: "Local", Kind: "local", Root: "/var/lib/omb/images", State: "ready", Uploads: true, Free: 100 << 30},
+				},
+				Images: []images.Image{
+					{StorageID: 1, Path: "win11.iso", Size: isoSize, Modified: oldMod, Present: true},
+				},
+			},
+		},
+	}
+	strictAgent := &strictRebindAgent{}
+	coordinator := NewMigrationCoordinator(store, mockImg, strictAgent, strictAgent, strictAgent)
+
+	winProfile, err := store.CreateWindowsProfile(ctx, WindowsProfileSource{
+		StorageID:   1,
+		Path:        "win11.iso",
+		StorageRoot: "/mnt/omb-smb/share",
+		Size:        isoSize,
+		Modified:    oldMod,
+		Title:       "Win11",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetImageInspection(ctx, ImageInspection{
+		StorageID:   1,
+		Path:        "win11.iso",
+		StorageRoot: "/mnt/omb-smb/share",
+		Size:        isoSize,
+		Modified:    oldMod,
+		Kind:        "windows",
+		Version:     "10.0.26300",
+		Arch:        "x64",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateUser(ctx, "admin_rebind", "AdminPass123!", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	users, err := store.Users(ctx)
+	if err != nil || len(users) == 0 {
+		t.Fatalf("Users: %v", err)
+	}
+
+	job, err := coordinator.StartMigration(ctx, users[0], 1, "win11.iso", 2)
+	if err != nil {
+		t.Fatalf("StartMigration: %v", err)
+	}
+	// Simulate omb-images RecordUpload creating the target catalog entry with new mtime.
+	mockImg.catalog.Images = append(mockImg.catalog.Images, images.Image{
+		StorageID: 2,
+		Path:      "win11.iso",
+		Size:      isoSize,
+		Modified:  newMod,
+		Present:   true,
+	})
+	job.State = "ready_to_rebind"
+
+	if err := coordinator.ProcessCompletedMigration(ctx, job.ID); err != nil {
+		t.Fatalf("ProcessCompletedMigration failed: %v", err)
+	}
+	if len(strictAgent.reboundWin) != 1 {
+		t.Fatalf("expected 1 RebindWindowsISO call, got %d", len(strictAgent.reboundWin))
+	}
+	req := strictAgent.reboundWin[0]
+	if req.Size != isoSize || !req.Modified.Equal(newMod) {
+		t.Fatalf("expected target size=%d modified=%v, got size=%d modified=%v", isoSize, newMod, req.Size, req.Modified)
+	}
+	pAfter, err := store.WindowsProfile(ctx, winProfile.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pAfter.StorageID != 2 || pAfter.Size != isoSize || !pAfter.Modified.Equal(newMod) {
+		t.Fatalf("windows_profiles not updated with target mtime/size: %+v", pAfter)
+	}
+	inspections, err := store.ImageInspections(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := inspections[imageAuthorKey(2, "win11.iso")]
+	if !ok || !rec.Modified.Equal(newMod) || rec.Version != "10.0.26300" {
+		t.Fatalf("image_inspections not updated with target mtime: ok=%v rec=%+v", ok, rec)
+	}
+}
+
+func TestImageMigrateRebindAgentErrorFailsJobInsteadOfStuckLoop(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := context.Background()
+
+	mod := time.Date(2026, 12, 8, 11, 14, 0, 0, time.UTC)
+	mockImg := &migrationMockImages{
+		fakeImagesAPI: fakeImagesAPI{
+			catalog: images.Catalog{
+				Storages: []images.Storage{
+					{ID: 1, Name: "SMB", Kind: "smb", Root: "/mnt/omb-smb/share", State: "ready", Uploads: true},
+					{ID: 2, Name: "Local", Kind: "local", Root: "/var/lib/omb/images", State: "ready", Uploads: true, Free: 100 << 30},
+				},
+				Images: []images.Image{
+					{StorageID: 1, Path: "win11.iso", Size: 4 << 30, Modified: mod, Present: true},
+				},
+			},
+		},
+	}
+	strictAgent := &strictRebindAgent{failWinErr: errors.New("local API /windows-iso/rebind: 503 unit failed")}
+	coordinator := NewMigrationCoordinator(store, mockImg, strictAgent, strictAgent, strictAgent)
+
+	if _, err := store.CreateWindowsProfile(ctx, WindowsProfileSource{
+		StorageID:   1,
+		Path:        "win11.iso",
+		StorageRoot: "/mnt/omb-smb/share",
+		Size:        4 << 30,
+		Modified:    mod,
+		Title:       "Win11",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateUser(ctx, "admin_fail", "AdminPass123!", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	users, _ := store.Users(ctx)
+
+	job, err := coordinator.StartMigration(ctx, users[0], 1, "win11.iso", 2)
+	if err != nil {
+		t.Fatalf("StartMigration: %v", err)
+	}
+	job.State = "ready_to_rebind"
+
+	if err := coordinator.ProcessCompletedMigration(ctx, job.ID); err == nil {
+		t.Fatal("expected ProcessCompletedMigration to fail on agent error")
+	}
+	if len(mockImg.committed) != 0 {
+		t.Fatalf("source must not be deleted on agent rebind error")
+	}
+	got, _ := mockImg.GetMigration(ctx, job.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "unit failed") {
+		t.Fatalf("expected failed migration with agent error, got %+v", got)
 	}
 }

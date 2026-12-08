@@ -364,12 +364,14 @@ func HandlerWithDriverManager(applier *Applier, manager *SMBManager, windows *Wi
 			return
 		}
 		if _, err := resolveWindowsISOSourceRoots(windows.allowedRoots(), req, windows.LocalRoot); err != nil {
-			http.Error(w, "invalid Windows ISO source", http.StatusBadRequest)
+			log.Printf("windows-iso rebind %d: invalid source: %v", req.ID, err)
+			http.Error(w, "invalid Windows ISO source: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		result, err := windows.Rebind(r.Context(), req)
 		if err != nil {
-			http.Error(w, "Windows ISO rebind failed", http.StatusServiceUnavailable)
+			log.Printf("windows-iso rebind %d: %v", req.ID, err)
+			http.Error(w, "Windows ISO rebind failed: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

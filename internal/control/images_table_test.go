@@ -598,3 +598,61 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		t.Fatalf("expected error banner when ListWindowsInstallImages fails")
 	}
 }
+
+func TestImagesWIMUninspectedInlineInspectButton(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name       string
+		role       string
+		lang       string
+		wantButton bool
+		wantText   string
+	}{
+		{"admin_ru", "admin", langRU, true, "↻ Проверить"},
+		{"operator_ru", "operator", langRU, true, "↻ Проверить"},
+		{"admin_en", "admin", langEN, true, "↻ Check"},
+		{"observer_ru", "observer", langRU, false, "Не проверен"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := setupImagesTableServer(t, tc.role, tc.lang)
+			imgAPI := s.Images.(*fakeImagesAPI)
+			imgAPI.catalog.Images = append(imgAPI.catalog.Images,
+				images.Image{StorageID: 7, Path: "raw/boot.wim", Kind: images.ImageKindWIM, Size: 500 << 20, Modified: now, FirstSeenAt: &now, Present: true},
+				images.Image{StorageID: 7, Path: "raw/install.wim", Kind: images.ImageKindWIM, Size: 4 << 30, Modified: now, FirstSeenAt: &now, Present: true},
+			)
+
+			bootPage := libraryGet(t, s, "/images?tab=boot")
+			bootForm := `<form method="post" action="/images/boot/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
+			bootBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
+			if tc.wantButton {
+				if !strings.Contains(bootPage, bootForm) || !strings.Contains(bootPage, bootBtn) {
+					t.Fatalf("boot.wim tab missing inline inspect button (%s)", tc.name)
+				}
+			} else {
+				if strings.Contains(bootPage, bootForm) {
+					t.Fatalf("boot.wim tab must not render inline inspect button for %s", tc.name)
+				}
+				if !strings.Contains(bootPage, tc.wantText) {
+					t.Fatalf("boot.wim tab missing fallback status %q for %s", tc.wantText, tc.name)
+				}
+			}
+
+			instPage := libraryGet(t, s, "/images?tab=install")
+			instForm := `<form method="post" action="/images/install/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
+			instBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
+			if tc.wantButton {
+				if !strings.Contains(instPage, instForm) || !strings.Contains(instPage, instBtn) {
+					t.Fatalf("install.wim tab missing inline inspect button (%s)", tc.name)
+				}
+			} else {
+				if strings.Contains(instPage, instForm) {
+					t.Fatalf("install.wim tab must not render inline inspect button for %s", tc.name)
+				}
+				if !strings.Contains(instPage, tc.wantText) {
+					t.Fatalf("install.wim tab missing fallback status %q for %s", tc.wantText, tc.name)
+				}
+			}
+		})
+	}
+}

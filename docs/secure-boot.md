@@ -148,7 +148,7 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 Для ноутбуков в домене этот пункт можно включить из Windows скриптом через SCCM, без захода в BIOS: см. [secure-boot-sccm.md](secure-boot-sccm.md).
 
-Для машин вне домена, с чужой или сломанной Windows, — флешка из панели: она загружается при включённом Secure Boot и включает этот пункт после подтверждения (см. [ниже](#флешка-для-машин-вне-домена)).
+Для машин вне домена, либо если включать сторонний Microsoft UEFI CA нежелательно, используйте собственный сертификат Secure Boot OMB и лёгкую FAT32-флешку из раздела `/usb` (см. [ниже](#подготовка-usb-флешки-с-сертификатом-omb)).
 
 Если такого пункта нет, поищите режим ключей вроде «Factory Keys» или «Restore Factory Keys»: на некоторых моделях стандартный набор уже содержит нужный ключ.
 
@@ -156,28 +156,44 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 **3. Отключить Secure Boot.** Допустимо только для стенда или контролируемого обслуживания: защита на машине выключается целиком, и прошивка перестаёт проверять подписи загрузчиков. После установки Secure Boot нужно включить обратно; Windows с ним загружается. Это не более безопасная альтернатива доверию стороннему CA.
 
-### Флешка для машин вне домена
+### Подготовка USB-флешки с сертификатом OMB
 
-«Библиотека → USB-носители» (или «USB-носитель →» у подготовленного профиля в «Образах ISO»): выберите образ WinPE и загрузчик, справа — итог и «Скачать архив». Панель собирает из WinPE выбранного ISO архив `omb-uefica-<профиль>-<2011|2023>.zip` (около 600 МБ; первая сборка — до минуты, дальше из кэша). Распакуйте его в корень флешки FAT32 (разметка MBR или GPT) и загрузите машину с флешки через меню загрузки (F12). Secure Boot выключать не нужно: WinPE подписан ключом Windows. Собрать новый архив могут оператор и администратор. Наблюдатель может скачать готовый архив.
+Раздел **«Библиотека → USB-носители» (`/usb`)** формирует лёгкий ZIP-архив `omb-usb-cert-<short>.zip` (~6 КБ, без образов WinPE и без кэша на сервере), а также позволяет скачать отдельные файлы `omb-secureboot.cer` и `omb-secureboot.esl`. Флешка не загружается как ОС — она нужна только как носитель файла сертификата для меню BIOS.
 
-Что видно на экране (по-английски, раскладка переключается на US):
+**Состав архива:**
 
-- производитель, модель, серийный номер, Secure Boot, состояние пункта, установлен ли пароль BIOS;
-- если пункт выключен — предупреждение о BitLocker и вопрос «Y или N + Enter»;
-- если пароль администратора BIOS установлен (или BIOS отказал без пароля) — ввод пароля, не больше двух попыток, после каждой экран очищается; пароль нигде не сохраняется;
-- после изменения — перезагрузка через 10 секунд; в остальных случаях — «R + Enter» перезагрузка, просто Enter — командная строка.
-
-| Код | Значение |
+| Файл | Назначение |
 |---|---|
-| 20 | пункт включён, перезагрузка (не 0 нарочно: сбой скрипта может оставить 0, а он не должен перезагружать машину) |
-| 10 | уже включён, или Secure Boot не используется (режим BIOS/CSM) |
-| 2 | производитель не Lenovo/Dell/HP или у модели нет такого пункта |
-| 3 | BIOS не принял пароль |
-| 1 | ошибка WMI или сбой скрипта; любой другой код тоже считается ошибкой |
+| `omb-secureboot.cer` | Публичный сертификат (DER) для большинства меню BIOS (Dell, Lenovo, HP) |
+| `omb-secureboot.esl` | Формат UEFI `EFI_SIGNATURE_LIST` с Owner GUID OMB (для прошивок, требующих `.esl`) |
+| `omb-secureboot.pem` | Текстовый PEM для скриптов и аудита |
+| `Check-OMB-SecureBoot.ps1` | Проверка `db` и резервная копия `PK`/`KEK`/`db`/`dbx` (`-Backup`) из-под Windows |
+| `README.txt` | Шпаргалка по записи на флешку FAT32 и добавлению в BIOS по платформам |
 
-Загрузчик самой флешки выбирается при скачивании (это подпись `bootx64.efi` на USB-носителе для его старта при включённом Secure Boot, а не ключ, который будет прописываться в BIOS): **PCA 2011** — загрузчик с ISO, подходит почти всем машинам; **UEFI CA 2023** — `bootmgfw_EX.efi` из `boot.wim` (как делает сценарий Microsoft `Make2023BootableMedia.ps1`), для машин, где загрузчик 2011 уже отозван. Флешка с одним загрузчиком на оба случая невозможна: прошивка запускает только `efi/boot/bootx64.efi`, а Microsoft не подписывает загрузчик Windows двумя ключами сразу.
+**Форматирование флешки (FAT32, MBR или GPT):** прошивка UEFI при выборе файла сертификата из Setup видит только разделы FAT32 (подходит разметка MBR или GPT). Архив нужно распаковать прямо в корень флешки, не создавая лишней вложенной папки.
 
-Ограничения: BitLocker из WinPE приостановить нельзя — после изменения Windows один раз спросит ключ восстановления; логика написана на VBScript (PowerShell в WinPE нет) — если Microsoft уберёт VBScript из WinPE, запасной путь — флешка на PowerShell, собранная через ADK; Dell с WMI — модели с 2018 года. Логика производителей та же, что в [скрипте для SCCM](secure-boot-sccm.md); сценарии с заглушками WMI — `internal/ueficausb/testdata/uefica-tests.cmd` (на Windows, а на Linux через Wine: `UEFICA_WINE=1 wine cmd /c uefica-tests.cmd`).
+- **Windows:**
+  - Проводник: правый клик по флешке → «Форматировать» → Файловая система: **FAT32** → Начать.
+  - Если флешка > 32 ГБ и Проводник не предлагает FAT32, выполните в командной строке от администратора: `diskpart` → `list disk` → `select disk N` → `clean` → `convert gpt` → `create partition primary size=1024` → `format fs=fat32 quick` → `assign`.
+  - Распакуйте ZIP-архив в корень флешки (например, `E:\omb-secureboot.cer`).
+- **macOS:**
+  - «Дисковая утилита»: выберите флешку → «Стереть» → Формат: **MS-DOS (FAT)**, Схема: **GUID (GPT)** или **MBR**.
+  - Или через Терминал: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, затем `unzip omb-usb-cert-*.zip -d /Volumes/OMBUSB/` и безопасно извлеките флешку.
+- **Linux:**
+  - Найдите устройство: `lsblk -o NAME,SIZE,MODEL,TRAN`.
+  - Отформатируйте в FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
+  - Смонтируйте и распакуйте в корень: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-usb-cert-*.zip -d /mnt && sudo umount /mnt`.
+
+**Добавление сертификата в BIOS целевой машины (всегда Append, не Replace):**
+
+При заводских ключах `PK`/`KEK` вписать сертификат OMB в `db` из WinPE или Windows нельзя — даже при отключённом Secure Boot. Перед изменением ключей на машинах с BitLocker сохраните ключ восстановления и сделайте резервную копию `PK`/`KEK`/`db`/`dbx` командой `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1 -Backup`.
+
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` (при выключении `Custom Mode` изменения сбрасываются) → `db` → **Append from File** → `omb-secureboot.cer`. Убедитесь, что `Secure Boot: Enabled`, сохраните и загрузитесь по PXE (`F12`).
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (на части моделей: `Custom Mode` → `db` → **Append**) → выберите флешку и `omb-secureboot.cer` (не `._omb-secureboot.cer`, если флешка готовилась на macOS). В окне **GUID Setting** (`SignatureOwner GUID`) достаточно нажать **Enter**. Не нажимайте **Restore Factory Keys** — это сотрёт добавленный сертификат. Сохраните (`F10`) и выберите PXE (`F12`).
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → пользовательский режим / Import Custom Secure Boot keys → **Append `db`** → `omb-secureboot.cer`. Сохраните настройки и запустите PXE (`F9`).
+- **ASUS / MSI / Прочие UEFI:** Security / Boot → Secure Boot → Key Management → режим **Custom** → Authorized Signatures (`db`) → **Append / Update** → формат `Public Key Certificate` или `EFI Signature List` → выберите `omb-secureboot.cer` или `omb-secureboot.esl`.
+
+После добавления и перезагрузки можно дополнительно проверить наличие сертификата в `db` из-под Windows командой `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1`.
 
 ### Другие причины
 

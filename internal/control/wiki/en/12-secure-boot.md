@@ -3,7 +3,7 @@ slug: secure-boot
 section: infra
 order: 10
 title: Secure Boot, iPXE shim 16.1, and UEFI CA Keys
-summary: How network booting works with Secure Boot enabled, why Microsoft UEFI CA 2011/2023 is required, and how to enable it via SCCM or a USB stick.
+summary: How network booting works with Secure Boot enabled, why Microsoft UEFI CA 2011/2023 is required, and how to configure trust via SCCM or a FAT32 USB stick with the OMB certificate.
 keywords: [secure boot, shim, uefi, ca 2011, ca 2023, sccm, usb, bitlocker, db]
 ---
 
@@ -45,12 +45,36 @@ Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (
 
 ## Method 2. USB certificate stick (`/usb`)
 
-If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, use the lightweight certificate kit in [Library → USB media](/usb) (~6 KB, with no WinPE images or server cache):
+If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, use the lightweight certificate kit in [Library → USB media](/usb) (`~6 KB`, with no WinPE images or server cache). The stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
 
 1. Configure your custom certificate under [System → Certificates](/certificates).
-2. Open [Library → USB media](/usb) and download `omb-usb-cert-<sha256>.zip` (contains `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`) or individual `.cer`/`.esl` files.
-3. Format a USB stick as **FAT32** (**MBR** or **GPT** — instructions for **Windows**, **macOS**, and **Linux** are shown directly on `/usb`) and extract the archive to its root.
-4. Append `omb-secureboot.cer` to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
+2. Open [Library → USB media](/usb) and download `omb-usb-cert-<sha256>.zip` or individual `omb-secureboot.cer` / `omb-secureboot.esl` files.
+3. Format a USB stick as **FAT32** (**MBR** or **GPT** — UEFI firmware file pickers only read FAT32) and extract the archive **directly to the root** without a nested folder.
+4. Append `omb-secureboot.cer` (or `.esl`) to UEFI `db` via the target machine's BIOS Setup (see below) and boot over PXE.
+
+### Contents of `omb-usb-cert-<sha256>.zip`
+
+| File | Purpose |
+| --- | --- |
+| `omb-secureboot.cer` | Public certificate (DER) for most BIOS menus (Dell, Lenovo, HP) |
+| `omb-secureboot.esl` | UEFI `EFI_SIGNATURE_LIST` with OMB Owner GUID (for firmware requiring `.esl`) |
+| `omb-secureboot.pem` | Text PEM for scripts and auditing |
+| `Check-OMB-SecureBoot.ps1` | Checks `db` and backs up `PK`/`KEK`/`db`/`dbx` (`-Backup`) from Windows |
+| `README.txt` | Quick reference for FAT32 preparation and per-vendor BIOS enrollment |
+
+### Preparing the FAT32 USB stick (MBR or GPT)
+
+- **Windows:**
+  - File Explorer: right-click the USB drive → **Format** → File system: **FAT32** → Start.
+  - If the drive is larger than 32 GB and Explorer does not offer FAT32, run in an elevated Command Prompt: `diskpart` → `list disk` → `select disk N` → `clean` → `convert gpt` → `create partition primary size=1024` → `format fs=fat32 quick` → `assign`.
+  - Extract the ZIP directly to the root of the drive (for example, `E:\omb-secureboot.cer`).
+- **macOS:**
+  - Disk Utility: select the drive → **Erase** → Format: **MS-DOS (FAT)**, Scheme: **GUID (GPT)** or **MBR**.
+  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-usb-cert-*.zip -d /Volumes/OMBUSB/` and eject safely.
+- **Linux:**
+  - Identify the device: `lsblk -o NAME,SIZE,MODEL,TRAN`.
+  - Format as FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
+  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-usb-cert-*.zip -d /mnt && sudo umount /mnt`.
 
 ## Method 3. Custom OMB Secure Boot certificate
 
@@ -71,15 +95,16 @@ sudo omb sb-sign /path/to/file.efi -o /path/to/file-signed.efi
 - Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package.
 - Previous certificates are kept in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to a previous certificate with automatic bootloader re-signing, or permanently delete the entry.
 
-### Enrolling the certificate on laptops (Dell, Lenovo, HP)
+### Enrolling the certificate on laptops and PCs (Dell, Lenovo, HP, ASUS/MSI)
 
-With factory `PK`/`KEK` keys enrolled, `omb-secureboot.cer` can **only** be added to `db` through the BIOS setup menu: whether Secure Boot is enabled or disabled does not remove the write protection on `db` from WinPE or Windows. Disabling Secure Boot only helps if you need to boot the `/usb` stick itself when the firmware rejects both `PCA 2011` and `UEFI CA 2023` (or lacks Microsoft keys in `db`, e.g. to toggle the Microsoft UEFI CA WMI option), or to boot via PXE without any certificates if Secure Boot is left off.
+With factory `PK`/`KEK` keys enrolled, `omb-secureboot.cer` can **only** be added to `db` through the BIOS setup menu: whether Secure Boot is enabled or disabled does not remove the write protection on `db` from WinPE or Windows. Disabling Secure Boot only allows PXE booting without certificates while Secure Boot remains off.
 
 Factory Windows keys must remain in `db` — always choose **Append**, never **Replace**. Before changing Secure Boot keys, back up `PK`/`KEK`/`db`/`dbx` using `Check-OMB-SecureBoot.ps1 -Backup` from the downloaded ZIP kit and make sure you have the BitLocker recovery key available.
 
-- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` → `db` → **Append from File** → `omb-secureboot.cer`.
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` (disabling `Custom Mode` discards custom changes) → `db` → **Append from File** → `omb-secureboot.cer`. Confirm `Secure Boot: Enabled`, save, and PXE boot (`F12`).
 - **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (on some models: `Custom Mode` → `db` → **Append**) → select the USB stick and `omb-secureboot.cer` (not `._omb-secureboot.cer` if prepared on macOS). Enabling `Custom Mode` beforehand is not required on ThinkPad. Do not run **Restore Factory Keys** afterward — it erases the added certificate.
-- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → Import Custom Secure Boot keys / Append `db` → `omb-secureboot.cer`.
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → custom key mode / Import Custom Secure Boot keys → **Append `db`** → `omb-secureboot.cer`. Save settings and PXE boot (`F9`).
+- **ASUS / MSI / Other UEFI:** Security / Boot → Secure Boot → Key Management → switch to **Custom** mode → Authorized Signatures (`db`) → **Append / Update** → choose `Public Key Certificate` or `EFI Signature List` → select `omb-secureboot.cer` or `omb-secureboot.esl`.
 
 #### The `GUID Setting` (`SignatureOwner GUID`) prompt on Lenovo ThinkPad
 

@@ -713,6 +713,13 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 		t.Fatalf("TotalSize() = %d, want %d", got, want)
 	}
 
+	editedAt := time.Date(2026, 12, 8, 15, 45, 0, 0, time.UTC)
+	authors := ResourceAuthors{}
+	applyResourceAuthorEvent(&authors, "driver-package.update", "sha256="+pkg.SHA256+" title=VirtIO SCSI", "ivanov", editedAt)
+	if got := authors.DriverPackageEdited[pkg.SHA256]; got.Actor != "ivanov" || !got.At.Equal(editedAt) {
+		t.Fatalf("DriverPackageEdited = %+v, want actor=ivanov at=%v", got, editedAt)
+	}
+
 	for _, tc := range []struct {
 		lang string
 		want []string
@@ -721,20 +728,26 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 			lang: "ru",
 			want: []string{
 				`<th class="col-mid">Загружен</th>`,
+				`<th class="col-mid">Изменён</th>`,
 				`1 INF · 3 файлов`,
 				humanSize("ru", pkg.TotalSize()),
 				createdAt.Local().Format("02.01.2006 15:04"),
 				`<span class="answer-who">vlad</span>`,
+				editedAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">ivanov</span>`,
 			},
 		},
 		{
 			lang: "en",
 			want: []string{
 				`<th class="col-mid">Uploaded</th>`,
+				`<th class="col-mid">Changed</th>`,
 				`1 INF · 3 files`,
 				humanSize("en", pkg.TotalSize()),
 				createdAt.Local().Format("02.01.2006 15:04"),
 				`<span class="answer-who">vlad</span>`,
+				editedAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">ivanov</span>`,
 			},
 		},
 	} {
@@ -745,9 +758,10 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 				CSRF: "tok",
 				Path: "/drivers",
 			},
-			ActiveTab:      "winpe",
-			DriverPackages: []DriverPackage{pkg},
-			DriverUsage:    driverUsage{Available: true},
+			ActiveTab:           "winpe",
+			DriverPackages:      []DriverPackage{pkg},
+			DriverPackageEdited: authors.DriverPackageEdited,
+			DriverUsage:         driverUsage{Available: true},
 		})
 		body := rec.Body.String()
 		for _, want := range tc.want {

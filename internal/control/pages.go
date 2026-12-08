@@ -421,6 +421,7 @@ type pageData struct {
 	OSDriverPacks          []OSDriverPack
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
+	DriverPackageEdited    map[string]ResourceEdit
 	OSDriverEdited         map[int64]ResourceEdit
 	OSDriversHasFiles      bool
 	KnownMachineModels     []KnownMachineModel

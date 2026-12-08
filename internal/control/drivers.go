@@ -122,6 +122,7 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		Message:                r.URL.Query().Get("message"),
 		Error:                  pageError(r),
 		DriverPackages:         packages,
+		DriverPackageEdited:    authors.DriverPackageEdited,
 		WindowsProfiles:        profiles,
 		DriverConfigs:          configs,
 		DriverUsage:            usage,
@@ -280,6 +281,7 @@ func (s *Server) driverPackageUpdateMetadata(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-package.update", "ok", fmt.Sprintf("sha256=%s title=%s", hash, title))
+	s.InvalidateResourceAuthorsCache()
 	http.Redirect(w, r, "/drivers?message="+url.QueryEscape("Свойства пакета драйверов обновлены"), http.StatusSeeOther)
 }
 

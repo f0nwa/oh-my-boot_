@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	DefaultBatteryWearThresholdPct = 60
+	DefaultBatteryWearThresholdPct = 80
 	MinBatteryWearThresholdPct     = 10
 	MaxBatteryWearThresholdPct     = 95
 )

@@ -90,7 +90,7 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 		t.Fatal("expected newer report 16 to re-trigger attention")
 	}
 
-	// Extended attention triggers: disk health (error), battery wear (<60%, warn), Secure Boot disabled (warn).
+	// Extended attention triggers: disk health (error), battery wear (<80%, warn), Secure Boot disabled (warn).
 	hwExt := sampleTestHardware()
 	hwExt.Disks[0].HealthStatus = "Warning"
 	hwExt.Battery.HealthPct = 48
@@ -118,8 +118,8 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 	}
 
 	// Custom battery threshold: 48% does not trigger at 40% threshold, 75% triggers at 80% threshold.
-	if got := NormalizeBatteryWearThreshold(0); got != DefaultBatteryWearThresholdPct {
-		t.Fatalf("NormalizeBatteryWearThreshold(0) = %d, want %d", got, DefaultBatteryWearThresholdPct)
+	if got := NormalizeBatteryWearThreshold(0); got != 80 {
+		t.Fatalf("NormalizeBatteryWearThreshold(0) = %d, want 80", got)
 	}
 	if got := NormalizeBatteryWearThreshold(5); got != MinBatteryWearThresholdPct {
 		t.Fatalf("NormalizeBatteryWearThreshold(5) = %d, want %d", got, MinBatteryWearThresholdPct)

@@ -3826,4 +3826,10 @@ var englishMessages = map[string]string{
 	"и затронут другие машины:":                             "and will affect other machines:",
 	"Неверный идентификатор машины":                         "Invalid machine ID",
 	"общий MAC у нескольких машин, укажите UUID":            "shared MAC across multiple machines, specify UUID",
+	"Выбрать все доступные пакеты":                          "Select all available packages",
+	"Нет пакетов, доступных для удаления":                   "No packages available for deletion",
+	"Пакет используется в загрузках — сначала отвяжите его": "Package is used in boot entries — unlink it first",
+	"Удалить выбранные пакеты (%d)?":                        "Delete selected packages (%d)?",
+	"Удалить выбранные пакеты?":                             "Delete selected packages?",
+	"Выбранные пакеты (%d) и все их файлы на диске будут удалены без возможности восстановления.": "Selected packages (%d) and all their files on disk will be permanently deleted.",
 }

@@ -100,11 +100,27 @@ func TestSoftwareAndPostScriptsUIButtonsAndDeleteConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read software.html: %v", err)
 	}
-	if strings.Contains(string(swList), `+ {{t "Создать пакет"}}`) {
+	swListStr := string(swList)
+	if strings.Contains(swListStr, `+ {{t "Создать пакет"}}`) {
 		t.Errorf("software.html still has redundant '+' prefix on primary button")
 	}
-	if !strings.Contains(string(swList), `id="software-delete-dialog"`) || !strings.Contains(string(swList), `data-sw-pkg-delete=`) {
-		t.Errorf("software.html missing package delete confirmation dialog")
+	for _, forbidden := range []string{`data-bulk-all`, `data-bulk-item`} {
+		if strings.Contains(swListStr, forbidden) {
+			t.Errorf("software.html still contains unwired attribute %q", forbidden)
+		}
+	}
+	for _, want := range []string{
+		`id="software-delete-dialog"`,
+		`data-sw-pkg-delete=`,
+		`data-bulk-bar="software"`,
+		`data-bulk-select-all="software"`,
+		`data-bulk-select-row data-bulk-group="software"`,
+		`id="software-bulk-delete-dialog"`,
+		`Пакет используется в загрузках — сначала отвяжите его`,
+	} {
+		if !strings.Contains(swListStr, want) {
+			t.Errorf("software.html missing %q", want)
+		}
 	}
 
 	psList, err := templateFS.ReadFile("templates/post_scripts.html")
@@ -125,6 +141,8 @@ func TestSoftwareAndPostScriptsUIButtonsAndDeleteConfirm(t *testing.T) {
 		`data-sw-file-del-name`,
 		`data-sw-file-del-path`,
 		`data-sw-file-delete="{{.Path}}"`,
+		`$d.CanDeleteRole`,
+		`Пакет используется в загрузках — сначала отвяжите его`,
 	} {
 		if !strings.Contains(detailStr, want) {
 			t.Errorf("software_detail.html missing %q", want)

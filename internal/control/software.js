@@ -54,6 +54,7 @@
   }
 
   // Delete confirmation dialog on /software and /software/{id}
+  bindDialogDismiss(document.getElementById("software-bulk-delete-dialog"));
   var delDlg = document.getElementById("software-delete-dialog");
   if (delDlg) {
     bindDialogDismiss(delDlg);

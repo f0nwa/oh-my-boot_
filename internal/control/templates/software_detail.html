@@ -11,8 +11,8 @@
     {{if gt $pkg.FileCount 0}}
       <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
     {{end}}
-    {{if $d.CanDelete}}
-      <button type="button" class="btn btn-danger-outline" data-sw-delete-open>{{t "Удалить пакет"}}</button>
+    {{if $d.CanDeleteRole}}
+      <button type="button" class="btn btn-danger-outline" data-sw-delete-open{{if not $d.CanDelete}} disabled title="{{t "Пакет используется в загрузках — сначала отвяжите его"}}"{{end}}>{{t "Удалить пакет"}}</button>
     {{end}}
   </div>
 </div>

@@ -37,11 +37,12 @@ type machineList struct {
 	RuleFilter *MacRule
 	HasRules   bool // the store keeps rules
 
-	BootFilter      string // "", "disk"
-	DiskBootCount   int
-	LocalBootKnown  bool
-	AttentionFilter bool
-	AttentionCount  int
+	BootFilter          string // "", "disk"
+	DiskBootCount       int
+	LocalBootKnown      bool
+	InstallReportActive bool
+	AttentionFilter     bool
+	AttentionCount      int
 
 	// Pagination
 	Offset       int
@@ -60,18 +61,10 @@ type machineListRow struct {
 	MachineInfo
 	Label         string // maker and model, else the network card's maker
 	HasModel      bool   // Label is a model rather than the network card's maker
+	CPUModel      string
+	CPUCores      string
 	LocalBootDisk bool
 	Attention     MachineAttentionState
-}
-
-// NoteShort is the note cut to fit a table cell.
-func (r machineListRow) NoteShort() string {
-	const max = 40
-	runes := []rune(strings.Join(strings.Fields(r.Note), " "))
-	if len(runes) <= max {
-		return string(runes)
-	}
-	return strings.TrimSpace(string(runes[:max])) + "…"
 }
 
 // machineSorts are the columns the table can be sorted by. Dates go newest
@@ -99,18 +92,9 @@ var machineSorts = map[string]func(a, b machineListRow) int{
 		}
 		return compareFilled(a.Label, b.Label)
 	},
-	"serial":   func(a, b machineListRow) int { return compareFilled(a.Serial, b.Serial) },
-	"ip":       func(a, b machineListRow) int { return compareIP(a.LastIP, b.LastIP) },
-	"firmware": func(a, b machineListRow) int { return compareFilled(a.Firmware, b.Firmware) },
-	"boot": func(a, b machineListRow) int {
-		if a.LocalBootDisk != b.LocalBootDisk {
-			if a.LocalBootDisk {
-				return -1
-			}
-			return 1
-		}
-		return b.LastSeen.Compare(a.LastSeen)
-	},
+	"cpu":    func(a, b machineListRow) int { return compareFilled(a.CPUModel, b.CPUModel) },
+	"serial": func(a, b machineListRow) int { return compareFilled(a.Serial, b.Serial) },
+	"ip":     func(a, b machineListRow) int { return compareIP(a.LastIP, b.LastIP) },
 }
 
 // compareFilled orders text case-insensitively, empty values last.
@@ -211,20 +195,21 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 
 func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, attentionFilter bool, attnPolicy MachineAttentionPolicy, lang string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
 	list := machineList{
-		Available:       true,
-		Query:           strings.TrimSpace(query),
-		Sort:            sortBy,
-		BootFilter:      normalizeMachineBootFilter(bootFilter),
-		LocalBootKnown:  localBootKnown,
-		AttentionFilter: attentionFilter,
-		Total:           len(book),
-		Offset:          offset,
-		Limit:           limit,
+		Available:           true,
+		Query:               strings.TrimSpace(query),
+		Sort:                sortBy,
+		BootFilter:          normalizeMachineBootFilter(bootFilter),
+		LocalBootKnown:      localBootKnown,
+		InstallReportActive: !policy.ReportDisabled,
+		AttentionFilter:     attentionFilter,
+		Total:               len(book),
+		Offset:              offset,
+		Limit:               limit,
 	}
 	if list.Offset < 0 {
 		list.Offset = 0
 	}
-	if _, ok := machineSorts[list.Sort]; !ok {
+	if _, ok := machineSorts[list.Sort]; !ok || (list.Sort == "cpu" && !list.InstallReportActive) {
 		list.Sort = "last"
 	}
 	attachRules(book, rules)
@@ -254,10 +239,17 @@ func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRul
 		if attn.Active {
 			list.AttentionCount++
 		}
+		var cpuModel, cpuCores string
+		if info.Hardware != nil && info.Hardware.CPU != nil {
+			cpuModel = strings.TrimSpace(info.Hardware.CPU.Model)
+			cpuCores = formatCPUCoresThreads(info.Hardware.CPU, lang)
+		}
 		row := machineListRow{
 			MachineInfo:   info,
 			Label:         machineLabel(&info, info.MAC),
 			HasModel:      info.Model() != "",
+			CPUModel:      cpuModel,
+			CPUCores:      cpuCores,
 			LocalBootDisk: diskBoot,
 			Attention:     attn,
 		}
@@ -432,6 +424,11 @@ func (s *Server) machinesData(r *http.Request) pageData {
 	machines, ok := s.refreshedBook(r.Context())
 	if ok {
 		marks, policy, localBootKnown := s.loadLocalBootContext(r.Context())
+		if !localBootKnown && s.Agent != nil {
+			if cfg, err := s.Agent.Config(r.Context()); err == nil {
+				policy.ReportDisabled = cfg.AfterInstallReportDisabled
+			}
+		}
 		attnPolicy := s.machineAttentionPolicy(r.Context())
 		list := buildMachineListFull(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), attnFilter, attnPolicy, lang, marks, policy, localBootKnown, offset, limit)
 		_, list.HasRules = s.Store.(MacRuleBook)

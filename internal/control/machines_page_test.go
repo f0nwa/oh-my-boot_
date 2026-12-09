@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"omb/internal/boot"
+	"omb/internal/network"
 )
 
 func machinesFixture() *bookStore {
@@ -16,10 +19,12 @@ func machinesFixture() *bookStore {
 		nextID:        3,
 		machines: map[string]MachineInfo{
 			"bc:24:11:52:02:37": {ID: 1, MachineKey: "mac:bc:24:11:52:02:37", MAC: "bc:24:11:52:02:37", FirstSeen: t0, LastSeen: t0.Add(72 * time.Hour), LastIP: "10.30.0.17", Firmware: "UEFI",
-				Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN-VM17", Name: "test-vm-17", Note: "стенд для проверки установки Windows 11 с драйверами и ответами"},
+				Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN-VM17", Name: "test-vm-17", Note: "стенд для проверки установки Windows 11 с драйверами и ответами",
+				Hardware: &boot.InstallReportHardware{CPU: &boot.InstallReportCPU{Model: "QEMU Virtual CPU", Cores: 4, Threads: 4}}},
 			"00:1b:21:aa:bb:cc": {ID: 2, MachineKey: "mac:00:1b:21:aa:bb:cc", MAC: "00:1b:21:aa:bb:cc", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(2 * time.Hour), LastIP: "10.30.0.40", Firmware: "BIOS"},
 			"3c:52:82:01:02:03": {ID: 3, MachineKey: "mac:3c:52:82:01:02:03", MAC: "3c:52:82:01:02:03", FirstSeen: t0.Add(30 * time.Minute), LastSeen: t0.Add(24 * time.Hour), LastIP: "10.30.0.33", Firmware: "UEFI",
-				Manufacturer: "HP", Product: "EliteBook 840 G8", Serial: "5CG1234XYZ"},
+				Manufacturer: "HP", Product: "EliteBook 840 G8", Serial: "5CG1234XYZ",
+				Hardware: &boot.InstallReportHardware{CPU: &boot.InstallReportCPU{Model: "AMD Ryzen 5 5625U", Cores: 6, Threads: 12}}},
 		},
 	}
 }
@@ -62,11 +67,18 @@ func TestMachinesPageListsTheBook(t *testing.T) {
 		"test-vm-17", "SN-VM17", "10.30.0.17",
 		"HP EliteBook 840 G8", "5CG1234XYZ",
 		"Intel Corporate", // NIC vendor of 00:1b:21 when the model is unknown
-		`title="стенд для проверки установки Windows 11 с драйверами и ответами"`,
+		">Процессор<",
+		"QEMU Virtual CPU", "4 яд. / 4 пот.",
+		"AMD Ryzen 5 5625U", "6 яд. / 12 пот.",
 		"Всего: 3", "с именем: 1", "без модели: 1",
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q:\n%s", want, page)
+		}
+	}
+	for _, unwanted := range []string{">Прошивка<", ">Сетевая загрузка<", "<th>Заметка</th>"} {
+		if strings.Contains(page, unwanted) {
+			t.Fatalf("page still contains removed column %q:\n%s", unwanted, page)
 		}
 	}
 	all := []string{"bc:24:11:52:02:37", "00:1b:21:aa:bb:cc", "3c:52:82:01:02:03"}
@@ -107,6 +119,7 @@ func TestMachinesPageSearchesAndSorts(t *testing.T) {
 		"first":    "00:1b:21:aa:bb:cc 3c:52:82:01:02:03 bc:24:11:52:02:37",
 		"mac":      "00:1b:21:aa:bb:cc 3c:52:82:01:02:03 bc:24:11:52:02:37",
 		"model":    "3c:52:82:01:02:03 bc:24:11:52:02:37 00:1b:21:aa:bb:cc",
+		"cpu":      "3c:52:82:01:02:03 bc:24:11:52:02:37 00:1b:21:aa:bb:cc",
 		"name":     "bc:24:11:52:02:37 00:1b:21:aa:bb:cc 3c:52:82:01:02:03",
 		"ip":       "bc:24:11:52:02:37 3c:52:82:01:02:03 00:1b:21:aa:bb:cc",
 		"unknown!": "bc:24:11:52:02:37 3c:52:82:01:02:03 00:1b:21:aa:bb:cc",
@@ -147,11 +160,32 @@ func TestMachinesPageInEnglish(t *testing.T) {
 	}
 	// The note is the machine's data, not interface text.
 	page = strings.ReplaceAll(page, "Русский", "")
-	note := store.machines["bc:24:11:52:02:37"].Note
-	page = strings.ReplaceAll(page, note, "")
-	page = strings.ReplaceAll(page, machineListRow{MachineInfo: MachineInfo{Note: note}}.NoteShort(), "")
+	if !strings.Contains(page, ">CPU<") || !strings.Contains(page, "4C / 4T") {
+		t.Fatalf("English page lacks CPU column or translated cores/threads:\n%s", page)
+	}
 	if found := cyrillic.FindAllString(page, 5); len(found) > 0 {
 		t.Fatalf("Russian text on the English page: %q", found)
+	}
+}
+
+func TestMachinesPageCPUColumnFollowsInstallReportSetting(t *testing.T) {
+	store := &localBootTestStore{bookStore: machinesFixture()}
+	sOn, _ := newLocalBootTestEnv(t, network.Config{AfterInstallReportDisabled: false}, store, nil)
+	bodyOn := libraryGet(t, sOn, "/machines")
+	if !strings.Contains(bodyOn, ">Процессор<") || !strings.Contains(bodyOn, "QEMU Virtual CPU") {
+		t.Fatalf("expected CPU column when OMBReport is active:\n%s", bodyOn)
+	}
+
+	sOff, _ := newLocalBootTestEnv(t, network.Config{AfterInstallReportDisabled: true}, store, nil)
+	bodyOff := libraryGet(t, sOff, "/machines")
+	if strings.Contains(bodyOff, ">Процессор<") || strings.Contains(bodyOff, "QEMU Virtual CPU") {
+		t.Fatalf("expected CPU column to be hidden when OMBReport is disabled:\n%s", bodyOff)
+	}
+	// ?sort=cpu falls back to default (last seen) when OMBReport is disabled.
+	all := []string{"bc:24:11:52:02:37", "00:1b:21:aa:bb:cc", "3c:52:82:01:02:03"}
+	sortedOff := libraryGet(t, sOff, "/machines?sort=cpu")
+	if got := strings.Join(rowOrder(sortedOff, all...), " "); got != "bc:24:11:52:02:37 3c:52:82:01:02:03 00:1b:21:aa:bb:cc" {
+		t.Fatalf("sort=cpu with OMBReport disabled should fall back to last seen, got %s", got)
 	}
 }
 

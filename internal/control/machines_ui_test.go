@@ -198,8 +198,7 @@ func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 	for _, want := range []string{
 		`<svg class="btn-icon"`,
 		`class="machine-name-accent">test-vm-17</a>`,
-		`<span class="chip">UEFI</span>`,
-		`<span class="chip">BIOS</span>`,
+		`<td class="col-cpu"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/machines missing visual accent %q", want)

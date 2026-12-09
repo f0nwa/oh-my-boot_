@@ -345,10 +345,10 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	}
 	s, markStore := newLocalBootTestEnv(t, network.Config{AfterInstallServerMode: network.AfterInstallServerPause, AfterInstallPauseSeconds: 3}, store, nil)
 
-	// 1. With 0 active marks, the "С диска" chip is hidden; all 3 show "меню".
+	// 1. With 0 active marks, the "С диска" chip is hidden; removed boot column is absent.
 	body := libraryGet(t, s, "/machines")
-	if !strings.Contains(body, "Сетевая загрузка") || strings.Contains(body, `boot=disk`) {
-		t.Fatalf("zero marks: column missing or disk chip unexpectedly shown:\n%s", body)
+	if strings.Contains(body, "Сетевая загрузка") || strings.Contains(body, `boot=disk`) {
+		t.Fatalf("zero marks: boot column should be removed and disk chip hidden:\n%s", body)
 	}
 
 	// 2. Add an active mark, a suspended mark and an expired mark.
@@ -360,9 +360,6 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	if !strings.Contains(body, `boot=disk`) || !strings.Contains(body, `С диска <span class="mono">1</span>`) {
 		t.Fatalf("expected disk chip count=1 (suspended excluded):\n%s", body)
 	}
-	if !strings.Contains(body, "с диска") || !strings.Contains(body, "меню") {
-		t.Fatalf("expected both pills in machines table")
-	}
 
 	// 3. ?boot=disk shows only macActive (excludes macSuspended & macMenu), keeps boot=disk in search and sentinel.
 	filtered := libraryGet(t, s, "/machines?boot=disk")
@@ -373,13 +370,7 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 		t.Fatalf("?boot=disk not preserved in search form or sentinel:\n%s", filtered)
 	}
 
-	// 4. ?sort=boot puts macActive first.
-	sorted := libraryGet(t, s, "/machines?sort=boot")
-	if got := strings.Join(rowOrder(sorted, macActive, macSuspended, macMenu), " "); got != macActive+" "+macMenu+" "+macSuspended {
-		t.Fatalf("sort=boot order = %q", got)
-	}
-
-	// 5. English translation check with active marks.
+	// 4. English translation check with active marks.
 	bs.user.Language = langEN
 	enBody := libraryGet(t, s, "/machines")
 	enCheck := strings.ReplaceAll(enBody, "Русский", "")
@@ -388,11 +379,11 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	}
 	bs.user.Language = langRU
 
-	// 6. Boot unavailable -> column degrades to "—" and chip is hidden.
+	// 5. Boot unavailable -> disk chip is hidden.
 	sNoBoot := &Server{Store: store}
 	noBootBody := libraryGet(t, sNoBoot, "/machines")
-	if strings.Contains(noBootBody, "с диска") || strings.Contains(noBootBody, ">меню<") || strings.Contains(noBootBody, "boot=disk") {
-		t.Fatalf("when Boot is nil, column must show — without disk chip")
+	if strings.Contains(noBootBody, "boot=disk") {
+		t.Fatalf("when Boot is nil, disk chip must be hidden")
 	}
 
 	// A failed policy read cannot classify an automatic mark against a fallback window.

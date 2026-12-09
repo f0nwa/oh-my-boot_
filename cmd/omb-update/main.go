@@ -51,6 +51,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	service.SetOnlineConfig(update.OnlineConfig{
+		PublicKeyPath: publicKey,
+	})
 	server := &http.Server{
 		Handler:           service,
 		ReadHeaderTimeout: 10 * time.Second,

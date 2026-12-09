@@ -74,9 +74,12 @@ What `offline-deploy.sh update` does:
 4. Installs the new `.deb`, applies pending SQL migrations recording them in `schema_migrations`, verifies user rows, service health, HTTPS response, and unchanged `omb-boot` menu. `/srv/omb/tftp` and `/etc/omb` are never overwritten.
 5. Updates `/var/lib/omb/deployment/current.deb` and state markers; if any step fails (or the process is killed with `SIGKILL`), automatic or manual `rollback` restores the previous `.deb` and databases, preserving the migrated databases as `omb_retained_<id>` with connections disabled for post-mortem analysis.
 
-## Offline dashboard updates
+## Dashboard updates (online and from archive)
 
-On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open [System → Overview](/system) → **OMB release** card and click **Upload update…**. Choose the `omb-update-*.tar.gz` archive for the server's Ubuntu version and click **Upload and verify**. **Install** appears after signature and compatibility checks.
+On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open [System → Overview](/system) → **OMB release** card and click **Update…**:
+
+- **Online** (when GitHub Releases is reachable from the server): click **Check for updates** (the server makes no background outbound requests in air-gapped networks). If a newer release exists for the current channel and Ubuntu version, click **Download and verify** — `omb-update` verifies `SHA256SUMS.sig` and `repo-manifest.sig` against `/etc/omb/release-public.pem`, then enables **Install**.
+- **From archive** (air-gapped networks): switch to the **From archive** tab, choose `omb-update-*.tar.gz` for the server's Ubuntu version, and click **Upload and verify**. **Install** appears after signature and compatibility checks.
 
 During installation, the release card streams a **live output console** (`update.log`) with **Collapse log / Expand log** and **Copy log** buttons. Installation continues if you close the tab. If it reports **OMB recovery required**, run the `rollback` command above.
 

@@ -1738,6 +1738,22 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .omb-update-status{padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
 .omb-update-status[data-tone=ok]{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
 .omb-update-status[data-tone=error]{color:var(--bad-text);background:var(--bad-bg);border-color:var(--bad-line)}
+.omb-update-status[data-tone=accent]{color:var(--accent-ink);background:var(--draft-bg);border-color:var(--draft-line)}
+.omb-update-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 14px}
+.omb-update-tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;margin:0 0 -1px;font:inherit;font-size:13px;color:var(--text-2);cursor:pointer;min-height:0}
+.omb-update-tab:hover{color:var(--text);background:none}
+.omb-update-tab.is-active{border-bottom-color:var(--accent);color:var(--text);font-weight:500}
+.omb-online-box{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:12px 14px;margin:0 0 12px}
+.omb-online-box-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.omb-online-box .hint{margin:6px 0 0}
+.omb-online-release{border:1px solid var(--draft-line);border-radius:8px;background:var(--draft-bg);padding:12px 14px;margin:0 0 10px;display:flex;flex-direction:column;gap:6px}
+.omb-online-release-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.omb-online-release-ver{font-weight:600;color:var(--text)}
+.omb-online-release-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-2)}
+.omb-online-progress{margin:0 0 12px}
+.omb-online-progress-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px;color:var(--text-2)}
+.omb-online-progress-track{height:6px;border-radius:4px;background:var(--chip);border:1px solid var(--line);overflow:hidden}
+.omb-online-progress-fill{height:100%;width:0;background:var(--accent);transition:width .18s ease}
 .omb-update-console{border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);margin:0 0 14px;overflow:hidden}
 .omb-update-console-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
 .omb-update-console.is-collapsed .omb-update-console-head{border-bottom:0}

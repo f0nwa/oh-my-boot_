@@ -675,4 +675,20 @@ test "$(compute_update_scope "$work/old-boot" "$work/new-with-updater" "$work/no
     [[ "$got" == *"https://192.0.2.10:8443/login"* ]]
 )
 
+# 19. migrate_var_lib_omb_layout never stops omb-update.service when running inside omb-update or when already migrated.
+(
+    OMB_UPDATE_PROGRESS=1
+    calls="$work/migrate-calls"
+    : > "$calls"
+    systemctl() { printf 'systemctl %s\n' "$*" >> "$calls"; return 0; }
+    install() { return 0; }
+    chown() { return 0; }
+    chmod() { return 0; }
+    migrate_var_lib_omb_layout
+    if grep -Fq 'stop omb-update.service' "$calls"; then
+        echo 'migrate_var_lib_omb_layout stopped omb-update.service while running inside omb-update!' >&2
+        exit 1
+    fi
+)
+
 echo 'All offline-deploy unit tests passed.'

@@ -2223,3 +2223,17 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .breadcrumb { font-size: 12px; margin-bottom: 4px; color: var(--muted); }
 .breadcrumb a { color: var(--muted); text-decoration: none; }
 .breadcrumb a:hover { color: var(--text); }
+.sw-dropzone { border: 1px dashed var(--line-strong); border-radius: 8px; background: var(--bg); padding: 18px 14px; text-align: center; margin-bottom: 10px; }
+.sw-dropzone.is-drag { border-color: var(--accent); background: var(--draft-bg); }
+.sw-dropzone-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sw-unpack-row { margin-top: 4px; margin-bottom: 10px; }
+.sw-picked-list { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-bottom: 10px; background: var(--bg); }
+.sw-picked-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.sw-picked-row:last-child { border-bottom: none; }
+.sw-picked-sum { background: var(--panel); }
+.sw-upload-bar { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
+.sw-progress-box { padding: 10px 12px; border-radius: 6px; background: var(--draft-bg); border: 1px solid var(--draft-line); margin-bottom: 12px; }
+.sw-progress-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+.sw-progress-bar { height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.sw-progress-fill { height: 100%; width: 0%; background: var(--accent); }
+.sw-form-footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

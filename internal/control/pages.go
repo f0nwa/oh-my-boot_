@@ -326,6 +326,7 @@ type pageData struct {
 	MachineImport         *machineImportPlan
 	PostScripts           *postScriptsPageData
 	Software              *softwarePageData
+	SoftwareNew           *softwareNewPageData
 	SoftwareDetail        *softwareDetailPageData
 	Info                  requestContext
 	CSRF                  string

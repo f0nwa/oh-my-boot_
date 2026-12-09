@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -157,6 +158,10 @@ type softwareDetailPageData struct {
 	Usages       []softwareUsageRef
 	CanEdit      bool
 	CanDelete    bool
+	SMBShareHint string
+}
+
+type softwareNewPageData struct {
 	SMBShareHint string
 }
 
@@ -331,15 +336,38 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 	render(w, "software", pd)
 }
 
+func (s *Server) softwareNewPage(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	pd := pageData{
+		Info:    info,
+		Message: strings.TrimSpace(r.URL.Query().Get("msg")),
+		Error:   strings.TrimSpace(r.URL.Query().Get("err")),
+		SoftwareNew: &softwareNewPageData{
+			SMBShareHint: s.softwareSMBHint(r.Context(), r.Host, ""),
+		},
+	}
+	render(w, "software_new", pd)
+}
+
 func (s *Server) softwareCreate(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
+	jsonMode := wantsJSON(r)
+	fail := func(msg string, code int) {
+		if jsonMode {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+			return
+		}
+		http.Redirect(w, r, "/software/new?err="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
 	swStore := s.softwareStore()
 	if swStore == nil {
-		http.Error(w, "software store unavailable", http.StatusServiceUnavailable)
+		fail("software store unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, "/software?err="+url.QueryEscape("Некорректные данные формы."), http.StatusSeeOther)
+		fail("Некорректные данные формы.", http.StatusBadRequest)
 		return
 	}
 	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
@@ -360,7 +388,7 @@ func (s *Server) softwareCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := swStore.CreateSoftwarePackage(r.Context(), pkg)
 	if err != nil {
-		http.Redirect(w, r, "/software?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		fail(err.Error(), http.StatusBadRequest)
 		return
 	}
 	if api := s.softwareAPI(); api != nil {
@@ -372,6 +400,15 @@ func (s *Server) softwareCreate(w http.ResponseWriter, r *http.Request) {
 		log.Printf("sync software policy: %v", err)
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "software.create", "ok", fmt.Sprintf("slug=%s name=%s", created.Slug, created.Name))
+	if jsonMode {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":       created.ID,
+			"slug":     created.Slug,
+			"redirect": fmt.Sprintf("/software/%d?msg=%s", created.ID, url.QueryEscape("Пакет создан и файлы загружены.")),
+		})
+		return
+	}
 	http.Redirect(w, r, fmt.Sprintf("/software/%d?msg=%s", created.ID, url.QueryEscape("Пакет создан. Загрузите файлы через веб или SMB.")), http.StatusSeeOther)
 }
 
@@ -511,12 +548,22 @@ func (s *Server) softwareUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) softwareUpload(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
+	jsonMode := wantsJSON(r)
 	swStore := s.softwareStore()
 	api := s.softwareAPI()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if swStore == nil || api == nil || err != nil || id <= 0 {
 		http.NotFound(w, r)
 		return
+	}
+	fail := func(msg string, code int) {
+		if jsonMode {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+			return
+		}
+		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape(msg)), http.StatusSeeOther)
 	}
 	pkg, ok, err := swStore.GetSoftwarePackage(r.Context(), id)
 	if err != nil || !ok {
@@ -526,17 +573,26 @@ func (s *Server) softwareUpload(w http.ResponseWriter, r *http.Request) {
 	unpackZIP := r.URL.Query().Get("unpack_zip") == "1"
 	scan, err := api.UploadSoftwareFiles(r.Context(), pkg.Slug, unpackZIP, r.Header.Get("Content-Type"), r.Body)
 	if err != nil {
-		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape("Ошибка загрузки файлов: "+err.Error())), http.StatusSeeOther)
+		fail("Ошибка загрузки файлов: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	if _, err := swStore.UpdateSoftwarePackageFiles(r.Context(), pkg.ID, convertAgentSoftwareFiles(scan.Files), scan.TotalBytes, info.User.Username); err != nil {
-		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape("Файлы загружены, но не удалось обновить БД.")), http.StatusSeeOther)
+		fail("Файлы загружены, но не удалось обновить БД.", http.StatusInternalServerError)
 		return
 	}
 	if err := s.SyncSoftwarePolicy(r.Context()); err != nil {
 		log.Printf("sync software policy: %v", err)
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "software.upload", "ok", fmt.Sprintf("slug=%s files=%d bytes=%d", pkg.Slug, scan.FileCount, scan.TotalBytes))
+	if jsonMode {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":         true,
+			"file_count": scan.FileCount,
+			"redirect":   fmt.Sprintf("/software/%d?msg=%s", id, url.QueryEscape("Файлы загружены и проиндексированы.")),
+		})
+		return
+	}
 	http.Redirect(w, r, fmt.Sprintf("/software/%d?msg=%s", id, url.QueryEscape("Файлы загружены и проиндексированы.")), http.StatusSeeOther)
 }
 

@@ -526,6 +526,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
 	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
 	mux.HandleFunc("GET /software", s.protect("view", s.softwarePage))
+	mux.HandleFunc("GET /software/new", s.protect("menu", s.softwareNewPage))
 	mux.HandleFunc("POST /software/create", s.protect("menu", s.softwareCreate))
 	mux.HandleFunc("POST /software/sync", s.protect("menu", s.softwareSyncDisk))
 	mux.HandleFunc("POST /software/delete-batch", s.protect("delete", s.softwareDeleteBatch))

@@ -396,6 +396,57 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			})
 		}
 	})
+	mux.HandleFunc("/boot/os-drivers-report", func(w http.ResponseWriter, r *http.Request) {
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		pack := strings.TrimSpace(q.Get("pack"))
+		if !validOSDriverSlug(pack) {
+			http.Error(w, "invalid pack", http.StatusBadRequest)
+			return
+		}
+		status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+		switch status {
+		case "ok", "error", "missing":
+		default:
+			status = "error"
+		}
+		code := 0
+		if rawCode := strings.TrimSpace(q.Get("code")); rawCode != "" {
+			if parsed, err := strconv.Atoi(rawCode); err == nil {
+				code = parsed
+			}
+		}
+		rawMAC := strings.TrimSpace(q.Get("mac"))
+		normMAC, _ := NormalizeMAC(rawMAC)
+		var machineKey string
+		if id, ok := publisher.OSDrivers().ResolveIdentity(normMAC, r.RemoteAddr); ok {
+			machineKey = id.MachineKey
+		}
+		if machineKey == "" && normMAC != "" {
+			machineKey = ComputeMachineKey("", "", normMAC)
+		}
+		if record != nil {
+			record(Event{
+				Kind:       "os_drivers_run",
+				Path:       "/boot/os-drivers-report?pack=" + url.QueryEscape(pack) + "&status=" + status + "&code=" + strconv.Itoa(code),
+				RemoteAddr: r.RemoteAddr,
+				MAC:        normMAC,
+				MachineKey: machineKey,
+				At:         time.Now().UTC(),
+				Status:     http.StatusOK,
+			})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// Subiquity/Curtin webhook reporting for Ubuntu Autoinstall progress.
 	mux.HandleFunc("/boot/ubuntu-report", handleUbuntuReport(publisher, record, newUbuntuReportDeduper()))
 	// First-boot OS completion reporting from installed Windows/Ubuntu clients.
@@ -615,7 +666,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 				}
 				osDriverSlugs := publisher.OSDrivers().ResolveForClient(instID, r.URL.Query().Get("mac"), r.RemoteAddr)
 				if len(osDriverSlugs) > 0 {
-					body = injectWindowsOSDriverPaths(body, WinPEOSDriverPaths(osDriverSlugs))
+					body = injectWindowsOSDriverPathsWithReport(body, WinPEOSDriverPaths(osDriverSlugs), r.Host, r.URL.Query().Get("mac"))
 				}
 				sw := &statusWriter{ResponseWriter: w}
 				http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))

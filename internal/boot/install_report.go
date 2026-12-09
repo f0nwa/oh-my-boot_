@@ -156,9 +156,11 @@ type installReportRequest struct {
 	Drivers        json.RawMessage `json:"drivers"`
 	ShortProblems  json.RawMessage `json:"u"`
 	ProblemDevices json.RawMessage `json:"problem_devices"`
-	ShortSetupErr  *string         `json:"e"`
-	SetupErrLog    *string         `json:"setuperr_log"`
-	ShortHardware  json.RawMessage `json:"hw"`
+	ShortSetupErr     *string         `json:"e"`
+	SetupErrLog       *string         `json:"setuperr_log"`
+	ShortOSDriversLog *string         `json:"dl"`
+	OSDriversLog      *string         `json:"os_drivers_log"`
+	ShortHardware     json.RawMessage `json:"hw"`
 	Hardware       json.RawMessage `json:"hardware"`
 	ShortSoftware  json.RawMessage `json:"sw"`
 	Software       json.RawMessage `json:"software"`
@@ -246,6 +248,7 @@ func (r installReportRequest) hasDetail() bool {
 	return len(r.ShortDrivers) > 0 || len(r.Drivers) > 0 ||
 		len(r.ShortProblems) > 0 || len(r.ProblemDevices) > 0 ||
 		r.ShortSetupErr != nil || r.SetupErrLog != nil ||
+		r.ShortOSDriversLog != nil || r.OSDriversLog != nil ||
 		len(r.ShortHardware) > 0 || len(r.Hardware) > 0
 }
 
@@ -561,6 +564,15 @@ func (r installReportRequest) sanitizeDetail() InstallReportDetail {
 		rawLog = *r.SetupErrLog
 	}
 	detail.SetupErrLog = sanitizeReportLog(rawLog, maxInstallReportSetupErrBytes)
+
+	var rawDrvLog string
+	if r.ShortOSDriversLog != nil {
+		rawDrvLog = *r.ShortOSDriversLog
+	} else if r.OSDriversLog != nil {
+		rawDrvLog = *r.OSDriversLog
+	}
+	detail.OSDriversLog = sanitizeReportLog(rawDrvLog, maxInstallReportSetupErrBytes)
+	detail.OSDriverRuns = parseOSDriversLog(detail.OSDriversLog)
 	rawHW := r.ShortHardware
 	if len(rawHW) == 0 {
 		rawHW = r.Hardware
@@ -622,6 +634,72 @@ func sanitizeReportHostname(raw string) string {
 		}
 	}
 	return b.String()
+}
+
+func parseOSDriversLog(raw string) []InstallReportOSDriverRun {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var (
+		runs    []InstallReportOSDriverRun
+		pending *InstallReportOSDriverRun
+	)
+	extractPack := func(rest string) string {
+		s := strings.TrimSpace(strings.Trim(rest, `"`))
+		if idx := strings.LastIndexAny(s, `\/`); idx >= 0 {
+			s = s[idx+1:]
+		}
+		return sanitizeReportField(s, 120)
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Missing folder:"); ok {
+			if pending != nil {
+				runs = append(runs, *pending)
+				pending = nil
+			}
+			if pack := extractPack(rest); pack != "" {
+				runs = append(runs, InstallReportOSDriverRun{
+					Pack:     pack,
+					Status:   "missing",
+					ExitCode: 2,
+				})
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Adding drivers:"); ok {
+			if pending != nil {
+				pending.Status = "error"
+				runs = append(runs, *pending)
+			}
+			if pack := extractPack(rest); pack != "" {
+				pending = &InstallReportOSDriverRun{
+					Pack:   pack,
+					Status: "error",
+				}
+			} else {
+				pending = nil
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Exit code:"); ok && pending != nil {
+			code, err := strconv.Atoi(strings.TrimSpace(rest))
+			if err == nil {
+				pending.ExitCode = code
+				if code == 0 {
+					pending.Status = "ok"
+				} else {
+					pending.Status = "error"
+				}
+			}
+			runs = append(runs, *pending)
+			pending = nil
+		}
+	}
+	if pending != nil {
+		runs = append(runs, *pending)
+	}
+	return runs
 }
 
 // sanitizeReportSerial trims, drops SMBIOS/DMI placeholders and keeps safe

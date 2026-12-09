@@ -35,6 +35,13 @@ var (
 // When rawXML is empty, it generates a minimal unattend.xml containing only
 // offlineServicing so interactive Windows Setup still installs the matched drivers.
 func injectWindowsOSDriverPaths(rawXML []byte, paths []string) []byte {
+	return injectWindowsOSDriverPathsWithReport(rawXML, paths, "", "")
+}
+
+// injectWindowsOSDriverPathsWithReport inserts <DriverPaths> into offlineServicing
+// and, when X:\pe.cmd is present, injects X:\omb-drv.cmd with optional live HTTP
+// status reporting back to reportHost (/boot/os-drivers-report).
+func injectWindowsOSDriverPathsWithReport(rawXML []byte, paths []string, reportHost, reportMAC string) []byte {
 	if len(paths) == 0 {
 		return rawXML
 	}
@@ -44,7 +51,7 @@ func injectWindowsOSDriverPaths(rawXML []byte, paths []string) []byte {
 	}
 
 	out := injectOfflineServicingDriverPaths(rawXML, entriesXML)
-	out = injectPECmdOSDrivers(out, paths)
+	out = injectPECmdOSDrivers(out, paths, reportHost, reportMAC)
 	return out
 }
 
@@ -95,7 +102,7 @@ func injectOfflineServicingDriverPaths(rawXML []byte, entriesXML string) []byte 
 // with an X:\omb-drv.cmd helper that runs dism.exe /Add-Driver for each matched OS driver path
 // right before wpeutil.exe reboot. Every generated <Path> stays well below Windows Setup's
 // 259-character MAX_PATH limit.
-func injectPECmdOSDrivers(rawXML []byte, paths []string) []byte {
+func injectPECmdOSDrivers(rawXML []byte, paths []string, reportHost, reportMAC string) []byte {
 	if len(rawXML) == 0 || len(paths) == 0 {
 		return rawXML
 	}
@@ -148,7 +155,7 @@ func injectPECmdOSDrivers(rawXML []byte, paths []string) []byte {
 		injectedReboot  bool
 		injectedExecDrv bool
 	)
-	drvSetupCmds := buildPECmdOSDriverSetupCommands(paths, winDrive)
+	drvSetupCmds := buildPECmdOSDriverSetupCommands(paths, winDrive, reportHost, reportMAC)
 
 	for _, cmdXML := range cmdMatches {
 		pathMatch := reRunSyncPath.FindStringSubmatch(cmdXML)
@@ -225,12 +232,23 @@ func splitPERebootCommand(pathText string) []string {
 	return []string{callLine, pathText}
 }
 
-func buildPECmdOSDriverSetupCommands(paths []string, winDrive string) []string {
+func buildPECmdOSDriverSetupCommands(paths []string, winDrive, reportHost, reportMAC string) []string {
 	logPath := winDrive + `:\Windows\Panther\omb-drivers.log`
 	pantherDir := winDrive + `:\Windows\Panther`
+	host := sanitizeReportEndpointHost(reportHost)
+	normMAC, _ := NormalizeMAC(reportMAC)
 	lines := []string{
 		"@echo off",
 		`if not exist "` + pantherDir + `" mkdir "` + pantherDir + `"`,
+	}
+	if host != "" {
+		reportURL := "http://" + host + "/boot/os-drivers-report"
+		if normMAC != "" {
+			reportURL += "?mac=" + normMAC
+		} else {
+			reportURL += "?mac=unknown"
+		}
+		lines = append(lines, `set "OMB_URL=`+reportURL+`"`)
 	}
 	for _, p := range paths {
 		lines = append(lines, `call :add "`+p+`"`)
@@ -238,11 +256,19 @@ func buildPECmdOSDriverSetupCommands(paths []string, winDrive string) []string {
 	lines = append(lines,
 		"goto :eof",
 		":add",
-		`if not exist "%~1" goto :eof`,
+		`if exist "%~1" goto :run`,
+		`echo [OMB] Missing folder: %~1 >>`+logPath,
+		`if defined OMB_URL curl.exe -fsS -m 5 "%OMB_URL%&pack=%~nx1&status=missing&code=2" >nul 2>&1`,
+		"goto :eof",
+		":run",
 		`echo [OMB] Adding drivers: %~1`,
 		`echo [OMB] Adding drivers: %~1 >>`+logPath,
 		`dism.exe /Add-Driver /Image:`+winDrive+`:\ /Driver:"%~1" /Recurse >>`+logPath+` 2>&1`,
-		`echo [OMB] Exit code: %errorlevel% >>`+logPath,
+		`set "OMB_RC=%errorlevel%"`,
+		`echo [OMB] Exit code: %OMB_RC% >>`+logPath,
+		`set "OMB_ST=ok"`,
+		`if not "%OMB_RC%"=="0" set "OMB_ST=error"`,
+		`if defined OMB_URL curl.exe -fsS -m 5 "%OMB_URL%&pack=%~nx1&status=%OMB_ST%&code=%OMB_RC%" >nul 2>&1`,
 		"goto :eof",
 	)
 

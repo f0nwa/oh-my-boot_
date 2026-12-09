@@ -180,13 +180,32 @@ type InstallReportSoftwareResult struct {
 	Message    string `json:"message,omitempty"`
 }
 
+// InstallReportOSDriverRun describes one WinPE DISM /Add-Driver attempt for an OS driver pack.
+type InstallReportOSDriverRun struct {
+	Pack     string `json:"pack"`
+	Status   string `json:"status"` // "ok", "error", "missing"
+	ExitCode int    `json:"exit_code"`
+}
+
 // InstallReportDetail holds the structured payload collected on first OS boot.
 type InstallReportDetail struct {
 	Drivers        []InstallReportDriver         `json:"drivers,omitempty"`
 	ProblemDevices []InstallReportProblemDevice  `json:"problem_devices,omitempty"`
 	SetupErrLog    string                        `json:"setuperr_log,omitempty"`
+	OSDriversLog   string                        `json:"os_drivers_log,omitempty"`
+	OSDriverRuns   []InstallReportOSDriverRun    `json:"os_driver_runs,omitempty"`
 	Hardware       *InstallReportHardware        `json:"hardware,omitempty"`
 	Software       []InstallReportSoftwareResult `json:"software,omitempty"`
+}
+
+// HasOSDriverErrors reports whether any recorded WinPE OS driver pack installation failed.
+func (d InstallReportDetail) HasOSDriverErrors() bool {
+	for _, r := range d.OSDriverRuns {
+		if r.Status != "ok" {
+			return true
+		}
+	}
+	return false
 }
 
 var benignSetupErrSubstrings = []string{

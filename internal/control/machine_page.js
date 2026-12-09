@@ -99,6 +99,7 @@
       var downloadEl = reportPanel.querySelector('[data-report-download]');
       var problemsCountEl = reportPanel.querySelector('[data-report-count="problems"]');
       var driversCountEl = reportPanel.querySelector('[data-report-count="drivers"]');
+      var driversDotEl = reportPanel.querySelector('[data-report-drivers-dot]');
       var logDotEl = reportPanel.querySelector('[data-report-log-dot]');
       var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
       var hardwarePanel = reportPanel.querySelector('[data-report-panel="hardware"]');
@@ -134,7 +135,15 @@
         gpu: reportPanel.getAttribute('data-i18n-gpu') || 'Graphics',
         battery: reportPanel.getAttribute('data-i18n-battery') || 'Battery',
         nics: reportPanel.getAttribute('data-i18n-nics') || 'Network adapters',
-        noHardware: reportPanel.getAttribute('data-i18n-no-hardware') || 'Hardware details were not reported.'
+        noHardware: reportPanel.getAttribute('data-i18n-no-hardware') || 'Hardware details were not reported.',
+        drvRunsTitle: reportPanel.getAttribute('data-i18n-drv-runs-title') || 'OS driver pack installation (WinPE · DISM)',
+        drvPack: reportPanel.getAttribute('data-i18n-drv-pack') || 'Pack',
+        drvCode: reportPanel.getAttribute('data-i18n-drv-code') || 'DISM code',
+        drvOk: reportPanel.getAttribute('data-i18n-drv-ok') || 'Installed',
+        drvErr: reportPanel.getAttribute('data-i18n-drv-err') || 'Error',
+        drvMissing: reportPanel.getAttribute('data-i18n-drv-missing') || 'Folder not found',
+        drvLogShow: reportPanel.getAttribute('data-i18n-drv-log-show') || 'Show omb-drivers.log',
+        drvLogHide: reportPanel.getAttribute('data-i18n-drv-log-hide') || 'Hide omb-drivers.log'
       };
 
       var reportCache = {};
@@ -193,8 +202,70 @@
         problemsPanel.appendChild(wrap);
       }
 
-      function renderDrivers(drivers) {
+      if (driversPanel) {
+        driversPanel.addEventListener('click', function(ev) {
+          var btn = ev.target.closest('[data-toggle-drivers-log]');
+          if (!btn) return;
+          var pre = driversPanel.querySelector('[data-drivers-log-pre]');
+          if (!pre) return;
+          pre.hidden = !pre.hidden;
+          btn.textContent = pre.hidden ? i18n.drvLogShow : i18n.drvLogHide;
+        });
+      }
+
+      function renderDrivers(drivers, osDriverRuns, osDriversLog) {
         driversPanel.replaceChildren();
+        var runs = Array.isArray(osDriverRuns) ? osDriverRuns : [];
+        var drvLog = osDriversLog || '';
+        var hasRunErr = runs.some(function(r) { return r && r.status !== 'ok'; });
+        if (runs.length || drvLog) {
+          var head = el('div', 'install-report-subhead');
+          head.appendChild(el('h3', '', i18n.drvRunsTitle));
+          if (drvLog) {
+            var toggleBtn = el('button', 'btn btn-sm', hasRunErr ? i18n.drvLogHide : i18n.drvLogShow);
+            toggleBtn.type = 'button';
+            toggleBtn.setAttribute('data-toggle-drivers-log', '');
+            head.appendChild(toggleBtn);
+          }
+          driversPanel.appendChild(head);
+          if (runs.length) {
+            var rWrap = el('div', 'table-wrap');
+            var rTable = el('table', 'install-report-table');
+            var rThead = document.createElement('thead');
+            var rHtr = document.createElement('tr');
+            [i18n.drvPack, i18n.status, i18n.drvCode].forEach(function(h) {
+              rHtr.appendChild(el('th', '', h));
+            });
+            rThead.appendChild(rHtr);
+            rTable.appendChild(rThead);
+            var rTbody = document.createElement('tbody');
+            runs.forEach(function(r) {
+              var tr = document.createElement('tr');
+              tr.appendChild(dashCell(r.pack, 'mono'));
+              var stTd = document.createElement('td');
+              if (r.status === 'ok') {
+                stTd.appendChild(el('span', 'pill pill-ok', i18n.drvOk));
+              } else if (r.status === 'missing') {
+                stTd.appendChild(el('span', 'pill pill-bad', i18n.drvMissing));
+              } else {
+                stTd.appendChild(el('span', 'pill pill-bad', i18n.drvErr));
+              }
+              tr.appendChild(stTd);
+              tr.appendChild(el('td', 'mono', String(r.exit_code != null ? r.exit_code : 0)));
+              rTbody.appendChild(tr);
+            });
+            rTable.appendChild(rTbody);
+            rWrap.appendChild(rTable);
+            driversPanel.appendChild(rWrap);
+          }
+          if (drvLog) {
+            var pre = el('pre', 'install-report-log', drvLog);
+            pre.setAttribute('data-drivers-log-pre', '');
+            pre.hidden = !hasRunErr;
+            driversPanel.appendChild(pre);
+          }
+          driversPanel.appendChild(el('div', 'install-report-section-gap'));
+        }
         if (!drivers || !drivers.length) {
           driversPanel.appendChild(el('p', 'muted', i18n.noDrivers));
           return;
@@ -419,6 +490,9 @@
         var detail = data.detail || {};
         var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
         var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
+        var osDriverRuns = Array.isArray(detail.os_driver_runs) ? detail.os_driver_runs : [];
+        var osDriversLog = detail.os_drivers_log || '';
+        var hasDriverRunErr = osDriverRuns.some(function(r) { return r && r.status !== 'ok'; });
         var logText = detail.setuperr_log || '';
         var hasSetupErr = Boolean(data.has_setup_err);
         var isUbuntuOnly = data.os_kind === 'ubuntu' && !problems.length && !drivers.length && !logText;
@@ -441,6 +515,10 @@
         if (driversCountEl) {
           driversCountEl.textContent = String(drivers.length);
         }
+        if (driversDotEl) {
+          driversDotEl.hidden = !osDriverRuns.length;
+          driversDotEl.className = 'dot ' + (hasDriverRunErr ? 'dot-error' : 'dot-ok');
+        }
         if (logDotEl) {
           logDotEl.className = 'dot ' + (hasSetupErr ? 'dot-error' : 'dot-ok');
         }
@@ -454,7 +532,7 @@
         } else {
           renderProblems(problems);
           renderHardware(data.hardware || null);
-          renderDrivers(drivers);
+          renderDrivers(drivers, osDriverRuns, osDriversLog);
           renderLog(logText, hasSetupErr);
           switchReportTab(activeTab);
         }

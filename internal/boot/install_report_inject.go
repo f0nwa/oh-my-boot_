@@ -28,6 +28,15 @@ try {
     $e = [string]$raw
   }
 } catch {}
+$df = Join-Path $env:WINDIR 'Panther\omb-drivers.log'
+$dl = ''
+try {
+  if (Test-Path $df) {
+    $rawD = Get-Content $df -Raw -EA 0
+    if ($rawD -and $rawD.Length -gt 16384) { $rawD = $rawD.Substring($rawD.Length - 16384) }
+    $dl = [string]$rawD
+  }
+} catch {}
 $bios = Get-CimInstance Win32_BIOS -EA 0
 $sn = [string]$bios.SerialNumber
 $biosObj = $null
@@ -405,6 +414,7 @@ $payload = @{
   d  = $d
   u  = $u
   e  = $e
+  dl = $dl
   hw = $hw
   sw = $swResults
 }

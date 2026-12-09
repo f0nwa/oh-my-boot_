@@ -140,13 +140,13 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				t.Fatalf("empty driver paths modified %s", baseName)
 			}
 
-			out := injectWindowsOSDriverPaths(raw, paths)
+			out := injectWindowsOSDriverPathsWithReport(raw, paths, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff")
 			if err := xml.Unmarshal(out, new(any)); err != nil {
 				t.Fatalf("injected %s is not valid XML: %v", baseName, err)
 			}
 
 			// Idempotent on second pe.cmd injection pass.
-			if out2 := injectPECmdOSDrivers(out, paths); !bytes.Equal(out2, out) {
+			if out2 := injectPECmdOSDrivers(out, paths, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff"); !bytes.Equal(out2, out) {
 				t.Fatalf("injectPECmdOSDrivers is not idempotent on %s", baseName)
 			}
 
@@ -252,6 +252,7 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 			for _, want := range []string{
 				`call :add ^"Y:\os-drivers\_common^"`,
 				`call :add ^"Y:\os-drivers\Lenovo_E14_intel^"`,
+				`set ^"OMB_URL=http://198.51.100.10:8080/boot/os-drivers-report?mac=aa:bb:cc:dd:ee:ff^"`,
 				`dism.exe /Add-Driver /Image:W:\ /Driver:^"^%~1^" /Recurse ^>^>W:\Windows\Panther\omb-drivers.log 2^>^&1`,
 			} {
 				if !strings.Contains(joined, want) {
@@ -259,5 +260,34 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseOSDriversLog(t *testing.T) {
+	log := strings.Join([]string{
+		`[OMB] Adding drivers: Y:\os-drivers\_common`,
+		`The operation completed successfully.`,
+		`[OMB] Exit code: 0`,
+		`[OMB] Adding drivers: Y:\os-drivers\Lenovo_E14_intel`,
+		`Error: 2`,
+		`[OMB] Exit code: 2`,
+		`[OMB] Missing folder: Y:\os-drivers\Missing_Pack`,
+	}, "\n")
+	runs := parseOSDriversLog(log)
+	if len(runs) != 3 {
+		t.Fatalf("expected 3 runs, got %+v", runs)
+	}
+	if runs[0].Pack != "_common" || runs[0].Status != "ok" || runs[0].ExitCode != 0 {
+		t.Fatalf("unexpected run 0: %+v", runs[0])
+	}
+	if runs[1].Pack != "Lenovo_E14_intel" || runs[1].Status != "error" || runs[1].ExitCode != 2 {
+		t.Fatalf("unexpected run 1: %+v", runs[1])
+	}
+	if runs[2].Pack != "Missing_Pack" || runs[2].Status != "missing" || runs[2].ExitCode != 2 {
+		t.Fatalf("unexpected run 2: %+v", runs[2])
+	}
+	detail := InstallReportDetail{OSDriverRuns: runs}
+	if !detail.HasOSDriverErrors() {
+		t.Fatal("expected HasOSDriverErrors() = true")
 	}
 }

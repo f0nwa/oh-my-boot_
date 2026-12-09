@@ -291,6 +291,36 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 			}
 			continue
 		}
+		if e.Kind == "os_drivers_run" {
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				pack := strings.TrimSpace(q.Get("pack"))
+				status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				code := strings.TrimSpace(q.Get("code"))
+				if pack != "" {
+					step := machineStep{At: e.At, Stage: "WinPE"}
+					switch status {
+					case "ok":
+						step.Text = "Драйверы ОС установлены"
+						step.Raw = pack + " · OK"
+					case "missing":
+						step.Text = "Папка драйверов ОС не найдена"
+						step.Raw = pack
+						step.Failed = true
+					default:
+						step.Text = "Ошибка установки драйверов ОС"
+						if code != "" {
+							step.Raw = pack + " · exit " + code
+						} else {
+							step.Raw = pack
+						}
+						step.Failed = true
+					}
+					steps = append(steps, step)
+				}
+			}
+			continue
+		}
 		ip := eventIP(e.RemoteAddr)
 		if e.Kind == "ubuntu_install" {
 			if info, ok := parseUbuntuReportEvent(e); ok {

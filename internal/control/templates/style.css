@@ -1995,6 +1995,9 @@ button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--
 .install-report-table th,.install-report-table td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .install-report-table td.mono{word-break:break-all}
 .install-report-log{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-word;margin:0;max-height:56vh;overflow:auto}
+.install-report-subhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 8px}
+.install-report-subhead h3{margin:0;font-size:12.5px;font-weight:600}
+.install-report-section-gap{margin-top:14px}
 .install-report-foot{margin:14px 0 0}
 .lib-table th,.lib-table td{vertical-align:middle}
 .lib-table .col-check{text-align:center}

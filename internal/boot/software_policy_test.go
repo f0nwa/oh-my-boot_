@@ -75,6 +75,7 @@ func TestSoftwarePolicyManifestFileAndReportSummary(t *testing.T) {
 	if err := tokStore.CreateInstallReportToken(context.Background(), InstallReportToken{
 		TokenHash:      tokHash,
 		MAC:            "aa:bb:cc:dd:ee:01",
+		MachineKey:     "uuid:11111111-2222-3333-4444-555555555555",
 		InstallationID: 42,
 		OSKind:         InstallReportOSWindows,
 		CreatedAt:      now,
@@ -83,8 +84,9 @@ func TestSoftwarePolicyManifestFileAndReportSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var recorded []Event
 	transfers := NewTransfers()
-	h, err := NewDynamicHandlerWithTransfers(assetsDir, pub, nil, "", transfers)
+	h, err := NewDynamicHandlerWithTransfers(assetsDir, pub, func(e Event) { recorded = append(recorded, e) }, "", transfers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,13 +116,35 @@ func TestSoftwarePolicyManifestFileAndReportSummary(t *testing.T) {
 		t.Fatalf("unexpected manifest: %+v", man)
 	}
 
-	// 5. File download with token -> 200
+	// 5. File download with token -> 200 and accurate byte/status/machine_key event
 	reqFile := httptest.NewRequest(http.MethodGet, "/boot/software/file/7zip-x64/7z.msi?token="+rawTok, nil)
 	reqFile.RemoteAddr = "192.0.2.50:12345"
 	recFile := httptest.NewRecorder()
 	h.ServeHTTP(recFile, reqFile)
 	if recFile.Code != http.StatusOK || recFile.Body.String() != string(payload) {
 		t.Fatalf("file download status=%d body=%q", recFile.Code, recFile.Body.String())
+	}
+	if len(recorded) != 1 || recorded[0].Kind != "software" || recorded[0].Status != http.StatusOK ||
+		recorded[0].Bytes != int64(len(payload)) || recorded[0].Size != int64(len(payload)) ||
+		recorded[0].MachineKey != "uuid:11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("unexpected software download event: %+v", recorded)
+	}
+
+	// 5b. Live per-package status report does not consume token and records software_run
+	reqSwRep := httptest.NewRequest(http.MethodPost, "/boot/software/report?token="+rawTok+"&slug=7zip-x64&context=system&status=installed&code=0", nil)
+	reqSwRep.RemoteAddr = "192.0.2.50:12345"
+	recSwRep := httptest.NewRecorder()
+	h.ServeHTTP(recSwRep, reqSwRep)
+	if recSwRep.Code != http.StatusNoContent {
+		t.Fatalf("software report status=%d body=%s", recSwRep.Code, recSwRep.Body.String())
+	}
+	if len(recorded) != 2 || recorded[1].Kind != "software_run" ||
+		recorded[1].MachineKey != "uuid:11111111-2222-3333-4444-555555555555" ||
+		!strings.Contains(recorded[1].Path, "slug=7zip-x64") ||
+		!strings.Contains(recorded[1].Path, "status=installed") ||
+		!strings.Contains(recorded[1].Path, "code=0") ||
+		!strings.Contains(recorded[1].Path, "installation=42") {
+		t.Fatalf("unexpected software_run event: %+v", recorded)
 	}
 
 	// 6. POST /boot/install-report with software results consumes token and populates summary

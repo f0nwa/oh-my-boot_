@@ -296,6 +296,14 @@ try {
     if ($kv -like 't=*') { $tok = $kv.Substring(2); break }
   }
   if ($tok) {
+    $reportSw = {
+      param([string]$s, [string]$c, [string]$st, [string]$rc)
+      try {
+        $q = "token=$tok&slug=$([Uri]::EscapeDataString($s))&context=$c&status=$st"
+        if ($rc -ne '') { $q += "&code=$([Uri]::EscapeDataString($rc))" }
+        Invoke-RestMethod -Method Post -TimeoutSec 10 "$baseUrl/boot/software/report?$q" | Out-Null
+      } catch {}
+    }
     $manifest = $null
     foreach ($try in 1..6) {
       try {
@@ -381,9 +389,11 @@ try {
             }
             $swTimer.Stop()
             $swResults += @{ slug = $slug; name = $name; context = 'user'; status = 'staged_for_user'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = $workDir }
+            & $reportSw $slug 'user' 'staged_for_user' ''
           } elseif ($actMode -eq 'copy') {
             $swTimer.Stop()
             $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'copied'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = $workDir }
+            & $reportSw $slug 'system' 'copied' ''
           } else {
             $env:OMB_PKG_DIR = $workDir
             $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $cmdLine) -WorkingDirectory $workDir -PassThru -WindowStyle Hidden
@@ -392,15 +402,19 @@ try {
             if (-not $exited) {
               try { $proc.Kill() } catch {}
               $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'failed'; exit_code = -1; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "timeout after ${timeoutSec}s" }
+              & $reportSw $slug 'system' 'failed' '-1'
             } elseif ($okCodes -contains $proc.ExitCode) {
               $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'installed'; exit_code = $proc.ExitCode; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "exit $($proc.ExitCode)" }
+              & $reportSw $slug 'system' 'installed' ([string]$proc.ExitCode)
             } else {
               $swResults += @{ slug = $slug; name = $name; context = 'system'; status = 'failed'; exit_code = $proc.ExitCode; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = "exit $($proc.ExitCode)" }
+              & $reportSw $slug 'system' 'failed' ([string]$proc.ExitCode)
             }
           }
         } catch {
           $swTimer.Stop()
           $swResults += @{ slug = $slug; name = $name; context = $ctxMode; status = 'failed'; duration_ms = [int64]$swTimer.ElapsedMilliseconds; message = [string]$_.Exception.Message }
+          & $reportSw $slug $ctxMode 'failed' ''
         } finally {
           if ($cleanupWork -and $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force -EA 0 }
         }
@@ -804,6 +818,16 @@ def run_software_packages():
             time.sleep(5)
     if not manifest or not manifest.get("packages"):
         return results
+    def report_sw(slug_val, ctx_val, status_val, code_val=""):
+        try:
+            q = {"token": token, "slug": slug_val, "context": ctx_val, "status": status_val}
+            if code_val != "":
+                q["code"] = str(code_val)
+            req = urllib.request.Request(f"{base_url}/boot/software/report?{urllib.parse.urlencode(q)}", method="POST")
+            with urllib.request.urlopen(req, timeout=10):
+                pass
+        except Exception:
+            pass
     for pkg in manifest["packages"]:
         t0 = time.monotonic()
         slug = str(pkg.get("slug") or "")
@@ -883,12 +907,14 @@ def run_software_packages():
                     os.chmod(work_dir, 0o777)
                     os.chmod(desktop, 0o666)
                 results.append({"slug": slug, "name": name, "context": "user", "status": "staged_for_user", "duration_ms": int((time.monotonic() - t0) * 1000), "message": work_dir})
+                report_sw(slug, "user", "staged_for_user")
             elif act_mode == "copy":
                 if "*" in dest_dir:
                     for target_dir in glob.glob(dest_dir):
                         os.makedirs(target_dir, exist_ok=True)
                         shutil.copytree(work_dir, target_dir, dirs_exist_ok=True)
                 results.append({"slug": slug, "name": name, "context": "system", "status": "copied", "duration_ms": int((time.monotonic() - t0) * 1000), "message": dest_dir or work_dir})
+                report_sw(slug, "system", "copied")
             else:
                 env = os.environ.copy()
                 env["OMB_PKG_DIR"] = work_dir
@@ -896,10 +922,13 @@ def run_software_packages():
                 dur = int((time.monotonic() - t0) * 1000)
                 if proc.returncode in ok_codes:
                     results.append({"slug": slug, "name": name, "context": "system", "status": "installed", "exit_code": proc.returncode, "duration_ms": dur, "message": f"exit {proc.returncode}"})
+                    report_sw(slug, "system", "installed", proc.returncode)
                 else:
                     results.append({"slug": slug, "name": name, "context": "system", "status": "failed", "exit_code": proc.returncode, "duration_ms": dur, "message": f"exit {proc.returncode}"})
+                    report_sw(slug, "system", "failed", proc.returncode)
         except Exception as ex:
             results.append({"slug": slug, "name": name, "context": ctx_mode, "status": "failed", "duration_ms": int((time.monotonic() - t0) * 1000), "message": str(ex)[:280]})
+            report_sw(slug, ctx_mode, "failed")
         finally:
             if cleanup_work:
                 shutil.rmtree(work_dir, ignore_errors=True)

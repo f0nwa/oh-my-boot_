@@ -351,6 +351,66 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 			steps = append(steps, step)
 			continue
 		}
+		if e.Kind == "software" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
+			if fileProblem(e) != "" {
+				installCompleteSteps = append(installCompleteSteps, machineStep{
+					At:     e.At,
+					Stage:  "ПО",
+					Text:   "Ошибка загрузки файла ПО",
+					Raw:    fileName(e.Path),
+					Failed: true,
+				})
+			}
+			continue
+		}
+		if e.Kind == "software_run" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				slug := strings.TrimSpace(q.Get("slug"))
+				label := strings.TrimSpace(q.Get("name"))
+				if label == "" {
+					label = slug
+				}
+				status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				code := strings.TrimSpace(q.Get("code"))
+				if label != "" {
+					step := machineStep{
+						At:         e.At,
+						Stage:      "ПО",
+						installKey: installCompleteInstallationKey(e.Path),
+					}
+					switch status {
+					case "installed":
+						step.Text = "Пакет ПО установлен"
+						if code != "" {
+							step.Raw = label + " · exit " + code
+						} else {
+							step.Raw = label
+						}
+					case "copied":
+						step.Text = "Файлы ПО скопированы"
+						step.Raw = label
+					case "staged_for_user":
+						step.Text = "ПО подготовлено для входа"
+						step.Raw = label
+					default:
+						step.Text = "Ошибка установки ПО"
+						if code != "" {
+							step.Raw = label + " · exit " + code
+						} else {
+							step.Raw = label
+						}
+						step.Failed = true
+					}
+					installCompleteSteps = append(installCompleteSteps, step)
+				}
+			}
+			continue
+		}
 		if e.Kind == "install_complete" {
 			recordIP(e.At, ip)
 			recordSeen(e.At)
@@ -488,7 +548,7 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 					continue
 				}
 				for _, st := range sessions[i].Steps {
-					if st.installKey == cs.installKey && !st.installComplete {
+					if st.installKey == cs.installKey && !st.installComplete && st.Stage != "ПО" {
 						target = i
 						break
 					}

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -396,22 +398,100 @@ func handleSoftwareFile(publisher *Publisher, transfers *Transfers, record func(
 			return
 		}
 		transferPath := "/boot/software/file/" + slug + "/" + rel
-		tid, live := transfers.start(transferPath, r.RemoteAddr, info.Size())
+		tid, live := transfers.startWithCancel(transferPath, r.RemoteAddr, info.Size(), cancelWriterDeadline(w))
 		defer transfers.finish(tid)
 		w.Header().Set("Cache-Control", "no-store")
+		dw := &idleDeadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w), idle: assetWriteIdleTimeout}
+		sw := &statusWriter{ResponseWriter: dw}
 		cf := countingFile{File: f, sent: &live.sent, lastActivity: &live.lastActivity, canceled: &live.canceled}
-		http.ServeContent(w, r, filepath.Base(diskPath), info.ModTime(), cf)
+		http.ServeContent(sw, r, filepath.Base(diskPath), info.ModTime(), cf)
 		if record != nil {
-			record(Event{
+			ev := Event{
 				Kind:       "software",
 				Path:       transferPath,
 				RemoteAddr: r.RemoteAddr,
 				MAC:        tok.MAC,
+				MachineKey: tok.MachineKey,
+				At:         time.Now().UTC(),
+				Status:     sw.status,
+				Bytes:      sw.bytes,
+			}
+			if r.Method == http.MethodGet {
+				ev.Size = info.Size()
+			}
+			record(ev)
+		}
+	}
+}
+
+func handleSoftwareReport(publisher *Publisher, record func(Event)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !publisher.Access().Allows(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		tok, ok := peekSoftwareToken(r, publisher)
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		slug := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("slug")))
+		if !validSoftwareSlug(slug) {
+			http.Error(w, "invalid slug", http.StatusBadRequest)
+			return
+		}
+		status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+		switch status {
+		case "installed", "copied", "staged_for_user", "failed":
+		default:
+			status = "failed"
+		}
+		ctxMode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("context")))
+		if ctxMode != SoftwareContextUser {
+			ctxMode = SoftwareContextSystem
+		}
+		code := strings.TrimSpace(r.URL.Query().Get("code"))
+		if code != "" {
+			if _, err := strconv.Atoi(code); err != nil {
+				code = ""
+			}
+		}
+		pkgName := slug
+		for _, p := range publisher.Software().ManifestForInstallation(tok.InstallationID, "").Packages {
+			if p.Slug == slug && strings.TrimSpace(p.Name) != "" {
+				pkgName = strings.TrimSpace(p.Name)
+				break
+			}
+		}
+		if record != nil {
+			q := url.Values{}
+			q.Set("slug", slug)
+			if pkgName != "" && pkgName != slug {
+				q.Set("name", pkgName)
+			}
+			q.Set("context", ctxMode)
+			q.Set("status", status)
+			if code != "" {
+				q.Set("code", code)
+			}
+			if tok.InstallationID > 0 {
+				q.Set("installation", strconv.FormatInt(tok.InstallationID, 10))
+			}
+			record(Event{
+				Kind:       "software_run",
+				Path:       "/boot/software/report?" + q.Encode(),
+				RemoteAddr: r.RemoteAddr,
+				MAC:        tok.MAC,
+				MachineKey: tok.MachineKey,
 				At:         time.Now().UTC(),
 				Status:     http.StatusOK,
-				Bytes:      live.sent.Load(),
-				Size:       info.Size(),
 			})
 		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

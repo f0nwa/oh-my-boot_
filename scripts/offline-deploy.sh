@@ -386,8 +386,18 @@ control_cert_dir() {
     fi
 }
 
+running_inside_omb_update() {
+    [[ ${OMB_UPDATE_PROGRESS:-} == 1 ]] && return 0
+    [[ -r /proc/self/cgroup ]] && grep -q 'omb-update\.service' /proc/self/cgroup 2>/dev/null
+}
+
 migrate_var_lib_omb_layout() {
-    systemctl stop omb-update.service 2>/dev/null || true
+    # Never stop omb-update.service when invoked from inside omb-update.service (web UI updates),
+    # because systemd will SIGTERM this script's own cgroup mid-upgrade. Only stop it from CLI
+    # when a legacy /var/lib/omb-update directory actually needs to be moved.
+    if [[ -d /var/lib/omb-update && ! -L /var/lib/omb-update ]] && ! running_inside_omb_update; then
+        systemctl stop omb-update.service 2>/dev/null || true
+    fi
     install -d -m 0755 -o root -g root /var/lib/omb
     chown root:root /var/lib/omb
     chmod 0755 /var/lib/omb

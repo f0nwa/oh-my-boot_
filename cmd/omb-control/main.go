@@ -115,6 +115,7 @@ func main() {
 		SMB:               agentClient,
 		NFS:               agentClient,
 		LocalMounts:       agentClient,
+		DataRelocate:      agentClient,
 		WindowsISO:        agentClient,
 		UbuntuISO:         agentClient,
 		WindowsAnswers:    agentClient,
@@ -147,6 +148,9 @@ func main() {
 	}
 	if err := server.SyncOSDriversPolicy(syncCtx); err != nil {
 		log.Printf("OS drivers policy synchronization: %v", err)
+	}
+	if err := server.SyncSoftwarePolicy(syncCtx); err != nil {
+		log.Printf("software policy synchronization: %v", err)
 	}
 	if err := server.SyncMaintenance(syncCtx); err != nil {
 		log.Printf("maintenance synchronization: %v", err)

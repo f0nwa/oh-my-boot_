@@ -119,6 +119,11 @@ func (r *Recorder) persist(event Event) {
 	if event.MAC == "" && r.lookupMAC != nil {
 		event.MAC = r.lookupMAC(remoteIP(event.RemoteAddr))
 	}
+	if event.MachineKey == "" && event.MAC != "" {
+		if m, ok := NormalizeMAC(event.MAC); ok {
+			event.MachineKey = "mac:" + m
+		}
+	}
 	if r.store == nil {
 		r.logFallback(event, nil)
 		return

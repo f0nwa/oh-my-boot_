@@ -1,0 +1,4 @@
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS bios_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_disk_health BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_battery BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE;

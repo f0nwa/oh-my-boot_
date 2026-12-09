@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"omb/internal/boot"
 )
 
 // The machine list as a CSV file: download it, change it in Excel or a text
@@ -27,20 +29,21 @@ const (
 )
 
 // machineCSVHeader is the column order of the exported file.
-var machineCSVHeader = []string{"MAC", "Имя", "Имя хоста", "Производитель", "Модель", "Серийный номер", "UUID", "Заметка", "Впервые", "Последний раз"}
+var machineCSVHeader = []string{"MAC", "Имя", "Имя хоста", "Производитель", "Модель", "Серийный номер", "UUID", "CPU", "RAM", "Накопители", "Видеокарта", "Заметка", "Впервые", "Последний раз"}
 
 // machineCSVColumns maps column titles a file may use to the fields that can
 // be loaded. Titles are compared in lower case, in Russian or English.
 var machineCSVColumns = func() map[string]string {
 	columns := map[string]string{
 		"mac": "mac", "mac address": "mac", "mac-address": "mac",
+		"uuid":         "uuid",
 		"name":         "name",
 		"manufacturer": "manufacturer", "maker": "manufacturer", "vendor": "manufacturer",
 		"model": "product", "product": "product",
 		"note": "note", "comment": "note",
 	}
 	// The titles of the exported file, as shown in the interface.
-	for title, field := range map[string]string{"MAC-адрес": "mac", "Имя": "name", "Производитель": "manufacturer", "Модель": "product", "Заметка": "note", "Комментарий": "note"} {
+	for title, field := range map[string]string{"MAC-адрес": "mac", "UUID": "uuid", "Имя": "name", "Производитель": "manufacturer", "Модель": "product", "Заметка": "note", "Комментарий": "note"} {
 		columns[strings.ToLower(title)] = field
 	}
 	return columns
@@ -95,7 +98,8 @@ func (s *Server) machinesCSV(w http.ResponseWriter, r *http.Request) {
 		if row.Manual {
 			last = ""
 		}
-		_ = out.Write([]string{row.MAC, csvSafe(row.Name), csvSafe(row.OSHostname), csvSafe(row.Maker()), csvSafe(row.Model()), csvSafe(row.Serial), csvSafe(row.UUID), csvSafe(row.Note), stamp(row.FirstSeen), last})
+		cpu, ram, storage, gpu := formatHardwareCSV(row.Hardware, lang)
+		_ = out.Write([]string{row.MAC, csvSafe(row.Name), csvSafe(row.OSHostname), csvSafe(row.Maker()), csvSafe(row.Model()), csvSafe(row.Serial), csvSafe(row.UUID), csvSafe(cpu), csvSafe(ram), csvSafe(storage), csvSafe(gpu), csvSafe(row.Note), stamp(row.FirstSeen), last})
 	}
 	out.Flush()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -108,6 +112,7 @@ func (s *Server) machinesCSV(w http.ResponseWriter, r *http.Request) {
 type machineImportRow struct {
 	Line   int
 	MAC    string
+	UUID   string
 	Fields map[string]string
 }
 
@@ -182,13 +187,17 @@ func parseMachineCSV(data []byte) (machineImportFile, error) {
 			return file, fmt.Errorf("В файле больше %d строк", maxMachineCSVRows)
 		}
 		row := machineImportRow{Line: line, Fields: map[string]string{}}
-		rawMAC, bad := "", ""
+		rawMAC, rawUUID, bad := "", "", ""
 		for i, cell := range record {
 			if i >= len(columns) || columns[i] == "" {
 				continue
 			}
 			if columns[i] == "mac" {
 				rawMAC = cell
+				continue
+			}
+			if columns[i] == "uuid" {
+				rawUUID = cell
 				continue
 			}
 			value, ok := cleanMachineText(csvUnsafe(cell), machineFieldLimits[columns[i]])
@@ -198,16 +207,22 @@ func parseMachineCSV(data []byte) (machineImportFile, error) {
 			row.Fields[columns[i]] = value
 		}
 		mac, ok := parseMAC(rawMAC)
+		normUUID := boot.NormalizeSMBIOSUUID(csvUnsafe(rawUUID))
+		dedupKey := mac
+		if normUUID != "" {
+			dedupKey = "uuid:" + normUUID
+		}
 		switch {
 		case !ok:
 			file.Errors = append(file.Errors, machineImportError{Line: line, Text: "неверный MAC-адрес", Value: rawMAC})
-		case seen[mac] > 0:
-			file.Errors = append(file.Errors, machineImportError{Line: line, Text: fmt.Sprintf("MAC уже был в строке %d", seen[mac]), Value: rawMAC})
+		case seen[dedupKey] > 0:
+			file.Errors = append(file.Errors, machineImportError{Line: line, Text: fmt.Sprintf("MAC уже был в строке %d", seen[dedupKey]), Value: rawMAC})
 		case bad != "":
 			file.Errors = append(file.Errors, machineImportError{Line: line, Text: "слишком длинный текст или недопустимые символы", Value: shorten(bad, 40)})
 		default:
 			row.MAC = mac
-			seen[mac] = line
+			row.UUID = normUUID
+			seen[dedupKey] = line
 			file.Rows = append(file.Rows, row)
 		}
 	}
@@ -226,7 +241,9 @@ func shorten(v string, n int) string {
 // the values it will have afterwards, Before what it has now.
 type machineImportChange struct {
 	Line         int
+	MachineID    int64
 	MAC          string
+	UUID         string
 	Add          bool
 	Edit, Before MachineEdit
 	Fields       []string // changed fields: name, manufacturer, product, note
@@ -259,15 +276,40 @@ type machineImportPlan struct {
 // reported» and clears a person's override.
 func planMachineImport(file machineImportFile, book []MachineInfo) machineImportPlan {
 	plan := machineImportPlan{Errors: file.Errors, Ignored: file.Ignored}
-	known := make(map[string]MachineInfo, len(book))
+	byUUID := make(map[string]MachineInfo, len(book))
+	byMAC := make(map[string][]MachineInfo, len(book))
 	for _, m := range book {
-		known[m.MAC] = m
+		if u := boot.NormalizeSMBIOSUUID(m.UUID); u != "" {
+			byUUID[u] = m
+		}
+		if m.MAC != "" {
+			byMAC[m.MAC] = append(byMAC[m.MAC], m)
+		}
 	}
 	for _, row := range file.Rows {
-		m, ok := known[row.MAC]
+		var m MachineInfo
+		var ok bool
+		if row.UUID != "" {
+			m, ok = byUUID[row.UUID]
+		}
+		if !ok {
+			matches := byMAC[row.MAC]
+			switch len(matches) {
+			case 1:
+				m, ok = matches[0], true
+			case 0:
+			default:
+				plan.Errors = append(plan.Errors, machineImportError{
+					Line:  row.Line,
+					Text:  "общий MAC у нескольких машин, укажите UUID",
+					Value: row.MAC,
+				})
+				continue
+			}
+		}
 		if !ok {
 			plan.Adds++
-			plan.Items = append(plan.Items, machineImportChange{Line: row.Line, MAC: row.MAC, Add: true, Edit: MachineEdit{Name: row.Fields["name"], Manufacturer: row.Fields["manufacturer"], Product: row.Fields["product"], Note: row.Fields["note"]}})
+			plan.Items = append(plan.Items, machineImportChange{Line: row.Line, MAC: row.MAC, UUID: row.UUID, Add: true, Edit: MachineEdit{Name: row.Fields["name"], Manufacturer: row.Fields["manufacturer"], Product: row.Fields["product"], Note: row.Fields["note"]}})
 			continue
 		}
 		before := MachineEdit{Name: m.Name, Note: m.Note, Manufacturer: m.ManufacturerOverride, Product: m.ProductOverride}
@@ -289,7 +331,7 @@ func planMachineImport(file machineImportFile, book []MachineInfo) machineImport
 		}
 		after.Manufacturer = override(row.Fields["manufacturer"], m.Manufacturer, before.Manufacturer)
 		after.Product = override(row.Fields["product"], m.Product, before.Product)
-		change := machineImportChange{Line: row.Line, MAC: row.MAC, Edit: after, Before: before, Reported: m}
+		change := machineImportChange{Line: row.Line, MachineID: m.ID, MAC: row.MAC, UUID: row.UUID, Edit: after, Before: before, Reported: m}
 		for _, f := range []struct {
 			name      string
 			old, next string

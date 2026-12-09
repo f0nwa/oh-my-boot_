@@ -83,10 +83,12 @@ foreach ($name in 'PK','KEK','db','dbx') {
 
 **Добавление и замена `db` — разные операции.** При добавлении (*Append*) старые записи остаются, и база становится `ключи Windows + ключи производителя + наш сертификат`. При замене (*Replace*) прошивка получает переданный набор вместо прежнего: если в нём только наш сертификат, Windows может перестать загружаться. Флаг `-AppendWrite` у `Set-SecureBootUEFI` задаёт добавление, но сам по себе не даёт права менять защищённую переменную: в рабочем режиме требуется аутентифицированное обновление или разрешённое действие через интерфейс прошивки. [UEFI: обновление `db`](https://uefi.org/specs/UEFI/2.10/32_Secure_Boot_and_Driver_Signing.html), [Microsoft: `-AppendWrite`](https://learn.microsoft.com/en-us/powershell/module/secureboot/set-securebootuefi).
 
-| Производитель | Что подтверждено документацией | Что ещё проверяем на нашей модели |
+| Производитель | Что подтверждено документацией / проверками | Что ещё проверяем |
 |---|---|---|
 | Dell | В руководствах некоторых Latitude есть `Append from File` и `Replace from File`; при отключении `Custom Mode` внесённые изменения сбрасываются | Названия пунктов, формат файла сертификата и сохранение записей после перезагрузки |
-| Lenovo | Lenovo описывает изменение Secure Boot `db` для собственных загрузчиков, `Custom Mode` и `Restore Factory Keys`; восстановление заводских ключей стирает изменения | Есть ли добавление без замены именно на наших ThinkPad и как оно работает в данной версии BIOS |
+| Lenovo (ThinkPad) | **Проверено на реальном ThinkPad 07.12.2026:** `Security → Secure Boot → Key Management → Authorized Signature Database (DB) → Enroll DB` → выбор FAT32-флешки → `omb-secureboot.cer` (не `._omb-secureboot.cer` после macOS). Включать `Custom Mode` заранее не нужно; операция добавляет ключ без замены заводских записей; диалог **GUID Setting** (`SignatureOwner GUID`) принимает пустой `Enter`; после `F10` сетевая загрузка с включённым Secure Boot проходит успешно. `Restore Factory Keys` стирает добавленный ключ | Проверить при необходимости другие линейки (ThinkCentre) и сохранность BitLocker |
+
+**Зачем Lenovo ThinkPad спрашивает `GUID Setting` (`SignatureOwner GUID`):** по спецификации UEFI каждая запись `EFI_SIGNATURE_DATA` в `db` содержит 16-байтный идентификатор владельца (`SignatureOwner`) и сам сертификат. В файле `.esl` этот GUID уже зашит, а при импорте сырого `.cer` прошивка ThinkPad запрашивает его у оператора (достаточно нажать **Enter** с пустым полем, либо при желании ввести `Owner GUID` из «Система → Сертификаты» / `README.txt` или любой валидный GUID). Это исключительно локальная административная метка в NVRAM: она **не передаётся по сети**, **не участвует в криптографической проверке подписи**, **не влияет на индивидуальную отдачу загрузок в OMB** и **не создаёт коллизий или обхода безопасности** (одинаковый GUID на всех машинах — штатная практика UEFI).
 
 [Пример руководства Dell Latitude](https://www.dell.com/support/manuals/en-us/latitude-15-5590-laptop/latitude_5590_om/secure-boot-screen-options?guid=guid-10e2d556-4d8c-40f5-a192-a95aa791e1a1&lang=en-us), [документ Lenovo ThinkPad о Secure Boot](https://download.lenovo.com/pccbbs/mobiles_pdf/lenovo_thinkpad_x250_bios_security_white_paper.pdf). Эти документы подтверждают возможности **указанных моделей**, но не заменяют проверку меню конкретного Dell или Lenovo.
 
@@ -98,8 +100,7 @@ foreach ($name in 'PK','KEK','db','dbx') {
 - **Двойная подпись (dual-sign):** при активации OMB сохраняет оригиналы управляемых загрузчиков (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) в `/var/lib/omb/agent/secure-boot/originals` и добавляет подпись сертификатом OMB поверх существующих подписей Microsoft и iPXE. Машины с Microsoft UEFI CA и машины с сертификатом OMB в `db` продолжают загружаться одновременно. При отключении сертификата восстанавливаются исходные файлы.
 - **Хранение ключа:** закрытый ключ шифруется AES-256-GCM с помощью `/etc/omb/secrets.key` и хранится только в базе `omb_control`. На стороне агента сохраняются лишь публичные метаданные (`/var/lib/omb/agent/secure-boot/state.json`).
 - **Перевыпуск, переподпись и архив сертификатов:** при перевыпуске (генерации, завершении CSR или импорте новой пары) все управляемые загрузчики TFTP переподписываются автоматически поверх чистых заводских эталонов из `/var/lib/omb/agent/secure-boot/originals` (прежняя подпись OMB не накапливается); на ноутбуках без Microsoft 3rd-party CA потребуется добавить в `db` новый `.cer`. Кнопка «Переподписать все» используется, если загрузчики в `/srv/omb/tftp/` обновились пакетом `.deb`. Прежние сертификаты сохраняются в блоке «Архив сертификатов» (в таблице `omb_control.secure_boot_certs` с зашифрованным ключом) — оттуда можно скачать `.cer`, откатиться на прежний сертификат с автоматической переподписью загрузчиков или безвозвратно удалить запись.
-- **Экспорт для прошивки:** из панели можно скачать публичный сертификат в форматах `.cer` (DER), `.pem` и `.esl` (UEFI `EFI_SIGNATURE_LIST`) для добавления (*Append*) в базу `db` клиентских машин.
-- **Раздел «USB-носители» (`/usb`):** отдаёт лёгкий архив `omb-usb-cert-<short>.zip` (~6 КБ, без образов WinPE и без кэша на сервере) с файлами `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1` и `README.txt`, а также пошаговые инструкции по подготовке FAT32-флешки (MBR или GPT) под Windows, macOS и Linux и добавлению сертификата через меню BIOS для Dell, Lenovo, HP и ASUS/MSI. При заводских `PK`/`KEK` запись в `db` из WinPE/Windows невозможна даже при отключённом Secure Boot — сертификат добавляется вручную операцией *Append* в BIOS.
+- **Экспорт комплекта для флешки:** прямо на странице `Система → Сертификаты` (`/certificates`) можно скачать лёгкий ZIP-комплект `omb-secureboot-kit.zip` (~6 КБ, без образов WinPE и без кэша на сервере) с файлами `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1` и `README.txt`, либо отдельные `.cer`, `.esl` и `.pem` для добавления (*Append*) в базу `db` клиентских машин. При заводских `PK`/`KEK` запись в `db` из WinPE/Windows невозможна даже при отключённом Secure Boot — сертификат добавляется вручную операцией *Append* в BIOS.
 - **Подпись произвольных EFI-файлов из консоли:**
 
 ```bash
@@ -144,9 +145,7 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 | HP | Advanced → Secure Boot Configuration → «Enable MS UEFI CA key» |
 | Microsoft Surface | UEFI → Security → Secure Boot → «Microsoft & 3rd party CA» |
 
-Для ноутбуков в домене этот пункт можно включить из Windows скриптом через SCCM, без захода в BIOS: см. [secure-boot-sccm.md](secure-boot-sccm.md).
-
-Для машин вне домена, с чужой или сломанной Windows, — флешка из панели: она загружается при включённом Secure Boot и включает этот пункт после подтверждения (см. [ниже](#флешка-для-машин-вне-домена)).
+Если включать сторонний Microsoft UEFI CA нежелательно или опции нет, используйте собственный сертификат Secure Boot OMB и лёгкую FAT32-флешку с комплектом из `Система → Сертификаты` (см. [ниже](#подготовка-usb-флешки-с-сертификатом-omb)).
 
 Если такого пункта нет, поищите режим ключей вроде «Factory Keys» или «Restore Factory Keys»: на некоторых моделях стандартный набор уже содержит нужный ключ.
 
@@ -154,28 +153,44 @@ BdsDxe: failed to load Boot0001 "UEFI PXEv4 ..." : Access Denied
 
 **3. Отключить Secure Boot.** Допустимо только для стенда или контролируемого обслуживания: защита на машине выключается целиком, и прошивка перестаёт проверять подписи загрузчиков. После установки Secure Boot нужно включить обратно; Windows с ним загружается. Это не более безопасная альтернатива доверию стороннему CA.
 
-### Флешка для машин вне домена
+### Подготовка USB-флешки с сертификатом OMB
 
-«Библиотека → USB-носители» (или «USB-носитель →» у подготовленного профиля в «Образах ISO»): выберите образ WinPE и загрузчик, справа — итог и «Скачать архив». Панель собирает из WinPE выбранного ISO архив `omb-uefica-<профиль>-<2011|2023>.zip` (около 600 МБ; первая сборка — до минуты, дальше из кэша). Распакуйте его в корень флешки FAT32 (разметка MBR или GPT) и загрузите машину с флешки через меню загрузки (F12). Secure Boot выключать не нужно: WinPE подписан ключом Windows. Собрать новый архив могут оператор и администратор. Наблюдатель может скачать готовый архив.
+Раздел **«Система → Сертификаты» (`/certificates`)** формирует лёгкий ZIP-комплект `omb-secureboot-kit.zip` (~6 КБ, без образов WinPE и без кэша на сервере), а также позволяет скачать отдельные файлы `omb-secureboot.cer`, `omb-secureboot.esl` и `omb-secureboot.pem`. Флешка не загружается как ОС — она нужна только как носитель файла сертификата для меню BIOS.
 
-Что видно на экране (по-английски, раскладка переключается на US):
+**Состав архива:**
 
-- производитель, модель, серийный номер, Secure Boot, состояние пункта, установлен ли пароль BIOS;
-- если пункт выключен — предупреждение о BitLocker и вопрос «Y или N + Enter»;
-- если пароль администратора BIOS установлен (или BIOS отказал без пароля) — ввод пароля, не больше двух попыток, после каждой экран очищается; пароль нигде не сохраняется;
-- после изменения — перезагрузка через 10 секунд; в остальных случаях — «R + Enter» перезагрузка, просто Enter — командная строка.
-
-| Код | Значение |
+| Файл | Назначение |
 |---|---|
-| 20 | пункт включён, перезагрузка (не 0 нарочно: сбой скрипта может оставить 0, а он не должен перезагружать машину) |
-| 10 | уже включён, или Secure Boot не используется (режим BIOS/CSM) |
-| 2 | производитель не Lenovo/Dell/HP или у модели нет такого пункта |
-| 3 | BIOS не принял пароль |
-| 1 | ошибка WMI или сбой скрипта; любой другой код тоже считается ошибкой |
+| `omb-secureboot.cer` | Публичный сертификат (DER) для большинства меню BIOS (Dell, Lenovo, HP) |
+| `omb-secureboot.esl` | Формат UEFI `EFI_SIGNATURE_LIST` с Owner GUID OMB (для прошивок, требующих `.esl`) |
+| `omb-secureboot.pem` | Текстовый PEM для скриптов и аудита |
+| `Check-OMB-SecureBoot.ps1` | Проверка `db` и резервная копия `PK`/`KEK`/`db`/`dbx` (`-Backup`) из-под Windows |
+| `README.txt` | Шпаргалка по записи на флешку FAT32 и добавлению в BIOS по платформам |
 
-Загрузчик самой флешки выбирается при скачивании (это подпись `bootx64.efi` на USB-носителе для его старта при включённом Secure Boot, а не ключ, который будет прописываться в BIOS): **PCA 2011** — загрузчик с ISO, подходит почти всем машинам; **UEFI CA 2023** — `bootmgfw_EX.efi` из `boot.wim` (как делает сценарий Microsoft `Make2023BootableMedia.ps1`), для машин, где загрузчик 2011 уже отозван. Флешка с одним загрузчиком на оба случая невозможна: прошивка запускает только `efi/boot/bootx64.efi`, а Microsoft не подписывает загрузчик Windows двумя ключами сразу.
+**Форматирование флешки (FAT32, MBR или GPT):** прошивка UEFI при выборе файла сертификата из Setup видит только разделы FAT32 (подходит разметка MBR или GPT). Архив нужно распаковать прямо в корень флешки, не создавая лишней вложенной папки.
 
-Ограничения: BitLocker из WinPE приостановить нельзя — после изменения Windows один раз спросит ключ восстановления; логика написана на VBScript (PowerShell в WinPE нет) — если Microsoft уберёт VBScript из WinPE, запасной путь — флешка на PowerShell, собранная через ADK; Dell с WMI — модели с 2018 года. Логика производителей та же, что в [скрипте для SCCM](secure-boot-sccm.md); сценарии с заглушками WMI — `internal/ueficausb/testdata/uefica-tests.cmd` (на Windows, а на Linux через Wine: `UEFICA_WINE=1 wine cmd /c uefica-tests.cmd`).
+- **Windows:**
+  - Проводник: правый клик по флешке → «Форматировать» → Файловая система: **FAT32** → Начать.
+  - Если флешка > 32 ГБ и Проводник не предлагает FAT32, выполните в командной строке от администратора: `diskpart` → `list disk` → `select disk N` → `clean` → `convert gpt` → `create partition primary size=1024` → `format fs=fat32 quick` → `assign`.
+  - Распакуйте ZIP-архив в корень флешки (например, `E:\omb-secureboot.cer`).
+- **macOS:**
+  - «Дисковая утилита»: выберите флешку → «Стереть» → Формат: **MS-DOS (FAT)**, Схема: **GUID (GPT)** или **MBR**.
+  - Или через Терминал: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, затем `unzip omb-secureboot-kit.zip -d /Volumes/OMBUSB/` и безопасно извлеките флешку.
+- **Linux:**
+  - Найдите устройство: `lsblk -o NAME,SIZE,MODEL,TRAN`.
+  - Отформатируйте в FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
+  - Смонтируйте и распакуйте в корень: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-secureboot-kit.zip -d /mnt && sudo umount /mnt`.
+
+**Добавление сертификата в BIOS целевой машины (всегда Append, не Replace):**
+
+При заводских ключах `PK`/`KEK` вписать сертификат OMB в `db` из WinPE или Windows нельзя — даже при отключённом Secure Boot. Перед изменением ключей на машинах с BitLocker сохраните ключ восстановления и сделайте резервную копию `PK`/`KEK`/`db`/`dbx` командой `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1 -Backup`.
+
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` (при выключении `Custom Mode` изменения сбрасываются) → `db` → **Append from File** → `omb-secureboot.cer`. Убедитесь, что `Secure Boot: Enabled`, сохраните и загрузитесь по PXE (`F12`).
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (на части моделей: `Custom Mode` → `db` → **Append**) → выберите флешку и `omb-secureboot.cer` (не `._omb-secureboot.cer`, если флешка готовилась на macOS). В окне **GUID Setting** (`SignatureOwner GUID`) достаточно нажать **Enter**. Не нажимайте **Restore Factory Keys** — это сотрёт добавленный сертификат. Сохраните (`F10`) и выберите PXE (`F12`).
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → пользовательский режим / Import Custom Secure Boot keys → **Append `db`** → `omb-secureboot.cer`. Сохраните настройки и запустите PXE (`F9`).
+- **ASUS / MSI / Прочие UEFI:** Security / Boot → Secure Boot → Key Management → режим **Custom** → Authorized Signatures (`db`) → **Append / Update** → формат `Public Key Certificate` или `EFI Signature List` → выберите `omb-secureboot.cer` или `omb-secureboot.esl`.
+
+После добавления и перезагрузки можно дополнительно проверить наличие сертификата в `db` из-под Windows командой `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1`.
 
 ### Другие причины
 
@@ -219,7 +234,7 @@ Microsoft меняет ключи Secure Boot: на смену **Microsoft Corpo
 - **На сервере с 29.10.2026** установлен [официальный iPXE shim 16.1](https://github.com/ipxe/shim/releases/tag/ipxe-16.1) с подписями Microsoft Corporation UEFI CA 2011 и Microsoft UEFI CA 2023. SHA-256 `5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf`; обе подписи сверены `sbverify --list`. Загружаемые секции и встроенный сертификат iPXE совпали со старым shim. Подписанные проектом iPXE `ipxe.efi` и `snponly.efi` из выпуска v2.0.0 оставлены без изменений.
 - **TFTP и ВМ проверены:** выдаваемые `ipxe-shim.efi` и `snponly-shim.efi` имеют ту же SHA-256 (`5eecca27…`). 01–02.12.2026 на ВМ 950 (`sb-strict-test`, OVMF с включённым Secure Boot, профили собраны `virt-fw-vars` 26.10) подтверждены все три набора ключей `db`: только сторонний **Microsoft UEFI CA 2023** (SHA-256 `72094621…`) — загрузилось меню `oh my boot_`; только сторонний **Microsoft Corporation UEFI CA 2011** (SHA-256 `a6bd6174…`) — загрузилось меню `oh my boot_`; только **Windows** (`win11`) — отказ прошивки `Access Denied`, запроса `snponly.efi` нет, в панели OMB через 30 с показана подсказка «Прошивка отклонила загрузчик».
 - **Подпись Microsoft самостоятельно добавить нельзя.** Её ставят закрытым ключом Microsoft. Если изменить уже подписанный shim, его существующие подписи перестанут подходить. Свою сборку можно подписать собственным ключом, но для первого этапа его публичный сертификат должен быть добавлен в `db` прошивки.
-- **Машинам с Windows-only `db` новый shim не поможет.** В их базе есть ключи Windows, но нет стороннего CA 2011 или 2023. Им нужен пункт в BIOS или [скрипт для SCCM](secure-boot-sccm.md).
+- **Машинам с Windows-only `db` новый shim не поможет.** В их базе есть ключи Windows, но нет стороннего CA 2011 или 2023. Им нужен пункт в BIOS или собственный сертификат Secure Boot OMB в `db`.
 - Двойная подпись нужна машинам, где доверен только сторонний CA 2023. Срок действия сертификата сам по себе не означает отказа прошивки: она сверяет доверие по `db` и запреты по `dbx`.
 
 Два источника файлов и их контрольные суммы закреплены в [инструкции по загрузочным файлам](../deploy/boot-assets/README.md).

@@ -216,6 +216,11 @@
   });
 
   list.addEventListener("dragstart", function (event) {
+    var treeEl = list.closest(".menu-tree");
+    if (treeEl && treeEl.classList.contains("is-selecting")) {
+      event.preventDefault();
+      return;
+    }
     var line = event.target.closest("[data-key], [data-folder-path]");
     if (!line) return;
     showError("");
@@ -449,4 +454,187 @@
     });
     checkForm();
   });
+})();
+
+// Multi-select mode for removing items and folders from the menu draft.
+(function () {
+  var activeCancel = null;
+
+  function initMenuSelect() {
+    activeCancel = null;
+    var tree = document.querySelector(".menu-tree");
+    var list = document.getElementById("menu-items");
+    if (!tree || !list) return;
+    var defaultFoot = tree.querySelector("[data-menu-select-default]");
+    var enterBtn = tree.querySelector("[data-menu-select-enter]");
+    var bar = tree.querySelector("[data-menu-select-bar]");
+    if (!defaultFoot || !enterBtn || !bar) return;
+
+    var countEl = bar.querySelector("[data-menu-select-count]");
+    var inputsBox = bar.querySelector("[data-menu-select-inputs]");
+    var allBtn = bar.querySelector("[data-menu-select-all]");
+    var clearBtn = bar.querySelector("[data-menu-select-clear]");
+    var cancelBtn = bar.querySelector("[data-menu-select-cancel]");
+    var submitBtn = bar.querySelector("[data-menu-select-submit]");
+    var baseLabel = submitBtn ? (submitBtn.dataset.label || submitBtn.textContent) : "";
+
+    var selecting = false;
+    var selected = Object.create(null);
+
+    function getItemLines() {
+      return Array.prototype.slice.call(list.querySelectorAll(".tree-line[data-key]"));
+    }
+
+    function getFolderLines() {
+      return Array.prototype.slice.call(list.querySelectorAll(".tree-line[data-folder-path]"));
+    }
+
+    function folderDescendantKeys(folderPath) {
+      var prefix = folderPath + "/";
+      var keys = [];
+      getItemLines().forEach(function (line) {
+        var f = line.dataset.parentFolder || "";
+        if (f === folderPath || f.indexOf(prefix) === 0) {
+          keys.push(line.dataset.key);
+        }
+      });
+      return keys;
+    }
+
+    function selectedKeys() {
+      return Object.keys(selected);
+    }
+
+    function syncUI() {
+      tree.classList.toggle("is-selecting", selecting);
+      defaultFoot.hidden = selecting;
+      bar.hidden = !selecting;
+
+      getItemLines().forEach(function (line) {
+        var key = line.dataset.key;
+        var on = !!selected[key];
+        line.classList.toggle("is-checked", selecting && on);
+        var cb = line.querySelector("[data-tree-check-item]");
+        if (cb) cb.checked = on;
+      });
+
+      getFolderLines().forEach(function (line) {
+        var path = line.dataset.folderPath;
+        var keys = folderDescendantKeys(path);
+        var cnt = 0;
+        keys.forEach(function (k) { if (selected[k]) cnt++; });
+        var allOn = keys.length > 0 && cnt === keys.length;
+        var partial = cnt > 0 && cnt < keys.length;
+        line.classList.toggle("is-checked", selecting && allOn);
+        line.classList.toggle("is-partial", selecting && partial);
+        var cb = line.querySelector("[data-tree-check-folder]");
+        if (cb) {
+          cb.checked = allOn;
+          cb.indeterminate = partial;
+        }
+      });
+
+      var count = selectedKeys().length;
+      if (countEl) countEl.textContent = String(count);
+      if (submitBtn) {
+        submitBtn.disabled = count === 0;
+        submitBtn.textContent = count > 0 ? baseLabel + " (" + count + ")" : baseLabel;
+      }
+    }
+
+    function enterMode() {
+      if (enterBtn.disabled) return;
+      selecting = true;
+      selected = Object.create(null);
+      activeCancel = exitMode;
+      syncUI();
+    }
+
+    function exitMode() {
+      selecting = false;
+      selected = Object.create(null);
+      if (activeCancel === exitMode) activeCancel = null;
+      syncUI();
+    }
+
+    function toggleItem(key) {
+      if (selected[key]) delete selected[key];
+      else selected[key] = true;
+      syncUI();
+    }
+
+    function toggleFolder(folderPath) {
+      var keys = folderDescendantKeys(folderPath);
+      if (!keys.length) return;
+      var allOn = keys.every(function (k) { return !!selected[k]; });
+      keys.forEach(function (k) {
+        if (allOn) delete selected[k];
+        else selected[k] = true;
+      });
+      syncUI();
+    }
+
+    enterBtn.addEventListener("click", enterMode);
+    if (cancelBtn) cancelBtn.addEventListener("click", exitMode);
+    if (allBtn) {
+      allBtn.addEventListener("click", function () {
+        getItemLines().forEach(function (line) { selected[line.dataset.key] = true; });
+        syncUI();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        selected = Object.create(null);
+        syncUI();
+      });
+    }
+
+    list.addEventListener("click", function (event) {
+      if (!selecting) return;
+      var line = event.target.closest(".tree-line[data-key], .tree-line[data-folder-path]");
+      if (!line) return;
+      if (event.target.matches("[data-tree-check-item], [data-tree-check-folder]")) return;
+      event.preventDefault();
+      if (line.dataset.key) toggleItem(line.dataset.key);
+      else if (line.dataset.folderPath) toggleFolder(line.dataset.folderPath);
+    });
+
+    list.addEventListener("change", function (event) {
+      if (!selecting) return;
+      var target = event.target;
+      if (target.matches("[data-tree-check-item]")) {
+        toggleItem(target.dataset.treeCheckItem);
+      } else if (target.matches("[data-tree-check-folder]")) {
+        toggleFolder(target.dataset.treeCheckFolder);
+      }
+    });
+
+    bar.addEventListener("submit", function (event) {
+      var keys = selectedKeys();
+      if (!keys.length) {
+        event.preventDefault();
+        return;
+      }
+      if (inputsBox) {
+        inputsBox.innerHTML = "";
+        keys.forEach(function (k) {
+          var inp = document.createElement("input");
+          inp.type = "hidden";
+          inp.name = "key";
+          inp.value = k;
+          inputsBox.appendChild(inp);
+        });
+      }
+    });
+
+    syncUI();
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && activeCancel) {
+      activeCancel();
+    }
+  });
+  document.addEventListener("omb:menu-editor-refresh", initMenuSelect);
+  initMenuSelect();
 })();

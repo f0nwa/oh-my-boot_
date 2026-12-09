@@ -26,7 +26,7 @@ On UEFI, iPXE fetches `autoexec.ipxe` over TFTP and tries to open the menu using
 
 Next, iPXE contacts `omb-boot` over HTTP (`:8080`):
 
-- sends `/boot/hello` with MAC address, platform (`pcbios` or `efi`), manufacturer, model (`product`), SMBIOS model version (`version`, critical for Lenovo ThinkPad), and serial number (when exposed by SMBIOS);
+- sends `/boot/hello` with MAC address, SMBIOS UUID, serial number, BIOS version, platform (`pcbios` or `efi`), manufacturer, model (`product`), and SMBIOS model version (`version`, critical for Lenovo ThinkPad); from `UUID → serial → MAC` the server computes a hardware `machine_key`;
 - downloads the published `/boot/menu.ipxe` script.
 
 The client displays the oh my boot_ text menu with a fallback timer to the local disk. Operator selections are recorded via `/boot/choice` in `boot_events`.
@@ -42,8 +42,8 @@ The next steps depend on the chosen boot type:
 
 1. iPXE downloads `/assets/windows/wimboot`, `BCD`, `boot.sdi`, `boot.wim` (base or with injected WinPE drivers), and `omb-setup.cmd` over HTTP.
 2. `wimboot` hands off execution to WinPE in RAM.
-3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default) and maps the read-only Samba share `\\<OMB-IP>\ombwinpe` as drive `Y:` (containing both loop-mounted ISOs and OS driver packs under `Y:\os-drivers\...`).
-4. When serving the answer file (or `/boot/os-drivers-answer.xml` for manual installs), `omb-boot` dynamically injects `<DriverPaths>` (`offlineServicing`) for `_common` and SMBIOS-matched model packs, the UEFI boot-order command, and the self-deleting `OMBReport` task. On first Windows boot, `OMBReport` posts a JSON report (problem PnP devices, OEM drivers, `setuperr.log` tail) to the machine card and removes itself.
+3. `omb-setup.cmd` waits for network readiness (90 s timeout, 2 s retry interval by default), maps the read-only Samba share `\\<OMB-IP>\ombwinpe` as drive `Y:` (share root with OS driver packs under `Y:\os-drivers\...`), and maps the selected ISO profile directory as drive `I:`.
+4. When serving the answer file (or `/boot/os-drivers-answer.xml` for manual installs), `omb-boot` dynamically injects `<DriverPaths>` (`offlineServicing`) for `_common` and SMBIOS-matched model packs; when the answer file uses `X:\pe.cmd` (`dism /Apply-Image`), it also generates `X:\omb-drv.cmd`, which runs `dism.exe /Add-Driver` against the applied image, writes `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the boot history. It also injects the UEFI boot-order command and the self-deleting `OMBReport` task. On first Windows boot, `OMBReport` downloads and installs any attached [software packages](/wiki/post-scripts-and-software) using a temporary token (8 h TTL, SHA-256 verified), posts an extended JSON report (hardware inventory, problem PnP devices, OEM drivers, DISM log, software results, `setuperr.log` tail) to the machine card, and removes itself.
 
 ### Custom WinPE (as-is)
 

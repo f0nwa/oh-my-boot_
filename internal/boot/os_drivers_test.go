@@ -1,7 +1,12 @@
 package boot
 
 import (
+	"bytes"
 	"encoding/xml"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -97,5 +102,192 @@ func TestInjectWindowsOSDriverPaths(t *testing.T) {
 	s := string(merged)
 	if !strings.Contains(s, `C:\CustomDrivers`) || !strings.Contains(s, `Y:\os-drivers\_common`) || strings.Count(s, "<DriverPaths>") != 1 {
 		t.Fatalf("merged XML did not preserve and merge DriverPaths:\n%s", s)
+	}
+
+	// 4. Self-closing <settings pass="offlineServicing" /> is expanded cleanly (no duplicate pass).
+	selfClosing := []byte(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="offlineServicing" />
+  <settings pass="windowsPE"></settings>
+</unattend>`)
+	expanded := injectWindowsOSDriverPaths(selfClosing, paths)
+	if err := xml.Unmarshal(expanded, new(any)); err != nil {
+		t.Fatalf("self-closing expanded XML invalid: %v\n%s", err, expanded)
+	}
+	if strings.Count(string(expanded), `pass="offlineServicing"`) != 1 || !strings.Contains(string(expanded), `Y:\os-drivers\ThinkPad_T14_Gen4`) {
+		t.Fatalf("self-closing offlineServicing did not expand cleanly:\n%s", expanded)
+	}
+}
+
+func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
+	longSlug := strings.Repeat("a", 120)
+	paths := []string{`Y:\os-drivers\_common`, `Y:\os-drivers\Lenovo_E14_intel`, `Y:\os-drivers\` + longSlug}
+
+	matches, err := filepath.Glob(filepath.Join("..", "unattend", "testdata", "golden", "pe-*.xml"))
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("expected pe-*.xml golden files, got %v (err=%v)", matches, err)
+	}
+
+	for _, file := range matches {
+		baseName := filepath.Base(file)
+		t.Run(baseName, func(t *testing.T) {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatalf("read %s: %v", file, err)
+			}
+			// Empty paths must leave XML byte-for-byte untouched.
+			if unchanged := injectWindowsOSDriverPaths(raw, nil); !bytes.Equal(unchanged, raw) {
+				t.Fatalf("empty driver paths modified %s", baseName)
+			}
+
+			out := injectWindowsOSDriverPathsWithReport(raw, paths, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff")
+			if err := xml.Unmarshal(out, new(any)); err != nil {
+				t.Fatalf("injected %s is not valid XML: %v", baseName, err)
+			}
+
+			// Idempotent on second pe.cmd injection pass.
+			if out2 := injectPECmdOSDrivers(out, paths, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff"); !bytes.Equal(out2, out) {
+				t.Fatalf("injectPECmdOSDrivers is not idempotent on %s", baseName)
+			}
+
+			s := string(out)
+			if !strings.Contains(s, `Microsoft-Windows-PnpCustomizationsNonWinPE`) {
+				t.Fatalf("%s missing offlineServicing DriverPaths", baseName)
+			}
+			if !strings.Contains(s, `X:\pe.cmd`) {
+				// Non-pe.cmd golden file (e.g. pe-default-firmware-nobypass.xml) must NOT get X:\omb-drv.cmd.
+				if strings.Contains(s, `X:\omb-drv.cmd`) {
+					t.Fatalf("non-pe.cmd file %s unexpectedly got X:\\omb-drv.cmd", baseName)
+				}
+				return
+			}
+
+			// Verify all <Path> values in the entire XML stay below Windows Setup's 259-char MAX_PATH limit,
+			// and verify sequential <Order> and command ordering inside windowsPE.
+			dec := xml.NewDecoder(bytes.NewReader(out))
+			var (
+				inWindowsPE bool
+				inRunSync   bool
+				peOrders    []int
+				pePaths     []string
+			)
+			for {
+				tok, err := dec.Token()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("xml decode %s: %v", baseName, err)
+				}
+				switch v := tok.(type) {
+				case xml.StartElement:
+					if v.Name.Local == "settings" {
+						inWindowsPE = false
+						for _, attr := range v.Attr {
+							if attr.Name.Local == "pass" && attr.Value == "windowsPE" {
+								inWindowsPE = true
+							}
+						}
+					} else if inWindowsPE && v.Name.Local == "RunSynchronous" {
+						inRunSync = true
+					} else if v.Name.Local == "Path" {
+						var text string
+						if err := dec.DecodeElement(&text, &v); err != nil {
+							t.Fatalf("decode Path: %v", err)
+						}
+						if len(text) >= 259 {
+							t.Fatalf("%s has <Path> length %d (>= 259): %q", baseName, len(text), text)
+						}
+						if inRunSync {
+							pePaths = append(pePaths, text)
+						}
+					} else if inRunSync && v.Name.Local == "Order" {
+						var text string
+						if err := dec.DecodeElement(&text, &v); err != nil {
+							t.Fatalf("decode Order: %v", err)
+						}
+						n, err := strconv.Atoi(strings.TrimSpace(text))
+						if err != nil {
+							t.Fatalf("invalid Order %q: %v", text, err)
+						}
+						peOrders = append(peOrders, n)
+					}
+				case xml.EndElement:
+					if v.Name.Local == "RunSynchronous" {
+						inRunSync = false
+					} else if v.Name.Local == "settings" {
+						inWindowsPE = false
+					}
+				}
+			}
+
+			for i, ord := range peOrders {
+				if ord != i+1 {
+					t.Fatalf("%s windowsPE orders not sequential at index %d: got %v", baseName, i, peOrders)
+				}
+			}
+
+			callIdx, rebootIdx, setupIdx, execIdx := -1, -1, -1, -1
+			joined := strings.Join(pePaths, "\n")
+			for i, p := range pePaths {
+				if strings.Contains(p, `echo:call X:\omb-drv.cmd`) && callIdx < 0 {
+					callIdx = i
+				}
+				if (strings.Contains(p, `echo:wpeutil.exe reboot`) || strings.Contains(p, `echo:wpeutil reboot`)) && rebootIdx < 0 {
+					rebootIdx = i
+				}
+				if strings.Contains(p, `>X:\omb-drv.cmd echo:@echo off`) && setupIdx < 0 {
+					setupIdx = i
+				}
+				if strings.EqualFold(strings.TrimSpace(p), `cmd.exe /c "X:\pe.cmd"`) && execIdx < 0 {
+					execIdx = i
+				}
+			}
+			if callIdx < 0 || rebootIdx < 0 || callIdx >= rebootIdx {
+				t.Fatalf("%s expected call X:\\omb-drv.cmd (%d) before wpeutil.exe reboot (%d)", baseName, callIdx, rebootIdx)
+			}
+			if setupIdx < 0 || execIdx < 0 || setupIdx >= execIdx {
+				t.Fatalf("%s expected X:\\omb-drv.cmd setup (%d) before X:\\pe.cmd exec (%d)", baseName, setupIdx, execIdx)
+			}
+			for _, want := range []string{
+				`call :add ^"Y:\os-drivers\_common^"`,
+				`call :add ^"Y:\os-drivers\Lenovo_E14_intel^"`,
+				`set ^"OMB_URL=http://198.51.100.10:8080/boot/os-drivers-report?mac=aa:bb:cc:dd:ee:ff^"`,
+				`dism.exe /Add-Driver /Image:W:\ /Driver:^"^%~1^" /Recurse ^>^>W:\Windows\Panther\omb-drivers.log 2^>^&1`,
+			} {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("%s missing %q in windowsPE paths", baseName, want)
+				}
+			}
+		})
+	}
+}
+
+func TestParseOSDriversLog(t *testing.T) {
+	log := strings.Join([]string{
+		`[OMB] Adding drivers: Y:\os-drivers\_common`,
+		`The operation completed successfully.`,
+		`[OMB] Exit code: 0`,
+		`[OMB] Adding drivers: Y:\os-drivers\Lenovo_E14_intel`,
+		`Error: 2`,
+		`[OMB] Exit code: 2`,
+		`[OMB] Missing folder: Y:\os-drivers\Missing_Pack`,
+	}, "\n")
+	runs := parseOSDriversLog(log)
+	if len(runs) != 3 {
+		t.Fatalf("expected 3 runs, got %+v", runs)
+	}
+	if runs[0].Pack != "_common" || runs[0].Status != "ok" || runs[0].ExitCode != 0 {
+		t.Fatalf("unexpected run 0: %+v", runs[0])
+	}
+	if runs[1].Pack != "Lenovo_E14_intel" || runs[1].Status != "error" || runs[1].ExitCode != 2 {
+		t.Fatalf("unexpected run 1: %+v", runs[1])
+	}
+	if runs[2].Pack != "Missing_Pack" || runs[2].Status != "missing" || runs[2].ExitCode != 2 {
+		t.Fatalf("unexpected run 2: %+v", runs[2])
+	}
+	detail := InstallReportDetail{OSDriverRuns: runs}
+	if !detail.HasOSDriverErrors() {
+		t.Fatal("expected HasOSDriverErrors() = true")
 	}
 }

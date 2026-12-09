@@ -83,10 +83,12 @@ For our own boot chain, we can generate a key pair, enroll its **public certific
 
 **Appending to `db` and replacing it are different operations.** Append keeps the existing entries, producing `Windows keys + vendor keys + our certificate`. Replace installs the supplied set instead: if it contains only our certificate, Windows may stop booting. `Set-SecureBootUEFI -AppendWrite` requests an append, but the flag alone does not authorize a change to a protected variable: a deployed machine needs an authenticated update or a permitted action in firmware setup. [UEFI: updating `db`](https://uefi.org/specs/UEFI/2.10/32_Secure_Boot_and_Driver_Signing.html), [Microsoft: `-AppendWrite`](https://learn.microsoft.com/en-us/powershell/module/secureboot/set-securebootuefi).
 
-| Vendor | What its documentation confirms | What to check on our model |
+| Vendor | Confirmed by documentation / hardware testing | Remaining checks |
 |---|---|---|
 | Dell | Some Latitude manuals distinguish `Append from File` from `Replace from File`; turning off `Custom Mode` discards custom changes | Menu labels, certificate format, and whether the entry persists across a reboot |
-| Lenovo | Lenovo describes modifying Secure Boot `db` for custom loaders, `Custom Mode`, and `Restore Factory Keys`; restoring factory keys erases custom changes | Whether our ThinkPad can append without replacement and how its BIOS version handles the operation |
+| Lenovo (ThinkPad) | **Verified on real ThinkPad hardware (2026-12-07):** `Security → Secure Boot → Key Management → Authorized Signature Database (DB) → Enroll DB` → pick FAT32 USB stick → `omb-secureboot.cer` (not `._omb-secureboot.cer` if prepared on macOS). Enabling `Custom Mode` beforehand is not required; enrollment appends without replacing factory keys; the **GUID Setting** (`SignatureOwner GUID`) dialog accepts an empty `Enter`; after `F10`, PXE boot with Secure Boot enabled succeeds. `Restore Factory Keys` erases the added key | Verify other lines (ThinkCentre) and BitLocker impact as needed |
+
+**Why Lenovo ThinkPad prompts for `GUID Setting` (`SignatureOwner GUID`):** per the UEFI specification, every `EFI_SIGNATURE_DATA` entry in `db` stores a 16-byte `SignatureOwner` GUID alongside the certificate. Packed `.esl` files already include this GUID; when enrolling a raw `.cer`, ThinkPad firmware prompts the operator (pressing **Enter** with an empty field works, or you can enter the `Owner GUID` from **System → Certificates** / `README.txt` or any valid GUID). This is purely a local administrative label in NVRAM: it **never leaves the machine over the network**, is **not part of cryptographic signature verification**, **does not affect per-machine boot delivery in OMB**, and **creates no collisions or security bypasses** (using the same GUID across all laptops is standard UEFI practice).
 
 [Example Dell Latitude manual](https://www.dell.com/support/manuals/en-us/latitude-15-5590-laptop/latitude_5590_om/secure-boot-screen-options?guid=guid-10e2d556-4d8c-40f5-a192-a95aa791e1a1&lang=en-us), [Lenovo ThinkPad Secure Boot paper](https://download.lenovo.com/pccbbs/mobiles_pdf/lenovo_thinkpad_x250_bios_security_white_paper.pdf). These documents establish behavior for the **named models**, not every Dell or Lenovo.
 
@@ -98,8 +100,7 @@ Under **System → Certificates** you can configure an internal signing certific
 - **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
 - **Key protection:** the private key is encrypted with AES-256-GCM using `/etc/omb/secrets.key` and stored only in `omb_control`. The agent persists only public metadata (`/var/lib/omb/agent/secure-boot/state.json`).
 - **Re-issuing, re-signing, and certificate archive:** when replacing a certificate (via generation, CSR completion, or key pair import), all managed TFTP bootloaders are automatically re-signed on top of the clean stock originals from `/var/lib/omb/agent/secure-boot/originals` (previous OMB signatures do not accumulate); laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`. Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package. Previous certificates remain in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to an earlier certificate with automatic bootloader re-signing, or permanently delete the entry.
-- **Firmware export formats:** download the public certificate as `.cer` (DER), `.pem`, or `.esl` (UEFI `EFI_SIGNATURE_LIST`) to append it to client `db` databases.
-- **USB media section (`/usb`):** provides a lightweight archive `omb-usb-cert-<short>.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, together with step-by-step instructions for formatting a FAT32 USB stick (MBR or GPT) on Windows, macOS, and Linux and appending the certificate in BIOS Setup for Dell, Lenovo, HP, and ASUS/MSI. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.
+- **USB kit export:** directly under **System → Certificates** (`/certificates`) you can download the lightweight `omb-secureboot-kit.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, or individual `.cer`, `.esl`, and `.pem` files to append to client `db` databases. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.
 - **Signing arbitrary EFI binaries from the CLI:**
 
 ```bash
@@ -144,9 +145,7 @@ Any one of the three, once per machine.
 | HP | Advanced → Secure Boot Configuration → “Enable MS UEFI CA key” |
 | Microsoft Surface | UEFI → Security → Secure Boot → “Microsoft & 3rd party CA” |
 
-For domain laptops this option can be turned on from Windows with a script through SCCM, without entering the BIOS: see [secure-boot-sccm.md](secure-boot-sccm.md).
-
-For machines outside the domain, or with a foreign or broken Windows, use the USB stick from the admin page: it boots with Secure Boot on and turns this option on after you confirm (see [below](#usb-stick-for-machines-outside-the-domain)).
+When enabling the third-party Microsoft UEFI CA is not permitted or the BIOS option is unavailable, use the custom OMB Secure Boot certificate with a lightweight FAT32 USB stick using the kit from **System → Certificates** (see [below](#preparing-a-fat32-usb-stick-with-the-omb-certificate)).
 
 If there is no such option, look for a key mode like “Factory Keys” or “Restore Factory Keys”: on some models the standard set already contains the key.
 
@@ -154,28 +153,44 @@ If there is no such option, look for a key mode like “Factory Keys” or “Re
 
 **3. Turn Secure Boot off.** Use this only on a test bench or for controlled servicing: it turns the protection off completely, and firmware stops checking loader signatures. Turn Secure Boot back on after installation; Windows boots with it. This is not a safer alternative to trusting the third-party CA.
 
-### USB stick for machines outside the domain
+### Preparing a FAT32 USB stick with the OMB certificate
 
-**Library → USB media** (or **USB media →** next to a prepared profile under ISO images): choose the WinPE image and the boot loader; the summary on the right has **Download the archive**. The admin page builds `omb-uefica-<profile>-<2011|2023>.zip` from that ISO's WinPE (about 600 MB; the first build takes up to a minute, later downloads come from a cache). Unpack it into the root of a FAT32 USB stick (MBR or GPT) and boot the machine from it with the boot menu (F12). Secure Boot may stay on: WinPE is signed with the Windows key. Operators and administrators can build a new archive. Observers can download an archive that has already been built.
+**System → Certificates (`/certificates`)** generates a lightweight ZIP kit `omb-secureboot-kit.zip` (~6 KB, with no WinPE images and no server cache), and also provides direct downloads for `omb-secureboot.cer`, `omb-secureboot.esl`, and `omb-secureboot.pem`. The USB stick is not bootable as an OS — it only carries the certificate file for BIOS Setup.
 
-On screen (in English, with the keyboard switched to US):
+**Archive contents:**
 
-- manufacturer, model, serial number, Secure Boot, the option state, whether a BIOS password is set;
-- if the option is off: a BitLocker warning and the question "Y or N, then Enter";
-- if a BIOS administrator password is set (or the BIOS refused without one): the password prompt, at most two attempts, the screen is cleared after each; the password is not stored anywhere;
-- after a change the machine restarts in 10 seconds; otherwise "R, Enter" restarts and a plain Enter opens a command prompt.
-
-| Code | Meaning |
+| File | Purpose |
 |---|---|
-| 20 | option turned on, restart (not 0 on purpose: a crashed script may leave 0, which must not restart the machine) |
-| 10 | already on, or Secure Boot not in use (BIOS/CSM mode) |
-| 2 | not Lenovo/Dell/HP, or the model has no such option |
-| 3 | the BIOS did not accept the password |
-| 1 | WMI error or a script failure; any other code is treated as an error too |
+| `omb-secureboot.cer` | Public certificate (DER) for most BIOS menus (Dell, Lenovo, HP) |
+| `omb-secureboot.esl` | UEFI `EFI_SIGNATURE_LIST` with OMB Owner GUID (for firmware requiring `.esl`) |
+| `omb-secureboot.pem` | Text PEM for scripts and auditing |
+| `Check-OMB-SecureBoot.ps1` | Checks `db` and backs up `PK`/`KEK`/`db`/`dbx` (`-Backup`) from Windows |
+| `README.txt` | Quick reference for FAT32 preparation and per-vendor BIOS enrollment |
 
-The stick's own boot loader is chosen at download (this selects the signature of `bootx64.efi` on the USB stick so it can boot with Secure Boot enabled, not the key enrolled into BIOS): **PCA 2011** is the ISO's loader and fits almost all machines; **UEFI CA 2023** is `bootmgfw_EX.efi` from `boot.wim` (as Microsoft's `Make2023BootableMedia.ps1` does), for machines where the 2011 loader is already revoked. One stick cannot serve both: the firmware starts only `efi/boot/bootx64.efi`, and Microsoft does not sign the Windows loader with both keys at once.
+**Formatting the USB stick (FAT32, MBR or GPT):** UEFI firmware file pickers only read FAT32 partitions (either MBR or GPT works). Extract the archive directly to the root of the stick without creating an extra nested folder.
 
-Limits: BitLocker cannot be suspended from WinPE, so Windows asks for the recovery key once after the change; the logic is VBScript (WinPE has no PowerShell), and if Microsoft removes VBScript from WinPE the fallback is a PowerShell stick built with the ADK; Dell over WMI means models from 2018 on. The vendor logic is the same as in the [SCCM script](secure-boot-sccm.md); WMI stub scenarios are in `internal/ueficausb/testdata/uefica-tests.cmd` (on Windows, or on Linux with Wine: `UEFICA_WINE=1 wine cmd /c uefica-tests.cmd`).
+- **Windows:**
+  - File Explorer: right-click the USB drive → **Format** → File system: **FAT32** → Start.
+  - If the drive is larger than 32 GB and Explorer does not offer FAT32, run in an elevated Command Prompt: `diskpart` → `list disk` → `select disk N` → `clean` → `convert gpt` → `create partition primary size=1024` → `format fs=fat32 quick` → `assign`.
+  - Extract the ZIP archive to the root of the drive (for example, `E:\omb-secureboot.cer`).
+- **macOS:**
+  - Disk Utility: select the drive → **Erase** → Format: **MS-DOS (FAT)**, Scheme: **GUID (GPT)** or **MBR**.
+  - Or via Terminal: `diskutil list` → `diskutil eraseDisk FAT32 OMBUSB MBRFormat /dev/diskN`, then `unzip omb-secureboot-kit.zip -d /Volumes/OMBUSB/` and eject safely.
+- **Linux:**
+  - Identify the device: `lsblk -o NAME,SIZE,MODEL,TRAN`.
+  - Format as FAT32: `sudo wipefs -a /dev/sdX && echo ',,0c,*' | sudo sfdisk /dev/sdX && sudo mkfs.vfat -F 32 -n OMBUSB /dev/sdX1`.
+  - Mount and extract to the root: `sudo mount /dev/sdX1 /mnt && sudo unzip omb-secureboot-kit.zip -d /mnt && sudo umount /mnt`.
+
+**Enrolling the certificate in BIOS Setup (always Append, never Replace):**
+
+With factory `PK`/`KEK` keys enrolled, writing the OMB certificate to `db` from WinPE or Windows is not permitted — even with Secure Boot disabled. On BitLocker-protected machines, keep your recovery key handy and back up `PK`/`KEK`/`db`/`dbx` first with `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1 -Backup`.
+
+- **Dell (Latitude / Precision):** BIOS (`F2`) → Secure Boot → Expert Key Management → `Custom Mode: On` (disabling `Custom Mode` discards custom changes) → `db` → **Append from File** → `omb-secureboot.cer`. Confirm `Secure Boot: Enabled`, save, and PXE boot (`F12`).
+- **Lenovo (ThinkPad / ThinkCentre):** BIOS (`F1`) → Security → Secure Boot → Key Management → **Authorized Signature Database (DB)** → **Enroll DB** (on some models: `Custom Mode` → `db` → **Append**) → select the USB stick and `omb-secureboot.cer` (not `._omb-secureboot.cer` if prepared on macOS). In the **GUID Setting** (`SignatureOwner GUID`) dialog, pressing **Enter** with an empty field works. Do not run **Restore Factory Keys** — it erases the added certificate. Save (`F10`) and boot via PXE (`F12`).
+- **HP (EliteBook / ProBook):** BIOS (`F10`) → Advanced → Secure Boot Configuration → custom key mode / Import Custom Secure Boot keys → **Append `db`** → `omb-secureboot.cer`. Save settings and PXE boot (`F9`).
+- **ASUS / MSI / Other UEFI:** Security / Boot → Secure Boot → Key Management → switch to **Custom** mode → Authorized Signatures (`db`) → **Append / Update** → choose `Public Key Certificate` or `EFI Signature List` → select `omb-secureboot.cer` or `omb-secureboot.esl`.
+
+After enrolling and rebooting, you can also verify that the certificate is present in `db` from Windows by running `powershell -ExecutionPolicy Bypass -File .\Check-OMB-SecureBoot.ps1`.
 
 ### Other causes
 
@@ -219,7 +234,7 @@ What was checked on the test server:
 - **Since 29 October 2026** the server serves the [official iPXE shim 16.1](https://github.com/ipxe/shim/releases/tag/ipxe-16.1), signed by Microsoft Corporation UEFI CA 2011 and Microsoft UEFI CA 2023. SHA-256: `5eecca2780bd49c900565e124516a1bd666ec5e012825f34991b6ba1ef2fa6cf`. Both signatures were checked with `sbverify --list`. Its loaded sections and embedded iPXE certificate matched the previous shim. The iPXE-signed `ipxe.efi` and `snponly.efi` from v2.0.0 were not changed.
 - **TFTP and VM boots were checked:** `ipxe-shim.efi` and `snponly-shim.efi` serve that SHA-256 (`5eecca27…`). On 1–2 December 2026, all three `db` key sets were verified on VM 950 (`sb-strict-test`, OVMF with Secure Boot enabled, built with `virt-fw-vars` 26.10): third-party **Microsoft UEFI CA 2023** only (SHA-256 `72094621…`) booted the `oh my boot_` menu; third-party **Microsoft Corporation UEFI CA 2011** only (SHA-256 `a6bd6174…`) booted the `oh my boot_` menu; **Windows-only** (`win11`) received `Access Denied` with no `snponly.efi` request and showed “Firmware rejected the loader” in OMB after 30 s.
 - **We cannot add a Microsoft signature ourselves.** Microsoft signs with its private key. Modifying an already signed shim invalidates its existing signatures. We can sign our own build with our own key, but its public certificate must be enrolled in firmware `db` for the first boot stage.
-- **The new shim does not help a Windows-only `db`.** Such firmware has Windows keys but neither third-party CA. It still needs a firmware option or the [SCCM script](secure-boot-sccm.md).
+- **The new shim does not help a Windows-only `db`.** Such firmware has Windows keys but neither third-party CA. It still needs the BIOS option or the custom OMB Secure Boot certificate enrolled in `db`.
 - The dual signature matters for firmware that trusts only the 2023 third-party CA. Certificate expiry alone does not force rejection; the firmware checks `db` trust and `dbx` revocations.
 
 Both pinned download sources are in the [boot assets guide](../../deploy/boot-assets/README.md).

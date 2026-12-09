@@ -302,6 +302,7 @@ func (m *SystemEventMonitor) checkBoot(ctx context.Context, store SystemEventSto
 	if known && !prev {
 		_ = m.server.SyncBootAfterInstall(ctx)
 		_ = m.server.SyncOSDriversPolicy(ctx)
+		_ = m.server.SyncSoftwarePolicy(ctx)
 	}
 	return ev, true
 }
@@ -435,7 +436,7 @@ func (m *SystemEventMonitor) checkNetworkAndSessions(ctx context.Context, store 
 				SourceKey:  "dhcp_flood:" + row.MAC,
 				Title:      fmt.Sprintf("Обнаружен DHCP-флуд от %s", row.MAC),
 				Detail:     fmt.Sprintf("Запросов за 2 мин: %d", row.DHCPFloodCount),
-				Link:       "/events/machines/" + row.MAC,
+				Link:       "/events/machines/by-mac?mac=" + row.MAC,
 			})
 		}
 		if row.ActiveSMB != nil && row.ActiveSMB.Stale && m.allowAlert("stale_smb:"+row.ActiveSMB.ID, now) {
@@ -450,7 +451,7 @@ func (m *SystemEventMonitor) checkNetworkAndSessions(ctx context.Context, store 
 				SourceKey:  "stale_smb:" + row.ActiveSMB.ID,
 				Title:      fmt.Sprintf("Зависшая SMB-сессия WinPE на %s", label),
 				Detail:     fmt.Sprintf("Нет обмена %d мин (PID %s)", row.ActiveSMB.IdleMinutes, row.ActiveSMB.PID),
-				Link:       "/events/machines/" + row.MAC,
+				Link:       "/events/machines/by-mac?mac=" + row.MAC,
 			})
 		}
 		if row.ActiveHTTP != nil && row.ActiveHTTP.Stale {
@@ -467,7 +468,7 @@ func (m *SystemEventMonitor) checkNetworkAndSessions(ctx context.Context, store 
 					SourceKey:  httpKey,
 					Title:      fmt.Sprintf("Зависшая HTTP-передача на %s", label),
 					Detail:     fmt.Sprintf("Файл %s, нет обмена %d мин", fileName(row.ActiveHTTP.Path), row.ActiveHTTP.IdleMinutes),
-					Link:       "/events/machines/" + row.MAC,
+					Link:       "/events/machines/by-mac?mac=" + row.MAC,
 				})
 			}
 		}

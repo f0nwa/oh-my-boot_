@@ -29,16 +29,20 @@ type machineList struct {
 	CanEdit, CanDelete bool
 	CSRF               string
 	// Duplicate is a MAC that «Добавить MAC» found already in the list.
-	Duplicate string
+	Duplicate   string
+	DuplicateID int64
 	// Rules are the MAC prefix rules with how many machines fit each;
 	// RuleFilter is the rule the table is narrowed to.
 	Rules      []MacRule
 	RuleFilter *MacRule
 	HasRules   bool // the store keeps rules
 
-	BootFilter     string // "", "disk"
-	DiskBootCount  int
-	LocalBootKnown bool
+	BootFilter          string // "", "disk"
+	DiskBootCount       int
+	LocalBootKnown      bool
+	InstallReportActive bool
+	AttentionFilter     bool
+	AttentionCount      int
 
 	// Pagination
 	Offset       int
@@ -50,24 +54,17 @@ type machineList struct {
 
 // Filtered reports whether the table shows only part of the list.
 func (l machineList) Filtered() bool {
-	return l.Query != "" || l.RuleFilter != nil || l.BootFilter == "disk"
+	return l.Query != "" || l.RuleFilter != nil || l.BootFilter == "disk" || l.AttentionFilter
 }
 
 type machineListRow struct {
 	MachineInfo
 	Label         string // maker and model, else the network card's maker
 	HasModel      bool   // Label is a model rather than the network card's maker
+	CPUModel      string
+	CPUCores      string
 	LocalBootDisk bool
-}
-
-// NoteShort is the note cut to fit a table cell.
-func (r machineListRow) NoteShort() string {
-	const max = 40
-	runes := []rune(strings.Join(strings.Fields(r.Note), " "))
-	if len(runes) <= max {
-		return string(runes)
-	}
-	return strings.TrimSpace(string(runes[:max])) + "…"
+	Attention     MachineAttentionState
 }
 
 // machineSorts are the columns the table can be sorted by. Dates go newest
@@ -95,18 +92,9 @@ var machineSorts = map[string]func(a, b machineListRow) int{
 		}
 		return compareFilled(a.Label, b.Label)
 	},
-	"serial":   func(a, b machineListRow) int { return compareFilled(a.Serial, b.Serial) },
-	"ip":       func(a, b machineListRow) int { return compareIP(a.LastIP, b.LastIP) },
-	"firmware": func(a, b machineListRow) int { return compareFilled(a.Firmware, b.Firmware) },
-	"boot": func(a, b machineListRow) int {
-		if a.LocalBootDisk != b.LocalBootDisk {
-			if a.LocalBootDisk {
-				return -1
-			}
-			return 1
-		}
-		return b.LastSeen.Compare(a.LastSeen)
-	},
+	"cpu":    func(a, b machineListRow) int { return compareFilled(a.CPUModel, b.CPUModel) },
+	"serial": func(a, b machineListRow) int { return compareFilled(a.Serial, b.Serial) },
+	"ip":     func(a, b machineListRow) int { return compareIP(a.LastIP, b.LastIP) },
 }
 
 // compareFilled orders text case-insensitively, empty values last.
@@ -154,8 +142,9 @@ func macDigits(v string) string {
 func (r machineListRow) matches(query string) bool {
 	fields := []string{
 		r.Name, r.OSHostname, r.MAC, r.Label,
-		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version,
+		r.Maker(), r.Model(), r.Manufacturer, r.Product, r.Version, r.BIOSVersion,
 		r.NICVendor(), r.RuleTitle(), r.Serial, r.UUID, r.LastIP, r.Firmware, r.Note,
+		r.HardwareSearchText(),
 	}
 	switch r.NetworkDriver {
 	case "snp":
@@ -168,10 +157,22 @@ func (r machineListRow) matches(query string) bool {
 	} else {
 		fields = append(fields, "меню", translate(langEN, "меню"))
 	}
+	if r.Attention.Active {
+		fields = append(fields, "Требует внимания", translate(langEN, "Требует внимания"), r.Attention.Summary)
+	}
 	if r.DHCPIgnored {
 		fields = append(fields, "Игнорируется в DHCP", translate(langEN, "Игнорируется в DHCP"))
 	}
-	return matchQueryTokensWith(query, nil, []string{r.MAC}, fields...)
+	macs := make([]string, 0, len(r.MACs)+1)
+	if r.MAC != "" {
+		macs = append(macs, r.MAC)
+	}
+	for _, mm := range r.MACs {
+		if mm.MAC != "" && mm.MAC != r.MAC {
+			macs = append(macs, mm.MAC)
+		}
+	}
+	return matchQueryTokensWith(query, nil, macs, fields...)
 }
 
 func normalizeMachineBootFilter(raw string) string {
@@ -189,23 +190,30 @@ func buildMachineList(book []MachineInfo, query, sortBy string, rules macRules, 
 }
 
 func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
+	return buildMachineListFull(book, query, sortBy, rules, ruleFilter, bootFilter, false, DefaultMachineAttentionPolicy(), langRU, marks, policy, localBootKnown, offset, limit)
+}
+
+func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRules, ruleFilter, bootFilter string, attentionFilter bool, attnPolicy MachineAttentionPolicy, lang string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, localBootKnown bool, offset, limit int) machineList {
 	list := machineList{
-		Available:      true,
-		Query:          strings.TrimSpace(query),
-		Sort:           sortBy,
-		BootFilter:     normalizeMachineBootFilter(bootFilter),
-		LocalBootKnown: localBootKnown,
-		Total:          len(book),
-		Offset:         offset,
-		Limit:          limit,
+		Available:           true,
+		Query:               strings.TrimSpace(query),
+		Sort:                sortBy,
+		BootFilter:          normalizeMachineBootFilter(bootFilter),
+		LocalBootKnown:      localBootKnown,
+		InstallReportActive: !policy.ReportDisabled,
+		AttentionFilter:     attentionFilter,
+		Total:               len(book),
+		Offset:              offset,
+		Limit:               limit,
 	}
 	if list.Offset < 0 {
 		list.Offset = 0
 	}
-	if _, ok := machineSorts[list.Sort]; !ok {
+	if _, ok := machineSorts[list.Sort]; !ok || (list.Sort == "cpu" && !list.InstallReportActive) {
 		list.Sort = "last"
 	}
 	attachRules(book, rules)
+	annotateSharedMACs(book)
 	list.Rules = append([]MacRule(nil), rules...)
 	for i := range list.Rules {
 		for _, info := range book {
@@ -221,17 +229,29 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 	for _, info := range book {
 		diskBoot := false
 		if list.LocalBootKnown {
-			mark, hasMark := marks[strings.ToLower(info.MAC)]
+			mark, hasMark := marks[info.EffectiveKey()]
 			diskBoot = policy.ResolveGate(mark, hasMark, now).Active
 			if diskBoot {
 				list.DiskBootCount++
 			}
 		}
+		attn := EvaluateMachineAttention(info, attnPolicy, lang)
+		if attn.Active {
+			list.AttentionCount++
+		}
+		var cpuModel, cpuCores string
+		if info.Hardware != nil && info.Hardware.CPU != nil {
+			cpuModel = strings.TrimSpace(info.Hardware.CPU.Model)
+			cpuCores = formatCPUCoresThreads(info.Hardware.CPU, lang)
+		}
 		row := machineListRow{
 			MachineInfo:   info,
 			Label:         machineLabel(&info, info.MAC),
 			HasModel:      info.Model() != "",
+			CPUModel:      cpuModel,
+			CPUCores:      cpuCores,
 			LocalBootDisk: diskBoot,
+			Attention:     attn,
 		}
 		if info.Name != "" {
 			list.Named++
@@ -244,7 +264,8 @@ func buildMachineListWithLocalBoot(book []MachineInfo, query, sortBy string, rul
 			_, inRule = list.RuleFilter.MatchesMAC(info.MAC)
 		}
 		inBoot := list.BootFilter != "disk" || row.LocalBootDisk
-		if inRule && inBoot && row.matches(list.Query) {
+		inAttn := !list.AttentionFilter || row.Attention.Active
+		if inRule && inBoot && inAttn && row.matches(list.Query) {
 			list.Rows = append(list.Rows, row)
 		}
 	}
@@ -286,6 +307,9 @@ func (l machineList) SortLink(column string) string {
 	if l.BootFilter == "disk" {
 		v.Set("boot", "disk")
 	}
+	if l.AttentionFilter {
+		v.Set("attn", "1")
+	}
 	if column != "last" {
 		v.Set("sort", column)
 	}
@@ -312,6 +336,22 @@ func (l machineList) BootFilterLink(bootFilter string) string {
 	}
 	if len(v) == 0 {
 		return "/machines"
+	}
+	return "/machines?" + v.Encode()
+}
+
+// AttentionFilterLink returns the page URL narrowed to machines needing attention.
+func (l machineList) AttentionFilterLink() string {
+	v := url.Values{}
+	if l.Query != "" {
+		v.Set("q", l.Query)
+	}
+	if l.RuleFilter != nil {
+		v.Set("rule", l.RuleFilter.FilterValue())
+	}
+	v.Set("attn", "1")
+	if l.Sort != "" && l.Sort != "last" {
+		v.Set("sort", l.Sort)
 	}
 	return "/machines?" + v.Encode()
 }
@@ -350,7 +390,7 @@ func (s *Server) refreshedBook(ctx context.Context) ([]MachineInfo, bool) {
 			dhcp = v
 		}
 	}
-	if len(httpEvents) > 0 || len(dhcp) > 0 {
+	if len(httpEvents) > 0 || len(dhcp) > 0 || s.Boot != nil {
 		rows := machineRowsWith(httpEvents, dhcp, installLog{}, nil, time.Now())
 		s.machineBook(ctx, rows, httpEvents)
 	}
@@ -379,14 +419,22 @@ func (s *Server) machinesData(r *http.Request) pageData {
 		offset = v
 	}
 	const limit = 50
+	attnFilter := q.Get("attn") == "1"
+	lang := normalizeLanguage(data.Info.User.Language)
 	machines, ok := s.refreshedBook(r.Context())
 	if ok {
 		marks, policy, localBootKnown := s.loadLocalBootContext(r.Context())
-		list := buildMachineListWithLocalBoot(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), marks, policy, localBootKnown, offset, limit)
+		if !localBootKnown && s.Agent != nil {
+			if cfg, err := s.Agent.Config(r.Context()); err == nil {
+				policy.ReportDisabled = cfg.AfterInstallReportDisabled
+			}
+		}
+		attnPolicy := s.machineAttentionPolicy(r.Context())
+		list := buildMachineListFull(machines, q.Get("q"), q.Get("sort"), s.macRules(r.Context()), q.Get("rule"), q.Get("boot"), attnFilter, attnPolicy, lang, marks, policy, localBootKnown, offset, limit)
 		_, list.HasRules = s.Store.(MacRuleBook)
 		data.MachineList = &list
 	} else {
-		data.MachineList = &machineList{Query: q.Get("q"), BootFilter: normalizeMachineBootFilter(q.Get("boot")), Offset: offset, Limit: limit}
+		data.MachineList = &machineList{Query: q.Get("q"), BootFilter: normalizeMachineBootFilter(q.Get("boot")), AttentionFilter: attnFilter, Offset: offset, Limit: limit}
 	}
 	role := data.Info.User.Role
 	data.MachineList.CanEdit = ok && Allowed(role, "images")
@@ -398,6 +446,8 @@ func (s *Server) machinesData(r *http.Request) pageData {
 			for _, m := range machines {
 				if m.MAC == mac {
 					data.MachineList.Duplicate = mac
+					data.MachineList.DuplicateID = m.ID
+					break
 				}
 			}
 		}
@@ -483,15 +533,15 @@ func (s *Server) machineAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.add", "ok", mac)
-	http.Redirect(w, r, machinesReturn(r, "Машина добавлена", mac), http.StatusSeeOther)
+	http.Redirect(w, r, machinesReturn(r, "Машина добавлена", ""), http.StatusSeeOther)
 }
 
 // machineTableEdit saves a row edited in the table and returns to it.
 func (s *Server) machineTableEdit(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
 	edit, valid := parseMachineEdit(r)
@@ -499,30 +549,33 @@ func (s *Server) machineTableEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Слишком длинный текст или недопустимые символы", http.StatusBadRequest)
 		return
 	}
-	if err := book.EditMachine(r.Context(), mac, edit); err != nil {
+	if err := book.EditMachine(r.Context(), id, edit); err != nil {
 		http.Error(w, "Не удалось сохранить машину", http.StatusServiceUnavailable)
 		return
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", mac)
-	http.Redirect(w, r, machinesReturn(r, "Машина сохранена", mac), http.StatusSeeOther)
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", strconv.FormatInt(id, 10))
+	http.Redirect(w, r, machinesReturn(r, "Машина сохранена", strconv.FormatInt(id, 10)), http.StatusSeeOther)
 }
 
 // machineTableDelete removes a machine from the list and returns to the table.
 func (s *Server) machineTableDelete(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
-	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), mac) })
+	machine, _, _ := s.findMachineByID(r.Context(), id)
+	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), id) })
 	result, message := driverMutationResult(saved, err, "Машина удалена из списка")
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, mac)
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, strconv.FormatInt(id, 10))
 	if !saved {
 		http.Error(w, "Не удалось удалить машину", http.StatusServiceUnavailable)
 		return
 	}
-	s.bookCache.forget(mac)
+	if machine.ID > 0 {
+		s.bookCache.forget(machine.EffectiveKey())
+	}
 	http.Redirect(w, r, machinesReturn(r, message, ""), http.StatusSeeOther)
 }
 

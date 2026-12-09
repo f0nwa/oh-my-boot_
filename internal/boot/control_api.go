@@ -20,6 +20,10 @@ type EventSearchReader interface {
 	RecentPagedQuery(limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]Event, error)
 }
 
+type EventFilterReader interface {
+	RecentPagedFilter(limit int, beforeTime *time.Time, beforeID int64, mac, machineKey, q string) ([]Event, error)
+}
+
 // ControlHandler is served only over a permission-restricted Unix socket.
 func ControlHandler(p *Publisher, events EventReader, assets *AutoinstallAssets) http.Handler {
 	return ControlHandlerWithTransfers(p, events, nil, assets)
@@ -168,6 +172,28 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.Current())
 	})
+	mux.HandleFunc("GET /software/policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p.Software().Current())
+	})
+	mux.HandleFunc("PUT /software/policy", func(w http.ResponseWriter, r *http.Request) {
+		m := p.Software()
+		if m == nil {
+			http.Error(w, "software policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var policy SoftwarePolicy
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&policy); err != nil {
+			http.Error(w, "invalid software policy payload", http.StatusBadRequest)
+			return
+		}
+		if err := m.Update(policy); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m.Current())
+	})
 	mux.HandleFunc("GET /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
 		store := p.LocalBootStore()
 		if store == nil {
@@ -186,18 +212,19 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(marks)
 	})
-	mux.HandleFunc("PUT /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+	putLocalBootMark := func(w http.ResponseWriter, r *http.Request, rawKey string) {
 		store := p.LocalBootStore()
 		if store == nil {
 			http.Error(w, "local-boot store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		key, ok := NormalizeMachineKey(rawKey)
 		if !ok {
-			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
 			return
 		}
 		var req struct {
+			MAC            string `json:"mac"`
 			InstallationID int64  `json:"installation_id"`
 			Source         string `json:"source"`
 			SetBy          string `json:"set_by"`
@@ -209,7 +236,16 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		if req.Source == "" {
 			req.Source = LocalBootSourceManual
 		}
+		mac := ""
+		if req.MAC != "" {
+			if m, ok := NormalizeMAC(req.MAC); ok {
+				mac = m
+			}
+		} else if strings.HasPrefix(key, "mac:") {
+			mac = strings.TrimPrefix(key, "mac:")
+		}
 		mark := LocalBootMark{
+			MachineKey:     key,
 			MAC:            mac,
 			InstallationID: req.InstallationID,
 			Source:         req.Source,
@@ -222,29 +258,79 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(mark)
-	})
-	mux.HandleFunc("DELETE /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+	}
+	deleteLocalBootMark := func(w http.ResponseWriter, r *http.Request, rawKey string) {
 		store := p.LocalBootStore()
 		if store == nil {
 			http.Error(w, "local-boot store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		mac, ok := NormalizeMAC(r.PathValue("mac"))
+		key, ok := NormalizeMachineKey(rawKey)
 		if !ok {
-			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
 			return
 		}
-		if err := store.DeleteLocalBootMark(r.Context(), mac); err != nil {
+		if err := store.DeleteLocalBootMark(r.Context(), key); err != nil {
 			http.Error(w, "failed to delete local-boot mark", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
+	}
+	mux.HandleFunc("PUT /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
+		putLocalBootMark(w, r, r.URL.Query().Get("key"))
 	})
-	mux.HandleFunc("GET /install-reports/{mac}", func(w http.ResponseWriter, r *http.Request) {
-		mac, ok := NormalizeMAC(r.PathValue("mac"))
+	mux.HandleFunc("DELETE /after-install/marks", func(w http.ResponseWriter, r *http.Request) {
+		deleteLocalBootMark(w, r, r.URL.Query().Get("key"))
+	})
+	mux.HandleFunc("PUT /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		putLocalBootMark(w, r, r.PathValue("mac"))
+	})
+	mux.HandleFunc("DELETE /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		deleteLocalBootMark(w, r, r.PathValue("mac"))
+	})
+	mux.HandleFunc("GET /install-reports/summary", func(w http.ResponseWriter, r *http.Request) {
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := dataStore.LatestReportSummaries(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load report summaries", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []InstallReportMachineSummary{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	mux.HandleFunc("GET /install-reports/hardware", func(w http.ResponseWriter, r *http.Request) {
+		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
+		if !ok || dataStore == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := dataStore.LatestHardware(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load hardware snapshots", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []InstallReportHardwareSnapshot{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	serveLatestReport := func(w http.ResponseWriter, r *http.Request, rawKey string) {
+		key, ok := NormalizeMachineKey(rawKey)
 		if !ok {
-			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
 			return
 		}
 		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
@@ -252,7 +338,7 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 			http.NotFound(w, r)
 			return
 		}
-		rec, found, err := dataStore.LatestInstallReport(r.Context(), mac)
+		rec, found, err := dataStore.LatestInstallReport(r.Context(), key)
 		if err != nil {
 			http.Error(w, "failed to load install report", http.StatusInternalServerError)
 			return
@@ -264,11 +350,11 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(rec)
-	})
-	mux.HandleFunc("GET /install-reports/{mac}/list", func(w http.ResponseWriter, r *http.Request) {
-		mac, ok := NormalizeMAC(r.PathValue("mac"))
+	}
+	serveListReports := func(w http.ResponseWriter, r *http.Request, rawKey string) {
+		key, ok := NormalizeMachineKey(rawKey)
 		if !ok {
-			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
 			return
 		}
 		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
@@ -282,7 +368,7 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 				limit = n
 			}
 		}
-		list, err := dataStore.ListInstallReports(r.Context(), mac, limit)
+		list, err := dataStore.ListInstallReports(r.Context(), key, limit)
 		if err != nil {
 			http.Error(w, "failed to list install reports", http.StatusInternalServerError)
 			return
@@ -293,14 +379,14 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(list)
-	})
-	mux.HandleFunc("GET /install-reports/{mac}/{id}", func(w http.ResponseWriter, r *http.Request) {
-		mac, ok := NormalizeMAC(r.PathValue("mac"))
+	}
+	serveReportByID := func(w http.ResponseWriter, r *http.Request, rawKey, rawID string) {
+		key, ok := NormalizeMachineKey(rawKey)
 		if !ok {
-			http.Error(w, "invalid MAC address", http.StatusBadRequest)
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := strconv.ParseInt(rawID, 10, 64)
 		if err != nil || id <= 0 {
 			http.Error(w, "invalid report id", http.StatusBadRequest)
 			return
@@ -310,7 +396,7 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 			http.NotFound(w, r)
 			return
 		}
-		rec, found, err := dataStore.GetInstallReport(r.Context(), mac, id)
+		rec, found, err := dataStore.GetInstallReport(r.Context(), key, id)
 		if err != nil {
 			http.Error(w, "failed to load install report", http.StatusInternalServerError)
 			return
@@ -322,6 +408,24 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(rec)
+	}
+	mux.HandleFunc("GET /install-reports/latest", func(w http.ResponseWriter, r *http.Request) {
+		serveLatestReport(w, r, r.URL.Query().Get("key"))
+	})
+	mux.HandleFunc("GET /install-reports/list", func(w http.ResponseWriter, r *http.Request) {
+		serveListReports(w, r, r.URL.Query().Get("key"))
+	})
+	mux.HandleFunc("GET /install-reports/item", func(w http.ResponseWriter, r *http.Request) {
+		serveReportByID(w, r, r.URL.Query().Get("key"), r.URL.Query().Get("id"))
+	})
+	mux.HandleFunc("GET /install-reports/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		serveLatestReport(w, r, r.PathValue("mac"))
+	})
+	mux.HandleFunc("GET /install-reports/{mac}/list", func(w http.ResponseWriter, r *http.Request) {
+		serveListReports(w, r, r.PathValue("mac"))
+	})
+	mux.HandleFunc("GET /install-reports/{mac}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		serveReportByID(w, r, r.PathValue("mac"), r.PathValue("id"))
 	})
 	mux.HandleFunc("GET /transfers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -390,10 +494,17 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 			beforeID = id
 		}
 		mac := strings.TrimSpace(r.URL.Query().Get("mac"))
+		machineKey := strings.TrimSpace(r.URL.Query().Get("machine_key"))
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
 		var rows []Event
 		var err error
-		if q != "" {
+		if machineKey != "" {
+			if fr, ok := events.(EventFilterReader); ok {
+				rows, err = fr.RecentPagedFilter(limit, beforeTime, beforeID, mac, machineKey, q)
+			} else {
+				rows, err = events.RecentPaged(limit, beforeTime, beforeID, mac)
+			}
+		} else if q != "" {
 			if sr, ok := events.(EventSearchReader); ok {
 				rows, err = sr.RecentPagedQuery(limit, beforeTime, beforeID, mac, q)
 			} else {

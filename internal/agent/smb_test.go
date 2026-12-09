@@ -24,7 +24,16 @@ func (f *fakeSMBSystemctl) Run(_ context.Context, args ...string) error {
 func testSMBManager(t *testing.T, runner *fakeSMBSystemctl) *SMBManager {
 	t.Helper()
 	base := t.TempDir()
-	return &SMBManager{CredentialsDir: filepath.Join(base, "creds"), UnitDir: filepath.Join(base, "units"), MountRoot: filepath.Join(base, "mounts"), UploadRoot: filepath.Join(base, "uploads"), ImagesUID: "123", ImagesGID: "456", Systemctl: runner}
+	return &SMBManager{
+		CredentialsDir: filepath.Join(base, "creds"),
+		UnitDir:        filepath.Join(base, "units"),
+		MountRoot:      filepath.Join(base, "mounts"),
+		UploadRoot:     filepath.Join(base, "uploads"),
+		ImagesUID:      "123",
+		ImagesGID:      "456",
+		Systemctl:      runner,
+		SupportsUTF8:   func(context.Context) bool { return true },
+	}
 }
 
 func validSMBRequest() SMBMountRequest {
@@ -347,5 +356,54 @@ func TestSMBEnsureIOCharsetUTF8MigratesLegacyUnitsIdempotently(t *testing.T) {
 	}
 	if updated != 0 || len(runner.calls) != 0 {
 		t.Fatalf("expected idempotent no-op, got updated=%d calls=%v", updated, runner.calls)
+	}
+}
+
+func TestSMBOmitsAndStripsIOCharsetUTF8WhenNLSUTF8Unavailable(t *testing.T) {
+	runner := &fakeSMBSystemctl{}
+	manager := testSMBManager(t, runner)
+	manager.SupportsUTF8 = func(context.Context) bool { return false }
+
+	req := validSMBRequest()
+	if err := manager.Mount(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.EnableUpload(context.Background(), req.Key, req.Server, req.Share, req.Subpath); err != nil {
+		t.Fatal(err)
+	}
+	readUnitPath := filepath.Join(manager.UnitDir, smbUnitName(filepath.Join(manager.MountRoot, req.Key)))
+	uploadUnitPath := filepath.Join(manager.UnitDir, smbUnitName(filepath.Join(manager.UploadRoot, req.Key)))
+	for _, path := range []string{readUnitPath, uploadUnitPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "iocharset=utf8") {
+			t.Fatalf("unit %s must omit iocharset=utf8 when nls_utf8 is unavailable:\n%s", path, data)
+		}
+	}
+
+	// Simulate an existing unit that already had iocharset=utf8 written on a host without nls_utf8.
+	withUTF8 := "[Unit]\nDescription=With UTF8\n\n[Mount]\nWhat=//192.0.2.10/ISO\nWhere=" + filepath.Join(manager.MountRoot, req.Key) + "\nType=cifs\nOptions=credentials=" + filepath.Join(manager.CredentialsDir, req.Key+".cred") + ",ro,nosuid,nodev,noexec,uid=123,gid=456,file_mode=0440,dir_mode=0550,iocharset=utf8\n\n[Install]\nWantedBy=multi-user.target\n"
+	if err := os.WriteFile(readUnitPath, []byte(withUTF8), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runner.calls = nil
+	updated, err := manager.EnsureIOCharsetUTF8(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureIOCharsetUTF8 strip: %v", err)
+	}
+	if updated != 1 {
+		t.Fatalf("updated = %d, want 1", updated)
+	}
+	data, err := os.ReadFile(readUnitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "iocharset=utf8") || !strings.Contains(string(data), "dir_mode=0550\n") {
+		t.Fatalf("expected iocharset=utf8 stripped cleanly:\n%s", data)
+	}
+	if len(runner.calls) != 1 || strings.Join(runner.calls[0], " ") != "daemon-reload" {
+		t.Fatalf("expected daemon-reload after strip, got %v", runner.calls)
 	}
 }

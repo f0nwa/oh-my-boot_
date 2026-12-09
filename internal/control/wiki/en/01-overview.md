@@ -12,7 +12,7 @@ oh my boot_ (OMB) is a self-contained network boot and operating system deployme
 ## What OMB does
 
 - **Network boot:** serves an iPXE menu over Full DHCP or Proxy DHCP (`dnsmasq`) and HTTP (`omb-boot`), supporting UEFI network driver selection (`ipxe.efi` or `snponly.efi`) globally, by MAC prefix, and per machine.
-- **OS installation and maintenance:** deploys Windows 10 and 11 via WinPE with `autounattend.xml` answer files and driver injection, boots the Strelec service image (`SSTR`), and installs Ubuntu Desktop with NoCloud Autoinstall.
+- **OS installation and maintenance:** deploys Windows 10 and 11 via WinPE with `autounattend.xml` answer files, WinPE and OS driver injection, a reusable post-scripts library (`/scripts`), and centralized software deployment (`/software`), boots the Strelec service image (`SSTR`) or custom WinPE, and installs Ubuntu Desktop with NoCloud Autoinstall.
 - **Library management.** OMB indexes ISO, WIM, and ESD files on local and network storage. Add ISOs from your computer, from a URL, or over SMB `[iso]` and SFTP. [Storage and image uploads](/wiki/storages-and-file-server).
 - **Control and security:** enforces role-based access, supports local passwords with expiration policies and 2FA (TOTP), external sign-in via Active Directory (LDAP) and Keycloak (OIDC), and keeps a machine inventory, event logs, and an audit trail.
 
@@ -21,8 +21,8 @@ oh my boot_ (OMB) is a self-contained network boot and operating system deployme
 | Role | What it can view and do |
 | --- | --- |
 | **Observer** (`observer`) | View the Activity screen, published menu, library, logs, machines, network settings, and this Wiki. No modifications allowed. |
-| **Operator** (`operator`) | Everything an observer can do, plus library operations (ISO upload, installation scripts, drivers, creating and editing boots), editing the menu draft, publishing the menu, and editing machine records. |
-| **Administrator** (`admin`) | Full access: PXE network configuration, connecting and removing storages, local file server, maintenance mode, user management, security policy, AD/LDAP and Keycloak integrations, system time, and log cleanup. |
+| **Operator** (`operator`) | Everything an observer can do, plus library operations (ISO upload, installation scripts, post-scripts, software & files, drivers, creating and editing boots), editing the menu draft, publishing the menu, and editing machine records. |
+| **Administrator** (`admin`) | Full access: PXE network and machine attention policy configuration, Secure Boot certificates (`/certificates`), connecting and removing storages, local file server, maintenance mode, user management, security policy, AD/LDAP and Keycloak integrations, system time, web updates, and log cleanup. |
 
 > [!NOTE]
 > An OMB account always belongs to exactly one authentication source: the local database, Active Directory, or Keycloak. Matching usernames or email addresses never merge accounts across sources.

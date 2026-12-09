@@ -93,7 +93,6 @@
 - **`.NET 8 SDK`** — пересборка эталонов конструктора `internal/unattend` скриптом [`scripts/unattend-golden.sh`](../scripts/unattend-golden.sh).
 - **`Docker` и `dpkg-dev`** — сборка и изолированная проверка офлайн-комплектов `.deb` и APT-репозиториев для Ubuntu 24.04 и 26.04.
 - **`Node.js` и `esbuild 0.25.1`** — проверка синтаксиса клиентских скриптов (`node --check internal/control/*.js`), браузерные UI-тесты (`scripts/*.cjs`) и пересборка локального бандла CodeMirror 6 ([`tools/code-editor-bundle/build.sh`](../tools/code-editor-bundle/build.sh); при `go build` не требуется).
-- **`PowerShell` / `Pester`** — тесты скрипта [`Enable-MicrosoftUefiCA.ps1`](../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Файл тестов](../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Политика обновления зависимостей
 

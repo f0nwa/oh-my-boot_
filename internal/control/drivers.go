@@ -95,34 +95,47 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		activeTab = "winpe"
 	}
 	var osPacks []OSDriverPack
+	var osUsage map[int64]OSDriverPackUsage
 	var knownModels []KnownMachineModel
 	if osStore := s.osDriverStore(); osStore != nil {
 		if list, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
 			osPacks = list
 		}
+		if activeTab == "os" && len(osPacks) > 0 {
+			if installations, err := s.Store.Installations(r.Context()); err == nil {
+				osUsage = buildOSDriverPackUsage(osPacks, installations)
+			}
+		}
 		if models, err := osStore.KnownMachineModels(r.Context()); err == nil {
 			knownModels = models
 		}
 	}
-	smbHost, smbEnabled, sftpEnabled, sftpPort := s.osDriversAccessInfo(r.Context(), r)
+	osHasFiles := false
+	for _, p := range osPacks {
+		if p.FileCount > 0 {
+			osHasFiles = true
+			break
+		}
+	}
 	render(w, "drivers", pageData{
-		Info:                 requestInfo(r),
-		Message:              r.URL.Query().Get("message"),
-		Error:                pageError(r),
-		DriverPackages:       packages,
-		WindowsProfiles:      profiles,
-		DriverConfigs:        configs,
-		DriverUsage:          usage,
-		ActiveTab:            activeTab,
-		OSDriverPacks:        osPacks,
-		KnownMachineModels:   knownModels,
-		OSDriversSMBHost:     smbHost,
-		OSDriversSFTPPort:    sftpPort,
-		OSDriversSMBEnabled:  smbEnabled,
-		OSDriversSFTPEnabled: sftpEnabled,
-		Query:                query,
-		Sort:                 sortBy,
-		Dir:                  dir,
+		Info:                   requestInfo(r),
+		Message:                r.URL.Query().Get("message"),
+		Error:                  pageError(r),
+		DriverPackages:         packages,
+		DriverPackageEdited:    authors.DriverPackageEdited,
+		WindowsProfiles:        profiles,
+		DriverConfigs:          configs,
+		DriverUsage:            usage,
+		ActiveTab:              activeTab,
+		OSDriverPacks:          osPacks,
+		OSDriverUsage:          osUsage,
+		OSDriverEdited:         authors.OSDriverPackEdited,
+		OSDriversHasFiles:      osHasFiles,
+		KnownMachineModels:     knownModels,
+		KnownMachineModelsJSON: marshalKnownMachineModels(knownModels),
+		Query:                  query,
+		Sort:                   sortBy,
+		Dir:                    dir,
 	})
 }
 
@@ -175,6 +188,16 @@ func sortDriverConfigs(configs []DriverConfig, usage driverUsage, sortBy, dir st
 	case "config":
 		sort.SliceStable(configs, func(i, j int) bool {
 			if c := compareStrings(titleOf(configs[i]), titleOf(configs[j]), desc); c != 0 {
+				return c < 0
+			}
+			return configs[i].ID < configs[j].ID
+		})
+	case "created":
+		sort.SliceStable(configs, func(i, j int) bool {
+			if c := compareTimes(configs[i].CreatedAt, configs[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(configs[i].Author, configs[j].Author, desc); c != 0 {
 				return c < 0
 			}
 			return configs[i].ID < configs[j].ID
@@ -258,6 +281,7 @@ func (s *Server) driverPackageUpdateMetadata(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "driver-package.update", "ok", fmt.Sprintf("sha256=%s title=%s", hash, title))
+	s.InvalidateResourceAuthorsCache()
 	http.Redirect(w, r, "/drivers?message="+url.QueryEscape("Свойства пакета драйверов обновлены"), http.StatusSeeOther)
 }
 

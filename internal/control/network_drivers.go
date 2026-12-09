@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"omb/internal/network"
-	"strings"
+	"strconv"
 )
 
 type EffectiveNetworkDriver struct {
@@ -110,13 +110,23 @@ func driverMutationResult(saved bool, err error, success string) (string, string
 }
 
 func (s *Server) machineNetworkDriver(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
 	driver := r.PostFormValue("network_driver")
 	book, ok := s.Store.(MachineBook)
 	if !ok {
 		http.Error(w, "Список машин недоступен", http.StatusServiceUnavailable)
 		return
 	}
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	mac := machine.MAC
 	if !macAddress.MatchString(mac) || !validNetworkDriverSelection(mac, driver) {
 		http.Error(w, "Недопустимый сетевой драйвер", http.StatusBadRequest)
 		return
@@ -128,8 +138,8 @@ func (s *Server) machineNetworkDriver(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось сохранить сетевой драйвер", http.StatusServiceUnavailable)
 		return
 	}
-	s.bookCache.forget(mac)
-	http.Redirect(w, r, "/events/machines/"+mac+"?message="+url.QueryEscape(message), http.StatusSeeOther)
+	s.bookCache.forget(machine.EffectiveKey())
+	http.Redirect(w, r, fmt.Sprintf("/events/machines/%d?message=%s", id, url.QueryEscape(message)), http.StatusSeeOther)
 }
 
 // Clearing a selection is always allowed, including on an older invalid record.

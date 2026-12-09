@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /images/migrations", s.listMigrations)
 	mux.HandleFunc("GET /images/migrations/{id}", s.getMigration)
 	mux.HandleFunc("DELETE /images/migrations/{id}", s.cancelMigration)
+	mux.HandleFunc("POST /images/migrations/{id}/fail", s.failMigration)
 	mux.HandleFunc("POST /images/migrations/{id}/commit-delete-source", s.commitMigration)
 	// Earlier names, from when only SMB storages took uploads.
 	mux.HandleFunc("GET /smb-storages/{id}/folders", s.folders)

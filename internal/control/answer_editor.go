@@ -21,7 +21,7 @@ import (
 // The answer file editor: «Библиотека → Файлы ответов → Редактор». The form
 // is unattend.FormValues of the settings; the page shows one section at a
 // time, what the file will do and the XML. Without JavaScript the section
-// links, presets and «ещё строка» are submit buttons; with it the page
+// links and «ещё строка» are submit buttons; with it the page
 // switches sections in place and asks /answers/editor (do=preview) for the
 // summary and XML as the form changes.
 
@@ -41,23 +41,54 @@ type WindowsAnswerReader interface {
 // editorSection is one block of the form. Prefixes are the form fields it
 // holds, for the «изменено» marks.
 type editorSection struct {
-	ID       string
-	Title    string
-	Prefixes []string
+	ID           string
+	Title        string
+	Prefixes     []string
+	MorePrefixes []string
 	// Mark is filled per request: "", "changed" or a count; Questions is
-	// the number of warnings in the section.
-	Mark      string
-	Questions int
+	// the number of warnings in the section; MoreChanged counts modified
+	// fields in the secondary sub-tab.
+	Mark        string
+	Questions   int
+	MoreChanged int
 }
 
 var editorSections = []editorSection{
 	{ID: "language", Title: "Язык и регион", Prefixes: []string{"LanguageSettings"}},
-	{ID: "disk", Title: "Диск и установка", Prefixes: []string{"PESettings.$type", "PESettings.GeneratePESettings", "PESettings.ScriptPESetttings", "PESettings.DefaultPESettings.BypassRequirementsCheck"}},
+	{
+		ID:       "disk",
+		Title:    "Диск и установка",
+		Prefixes: []string{"PESettings.$type", "PESettings.GeneratePESettings", "PESettings.ScriptPESetttings", "PESettings.DefaultPESettings.BypassRequirementsCheck"},
+		MorePrefixes: []string{
+			"PESettings.GeneratePESettings.PagingFileSettings",
+			"PESettings.GeneratePESettings.DisableDefender",
+			"PESettings.GeneratePESettings.Disable8Dot3Names",
+			"PESettings.GeneratePESettings.CompactOs",
+			"PESettings.GeneratePESettings.SkipIntegrityCheck",
+			"PESettings.GeneratePESettings.PauseBeforeFormatting",
+			"PESettings.GeneratePESettings.PauseBeforeReboot",
+		},
+	},
 	{ID: "edition", Title: "Редакция и ключ", Prefixes: []string{"PESettings.DefaultPESettings.EditionSettings", "ActivationKey"}},
 	{ID: "name", Title: "Имя и время", Prefixes: []string{"ComputerNameSettings", "TimeZoneSettings"}},
-	{ID: "accounts", Title: "Учётные записи", Prefixes: []string{"AccountSettings", "LockoutSettings", "PasswordExpirationSettings"}},
-	{ID: "explorer", Title: "Проводник и «Пуск»", Prefixes: []string{"HideFiles", "ShowFileExtensions", "LaunchToThisPC", "ClassicContextMenu", "LeftTaskbar", "HideTaskViewButton", "ShowAllTrayIcons", "ShowEndTask", "TaskbarSearch", "DisableBingResults", "HideInfoTip", "TaskbarIcons", "StartPinsSettings", "StartTilesSettings", "DesktopIcons", "StartFolderSettings"}},
-	{ID: "look", Title: "Оформление", Prefixes: []string{"ColorSettings", "WallpaperSettings", "LockScreenSettings", "Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"}},
+	{
+		ID:           "accounts",
+		Title:        "Учётные записи",
+		Prefixes:     []string{"AccountSettings", "LockoutSettings", "PasswordExpirationSettings"},
+		MorePrefixes: []string{"LockoutSettings", "PasswordExpirationSettings"},
+	},
+	{
+		ID:           "explorer",
+		Title:        "Проводник и «Пуск»",
+		Prefixes:     []string{"HideFiles", "ShowFileExtensions", "LaunchToThisPC", "ClassicContextMenu", "LeftTaskbar", "HideTaskViewButton", "ShowAllTrayIcons", "ShowEndTask", "TaskbarSearch", "DisableBingResults", "HideInfoTip", "TaskbarIcons", "StartPinsSettings", "StartTilesSettings", "DesktopIcons", "StartFolderSettings"},
+		MorePrefixes: []string{"StartPinsSettings", "StartTilesSettings", "TaskbarIcons", "DesktopIcons", "StartFolderSettings"},
+	},
+	{
+		ID:           "look",
+		Title:        "Оформление",
+		Prefixes:     []string{"ColorSettings", "WallpaperSettings", "LockScreenSettings", "Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"},
+		MorePrefixes: []string{"Effects", "StickyKeysSettings", "LockKeySettings", "TurnOffSystemSounds", "DisablePointerPrecision"},
+	},
 	{ID: "network", Title: "Сеть и ВМ", Prefixes: []string{"WifiSettings", "BypassNetworkCheck", "ExpressSettings", "EnableRemoteDesktop", "VBoxGuestAdditions", "VMwareTools", "VirtIoGuestTools", "ParallelsTools", "ProcessorArchitectures"}},
 	{ID: "apps", Title: "Удаление приложений", Prefixes: []string{"Bloatwares"}},
 	{ID: "optimize", Title: "Оптимизации и защита", Prefixes: []string{"EnableLongPaths", "HardenSystemDriveAcl", "DeleteJunctions", "AllowPowerShellScripts", "DisableLastAccess", "PreventAutomaticReboot", "DisableSac", "DisableUac", "DisableSmartScreen", "DisableSystemRestore", "DisableFastStartup", "DisableAppSuggestions", "DisableWidgets", "PreventDeviceEncryption", "HideEdgeFre", "DisableEdgeStartupBoost", "MakeEdgeUninstallable", "DeleteEdgeDesktopIcon", "DisableWindowsUpdate", "DeleteWindowsOld", "UseConfigurationSet", "HidePowerShellWindows", "KeepSensitiveFiles", "UseNarrator", "DisableCoreIsolation", "DisableAutomaticRestartSignOn", "DisableWpbt", "PreventDeviceApps", "ProcessAuditSettings", "AppLockerSettings"}},
@@ -111,24 +142,19 @@ type editorView struct {
 	CanSave   bool
 	WipesDisk bool
 	AddRow    string
-	Presets   []editorOption
 	// Choices for the form, as upstream names them.
 	ImageLanguages, Locales, Keyboards, Geos, TimeZones, Editions, Bloatwares, DesktopIcons, StartFolders []editorOption
 	Effects, StickyKeys, MachineNames                                                                     []string
 }
 
-// PrevSection and NextSection are the neighbours of the shown section.
-func (v *editorView) PrevSection() string { return v.neighbour(-1) }
-func (v *editorView) NextSection() string { return v.neighbour(1) }
-
-func (v *editorView) neighbour(step int) string {
-	for i, s := range editorSections {
-		if s.ID == v.Section {
-			j := (i + step + len(editorSections)) % len(editorSections)
-			return editorSections[j].ID
+// MoreChanged returns the number of modified fields in a section's secondary sub-tab.
+func (v *editorView) MoreChanged(id string) int {
+	for _, s := range v.Sections {
+		if s.ID == id {
+			return s.MoreChanged
 		}
 	}
-	return editorSections[0].ID
+	return 0
 }
 
 // Rows lists row numbers for a list field: the rows in the form, at least
@@ -242,53 +268,57 @@ func (v *editorView) KeptShort() []string {
 	return out
 }
 
-// Fragment shows a kept XML element in one line.
-func (v *editorView) Fragment(xml string) string {
-	s := strings.Join(strings.Fields(xml), " ")
-	if len([]rune(s)) > 160 {
-		s = string([]rune(s)[:160]) + "…"
-	}
-	return s
-}
-
-var editorPresets = []editorOption{
-	{Value: "windows", Label: "Как Windows по умолчанию"},
-	{Value: "language-key", Label: "Только язык и ключ — диск вручную"},
-	{Value: "lab", Label: "Лаборатория: локальная учётка, автовход"},
-}
-
-func editorPreset(id string) (unattend.Config, bool) {
-	c := unattend.Default()
-	russian := unattend.UnattendedLanguageSettings{
-		ImageLanguage:      "ru-RU",
-		LocaleAndKeyboard:  unattend.LocaleAndKeyboard{Locale: "ru-RU", Keyboard: "00000419"},
-		LocaleAndKeyboard2: &unattend.LocaleAndKeyboard{Locale: "en-US", Keyboard: "00000409"},
-		GeoLocation:        "203",
-	}
-	switch id {
-	case "windows":
-	case "language-key":
-		c.LanguageSettings = russian
-		c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: false}
-		c.ExpressSettings = "Interactive"
-		c.KeepSensitiveFiles = true
-	case "lab":
-		c.LanguageSettings = russian
-		c.TimeZoneSettings = unattend.ExplicitTimeZoneSettings{TimeZone: "Russian Standard Time"}
-		c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: true}
-		c.AccountSettings = unattend.UnattendedAccountSettings{Accounts: []unattend.Account{{Name: "admin", Group: "Administrators"}}, AutoLogonSettings: unattend.OwnAutoLogonSettings{}, ObscurePasswords: true}
-		c.WifiSettings = unattend.SkipWifiSettings{}
-		c.BypassNetworkCheck = true
-		c.LaunchToThisPC = true
-		c.ShowFileExtensions = true
+// ScriptPhaseLabel returns a short Russian label for an imported script phase.
+func (v *editorView) ScriptPhaseLabel(phase string) string {
+	switch phase {
+	case "System":
+		return "Система"
+	case "FirstLogon":
+		return "Первый вход"
+	case "UserOnce":
+		return "Каждый пользователь"
+	case "DefaultUser":
+		return "Профиль по умолчанию"
 	default:
-		return unattend.Config{}, false
+		return phase
 	}
-	return c, true
+}
+
+// CodeLines returns the number of lines in s (0 if empty).
+func (v *editorView) CodeLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(strings.ReplaceAll(s, "\r\n", "\n"), "\n") + 1
+}
+
+// CodeBytes returns the UTF-8 byte length of s for humanSize formatting.
+func (v *editorView) CodeBytes(s string) int64 {
+	return int64(len(s))
+}
+
+// ExtraXMLLabel returns the component/path label for an ExtraXML row, or empty for root elements.
+func (v *editorView) ExtraXMLLabel(i int) string {
+	pass := v.V(v.Row("ExtraXML", i, "Pass"))
+	if pass == "" {
+		return ""
+	}
+	comp := v.V(v.Row("ExtraXML", i, "Component"))
+	path := v.V(v.Row("ExtraXML", i, "Path"))
+	switch {
+	case comp != "" && path != "":
+		return comp + " / " + path
+	case comp != "":
+		return comp
+	case path != "":
+		return path
+	default:
+		return pass
+	}
 }
 
 // editorControlFields are form fields of the page, not of the settings.
-var editorControlFields = map[string]bool{"csrf": true, "section": true, "do": true, "preset": true, "profile_id": true, "title": true, "folder": true, "source_id": true, "source_title": true, "add": true, "save_mode": true}
+var editorControlFields = map[string]bool{"csrf": true, "section": true, "do": true, "profile_id": true, "title": true, "folder": true, "source_id": true, "source_title": true, "add": true, "save_mode": true}
 
 // editorForm separates the settings fields of a posted form and drops rows
 // marked for removal.
@@ -319,7 +349,7 @@ func editorForm(posted url.Values) url.Values {
 
 func (s *Server) newEditorView(r *http.Request, form url.Values) *editorView {
 	info := requestInfo(r)
-	v := &editorView{Form: form, Section: "language", CanSave: Allowed(info.User.Role, "images"), Folder: "Windows", Presets: editorPresets}
+	v := &editorView{Form: form, Section: "language", CanSave: Allowed(info.User.Role, "images"), Folder: "Windows"}
 	if book, ok := s.Store.(MachineBook); !ok {
 	} else if machines, err := book.Machines(r.Context()); err == nil {
 		seen := map[string]bool{}
@@ -382,6 +412,12 @@ func (v *editorView) evaluate(lang string, cfg *unattend.Config, formErr error) 
 		changed := false
 		for _, prefix := range sec.Prefixes {
 			changed = changed || !sameValues(current, defaults, prefix)
+		}
+		sec.MoreChanged = 0
+		for _, prefix := range sec.MorePrefixes {
+			if !sameValues(current, defaults, prefix) {
+				sec.MoreChanged++
+			}
 		}
 		switch {
 		case sec.ID == "apps" && len(cfg.Bloatwares) > 0:
@@ -703,6 +739,38 @@ func (s *Server) answerEditorEdit(w http.ResponseWriter, r *http.Request) {
 	s.renderEditor(w, r, v)
 }
 
+// windowsAnswerDownload serves a stored Windows answer file as autounattend.xml.
+func (s *Server) windowsAnswerDownload(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный скрипт", http.StatusBadRequest)
+		return
+	}
+	answer, err := s.Store.WindowsAnswer(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Скрипт не найден", http.StatusNotFound)
+		return
+	}
+	if answer.State != "ready" || answer.SHA256 == "" {
+		http.Error(w, "Скрипт не готов к скачиванию", http.StatusNotFound)
+		return
+	}
+	reader, ok := s.WindowsAnswers.(WindowsAnswerReader)
+	if !ok {
+		http.Error(w, "Подготовка скриптов недоступна", http.StatusServiceUnavailable)
+		return
+	}
+	data, err := reader.WindowsAnswerXML(r.Context(), agent.WindowsAnswerCheck{ID: answer.ID, SHA256: answer.SHA256})
+	if err != nil {
+		http.Error(w, "Не удалось прочитать файл ответов у агента", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="autounattend.xml"`)
+	_, _ = w.Write(data)
+}
+
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, v *editorView) {
 	if v.SourceID > 0 {
 		if v.SourceSHA == "" || v.SourceCreatedAt.IsZero() {
@@ -759,23 +827,18 @@ func (s *Server) editorFromPost(v *editorView, posted url.Values) {
 }
 
 // answerEditorPost handles everything but saving: switching sections,
-// presets, new rows, the JSON preview and the download.
+// new rows, the JSON preview and the download.
 func (s *Server) answerEditorPost(w http.ResponseWriter, r *http.Request) {
 	lang := normalizeLanguage(requestInfo(r).User.Language)
 	v := s.newEditorView(r, nil)
 	s.editorFromPost(v, r.PostForm)
-	if id := r.PostForm.Get("preset"); id != "" {
-		if cfg, ok := editorPreset(id); ok {
-			v.Form = unattend.FormValues(cfg)
-		}
-	}
 	switch r.PostForm.Get("do") {
 	case "preview":
 		cfg, err := unattend.ParseFormValues(v.Form)
 		v.evaluate(lang, &cfg, err)
 		marks := map[string]any{}
 		for _, sec := range v.Sections {
-			marks[sec.ID] = map[string]any{"mark": sec.Mark, "questions": sec.Questions}
+			marks[sec.ID] = map[string]any{"mark": sec.Mark, "questions": sec.Questions, "more": sec.MoreChanged}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": v.Error, "summary": v.Summary, "warnings": v.Warnings, "xml": v.XML, "size": v.XMLSize, "wipes": v.WipesDisk, "marks": marks})

@@ -1,63 +1,47 @@
-{{define "drivers"}}{{template "top" .}}<div class="page-head"><div><h1>{{t "Драйверы"}}</h1><p class="lead">{{if eq .ActiveTab "os"}}{{t "Пакеты драйверов целевой ОС Windows (чипсет, видео, Wi-Fi, звук) — подставляются на лету по модели машины."}}{{else}}{{t "Пакеты драйверов для WinPE: сетевые карты и контроллеры дисков."}}{{end}}</p></div><div class="actions" id="driver-page-actions">{{if ne .Info.User.Role "observer"}}{{if eq .ActiveTab "os"}}<form method="post" action="/drivers/os/scan" class="inline"><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><button type="submit" class="btn">{{t "Пересканировать"}}</button></form><button type="button" class="btn btn-primary" id="os-driver-open-upload">{{t "Загрузить драйверы ОС"}}</button>{{else}}{{if .DriverPackages}}<a class="btn" href="/drivers/packages/export" download><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать все ZIP"}}</a>{{end}}<button type="button" class="btn btn-primary" data-driver-upload-open>{{t "Загрузить драйверы"}}</button>{{end}}{{end}}</div></div>
+{{define "drivers"}}{{template "top" .}}<div class="page-head"><div><h1>{{t "Драйверы"}}</h1><p class="lead">{{if eq .ActiveTab "os"}}{{t "Пакеты драйверов целевой ОС Windows (чипсет, видео, Wi-Fi, звук) — подставляются на лету по модели машины."}}{{else}}{{t "Пакеты драйверов для WinPE: сетевые карты и контроллеры дисков."}}{{end}}</p></div><div class="actions" id="driver-page-actions">{{if ne .Info.User.Role "observer"}}{{if eq .ActiveTab "os"}}{{if .OSDriversHasFiles}}<a class="btn" href="/drivers/os/export" download><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать все ZIP"}}</a>{{end}}<form method="post" action="/drivers/os/scan" class="inline"><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><button type="submit" class="btn">{{t "Пересканировать"}}</button></form><button type="button" class="btn btn-primary" id="os-driver-open-upload">{{t "Загрузить драйверы ОС"}}</button>{{else}}{{if .DriverPackages}}<a class="btn" href="/drivers/packages/export" download><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать все ZIP"}}</a>{{end}}<button type="button" class="btn btn-primary" data-driver-upload-open>{{t "Загрузить драйверы"}}</button>{{end}}{{end}}</div></div>
 <nav class="drivers-tabs" aria-label="{{t "Разделы драйверов"}}">
 <a class="drivers-tab{{if ne .ActiveTab "os"}} is-active{{end}}" href="/drivers?tab=winpe">{{t "Драйверы WinPE"}} <span class="tab-count">{{len .DriverPackages}}</span></a>
 <a class="drivers-tab{{if eq .ActiveTab "os"}} is-active{{end}}" href="/drivers?tab=os">{{t "Драйверы ОС (по моделям)"}} <span class="tab-count">{{len .OSDriverPacks}}</span></a>
 </nav>
 {{if eq .ActiveTab "os"}}
-<section class="card os-access-bar">
-<div class="os-access-head">
-<div>
-<strong>{{t "Загрузка через веб-интерфейс, SMB или SFTP"}}</strong>
-<p class="hint">{{t "Папка _common применяется ко всем машинам. Остальные папки сопоставляются по шаблонам модели SMBIOS (с поддержкой *). Внутри WinPE каталог доступен как Y:\\os-drivers\\."}}</p>
-</div>
-</div>
-<div class="os-access-endpoints">
-<div class="os-endpoint">
-<span class="os-endpoint-label">SMB</span>
-<code class="mono">\\{{.OSDriversSMBHost}}\os-drivers</code>
-{{if .OSDriversSMBEnabled}}<button type="button" class="btn btn-sm os-copy-btn" data-copy="\\{{.OSDriversSMBHost}}\os-drivers" data-copied="{{t "Скопировано"}}">{{t "Копировать"}}</button>{{else}}<a class="hint" href="/storage">{{t "выключен в Хранилищах"}}</a>{{end}}
-</div>
-<div class="os-endpoint">
-<span class="os-endpoint-label">SFTP</span>
-<code class="mono">sftp://{{.OSDriversSMBHost}}:{{.OSDriversSFTPPort}}/os-drivers</code>
-{{if .OSDriversSFTPEnabled}}<button type="button" class="btn btn-sm os-copy-btn" data-copy="sftp://{{.OSDriversSMBHost}}:{{.OSDriversSFTPPort}}/os-drivers" data-copied="{{t "Скопировано"}}">{{t "Копировать"}}</button>{{else}}<a class="hint" href="/storage">{{t "выключен в Хранилищах"}}</a>{{end}}
-</div>
-</div>
-</section>
-
 <section>
 <h2>{{t "Пакеты драйверов ОС"}}</h2>
 {{if .OSDriverPacks}}
-<div class="toolbar"><form class="search" data-os-driver-search><label for="os-driver-q" class="sr-only">{{t "Поиск"}}</label><input id="os-driver-q" type="search" placeholder="{{t "Название, папка, модель SMBIOS или автор"}}" autocomplete="off"></form></div>
-<div class="os-packs-list">
-{{range .OSDriverPacks}}
-<div class="card os-pack-card" data-os-driver-card>
-<div class="os-pack-row">
-<div class="os-pack-body">
-<div class="os-pack-title-row">
-<strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong>
-<span class="chip mono">Y:\os-drivers\{{.Slug}}</span>
-<span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span>
+<div class="toolbar"><form class="search" data-os-driver-search><label for="os-driver-q" class="sr-only">{{t "Поиск"}}</label><input id="os-driver-q" type="search" placeholder="{{t "Название, папка, модель SMBIOS или автор"}}" autocomplete="off"></form>{{if ne .Info.User.Role "observer"}}<div class="toolbar-bulk" data-bulk-bar="os-driver-packs" hidden><span class="bulk-count" data-bulk-count="os-driver-packs" data-label="{{t "Выбрано"}}"></span><button type="button" class="btn btn-ghost" data-bulk-clear="os-driver-packs">{{t "Сбросить"}}</button><span class="bulk-sep" aria-hidden="true"></span><button type="button" class="btn" data-bulk-submit="os-driver-packs" data-bulk-form="os-driver-packs-export-form" data-bulk-input-name="item"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg><span data-bulk-count-btn data-label="{{t "Скачать ZIP"}}">{{t "Скачать ZIP"}}</span></button></div>{{end}}</div>{{if ne .Info.User.Role "observer"}}<form id="os-driver-packs-export-form" method="post" action="/drivers/os/export" hidden><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><div data-bulk-form-inputs></div></form>{{end}}
+<div class="table-wrap" data-os-driver-table><table class="lib-table os-drivers-table"><thead><tr>{{if ne .Info.User.Role "observer"}}<th class="col-check"><input type="checkbox" data-bulk-select-all="os-driver-packs" aria-label="{{t "Выбрать все пакеты драйверов ОС"}}"></th>{{end}}<th>{{t "Пакет"}}</th><th>{{t "Модели SMBIOS"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Источник"}}</th><th class="col-mid">{{t "Где используется"}}</th><th class="col-mid">{{t "Создан"}}</th><th class="col-mid">{{t "Изменён"}}</th><th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th></tr></thead><tbody>
+{{range .OSDriverPacks}}{{$u := index $.OSDriverUsage .ID}}{{$ed := index $.OSDriverEdited .ID}}
+<tr data-os-driver-row>
+{{if ne $.Info.User.Role "observer"}}<td class="col-check"><input type="checkbox" data-bulk-select-row data-bulk-group="os-driver-packs" data-bulk-value="{{.ID}}" data-bulk-label="{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}" aria-label="{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}"{{if eq .FileCount 0}} disabled title="{{t "Пакет пуст"}}"{{end}}></td>{{end}}
+<td>
+<a class="image-name-link" href="/drivers/os/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</a>
+<small class="driver-meta mono">Y:\os-drivers\{{.Slug}}</small>
+{{if .Description}}<small class="driver-meta">{{.Description}}</small>{{end}}
+</td>
+<td>
+<div class="chips">{{if .IsCommon}}<span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span>{{else if .ModelPatterns}}{{range .ModelPatterns}}<span class="chip mono">{{.}}</span>{{end}}{{else}}<span class="muted">{{t "Модели не заданы"}}</span>{{end}}</div>
+</td>
+<td class="col-mid nowrap">
+<span class="mono iso-size-main{{if not .SizeBytes}} muted{{end}}">{{size .SizeBytes}}</span>
+<small class="driver-meta">{{.INFCount}} INF · {{.FileCount}} {{t "файлов"}}</small>
+</td>
+<td class="col-mid nowrap"><span class="chip">{{if eq .SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></td>
+<td class="col-mid nowrap">
+{{if $u.Manual}}{{range $u.Manual}}<div><a class="os-use-link" href="/installations/{{.ID}}/edit">{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}</a></div>{{end}}<small class="driver-meta">{{t "вручную"}}{{if $u.AutoCount}} · {{t "авто:"}} {{$u.AutoCount}}{{end}}</small>{{else if $u.AutoCount}}<span class="chip">{{t "Авто"}} · {{$u.AutoCount}} {{t "загр."}}</span>{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
+</td>
+<td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .CreatedAt "Actor" .Author "EmptyDash" false)}}</td>
+<td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" $ed.At "Actor" $ed.Actor "EmptyDash" true)}}</td>
+<td class="driver-actions nowrap">
+<button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="os-driver-menu-{{.ID}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
+<div id="os-driver-menu-{{.ID}}" popover class="row-menu-popover" role="menu">
+<a class="row-menu-item" role="menuitem" href="/drivers/os/{{.ID}}" data-close-popover>{{t "Открыть пакет"}}</a>
+{{if ne $.Info.User.Role "observer"}}{{if gt .FileCount 0}}<a class="row-menu-item" role="menuitem" href="/drivers/os/{{.ID}}/export" download data-close-popover>{{t "Скачать ZIP"}}</a>{{else}}<button type="button" class="row-menu-item" role="menuitem" disabled title="{{t "Пакет пуст"}}">{{t "Скачать ZIP"}}</button>{{end}}{{end}}
+{{if eq $.Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-dialog-open="os-driver-delete-dialog-{{.ID}}" data-close-popover>{{t "Удалить"}}</button>{{end}}
 </div>
-{{if .Description}}<p class="driver-package-desc">{{.Description}}</p>{{end}}
-<div class="chips os-model-chips">
-{{if .IsCommon}}<span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span>{{else if .ModelPatterns}}{{range .ModelPatterns}}<span class="chip mono">{{.}}</span>{{end}}{{else}}<span class="chip muted">{{t "Модели не заданы"}}</span>{{end}}
-</div>
-<div class="chips mt-6">
-<span class="chip">{{.INFCount}} INF</span>
-<span class="chip">{{.FileCount}} {{t "файлов"}}</span>
-<span class="chip mono">{{size .SizeBytes}}</span>
-{{if .Author}}<span class="chip">{{t "Автор загрузки:"}} {{.Author}}</span>{{end}}
-</div>
-</div>
-{{if ne $.Info.User.Role "observer"}}
-<div class="os-pack-actions">
-<button type="button" class="btn os-driver-edit-btn" data-id="{{.ID}}" data-slug="{{.Slug}}" data-title="{{.Title}}" data-description="{{.Description}}" data-common="{{if .IsCommon}}1{{else}}0{{end}}" data-patterns="{{joinLines .ModelPatterns}}">{{t "Модели и свойства"}}</button>
-{{if eq $.Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>{{end}}
-</div>
+</td>
+</tr>
 {{end}}
-</div>
-{{if eq $.Info.User.Role "admin"}}
+</tbody></table></div>
+{{if eq .Info.User.Role "admin"}}{{range .OSDriverPacks}}
 <dialog id="os-driver-delete-dialog-{{.ID}}" class="user-dialog">
 <h2>{{t "Удалить пакет драйверов ОС"}}</h2>
 <p><strong>{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}</strong> <span class="chip mono">{{.Slug}}</span></p>
@@ -67,10 +51,7 @@
 <form method="post" action="/drivers/os/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form>
 </div>
 </dialog>
-{{end}}
-</div>
-{{end}}
-</div>
+{{end}}{{end}}
 <p id="os-driver-empty" class="muted" hidden>{{t "Ничего не найдено."}}</p>
 {{else}}
 <p class="muted">{{t "Пакетов драйверов ОС пока нет. Загрузите ZIP-архив или папку через кнопку выше либо скопируйте папки моделей по SMB/SFTP и нажмите «Пересканировать»."}}</p>
@@ -78,54 +59,119 @@
 </section>
 
 {{if ne .Info.User.Role "observer"}}
-<dialog id="os-driver-upload-dialog" class="user-dialog driver-upload-dialog" aria-labelledby="os-driver-upload-title">
+<dialog id="os-driver-upload-dialog" class="user-dialog os-upload-dialog" aria-labelledby="os-driver-upload-title">
 <div class="user-dialog-head"><h2 id="os-driver-upload-title">{{t "Загрузить драйверы ОС"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
-<form id="os-driver-upload-form" data-csrf="{{.Info.CSRF}}" data-err-slug="{{t "Укажите имя папки пакета"}}" data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}" data-err-files="{{t "Выберите папку с драйверами"}}" data-txt-uploading="{{t "Загрузка..."}}" data-txt-unpacking="{{t "Распаковка и индексация..."}}" data-txt-done="{{t "Пакет драйверов ОС загружен"}}" data-err-net="{{t "Ошибка сети при загрузке"}}">
-<p class="hint">{{t "До 4 ГБ на пакет. Если архив содержит одну корневую папку, она будет развёрнута автоматически."}}</p>
-<div class="seg-control my-10">
-<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архив"}}</span></label>
+<div class="os-dlg-tabs" role="tablist">
+{{if .OSDriverPacks}}<button type="button" class="os-dlg-tab is-active" data-os-upload-tab="existing" role="tab" aria-selected="true">{{t "В существующий пакет"}}</button>{{end}}
+<button type="button" class="os-dlg-tab{{if not .OSDriverPacks}} is-active{{end}}" data-os-upload-tab="new" role="tab" aria-selected="{{if not .OSDriverPacks}}true{{else}}false{{end}}">{{t "Новый пакет"}}</button>
+</div>
+<form id="os-driver-upload-form"
+  data-csrf="{{.Info.CSRF}}"
+  data-default-tab="{{if .OSDriverPacks}}existing{{else}}new{{end}}"
+  data-err-pack="{{t "Выберите целевой пакет"}}"
+  data-err-slug="{{t "Укажите имя папки пакета"}}"
+  data-err-subdir="{{t "Укажите имя подпапки"}}"
+  data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}"
+  data-err-files="{{t "Выберите папку с драйверами"}}"
+  data-txt-creating="{{t "Создание пакета..."}}"
+  data-txt-uploading="{{t "Загрузка..."}}"
+  data-txt-unpacking="{{t "Распаковка и индексация..."}}"
+  data-txt-done="{{t "Пакет драйверов ОС загружен"}}"
+  data-txt-created="{{t "Пакет драйверов ОС создан"}}"
+  data-txt-submit-existing="{{t "Загрузить в пакет"}}"
+  data-txt-submit-new="{{t "Создать пакет"}}"
+  data-txt-submit-new-files="{{t "Создать и загрузить"}}"
+  data-err-net="{{t "Ошибка сети при загрузке"}}">
+
+{{if .OSDriverPacks}}
+<div id="os-upload-pane-existing">
+<p class="hint os-upload-intro">{{t "Драйверы добавятся в выбранный пакет отдельными подпапками; существующие папки не затронутся."}}</p>
+<div class="mt-8">
+<label for="os-existing-pack" class="os-field-label">{{t "Целевой пакет"}}</label>
+<select id="os-existing-pack">
+{{range .OSDriverPacks}}<option value="{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}} (Y:\os-drivers\{{.Slug}})</option>{{end}}
+</select>
+</div>
+<div class="os-upload-source-box">
+<div class="os-upload-source-row">
+<div class="seg-control">
+<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
+<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+</div>
+<div id="os-existing-zip-wrap" class="os-upload-file-slot"><label for="os-existing-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-existing-zip-file" type="file" accept=".zip,application/zip" multiple></div>
+<div id="os-existing-folder-wrap" class="os-upload-file-slot" hidden><label for="os-existing-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-existing-folder-files" type="file" webkitdirectory multiple></div>
+</div>
+<div id="os-existing-zip-preview" class="chips os-multi-preview" hidden></div>
+</div>
+<div id="os-existing-subdir-wrap">
+<label for="os-existing-subdir" class="os-field-label">{{t "Имя подпапки"}}</label>
+<input id="os-existing-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN">
+<p class="hint">{{t "Для одного архива или папки подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p>
+</div>
+</div>
+{{end}}
+
+<div id="os-upload-pane-new"{{if .OSDriverPacks}} hidden{{end}}>
+<p class="hint os-upload-intro">{{t "Можно создать пустой пакет и наполнить его позже на странице пакета или сразу прикрепить один либо несколько ZIP-архивов."}}</p>
+<div class="os-upload-grid-2 mt-8">
+<div><label for="os-driver-title" class="os-field-label">{{t "Название"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-title" type="text" maxlength="120" placeholder="Lenovo ThinkPad T14 Gen 4"></div>
+<div><label for="os-driver-slug" class="os-field-label">{{t "Имя папки (slug)"}}</label><input id="os-driver-slug" class="mono" type="text" maxlength="120" placeholder="ThinkPad_T14_Gen4"><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Например: _common или Dell_Latitude_5440."}}</p></div>
+</div>
+<div class="mt-8"><label for="os-driver-desc" class="os-field-label">{{t "Описание"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-desc" type="text" maxlength="500" placeholder="{{t "Чипсет, графика, Wi-Fi, звук"}}"></div>
+<div class="os-upload-source-box">
+<div class="os-upload-source-row">
+<div class="seg-control">
+<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
 <label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
 </div>
-<div id="os-driver-zip-wrap"><label for="os-driver-zip-file">{{t "ZIP-архив"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip"></div>
-<div id="os-driver-folder-wrap" hidden><label for="os-driver-folder-files">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
-<div class="driver-upload-meta mt-10">
-<div><label for="os-driver-slug">{{t "Имя папки (slug)"}}</label><input id="os-driver-slug" class="mono" type="text" maxlength="120" placeholder="ThinkPad_T14_Gen4" required><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Например: _common или Dell_Latitude_5440."}}</p></div>
-<div><label for="os-driver-title">{{t "Название"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-title" type="text" maxlength="120" placeholder="Lenovo ThinkPad T14 Gen 4"></div>
+<div id="os-driver-zip-wrap" class="os-upload-file-slot"><label for="os-driver-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip" multiple></div>
+<div id="os-driver-folder-wrap" class="os-upload-file-slot" hidden><label for="os-driver-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
 </div>
-<div class="mt-8"><label for="os-driver-desc">{{t "Описание"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-desc" type="text" maxlength="500" placeholder="{{t "Чипсет, графика, Wi-Fi, звук"}}"></div>
-<label class="check mt-10"><input type="checkbox" id="os-driver-common"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
+<p class="hint">{{t "Файлы необязательны — если не выбирать, создастся пустой пакет."}}</p>
+<div id="os-driver-zip-preview" class="chips os-multi-preview" hidden></div>
+</div>
+<hr class="os-dialog-sep">
+<label class="check-inline"><input type="checkbox" id="os-driver-common"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
 <div id="os-driver-patterns-wrap" class="mt-8">
-<label for="os-driver-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
+<label for="os-driver-patterns" class="os-field-label">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
 <textarea id="os-driver-patterns" class="mono" rows="3" placeholder="21HD*&#10;ThinkPad T14 Gen 4"></textarea>
+<p id="os-model-match-summary" class="hint os-match-summary" hidden></p>
 {{if .KnownMachineModels}}
-<div class="os-suggest-list"><span class="hint">{{t "Модели из раздела «Машины»:"}}</span>{{range .KnownMachineModels}}<button type="button" class="chip os-model-suggest-btn" data-target="os-driver-patterns" data-pattern="{{.Product}}">{{if .Manufacturer}}{{.Manufacturer}} · {{end}}{{.Product}}</button>{{end}}</div>
+<div id="os-model-smart-suggest" class="os-suggest-list"
+  data-target="os-driver-patterns"
+  data-readonly="0"
+  data-pack-title=""
+  data-pack-slug=""
+  data-models="{{.KnownMachineModelsJSON}}"
+  data-lbl-from="{{t "Из «Машин»:"}}"
+  data-lbl-matched="{{t "Подходит по шаблонам:"}}"
+  data-lbl-no-match="{{t "Среди известных машин совпадений пока нет"}}"
+  data-lbl-models="{{t "мод."}}"
+  data-lbl-machines="{{t "маш."}}"
+  data-lbl-all="{{t "Все модели"}}"
+  data-lbl-added="{{t "добавлен"}}"
+  data-lbl-group="{{t "общий префикс"}}"
+  data-lbl-empty="{{t "Ничего не найдено."}}"></div>
 {{end}}
 </div>
+</div>
+
 <div id="os-driver-upload-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-driver-upload-bar" class="os-progress-bar"></div></div><p id="os-driver-upload-status" class="hint" role="status"></p></div>
 <p id="os-driver-upload-error" class="notice error" role="alert" hidden></p>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{t "Загрузить"}}</button></div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{if .OSDriverPacks}}{{t "Загрузить в пакет"}}{{else}}{{t "Создать пакет"}}{{end}}</button></div>
 </form>
 </dialog>
-
-<dialog id="os-driver-edit-dialog" class="user-dialog driver-upload-dialog" aria-labelledby="os-driver-edit-heading">
-<div class="user-dialog-head"><div><h2 id="os-driver-edit-heading">{{t "Модели и свойства пакета"}}</h2><p class="hint mono" id="os-driver-edit-slug"></p></div><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
-<form id="os-driver-edit-form" method="post" action="">
-<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-<div class="driver-upload-meta">
-<div><label for="os-driver-edit-title">{{t "Название"}}</label><input id="os-driver-edit-title" name="title" type="text" maxlength="120"></div>
-<div><label for="os-driver-edit-desc">{{t "Описание"}}</label><input id="os-driver-edit-desc" name="description" type="text" maxlength="500"></div>
-</div>
-<label class="check mt-10"><input type="checkbox" id="os-driver-edit-common" name="is_common" value="1"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
-<div id="os-driver-edit-patterns-wrap" class="mt-8">
-<label for="os-driver-edit-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
-<textarea id="os-driver-edit-patterns" name="model_patterns" class="mono" rows="4" placeholder="Latitude 5440&#10;21HD*"></textarea>
 {{if .KnownMachineModels}}
-<div class="os-suggest-list"><span class="hint">{{t "Модели из раздела «Машины»:"}}</span>{{range .KnownMachineModels}}<button type="button" class="chip os-model-suggest-btn" data-target="os-driver-edit-patterns" data-pattern="{{.Product}}">{{if .Manufacturer}}{{.Manufacturer}} · {{end}}{{.Product}}</button>{{end}}</div>
-{{end}}
+<dialog id="os-model-picker-dialog" class="user-dialog os-model-picker-dialog" aria-labelledby="os-model-picker-title">
+<div class="user-dialog-head">
+<div><h2 id="os-model-picker-title">{{t "Модели из раздела «Машины»"}}</h2><p class="hint">{{t "Нажмите на группу с «*» или конкретную модель, чтобы добавить шаблон."}}</p></div>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button>
 </div>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary">{{t "Сохранить"}}</button></div>
-</form>
+<div class="toolbar"><input id="os-model-picker-q" type="search" placeholder="{{t "Поиск по производителю или модели SMBIOS"}}" autocomplete="off"></div>
+<div id="os-model-picker-body" class="os-model-picker-body"></div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Готово"}}</button></div>
 </dialog>
+{{end}}
 {{end}}
 <script defer src="/assets/os-drivers.js"></script>
 {{else}}{{if ne .Info.User.Role "observer"}}<dialog id="driver-upload-dialog" class="user-dialog driver-upload-dialog" aria-labelledby="driver-upload-dialog-title">
@@ -151,29 +197,39 @@
 </dialog>{{end}}
 <div id="driver-import-results"></div>
 {{if .DriverUsage.Error}}<p class="notice error" role="alert">{{t .DriverUsage.Error}}</p>{{end}}
-<section id="driver-packages-section"><div class="section-bulk-head"><h2>{{t "Каталог пакетов"}}</h2>{{if and .DriverPackages (ne .Info.User.Role "observer")}}<label class="pkg-select-all"><input type="checkbox" data-bulk-select-all="driver-packages" aria-label="{{t "Выбрать все пакеты драйверов"}}"><span>{{t "Выбрать все"}} ({{len .DriverPackages}})</span></label><div class="toolbar-bulk" data-bulk-bar="driver-packages" hidden><span class="bulk-count" data-bulk-count="driver-packages" data-label="{{t "Выбрано"}}"></span><button type="button" class="btn btn-ghost" data-bulk-clear="driver-packages">{{t "Сбросить"}}</button><span class="bulk-sep" aria-hidden="true"></span><button type="button" class="btn" data-bulk-submit="driver-packages" data-bulk-form="driver-packages-export-form" data-bulk-input-name="item"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg><span data-bulk-count-btn data-label="{{t "Скачать ZIP"}}">{{t "Скачать ZIP"}}</span></button>{{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger" data-bulk-dialog-open="driver-packages-bulk-delete-dialog" data-bulk-group="driver-packages" data-bulk-count-btn data-label="{{t "Удалить"}}">{{t "Удалить"}}</button>{{end}}</div>{{end}}</div>
-{{if .DriverPackages}}<div class="toolbar"><form class="search" data-driver-pkg-search><label for="driver-pkg-q" class="sr-only">{{t "Поиск"}}</label><input id="driver-pkg-q" type="search" placeholder="{{t "Название, описание, INF, Hardware ID, автор или SHA-256"}}" autocomplete="off"></form></div>{{if ne .Info.User.Role "observer"}}<form id="driver-packages-export-form" method="post" action="/drivers/packages/export" hidden><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><div data-bulk-form-inputs></div></form>{{end}}{{range .DriverPackages}}{{$uses := index $.DriverUsage.Packages .SHA256}}
-<div class="card driver-package-card" data-driver-pkg-card data-sha="{{.SHA256}}"><div class="driver-package-row">
-<div class="driver-package-left">{{if ne $.Info.User.Role "observer"}}<input type="checkbox" class="driver-pkg-check" data-bulk-select-row data-bulk-group="driver-packages" data-bulk-value="{{.SHA256}}" data-bulk-label="{{if .Title}}{{.Title}} ({{shortSHA .SHA256}}){{else}}{{.SHA256}}{{end}}"{{if not .Title}} data-bulk-mono="1"{{end}} data-bulk-published="{{if or (not $.DriverUsage.Available) $uses}}1{{else}}0{{end}}" aria-label="{{if .Title}}{{.Title}}{{else}}{{.SHA256}}{{end}}">{{end}}<div class="driver-package-body"><div class="driver-package-title-row"><button type="button" class="image-name-link driver-package-name-link" data-driver-package-open="{{.SHA256}}" aria-haspopup="dialog">{{if .Title}}{{.Title}}{{else}}{{t "Пакет"}}{{end}}</button>{{template "sha_chip" .SHA256}}</div>{{if .Description}}<p class="driver-package-desc">{{.Description}}</p>{{end}}
-<div class="chips mt-6"><span class="chip">{{len .Inventory.Files}} {{t "файлов"}}</span><span class="chip">{{len .Inventory.INFs}} INF</span>{{if .Author}}<span class="chip">{{t "Автор загрузки:"}} {{.Author}}</span>{{end}}</div>
-<div class="driver-package-usage" id="package-usage-{{.SHA256}}">{{if not $.DriverUsage.Available}}{{t "Использование не проверено"}}{{else if $uses}}{{t "Конфигурации:"}} {{range $uses}}<a href="#driver-config-{{.}}">№ {{.}}</a> {{end}}{{else}}{{t "Не используется"}}{{end}}</div>
-</div></div><div class="driver-package-actions"><button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="driver-pkg-menu-{{.SHA256}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button><div id="driver-pkg-menu-{{.SHA256}}" popover class="row-menu-popover" role="menu"><button type="button" class="row-menu-item" role="menuitem" data-driver-package-open="{{.SHA256}}" data-close-popover>{{t "Свойства и состав"}}</button>{{if ne $.Info.User.Role "observer"}}<a class="row-menu-item" role="menuitem" href="/drivers/packages/{{.SHA256}}/export" download data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}{{if eq $.Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-driver-package-delete-open="{{.SHA256}}" data-close-popover aria-describedby="package-usage-{{.SHA256}}"{{if or (not $.DriverUsage.Available) $uses}} disabled title="{{t "Пакет используется конфигурацией драйверов"}}"{{end}}>{{t "Удалить"}}</button>{{end}}</div></div></div>
-<dialog id="driver-package-dialog-{{.SHA256}}" class="user-dialog driver-package-dialog"><div class="user-dialog-head"><div><h2>{{t "Пакет драйверов"}} {{template "sha_chip" .SHA256}}</h2><p class="hint">{{len .Inventory.Files}} {{t "файлов"}} · {{len .Inventory.INFs}} INF{{if .Author}} · {{t "Автор загрузки:"}} {{.Author}}{{end}}</p></div><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>{{if ne $.Info.User.Role "observer"}}<form method="post" action="/drivers/packages/{{.SHA256}}/metadata" data-driver-package-form><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><div class="driver-package-meta-fields"><div><label for="driver-pkg-title-{{.SHA256}}">{{t "Название"}}</label><input id="driver-pkg-title-{{.SHA256}}" name="title" type="text" value="{{.Title}}" maxlength="100" placeholder="{{t "Например: Dell Latitude 5440 — сеть и NVMe"}}"></div><div><label for="driver-pkg-desc-{{.SHA256}}">{{t "Описание"}}</label><textarea id="driver-pkg-desc-{{.SHA256}}" name="description" rows="2" maxlength="400" placeholder="{{t "Модели устройств, версия драйвера или примечание"}}">{{.Description}}</textarea></div></div><div class="table-wrap"><table><tr><th>INF</th><th>{{t "Архитектура"}}</th><th>{{t "Класс"}}</th><th>{{t "Оборудование"}}</th></tr>{{range .Inventory.INFs}}<tr><td>{{.Path}}</td><td>{{.Architecture}}</td><td>{{.Class}}</td><td>{{range .HardwareIDs}}<small>{{.}} </small>{{end}}</td></tr>{{end}}</table></div><div class="user-dialog-actions user-dialog-actions-split"><a class="btn" href="/drivers/packages/{{.SHA256}}/export" download><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a><div class="driver-config-dialog-buttons"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button><button type="submit" class="btn btn-primary" disabled>{{t "Сохранить"}}</button></div></div></form>{{else}}{{if or .Title .Description}}<div class="driver-package-meta-readonly">{{if .Title}}<p class="driver-package-ro-title"><strong>{{.Title}}</strong></p>{{end}}{{if .Description}}<p class="driver-package-desc">{{.Description}}</p>{{end}}</div>{{end}}<div class="table-wrap"><table><tr><th>INF</th><th>{{t "Архитектура"}}</th><th>{{t "Класс"}}</th><th>{{t "Оборудование"}}</th></tr>{{range .Inventory.INFs}}<tr><td>{{.Path}}</td><td>{{.Architecture}}</td><td>{{.Class}}</td><td>{{range .HardwareIDs}}<small>{{.}} </small>{{end}}</td></tr>{{end}}</table></div><div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>{{end}}</dialog>
+<section id="driver-packages-section"><h2>{{t "Каталог пакетов"}}</h2>
+{{if .DriverPackages}}<div class="toolbar"><form class="search" data-driver-pkg-search><label for="driver-pkg-q" class="sr-only">{{t "Поиск"}}</label><input id="driver-pkg-q" type="search" placeholder="{{t "Название, описание, INF, Hardware ID, автор или SHA-256"}}" autocomplete="off"></form>{{if ne .Info.User.Role "observer"}}<div class="toolbar-bulk" data-bulk-bar="driver-packages" hidden><span class="bulk-count" data-bulk-count="driver-packages" data-label="{{t "Выбрано"}}"></span><button type="button" class="btn btn-ghost" data-bulk-clear="driver-packages">{{t "Сбросить"}}</button><span class="bulk-sep" aria-hidden="true"></span><button type="button" class="btn" data-bulk-submit="driver-packages" data-bulk-form="driver-packages-export-form" data-bulk-input-name="item"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg><span data-bulk-count-btn data-label="{{t "Скачать ZIP"}}">{{t "Скачать ZIP"}}</span></button>{{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger" data-bulk-dialog-open="driver-packages-bulk-delete-dialog" data-bulk-group="driver-packages" data-bulk-count-btn data-label="{{t "Удалить"}}">{{t "Удалить"}}</button>{{end}}</div>{{end}}</div>{{if ne .Info.User.Role "observer"}}<form id="driver-packages-export-form" method="post" action="/drivers/packages/export" hidden><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><div data-bulk-form-inputs></div></form>{{end}}
+<div class="table-wrap" data-driver-pkg-table><table class="lib-table driver-packages-table"><thead><tr>{{if ne .Info.User.Role "observer"}}<th class="col-check"><input type="checkbox" data-bulk-select-all="driver-packages" aria-label="{{t "Выбрать все пакеты драйверов"}}"></th>{{end}}<th>{{t "Пакет"}}</th><th class="col-mid">{{t "Состав"}}</th><th class="col-mid">{{t "Конфигурации, №"}}</th><th class="col-mid">SHA-256</th><th class="col-mid">{{t "Загружен"}}</th><th class="col-mid">{{t "Изменён"}}</th><th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th></tr></thead><tbody>
+{{range .DriverPackages}}{{$uses := index $.DriverUsage.Packages .SHA256}}{{$ed := index $.DriverPackageEdited .SHA256}}
+<tr data-driver-pkg-card data-sha="{{.SHA256}}" data-search="{{range .Inventory.INFs}}{{.Path}} {{.Class}} {{range .HardwareIDs}}{{.}} {{end}}{{end}}">
+{{if ne $.Info.User.Role "observer"}}<td class="col-check"><input type="checkbox" data-bulk-select-row data-bulk-group="driver-packages" data-bulk-value="{{.SHA256}}" data-bulk-label="{{if .Title}}{{.Title}} ({{shortSHA .SHA256}}){{else}}{{.SHA256}}{{end}}"{{if not .Title}} data-bulk-mono="1"{{end}} data-bulk-published="{{if or (not $.DriverUsage.Available) $uses}}1{{else}}0{{end}}" aria-label="{{if .Title}}{{.Title}}{{else}}{{.SHA256}}{{end}}"></td>{{end}}
+<td><button type="button" class="image-name-link driver-package-name-link" data-driver-package-open="{{.SHA256}}" aria-haspopup="dialog">{{if .Title}}{{.Title}}{{else}}{{t "Пакет"}}{{end}}</button>{{if .Description}}<small class="driver-meta">{{.Description}}</small>{{end}}{{if .Inventory.INFs}}<small class="driver-meta mono">{{range $i, $inf := .Inventory.INFs}}{{if $i}} · {{end}}{{$inf.Path}}{{end}}</small>{{end}}</td>
+<td class="col-mid nowrap"><span class="mono iso-size-main{{if not .TotalSize}} muted{{end}}">{{size .TotalSize}}</span><small class="driver-meta">{{len .Inventory.INFs}} INF · {{len .Inventory.Files}} {{t "файлов"}}</small></td>
+<td class="col-mid" id="package-usage-{{.SHA256}}">{{if not $.DriverUsage.Available}}<span class="muted">{{t "Использование не проверено"}}</span>{{else if $uses}}<div class="driver-pkg-configs">{{range $i, $id := $uses}}{{if $i}} {{end}}<span class="driver-pkg-cfg-item"><a href="#driver-config-{{$id}}">{{$id}}</a></span>{{end}}</div>{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}</td>
+<td class="col-mid nowrap">{{template "sha_chip" .SHA256}}</td>
+<td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .CreatedAt "Actor" .Author "EmptyDash" false)}}</td>
+<td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" $ed.At "Actor" $ed.Actor "EmptyDash" true)}}</td>
+<td class="driver-actions nowrap"><button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="driver-pkg-menu-{{.SHA256}}" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button><div id="driver-pkg-menu-{{.SHA256}}" popover class="row-menu-popover" role="menu"><button type="button" class="row-menu-item" role="menuitem" data-driver-package-open="{{.SHA256}}" data-close-popover>{{t "Свойства и состав"}}</button>{{if ne $.Info.User.Role "observer"}}<a class="row-menu-item" role="menuitem" href="/drivers/packages/{{.SHA256}}/export" download data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}{{if eq $.Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-driver-package-delete-open="{{.SHA256}}" data-close-popover aria-describedby="package-usage-{{.SHA256}}"{{if or (not $.DriverUsage.Available) $uses}} disabled title="{{t "Пакет используется конфигурацией драйверов"}}"{{end}}>{{t "Удалить"}}</button>{{end}}</div></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{range .DriverPackages}}{{$ed := index $.DriverPackageEdited .SHA256}}
+<dialog id="driver-package-dialog-{{.SHA256}}" class="user-dialog driver-package-dialog"><div class="user-dialog-head"><div><h2>{{t "Пакет драйверов"}} {{template "sha_chip" .SHA256}}</h2><p class="hint">{{if .TotalSize}}<span class="mono">{{size .TotalSize}}</span> · {{end}}{{len .Inventory.Files}} {{t "файлов"}} · {{len .Inventory.INFs}} INF{{if or .Author (not .CreatedAt.IsZero)}} · {{t "Загружен"}}: {{if .Author}}{{.Author}}{{else}}{{t "Неизвестно"}}{{end}}{{if not .CreatedAt.IsZero}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}{{end}}{{if not $ed.At.IsZero}} · {{t "Изменён"}}: {{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}} · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time>{{end}}</p></div><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>{{if ne $.Info.User.Role "observer"}}<form method="post" action="/drivers/packages/{{.SHA256}}/metadata" data-driver-package-form><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><div class="driver-package-meta-fields"><div><label for="driver-pkg-title-{{.SHA256}}">{{t "Название"}}</label><input id="driver-pkg-title-{{.SHA256}}" name="title" type="text" value="{{.Title}}" maxlength="100" placeholder="{{t "Например: Dell Latitude 5440 — сеть и NVMe"}}"></div><div><label for="driver-pkg-desc-{{.SHA256}}">{{t "Описание"}}</label><textarea id="driver-pkg-desc-{{.SHA256}}" name="description" rows="2" maxlength="400" placeholder="{{t "Модели устройств, версия драйвера или примечание"}}">{{.Description}}</textarea></div></div><div class="table-wrap"><table><tr><th>INF</th><th>{{t "Архитектура"}}</th><th>{{t "Класс"}}</th><th>{{t "Оборудование"}}</th></tr>{{range .Inventory.INFs}}<tr><td>{{.Path}}</td><td>{{.Architecture}}</td><td>{{.Class}}</td><td>{{range .HardwareIDs}}<small>{{.}} </small>{{end}}</td></tr>{{end}}</table></div><div class="user-dialog-actions user-dialog-actions-split"><a class="btn" href="/drivers/packages/{{.SHA256}}/export" download><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a><div class="driver-config-dialog-buttons"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button><button type="submit" class="btn btn-primary" disabled>{{t "Сохранить"}}</button></div></div></form>{{else}}{{if or .Title .Description}}<div class="driver-package-meta-readonly">{{if .Title}}<p class="driver-package-ro-title"><strong>{{.Title}}</strong></p>{{end}}{{if .Description}}<p class="driver-package-desc">{{.Description}}</p>{{end}}</div>{{end}}<div class="table-wrap"><table><tr><th>INF</th><th>{{t "Архитектура"}}</th><th>{{t "Класс"}}</th><th>{{t "Оборудование"}}</th></tr>{{range .Inventory.INFs}}<tr><td>{{.Path}}</td><td>{{.Architecture}}</td><td>{{.Class}}</td><td>{{range .HardwareIDs}}<small>{{.}} </small>{{end}}</td></tr>{{end}}</table></div><div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>{{end}}</dialog>
 {{if eq $.Info.User.Role "admin"}}<dialog id="driver-package-delete-dialog-{{.SHA256}}" class="user-dialog"><h2>{{t "Удалить пакет драйверов"}}</h2><p>{{if .Title}}<strong>{{.Title}}</strong> {{end}}{{template "sha_chip" .SHA256}}</p><p class="hint">{{t "Исходные файлы пакета будут удалены с сервера. Для повторного использования потребуется загрузить пакет заново."}}</p><p class="hint">{{t "Возврат старых версий меню, использующих этот пакет, станет недоступен."}}</p><div class="user-dialog-actions user-dialog-actions-split"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><form method="post" action="/drivers/packages/{{.SHA256}}/delete"><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form></div></dialog>{{end}}
-</div>{{end}}<p id="driver-pkg-empty" class="muted" hidden>{{t "Ничего не найдено."}}</p>{{else}}<p>{{t "Пакеты пока не добавлены."}}</p>{{end}}</section>
+{{end}}<p id="driver-pkg-empty" class="muted" hidden>{{t "Ничего не найдено."}}</p>{{else}}<p>{{t "Пакеты пока не добавлены."}}</p>{{end}}</section>
 
 <section><h2>{{t "Конфигурации WinPE"}}</h2>
 <div class="toolbar"><form class="search driver-config-search" method="get" action="/drivers"><label for="driver-q" class="sr-only">{{t "Поиск"}}</label><input id="driver-q" type="search" name="q" value="{{.Query}}" placeholder="{{t "Конфигурация, ISO, драйвер, автор или SHA-256"}}" autocomplete="off"><span class="search-spinner" aria-hidden="true"></span>{{if .Sort}}<input type="hidden" name="sort" value="{{.Sort}}">{{end}}{{if .Dir}}<input type="hidden" name="dir" value="{{.Dir}}">{{end}}</form>{{if eq .Info.User.Role "admin"}}<div class="toolbar-bulk" data-bulk-bar="driver-configs" hidden><span class="bulk-count" data-bulk-count="driver-configs" data-label="{{t "Выбрано"}}"></span><button type="button" class="btn btn-ghost" data-bulk-clear="driver-configs">{{t "Сбросить"}}</button><button type="button" class="btn btn-danger" data-bulk-dialog-open="driver-configs-bulk-delete-dialog" data-bulk-group="driver-configs" data-bulk-count-btn data-label="{{t "Удалить"}}">{{t "Удалить"}}</button></div>{{end}}</div>
-<div id="driver-configs-area">{{if .DriverConfigs}}<div class="table-wrap"><table class="driver-config-table lib-table"><tr>{{if eq .Info.User.Role "admin"}}<th class="col-check"><input type="checkbox" data-bulk-select-all="driver-configs" aria-label="{{t "Выбрать все доступные конфигурации"}}"></th>{{end}}{{template "sortTh" ($.SortCol "config" "Конфигурация / ISO" "asc")}}{{template "sortThMid" ($.SortCol "author" "Автор" "asc")}}{{template "sortThMid" ($.SortCol "size" "Размер boot.wim" "desc")}}<th>{{t "Драйверы"}}</th>{{template "sortThMid" ($.SortCol "uses" "Где используется" "desc")}}{{if eq .Info.User.Role "admin"}}<th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th>{{end}}</tr>
+<div id="driver-configs-area">{{if .DriverConfigs}}<div class="table-wrap"><table class="driver-config-table lib-table"><tr>{{if eq .Info.User.Role "admin"}}<th class="col-check"><input type="checkbox" data-bulk-select-all="driver-configs" aria-label="{{t "Выбрать все доступные конфигурации"}}"></th>{{end}}{{template "sortTh" ($.SortCol "config" "Конфигурация / ISO" "asc")}}{{template "sortThMid" ($.SortCol "size" "Размер boot.wim" "desc")}}<th>{{t "Драйверы"}}</th>{{template "sortThMid" ($.SortCol "uses" "Где используется" "desc")}}{{template "sortThMid" ($.SortCol "created" "Создана" "desc")}}{{if eq .Info.User.Role "admin"}}<th class="driver-actions"><span class="sr-only">{{t "Действия"}}</span></th>{{end}}</tr>
 {{range .DriverConfigs}}{{$uses := index $.DriverUsage.Configs .ID}}{{$cfgTitle := .Title}}{{if not $cfgTitle}}{{$cfgTitle = printf "%s %d" (t "Конфигурация №") .ID}}{{end}}<tr id="driver-config-{{.ID}}">{{if eq $.Info.User.Role "admin"}}<td class="col-check"><input type="checkbox" data-bulk-select-row data-bulk-group="driver-configs" data-bulk-value="{{.ID}}" data-bulk-label="{{$cfgTitle}} (№ {{.ID}})" aria-label="{{$cfgTitle}}"{{if or (not $.DriverUsage.Available) $uses}} disabled title="{{t "Конфигурация используется в черновике или опубликованном меню"}}"{{end}}></td>{{end}}<td><button type="button" class="image-name-link driver-config-name-link" data-driver-config-open="{{.ID}}" aria-haspopup="dialog">{{$cfgTitle}}</button><small class="driver-meta" title="{{index $.DriverUsage.ProfilePaths .ProfileID}}">№ {{.ID}} · {{with index $.DriverUsage.Profiles .ProfileID}}{{.}}{{else}}ISO № {{.ProfileID}}{{end}}{{if .AnswerID}} · {{with index $.DriverUsage.Answers .AnswerID}}{{.}}{{else}}XML № {{.AnswerID}}{{end}}{{end}}</small>{{if ne .State "ready"}}<small class="driver-meta{{if eq .State "error"}} error{{end}}">{{t .StateLabel}}</small>{{end}}{{if .Error}}<small class="driver-meta error">{{t .Error}}</small>{{end}}
 <dialog id="driver-config-dialog-{{.ID}}" class="user-dialog driver-config-dialog" aria-labelledby="driver-config-title-h-{{.ID}}"><div class="user-dialog-head"><div><h2 id="driver-config-title-h-{{.ID}}">{{t "Конфигурация №"}} {{.ID}}</h2><small class="driver-meta{{if eq .State "error"}} error{{end}}">{{t .StateLabel}}</small>{{if .Error}}<small class="driver-meta error">{{t .Error}}</small>{{end}}</div><button type="button" class="btn" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
 {{if ne $.Info.User.Role "observer"}}<form method="post" action="/drivers/configs/{{.ID}}/title" data-driver-config-form><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><div><label for="driver-config-input-{{.ID}}">{{t "Имя"}}<input id="driver-config-input-{{.ID}}" name="title" value="{{$cfgTitle}}" maxlength="80" required></label><p class="hint">{{t "Только для списка драйверов. В PXE-меню идёт название загрузки."}}</p></div>{{end}}
-<dl class="driver-config-props">{{if eq $.Info.User.Role "observer"}}<dt>{{t "Имя"}}</dt><dd>{{$cfgTitle}}</dd>{{end}}<dt>ISO</dt><dd title="{{index $.DriverUsage.ProfilePaths .ProfileID}}">{{with index $.DriverUsage.Profiles .ProfileID}}{{.}}{{else}}ISO № {{.ProfileID}}{{end}}</dd><dt>{{t "Скрипт установки"}}</dt><dd>{{if .AnswerID}}{{with index $.DriverUsage.Answers .AnswerID}}{{.}}{{else}}XML № {{.AnswerID}}{{end}}{{else}}<span class="muted">{{t "Нет"}}</span>{{end}}</dd><dt>{{t "Автор"}}</dt><dd>{{if .Author}}{{.Author}}{{if .AuthorInferred}} <span class="muted driver-author-approx" title="{{t "Определён по загрузке, при сохранении которой появилась конфигурация"}}">≈</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{if not .CreatedAt.IsZero}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</dd><dt>{{t "Драйверы"}}</dt><dd>{{if .PackageINFs}}{{range .PackageINFs}}<div class="driver-inf">{{.INFPath}} {{template "sha_chip" .PackageSHA256}}</div>{{end}}{{else}}<span class="muted">—</span>{{end}}</dd>{{if .Build.WIMSHA256}}<dt>WIM</dt><dd>{{template "sha_chip" .Build.WIMSHA256}}</dd>{{end}}<dt>{{t "Размер на сервере"}}</dt><dd>{{if .SizeBytes}}<span class="mono">{{size .SizeBytes}}</span>{{if .SizeNote}} <span class="muted">({{t .SizeNote}})</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</dd><dt>{{t "Где используется"}}</dt><dd>{{if not $.DriverUsage.Available}}{{t "Использование не проверено"}}{{else if $uses}}{{range $uses}}<div class="driver-use">{{if .Exists}}<a href="/installations/{{.ID}}/edit">{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}</a>{{else}}{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}{{end}}<small class="driver-meta">{{t "Загрузка №"}} {{.ID}}{{if .Draft}} · {{t "В черновике"}}{{end}}{{if .Published}} · {{t "В меню"}}{{end}}</small></div>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}</dd></dl>
+<dl class="driver-config-props">{{if eq $.Info.User.Role "observer"}}<dt>{{t "Имя"}}</dt><dd>{{$cfgTitle}}</dd>{{end}}<dt>ISO</dt><dd title="{{index $.DriverUsage.ProfilePaths .ProfileID}}">{{with index $.DriverUsage.Profiles .ProfileID}}{{.}}{{else}}ISO № {{.ProfileID}}{{end}}</dd><dt>{{t "Скрипт установки"}}</dt><dd>{{if .AnswerID}}{{with index $.DriverUsage.Answers .AnswerID}}{{.}}{{else}}XML № {{.AnswerID}}{{end}}{{else}}<span class="muted">{{t "Нет"}}</span>{{end}}</dd><dt>{{t "Автор"}}</dt><dd>{{if .Author}}{{.Author}}{{if .AuthorInferred}} <span class="muted driver-author-approx" title="{{t "Определён по загрузке, при сохранении которой появилась конфигурация"}}">≈</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{if not .CreatedAt.IsZero}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</dd><dt>{{t "Драйверы"}}</dt><dd>{{if .PackageINFs}}{{range .PackageINFs}}<div class="driver-inf">{{.INFPath}} {{template "sha_chip" .PackageSHA256}}</div>{{end}}{{else}}<span class="muted">—</span>{{end}}</dd>{{if .Build.WIMSHA256}}<dt>WIM</dt><dd>{{template "sha_chip" .Build.WIMSHA256}}</dd>{{end}}<dt>{{t "Размер на сервере"}}</dt><dd>{{if .SizeBytes}}<span class="mono">{{size .SizeBytes}}</span>{{if .SizeNote}} <span class="muted">({{t .SizeNote}})</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</dd><dt>{{t "Где используется"}}</dt><dd>{{if not $.DriverUsage.Available}}{{t "Использование не проверено"}}{{else if $uses}}{{range $uses}}<div class="driver-use">{{if .Exists}}<a href="/installations/{{.ID}}/edit">{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}</a>{{else}}{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}{{end}}<small class="driver-meta">{{t "Загрузка №"}} {{.ID}}{{if .Draft}} · {{t "В черновике"}}{{end}}{{if .Published}} · {{t "В меню"}}{{end}}</small></div>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}</dd></dl>
 {{if ne $.Info.User.Role "observer"}}<div class="user-dialog-actions{{if eq $.Info.User.Role "admin"}} user-dialog-actions-split{{end}}">{{if eq $.Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-driver-delete-open="{{.ID}}"{{if or (not $.DriverUsage.Available) $uses}} disabled{{end}}>{{t "Удалить"}}</button>{{end}}<div class="driver-config-dialog-buttons"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" disabled>{{t "Сохранить"}}</button></div></div></form>{{else}}<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>{{end}}</dialog></td>
-<td class="nowrap col-mid">{{if .Author}}{{.Author}}{{if .AuthorInferred}} <span class="muted driver-author-approx" title="{{t "Определён по загрузке, при сохранении которой появилась конфигурация"}}">≈</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{if not .CreatedAt.IsZero}}<small class="driver-meta"><time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "2006-01-02 15:04"}}</time></small>{{end}}</td>
 <td class="nowrap col-mid">{{if .SizeBytes}}<span class="mono">{{size .SizeBytes}}</span>{{if .SizeNote}}<small class="driver-meta">{{t .SizeNote}}</small>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td>{{range .PackageINFs}}<div class="driver-inf">{{.INFPath}} {{template "sha_chip" .PackageSHA256}}</div>{{end}}</td>
 <td id="driver-usage-{{.ID}}" class="col-mid">{{if not $.DriverUsage.Available}}{{t "Использование не проверено"}}{{else if $uses}}{{range $uses}}<div class="driver-use">{{if .Exists}}<a href="/installations/{{.ID}}/edit">{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}</a>{{else}}{{if .Title}}{{.Title}}{{else}}{{t "Загрузка №"}} {{.ID}}{{end}}{{end}}<small class="driver-meta">{{t "Загрузка №"}} {{.ID}}{{if .Draft}} · {{t "В черновике"}}{{end}}{{if .Published}} · {{t "В меню"}}{{end}}</small></div>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}</td>
+<td class="nowrap col-mid answer-time-cell">{{template "answer_file_stamp" (dict "At" .CreatedAt "Actor" .Author "Inferred" .AuthorInferred "EmptyDash" false)}}</td>
 {{if eq $.Info.User.Role "admin"}}<td class="driver-actions"><button type="button" class="btn btn-danger-outline" data-driver-delete-open="{{.ID}}" aria-describedby="driver-usage-{{.ID}}"{{if or (not $.DriverUsage.Available) $uses}} disabled{{end}}>{{t "Удалить"}}</button>
 <dialog id="driver-delete-dialog-{{.ID}}" class="user-dialog"><h2>{{t "Удалить конфигурацию #"}}{{.ID}}</h2><p class="hint">{{t "Её подготовленные файлы будут удалены; общий WIM и драйверы останутся, если используются другими пунктами."}}</p><p class="hint">{{t "Возврат старых версий меню, использующих эту конфигурацию, станет недоступен."}}</p><div class="user-dialog-actions user-dialog-actions-split"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><form method="post" action="/drivers/configs/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form></div></dialog></td>{{end}}
 </tr>{{end}}</table></div>{{else if .Query}}<p class="muted">{{t "Ничего не найдено."}}</p>{{else}}<p>{{t "Конфигураций пока нет."}}</p>{{end}}</div></section>

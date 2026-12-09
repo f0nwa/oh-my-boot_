@@ -71,9 +71,9 @@ func (u *UI) style(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-func (u *UI) white(s string) string     { return u.style("1;97", s) }
+func (u *UI) bold(s string) string      { return u.style("1", s) }
 func (u *UI) dim(s string) string       { return u.style("2", s) }
-func (u *UI) muted(s string) string     { return u.style("37", s) }
+func (u *UI) muted(s string) string     { return u.style("2", s) }
 func (u *UI) amber(s string) string     { return u.style("33", s) }
 func (u *UI) amberBold(s string) string { return u.style("1;33", s) }
 func (u *UI) green(s string) string     { return u.style("32", s) }
@@ -92,7 +92,7 @@ func (u *UI) Header(version string) {
 		meta = version + " · " + meta
 	}
 	fmt.Fprintf(u.Out, "%s%s  %s\n%s\n\n",
-		u.white("oh my boot"),
+		u.bold("oh my boot"),
 		u.amberBold("_"),
 		u.dim(meta),
 		u.dim(ruleLine),
@@ -103,7 +103,7 @@ func (u *UI) Header(version string) {
 func (u *UI) StepTitle(num, total int, title string) {
 	fmt.Fprintf(u.Out, "\n%s %s\n",
 		u.dim(fmt.Sprintf("[%d/%d]", num, total)),
-		u.white(title),
+		u.bold(title),
 	)
 }
 
@@ -179,7 +179,7 @@ func (u *UI) SummaryBox(opts Options, mgmtIface string) {
 		fmt.Fprintf(u.Out, "  %s %s\n", lbl, val)
 	}
 
-	row(u.t("Веб-панель", "Web panel"), u.white(FormatWebURL(opts.ManagementIP, opts.WebPort)), mgmtIface)
+	row(u.t("Веб-панель", "Web panel"), u.bold(FormatWebURL(opts.ManagementIP, opts.WebPort)), mgmtIface)
 	row(u.t("Администратор", "Admin user"), "admin", u.t("язык: "+opts.Lang, "lang: "+opts.Lang))
 
 	if opts.SkipPXE || opts.PXEInterface == "none" || opts.DHCPMode == "skip" {
@@ -207,7 +207,7 @@ func (u *UI) SummaryBox(opts Options, mgmtIface string) {
 
 // ProgressHeader prints the start of execution phase.
 func (u *UI) ProgressHeader() {
-	fmt.Fprintf(u.Out, "\n%s\n", u.white(u.t("Выполнение установки...", "Installing OMB...")))
+	fmt.Fprintf(u.Out, "\n%s\n", u.bold(u.t("Выполнение установки...", "Installing OMB...")))
 }
 
 // ProgressStep prints a localized `[✓]` progress line for an Installer step.
@@ -253,10 +253,10 @@ func (u *UI) ReadyBanner(opts Options) {
 	url := FormatWebURL(opts.ManagementIP, opts.WebPort)
 	fmt.Fprintf(u.Out, "\n%s %s\n\n",
 		u.okBadge(" "+u.t("ГОТОВО", "READY")+" "),
-		u.white(u.t("oh my boot_ установлен и запущен", "oh my boot_ is installed and running")),
+		u.bold(u.t("oh my boot_ установлен и запущен", "oh my boot_ is installed and running")),
 	)
 	fmt.Fprintf(u.Out, "  %s %s\n", u.muted(padRightRunes(u.t("Панель управления:", "Control panel:"), 19)), u.cyan(url))
-	fmt.Fprintf(u.Out, "  %s %s\n", u.muted(padRightRunes(u.t("Логин:", "Username:"), 19)), u.white("admin"))
+	fmt.Fprintf(u.Out, "  %s %s\n", u.muted(padRightRunes(u.t("Логин:", "Username:"), 19)), u.bold("admin"))
 	if !opts.SkipPXE && opts.PXEInterface != "" && opts.PXEInterface != "none" && opts.DHCPMode != "skip" {
 		fmt.Fprintf(u.Out, "  %s %s %s\n",
 			u.muted(padRightRunes(u.t("PXE-интерфейс:", "PXE interface:"), 19)),

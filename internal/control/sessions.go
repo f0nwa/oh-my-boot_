@@ -306,11 +306,32 @@ func (s *Server) cancelHTTPTransfer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) machineDHCPIgnore(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(strings.TrimSpace(r.PathValue("mac")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found || !macAddress.MatchString(machine.MAC) {
+		http.NotFound(w, r)
+		return
+	}
+	s.applyMACDHCPIgnore(w, r, machine.MAC, fmt.Sprintf("/events/machines/%d", id))
+}
+
+func (s *Server) machineDHCPIgnoreByMAC(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mac")))
+	if mac == "" {
+		mac = strings.ToLower(strings.TrimSpace(r.PostFormValue("mac")))
+	}
 	if !macAddress.MatchString(mac) {
 		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
 		return
 	}
+	s.applyMACDHCPIgnore(w, r, mac, "/events/machines/by-mac?mac="+url.QueryEscape(mac))
+}
+
+func (s *Server) applyMACDHCPIgnore(w http.ResponseWriter, r *http.Request, mac, defaultTarget string) {
 	raw := strings.TrimSpace(r.PostFormValue("ignored"))
 	if raw != "1" && raw != "0" && raw != "true" && raw != "false" {
 		http.Error(w, "Неверное значение флага игнорирования DHCP", http.StatusBadRequest)
@@ -338,6 +359,6 @@ func (s *Server) machineDHCPIgnore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.bookCache.forget(mac)
-	target := safeSessionReturnPath(r.PostFormValue("return_to"), "/events/machines/"+mac)
+	target := safeSessionReturnPath(r.PostFormValue("return_to"), defaultTarget)
 	redirectWithNotice(w, r, target, message)
 }

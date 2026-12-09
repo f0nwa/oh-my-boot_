@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -33,7 +34,205 @@ var (
 	ErrOSDriverPackTooLarge  = errors.New("OS driver pack exceeds size or file count limit")
 	ErrOSDriverPackEmpty     = errors.New("OS driver pack contains no INF driver files")
 	ErrOSDriverUnsafeArchive = errors.New("OS driver pack contains unsafe path or symlink")
+	ErrInvalidOSDriverExport = errors.New("invalid OS driver export request")
+	ErrOSDriverExportMissing = errors.New("OS driver pack or entry not found")
+	ErrOSDriverExportEmpty   = errors.New("OS driver export contains no files")
 )
+
+const maxOSDriverExportItems = 256
+
+// OSDriverExportItem selects either an entire OS driver pack (Entry == "") or
+// a single top-level subfolder/file inside that pack for streaming ZIP export.
+type OSDriverExportItem struct {
+	Slug  string `json:"slug"`
+	Entry string `json:"entry,omitempty"`
+}
+
+type preparedOSDriverFile struct {
+	diskPath    string
+	archivePath string
+	modTime     time.Time
+}
+
+// PreparedOSDriverExport holds a validated file list ready for streaming ZIP export.
+type PreparedOSDriverExport struct {
+	files []preparedOSDriverFile
+}
+
+// PrepareExport validates the requested OS driver packs/entries and collects
+// all regular non-symlink files to stream into a ZIP archive.
+func (m *OSDriverManager) PrepareExport(ctx context.Context, items []OSDriverExportItem) (*PreparedOSDriverExport, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 || len(items) > maxOSDriverExportItems {
+		return nil, ErrInvalidOSDriverExport
+	}
+	root := m.root()
+	if !filepath.IsAbs(root) {
+		return nil, fmt.Errorf("OS drivers root must be absolute")
+	}
+	rootInfo, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrOSDriverExportMissing
+	}
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("OS drivers root is unavailable")
+	}
+
+	seen := make(map[string]bool, len(items))
+	var files []preparedOSDriverFile
+	single := len(items) == 1
+
+	for _, raw := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		slug := strings.TrimSpace(raw.Slug)
+		entry := strings.TrimSpace(raw.Entry)
+		if !ValidOSDriverSlug(slug) {
+			return nil, ErrInvalidOSDriverExport
+		}
+		if entry != "" && !validOSDriverEntryName(entry) {
+			return nil, ErrInvalidOSDriverExport
+		}
+		dedupKey := strings.ToLower(slug) + "\x00" + strings.ToLower(entry)
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+
+		packDir := filepath.Join(root, slug)
+		pInfo, err := os.Lstat(packDir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrOSDriverExportMissing
+		}
+		if err != nil || !pInfo.IsDir() || pInfo.Mode()&os.ModeSymlink != 0 {
+			return nil, ErrOSDriverExportMissing
+		}
+
+		targetPath := packDir
+		archivePrefix := slug
+		if entry != "" {
+			targetPath = filepath.Join(packDir, entry)
+			tInfo, err := os.Lstat(targetPath)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, ErrOSDriverExportMissing
+			}
+			if err != nil || tInfo.Mode()&os.ModeSymlink != 0 {
+				return nil, ErrOSDriverExportMissing
+			}
+			if tInfo.Mode().IsRegular() {
+				archName := entry
+				if !single {
+					archName = slug + "/" + entry
+				}
+				files = append(files, preparedOSDriverFile{
+					diskPath:    targetPath,
+					archivePath: archName,
+					modTime:     tInfo.ModTime().UTC(),
+				})
+				continue
+			}
+			if !tInfo.IsDir() {
+				return nil, ErrOSDriverExportMissing
+			}
+			if single {
+				archivePrefix = entry
+			} else {
+				archivePrefix = slug + "/" + entry
+			}
+		}
+
+		walkErr := filepath.WalkDir(targetPath, func(p string, d fs.DirEntry, wErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if wErr != nil {
+				return wErr
+			}
+			if p == targetPath {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			rel, err := filepath.Rel(targetPath, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if isIgnoredOSDriverEntry(relSlash) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			info, err := os.Lstat(p)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			files = append(files, preparedOSDriverFile{
+				diskPath:    p,
+				archivePath: archivePrefix + "/" + relSlash,
+				modTime:     info.ModTime().UTC(),
+			})
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+
+	if len(files) == 0 {
+		return nil, ErrOSDriverExportEmpty
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].archivePath < files[j].archivePath
+	})
+	return &PreparedOSDriverExport{files: files}, nil
+}
+
+// Stream writes all prepared files into dst as a streaming ZIP archive using
+// Store (uncompressed) so multi-gigabyte driver packs stream at disk speed.
+func (e *PreparedOSDriverExport) Stream(ctx context.Context, dst io.Writer) error {
+	zw := zip.NewWriter(dst)
+	for _, item := range e.files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		st, err := os.Lstat(item.diskPath)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(item.diskPath)
+		if err != nil {
+			return err
+		}
+		hdr := &zip.FileHeader{
+			Name:     item.archivePath,
+			Method:   zip.Store,
+			Modified: item.modTime,
+		}
+		out, err := zw.CreateHeader(hdr)
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, f)
+		closeErr := f.Close()
+		if copyErr != nil || closeErr != nil {
+			return errors.Join(copyErr, closeErr)
+		}
+	}
+	return zw.Close()
+}
 
 // OSDriverPackScan describes one top-level folder under /var/lib/omb/os-drivers.
 type OSDriverPackScan struct {
@@ -42,6 +241,33 @@ type OSDriverPackScan struct {
 	FileCount int       `json:"file_count"`
 	SizeBytes int64     `json:"size_bytes"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// OSDriverINFFile describes one .inf file inside an OS driver pack entry.
+type OSDriverINFFile struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// OSDriverPackEntry describes one top-level subfolder or file inside /var/lib/omb/os-drivers/<slug>.
+type OSDriverPackEntry struct {
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"` // "dir" or "file"
+	INFCount      int               `json:"inf_count"`
+	FileCount     int               `json:"file_count"`
+	SizeBytes     int64             `json:"size_bytes"`
+	NonASCIICount int               `json:"non_ascii_count,omitempty"`
+	INFs          []OSDriverINFFile `json:"infs,omitempty"`
+}
+
+// OSDriverPackContents describes the top-level structure and INF inventory of one OS driver pack.
+type OSDriverPackContents struct {
+	Slug          string              `json:"slug"`
+	INFCount      int                 `json:"inf_count"`
+	FileCount     int                 `json:"file_count"`
+	SizeBytes     int64               `json:"size_bytes"`
+	NonASCIICount int                 `json:"non_ascii_count,omitempty"`
+	Entries       []OSDriverPackEntry `json:"entries"`
 }
 
 // OSDriverManager manages /var/lib/omb/os-drivers and its read-only WinPE bind-mount.
@@ -268,12 +494,25 @@ func (m *OSDriverManager) ImportMultipart(ctx context.Context, slug string, mr *
 	if err := os.MkdirAll(root, 0o770); err != nil {
 		return OSDriverPackScan{}, fmt.Errorf("ensure os-drivers root: %w", err)
 	}
-
-	stageDir, err := createStageDir(root, slug)
+	stageDir, cleanup, err := stageMultipartOSDrivers(ctx, root, slug, mr)
 	if err != nil {
 		return OSDriverPackScan{}, err
 	}
-	defer os.RemoveAll(stageDir)
+	defer cleanup()
+	return m.commitStagedPack(ctx, slug, stageDir)
+}
+
+func stageMultipartOSDrivers(ctx context.Context, root, prefix string, mr *multipart.Reader) (string, func(), error) {
+	stageDir, err := createStageDir(root, prefix)
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanupDirs := []string{stageDir}
+	cleanup := func() {
+		for _, d := range cleanupDirs {
+			_ = os.RemoveAll(d)
+		}
+	}
 
 	var (
 		totalBytes int64
@@ -284,14 +523,16 @@ func (m *OSDriverManager) ImportMultipart(ctx context.Context, slug string, mr *
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return OSDriverPackScan{}, fmt.Errorf("read upload part: %w", err)
+			cleanup()
+			return "", func() {}, fmt.Errorf("read upload part: %w", err)
 		}
 		field := part.FormName()
 		filename := part.FileName()
@@ -303,20 +544,24 @@ func (m *OSDriverManager) ImportMultipart(ctx context.Context, slug string, mr *
 			tmpZip, err := os.CreateTemp(stageDir, ".upload-*.zip")
 			if err != nil {
 				_ = part.Close()
-				return OSDriverPackScan{}, err
+				cleanup()
+				return "", func() {}, err
 			}
 			zipFile = tmpZip.Name()
 			n, copyErr := io.Copy(tmpZip, io.LimitReader(part, MaxOSDriverImportBytes+1))
 			closeErr := tmpZip.Close()
 			_ = part.Close()
 			if copyErr != nil {
-				return OSDriverPackScan{}, copyErr
+				cleanup()
+				return "", func() {}, copyErr
 			}
 			if closeErr != nil {
-				return OSDriverPackScan{}, closeErr
+				cleanup()
+				return "", func() {}, closeErr
 			}
 			if n > MaxOSDriverImportBytes {
-				return OSDriverPackScan{}, ErrOSDriverPackTooLarge
+				cleanup()
+				return "", func() {}, ErrOSDriverPackTooLarge
 			}
 			break
 		}
@@ -324,62 +569,324 @@ func (m *OSDriverManager) ImportMultipart(ctx context.Context, slug string, mr *
 		rel, err := sanitizeOSDriverRelPath(filename)
 		if err != nil {
 			_ = part.Close()
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
-		if rel == "" {
+		if rel == "" || isIgnoredOSDriverEntry(rel) {
 			_ = part.Close()
 			continue
 		}
 		fileCount++
 		if fileCount > MaxOSDriverFiles {
 			_ = part.Close()
-			return OSDriverPackScan{}, ErrOSDriverPackTooLarge
+			cleanup()
+			return "", func() {}, ErrOSDriverPackTooLarge
 		}
 		dst := filepath.Join(stageDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o770); err != nil {
 			_ = part.Close()
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
 		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o664)
 		if err != nil {
 			_ = part.Close()
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
 		remaining := MaxOSDriverImportBytes - totalBytes
 		n, copyErr := io.Copy(f, io.LimitReader(part, remaining+1))
 		closeErr := f.Close()
 		_ = part.Close()
 		if copyErr != nil {
-			return OSDriverPackScan{}, copyErr
+			cleanup()
+			return "", func() {}, copyErr
 		}
 		if closeErr != nil {
-			return OSDriverPackScan{}, closeErr
+			cleanup()
+			return "", func() {}, closeErr
 		}
 		totalBytes += n
 		if totalBytes > MaxOSDriverImportBytes {
-			return OSDriverPackScan{}, ErrOSDriverPackTooLarge
+			cleanup()
+			return "", func() {}, ErrOSDriverPackTooLarge
 		}
 		rawPaths = append(rawPaths, rel)
 	}
 
 	if zipFile != "" {
-		extractDir, err := createStageDir(root, slug+"-zip")
+		extractDir, err := createStageDir(root, prefix+"-zip")
 		if err != nil {
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
-		defer os.RemoveAll(extractDir)
+		cleanupDirs = append(cleanupDirs, extractDir)
 		if err := extractOSDriverZIP(ctx, zipFile, extractDir); err != nil {
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
 		}
 		_ = os.Remove(zipFile)
 		stageDir = extractDir
 	} else {
 		if err := maybeFlattenSingleTopDir(stageDir, rawPaths); err != nil {
-			return OSDriverPackScan{}, err
+			cleanup()
+			return "", func() {}, err
+		}
+	}
+	return stageDir, cleanup, nil
+}
+
+// InspectPack returns the top-level subfolders/files and INF list of /var/lib/omb/os-drivers/<slug>.
+func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDriverPackContents, error) {
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackContents{}, ErrInvalidOSDriverSlug
+	}
+	packDir := filepath.Join(m.root(), slug)
+	info, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackContents{}, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return OSDriverPackContents{}, ErrOSDriverUnsafeArchive
+	}
+
+	dirEntries, err := os.ReadDir(packDir)
+	if err != nil {
+		return OSDriverPackContents{}, err
+	}
+
+	res := OSDriverPackContents{
+		Slug:    slug,
+		Entries: make([]OSDriverPackEntry, 0, len(dirEntries)),
+	}
+	for _, de := range dirEntries {
+		if err := ctx.Err(); err != nil {
+			return OSDriverPackContents{}, err
+		}
+		name := de.Name()
+		if strings.HasPrefix(name, ".") || isIgnoredOSDriverEntry(name) {
+			continue
+		}
+		full := filepath.Join(packDir, name)
+		li, err := os.Lstat(full)
+		if err != nil || li.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if li.IsDir() {
+			entry := OSDriverPackEntry{Name: name, Kind: "dir"}
+			err := filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return nil
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
+					return nil
+				}
+				rel, err := filepath.Rel(packDir, p)
+				if err != nil {
+					return nil
+				}
+				relSlash := filepath.ToSlash(rel)
+				if isIgnoredOSDriverEntry(relSlash) {
+					return nil
+				}
+				fi, err := d.Info()
+				if err != nil || !fi.Mode().IsRegular() {
+					return nil
+				}
+				entry.FileCount++
+				entry.SizeBytes += fi.Size()
+				if hasNonASCII(relSlash) {
+					entry.NonASCIICount++
+				}
+				if strings.HasSuffix(strings.ToLower(d.Name()), ".inf") {
+					entry.INFCount++
+					entry.INFs = append(entry.INFs, OSDriverINFFile{
+						Path:      relSlash,
+						SizeBytes: fi.Size(),
+					})
+				}
+				return nil
+			})
+			if err != nil {
+				return OSDriverPackContents{}, err
+			}
+			sort.Slice(entry.INFs, func(i, j int) bool {
+				return strings.ToLower(entry.INFs[i].Path) < strings.ToLower(entry.INFs[j].Path)
+			})
+			res.INFCount += entry.INFCount
+			res.FileCount += entry.FileCount
+			res.SizeBytes += entry.SizeBytes
+			res.NonASCIICount += entry.NonASCIICount
+			res.Entries = append(res.Entries, entry)
+			continue
+		}
+		if !li.Mode().IsRegular() {
+			continue
+		}
+		entry := OSDriverPackEntry{
+			Name:      name,
+			Kind:      "file",
+			FileCount: 1,
+			SizeBytes: li.Size(),
+		}
+		if hasNonASCII(name) {
+			entry.NonASCIICount = 1
+		}
+		if strings.HasSuffix(strings.ToLower(name), ".inf") {
+			entry.INFCount = 1
+			entry.INFs = []OSDriverINFFile{{Path: name, SizeBytes: li.Size()}}
+		}
+		res.INFCount += entry.INFCount
+		res.FileCount += entry.FileCount
+		res.SizeBytes += entry.SizeBytes
+		res.NonASCIICount += entry.NonASCIICount
+		res.Entries = append(res.Entries, entry)
+	}
+
+	sort.Slice(res.Entries, func(i, j int) bool {
+		if res.Entries[i].Kind != res.Entries[j].Kind {
+			return res.Entries[i].Kind == "dir"
+		}
+		return strings.ToLower(res.Entries[i].Name) < strings.ToLower(res.Entries[j].Name)
+	})
+	return res, nil
+}
+
+// AddToPackMultipart uploads a ZIP archive or folder into /var/lib/omb/os-drivers/<slug>/<subdir>,
+// atomically replacing only <subdir> while leaving other folders in <slug> untouched.
+func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, subdir string, mr *multipart.Reader) (OSDriverPackScan, error) {
+	if !ValidOSDriverSlug(slug) || !ValidOSDriverSlug(subdir) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	root := m.root()
+	packDir := filepath.Join(root, slug)
+	packInfo, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+
+	stageDir, cleanup, err := stageMultipartOSDrivers(ctx, root, slug+"-"+subdir, mr)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	defer cleanup()
+
+	stagedScan, err := scanOSDriverDir(ctx, stageDir, subdir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if stagedScan.INFCount == 0 {
+		return OSDriverPackScan{}, ErrOSDriverPackEmpty
+	}
+	m.applyPackPermissions(stageDir)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	packInfo, err = os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+
+	target := filepath.Join(packDir, subdir)
+	var backup string
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		backup = filepath.Join(root, fmt.Sprintf(".old-%s-%s-%s", slug, subdir, randomHex(4)))
+		if err := os.Rename(target, backup); err != nil {
+			return OSDriverPackScan{}, fmt.Errorf("replace existing subfolder: %w", err)
+		}
+	}
+	if err := os.Rename(stageDir, target); err != nil {
+		if backup != "" {
+			_ = os.Rename(backup, target)
+		}
+		return OSDriverPackScan{}, fmt.Errorf("commit driver subfolder: %w", err)
+	}
+	if backup != "" {
+		_ = os.RemoveAll(backup)
+	}
+	return scanOSDriverDir(ctx, packDir, slug)
+}
+
+func validOSDriverEntryName(name string) bool {
+	if len(name) == 0 || len(name) > 200 {
+		return false
+	}
+	if name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// DeletePackEntries deletes one or more top-level subfolders or files inside /var/lib/omb/os-drivers/<slug>.
+func (m *OSDriverManager) DeletePackEntries(ctx context.Context, slug string, names []string) (OSDriverPackScan, error) {
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	if len(names) == 0 {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	for _, name := range names {
+		if !validOSDriverEntryName(name) {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
 		}
 	}
 
-	return m.commitStagedPack(ctx, slug, stageDir)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	packDir := filepath.Join(m.root(), slug)
+	packInfo, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+
+	for _, name := range names {
+		target := filepath.Join(packDir, name)
+		info, err := os.Lstat(target)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return OSDriverPackScan{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		if err := os.RemoveAll(target); err != nil {
+			return OSDriverPackScan{}, err
+		}
+	}
+	return scanOSDriverDir(ctx, packDir, slug)
 }
 
 // ImportZIP unpacks a local ZIP archive into /var/lib/omb/os-drivers/<slug>.
@@ -439,6 +946,32 @@ func (m *OSDriverManager) commitStagedPack(ctx context.Context, slug, stageDir s
 	return scanOSDriverDir(ctx, target, slug)
 }
 
+// CreateEmptyPack creates /var/lib/omb/os-drivers/<slug> (or returns its current scan if it already exists).
+func (m *OSDriverManager) CreateEmptyPack(ctx context.Context, slug string) (OSDriverPackScan, error) {
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	root := m.root()
+	if err := os.MkdirAll(root, 0o775); err != nil {
+		return OSDriverPackScan{}, fmt.Errorf("ensure os-drivers root: %w", err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	target := filepath.Join(root, slug)
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		return scanOSDriverDir(ctx, target, slug)
+	}
+	if err := os.MkdirAll(target, 0o775); err != nil {
+		return OSDriverPackScan{}, fmt.Errorf("create os driver pack dir: %w", err)
+	}
+	m.applyPackPermissions(target)
+	return scanOSDriverDir(ctx, target, slug)
+}
+
 // Delete removes /var/lib/omb/os-drivers/<slug>.
 func (m *OSDriverManager) Delete(ctx context.Context, slug string) error {
 	if !ValidOSDriverSlug(slug) {
@@ -477,7 +1010,7 @@ func extractOSDriverZIP(ctx context.Context, zipPath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return ErrOSDriverUnsafeArchive
 		}
-		rel, err := sanitizeOSDriverRelPath(f.Name)
+		rel, err := sanitizeOSDriverRelPath(decodeZIPFileName(f))
 		if err != nil {
 			return err
 		}
@@ -502,7 +1035,7 @@ func extractOSDriverZIP(ctx context.Context, zipPath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return ErrOSDriverUnsafeArchive
 		}
-		rel, err := sanitizeOSDriverRelPath(f.Name)
+		rel, err := sanitizeOSDriverRelPath(decodeZIPFileName(f))
 		if err != nil {
 			return err
 		}
@@ -637,4 +1170,54 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+// cp866High maps byte values 0x80..0xFF from DOS/Windows OEM code page 866 to Unicode.
+var cp866High = [128]rune{
+	0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, // 80..87 А..З
+	0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F, // 88..8F И..П
+	0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, // 90..97 Р..Ч
+	0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F, // 98..9F Ш..Я
+	0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, // A0..A7 а..з
+	0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F, // A8..AF и..п
+	0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, // B0..B7
+	0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510, // B8..BF
+	0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, // C0..C7
+	0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567, // C8..CF
+	0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, // D0..D7
+	0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580, // D8..DF
+	0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, // E0..E7 р..ч
+	0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F, // E8..EF ш..я
+	0x0401, 0x0451, 0x0404, 0x0454, 0x0407, 0x0457, 0x040E, 0x045E, // F0..F7 Ё ё Є є Ї ї Ў ў
+	0x00B0, 0x2219, 0x00B7, 0x221A, 0x2116, 0x00A4, 0x25A0, 0x00A0, // F8..FF ° ∙ · √ № ¤ ■ NBSP
+}
+
+// decodeZIPFileName converts legacy Windows CP866 ZIP entry names (NonUTF8 flag
+// with invalid UTF-8 byte sequences) into valid UTF-8 so extracted driver folders
+// remain readable over Linux/Samba.
+func decodeZIPFileName(f *zip.File) string {
+	name := f.Name
+	if !f.NonUTF8 || !hasNonASCII(name) || utf8.ValidString(name) {
+		return name
+	}
+	var b strings.Builder
+	b.Grow(len(name) * 2)
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x80 {
+			b.WriteByte(c)
+		} else {
+			b.WriteRune(cp866High[c-0x80])
+		}
+	}
+	return b.String()
 }

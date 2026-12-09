@@ -60,17 +60,61 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
 
 1. Open [Library → Drivers](/drivers?tab=os) → **OS Drivers (by model)** tab.
 2. Upload driver packs (up to 4 GB each via the Web UI) in any way:
-   - via the Web UI (**Upload OS drivers** — ZIP archive or folder);
-   - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storage) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
+   - via the Web UI (**Upload OS drivers** — one or multiple ZIP archives or a folder; you can create an empty pack or upload additional archives into an existing pack, each ZIP extracts into its own subfolder; a built-in CP866 decoder handles Windows ZIP archives created without the UTF-8 flag);
+   - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storages) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested). Click a pack name (or its `☰` menu) to open `/drivers/os/{id}`, which combines **Models & properties** (with live match counts) and **Contents & files** (uploading/deleting subfolders, non-ASCII path warnings, and ZIP export of a subfolder, a single pack, selected packs, or all packs).
+4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and:
+   - in standard `setup.exe` mode, injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file);
+   - in `X:\pe.cmd` auto-partitioning mode (which runs `dism /Apply-Image` bypassing `offlineServicing`), automatically generates `X:\omb-drv.cmd`, runs `dism.exe /Add-Driver /Image:<L>:\ /Driver:"Y:\os-drivers\<slug>" /Recurse`, logs to `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the machine’s **Boot history**. On first boot, `OMBReport` collects `omb-drivers.log`, displaying a DISM attempts table and toggleable log on the **Installed OEM drivers** tab under **Report history**.
 
 ### Folder Rules and Rescan Discovery
 
+Example folder layout under `/var/lib/omb/os-drivers/` (root of SMB `\\<server>\os-drivers` and SFTP `/os-drivers`):
+
+```text
+os-drivers/
+├── _common/                  # shared drivers for all models
+│   ├── Chipset/
+│   └── Network/
+├── ThinkPad_T14_Intel/       # model/platform-specific pack
+│   ├── Audio/
+│   ├── Graphics/
+│   └── WLAN/
+└── Latitude_5440/
+    └── ...
+```
+
 - **Top-level folder names (`slug`):** only ASCII letters, digits, `_`, `-`, and `.` are allowed (up to 120 characters; names starting with `.` are rejected). Folders containing spaces, non-ASCII characters, or symlinks are skipped during rescanning.
-- **Subfolder layout:** drivers and `.inf` files may be nested in any subfolder structure — everything is indexed recursively.
+- **Subfolder layout:** drivers and `.inf` files may be nested in any subfolder structure (including non-ASCII subfolder names) — everything is indexed recursively.
+- **Contents:** upload **unpacked** drivers (`.inf`, `.sys`, `.cat`, `.dll`). `.zip` archives and `.exe`/`.msi` installers are not extracted during `offlineServicing`. Verify unpacked `.inf` count on the server with:
+  ```bash
+  find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l
+  ```
 - **Defaults on first discovery:**
   - the `_common` folder is automatically marked as **For all models (`_common`)**;
-  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Gen4` → `ThinkPad T14 Gen4`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
+  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Intel` → `ThinkPad T14 Intel`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
+  - **Tip for same-series Intel/AMD variants:** on some vendors (such as Lenovo ThinkPad), SMBIOS `Version` is identical across Intel and AMD variants while the 4-character model prefix in `Product` differs (e.g., `21HD*` vs `21J3*`). Open **Models & properties** and match against the actual `Product` value seen under Machines.
 - **Subsequent rescans:** refresh `.inf` counts, file counts, and sizes (keeping your custom title, description, and model patterns), while folders deleted over SMB or SFTP are automatically removed from the Web UI list.
 
-3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
-4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).
+### Fast Local Copy from a Mounted SMB Share
+
+If unpacked drivers already live on an SMB share mounted on the OMB server (`/mnt/omb-smb/<key>`), copy them locally on the server instead of routing through a workstation:
+
+```bash
+# 1. Find the mounted SMB share path
+mount -t cifs
+
+# 2. Copy unpacked model folders into /var/lib/omb/os-drivers/
+sudo rsync -rt --info=progress2 \
+  --exclude='.DS_Store' --exclude='._*' --exclude='Thumbs.db' --exclude='desktop.ini' \
+  /mnt/omb-smb/<key>/Drivers/ \
+  /var/lib/omb/os-drivers/
+
+# 3. Set OMB ownership and permissions (for WinPE, SFTP, and SMB)
+sudo chown -R root:omb-images /var/lib/omb/os-drivers/
+sudo find /var/lib/omb/os-drivers/ -type d -exec chmod 2775 {} +
+sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
+```
+
+> [!NOTE]
+> If non-ASCII subfolder names on an SMB share appear as `????????`, the server is missing the `nls_utf8` kernel module. Install `sudo apt-get install -y linux-modules-extra-$(uname -r)` and restart the share `.mount` unit — `omb-agent` automatically enables `iocharset=utf8`. OVA/QCOW2 appliances include `nls_utf8` out of the box.

@@ -8,16 +8,17 @@ import (
 )
 
 type navBadgeSnapshot struct {
-	sysErrors      int
-	storageDown    int
-	recoveryError  bool
-	storageMaint   int
-	imageError     int
-	imageMaint     int
-	imageMigrating int
-	winpeError     int
-	winpePreparing int
-	winpePending   int
+	sysErrors         int
+	machinesAttention int
+	storageDown       int
+	recoveryError     bool
+	storageMaint      int
+	imageError        int
+	imageMaint        int
+	imageMigrating    int
+	winpeError        int
+	winpePreparing    int
+	winpePending      int
 }
 
 type navBadgeCache struct {
@@ -120,12 +121,40 @@ func (s *Server) computeNavBadgeSnapshot(ctx context.Context) navBadgeSnapshot {
 		}
 	}
 
+	if book, ok := s.Store.(MachineBook); ok {
+		if s.Boot != nil {
+			if summaries, err := s.Boot.LatestReportSummaries(ctx); err == nil && len(summaries) > 0 {
+				if attnStore, ok := s.Store.(MachineAttentionStore); ok {
+					_ = attnStore.SyncMachineReports(ctx, summaries)
+				}
+			}
+		}
+		policy := s.machineAttentionPolicy(ctx)
+		if policy.Enabled {
+			if machines, err := book.Machines(ctx); err == nil {
+				for _, m := range machines {
+					if EvaluateMachineAttention(m, policy, langRU).Active {
+						snap.machinesAttention++
+					}
+				}
+			}
+		}
+	}
+
 	return snap
 }
 
 func formatNavBadges(snap navBadgeSnapshot, lang string) map[string]navBadge {
 	out := make(map[string]navBadge)
 	t := func(s string) string { return translate(lang, s) }
+
+	if snap.machinesAttention > 0 {
+		out["/machines"] = navBadge{
+			Level: "accent",
+			Count: snap.machinesAttention,
+			Hint:  fmt.Sprintf(t("Машин, требующих внимания: %d"), snap.machinesAttention),
+		}
+	}
 
 	if snap.sysErrors > 0 {
 		out["/events"] = navBadge{

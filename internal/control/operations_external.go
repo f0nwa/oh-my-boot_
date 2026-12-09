@@ -19,10 +19,11 @@ const (
 )
 
 type operationExternalState struct {
-	pollMu     sync.Mutex
-	scanPollMu sync.Mutex
-	rebindMu   sync.Mutex
-	retryAfter map[string]time.Time
+	pollMu         sync.Mutex
+	scanPollMu     sync.Mutex
+	rebindMu       sync.Mutex
+	retryAfter     map[string]time.Time
+	rebindFailures map[string]int
 
 	mu              sync.Mutex
 	migrations      []Operation
@@ -171,13 +172,18 @@ func (c *OperationCenter) finalizeMigrations(ctx context.Context, ready []string
 	}
 
 	retry := c.external.retryAfter
+	failures := c.external.rebindFailures
 	nextRetry := make(map[string]time.Time, len(retry))
+	nextFailures := make(map[string]int, len(failures))
 	for _, id := range ready {
 		if ctx.Err() != nil {
 			break
 		}
 		if until := retry[id]; time.Now().Before(until) {
 			nextRetry[id] = until
+			if n := failures[id]; n > 0 {
+				nextFailures[id] = n
+			}
 			continue
 		}
 
@@ -185,13 +191,22 @@ func (c *OperationCenter) finalizeMigrations(ctx context.Context, ready []string
 		err := coord.ProcessCompletedMigration(jobCtx, id)
 		cancel()
 		if err != nil {
-			nextRetry[id] = time.Now().Add(operationsIdlePoll)
+			n := failures[id] + 1
+			if n >= 3 && !isNilProvider(c.server.Images) {
+				failCtx, failCancel := context.WithTimeout(ctx, 10*time.Second)
+				_ = c.server.Images.FailMigration(failCtx, id, err.Error())
+				failCancel()
+			} else {
+				nextRetry[id] = time.Now().Add(operationsIdlePoll)
+				nextFailures[id] = n
+			}
 			if ctx.Err() == nil {
 				log.Printf("image migration %s completion failed: %v", id, err)
 			}
 		}
 	}
 	c.external.retryAfter = nextRetry
+	c.external.rebindFailures = nextFailures
 }
 
 func (c *OperationCenter) cancelMigration(ctx context.Context, user User, id string) error {
@@ -210,7 +225,7 @@ func (c *OperationCenter) cancelMigration(ctx context.Context, user User, id str
 		if job == nil || job.ID != id {
 			continue
 		}
-		if job.State != "copying" || !c.external.beginCancelMigration(id) {
+		if (job.State != "copying" && job.State != "ready_to_rebind") || !c.external.beginCancelMigration(id) {
 			return errOperationConflict
 		}
 		current := *job
@@ -379,7 +394,7 @@ func migrationOperation(job *images.MigrationJob, now time.Time) (Operation, boo
 			"storage_id": strconv.FormatInt(job.SourceStorageID, 10), "path": job.Path,
 			"target_storage_id": strconv.FormatInt(job.TargetStorageID, 10),
 		},
-		Cancelable: job.State == "copying", cancelPermission: "delete",
+		Cancelable: job.State == "copying" || job.State == "ready_to_rebind", cancelPermission: "delete",
 	}
 	switch job.State {
 	case "copying":

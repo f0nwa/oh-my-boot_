@@ -77,6 +77,7 @@ func (s *Server) deleteInstallation(w http.ResponseWriter, r *http.Request, remo
 	s.resolveSystemEventsByKey(r.Context(), fmt.Sprintf("prepare:%d", id), fmt.Sprintf("prepare-menu:%d", id))
 	_ = s.SyncBootAfterInstall(r.Context())
 	_ = s.SyncOSDriversPolicy(r.Context())
+	_ = s.SyncSoftwarePolicy(r.Context())
 	msg := "Загрузка удалена"
 	if installTitle != "" {
 		msg = fmt.Sprintf("Загрузка «%s» удалена", installTitle)

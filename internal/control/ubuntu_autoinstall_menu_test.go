@@ -141,7 +141,7 @@ func TestUbuntuAutoinstallMixedMenuStagesSelectedFilesBeforePublish(t *testing.T
 	script, _ := h.publisher.Current()
 	for _, id := range []int64{71, 72, 73, 74, 75} {
 		block := installationScript(t, string(script), id)
-		report := fmt.Sprintf(":install_%d\nimgfetch --name omb-choice %s/boot/choice?id=%d&mac=${netX/mac} && imgfree omb-choice || echo -n\nkernel ", id, s.BootBaseURL, id)
+		report := fmt.Sprintf(":install_%d\nimgfetch --name omb-choice %s/boot/choice?id=%d&mac=${netX/mac}&uuid=${uuid}&serial=${serial:uristring} && imgfree omb-choice || echo -n\nkernel ", id, s.BootBaseURL, id)
 		if strings.Count(string(script), report) != 1 {
 			t.Errorf("choice %d is not unique and before files", id)
 		}

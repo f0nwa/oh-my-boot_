@@ -119,7 +119,50 @@ Upload standalone Windows images from the `boot.wim` and `install.wim` tabs. You
 
 XML may contain passwords and keys. Image startup scripts, driver configuration scripts and answer files are served only to the trusted PXE subnet `10.30.0.0/24`; requests from the management network receive 404.
 
-The folder selector appears only when storage has subfolders; otherwise uploads go to its root. The catalog lists every ISO, but finding a file does not guarantee boot support. The type is a file-name hint; media contents are checked during preparation. Each verified Ubuntu Desktop amd64 ISO is selected separately; multiple images can be used at the same time. Strelec x64 images with the `SSTR` layout are supported: OMB selects WinPE 11, or WinPE 10 when 11 is absent, enables the WIM's native PXE startup, and connects the same ISO's application payload through `ombwinpe`. WIM contents are copied unchanged. BIOS/UEFI boot managers and `boot.sdi` come from the same ISO and are supplied explicitly; its BCD is adapted to the selected WIM and wimboot's virtual paths. WinPE drivers use the same package and individual INF choices in the boot-entry form; OMB prepares a derived WIM and loads the drivers before connecting SSTR. Windows Setup answers do not apply to this source. Other recovery WinPE layouts without a known workflow, and ARM64, are not supported yet.
+The folder selector appears only when storage has subfolders; otherwise uploads go to its root. The catalog lists every ISO, but finding a file does not guarantee boot support. The type is a file-name hint; media contents are checked during preparation. Each verified Ubuntu Desktop amd64 ISO is selected separately; multiple images can be used at the same time. Strelec x64 images with the `SSTR` layout are supported: OMB selects WinPE 11, or WinPE 10 when 11 is absent, enables the WIM's native PXE startup, and connects the same ISO's application payload through `ombwinpe`. WIM contents are copied unchanged. BIOS/UEFI boot managers and `boot.sdi` come from the same ISO and are supplied explicitly; its BCD is adapted to the selected WIM and wimboot's virtual paths. WinPE drivers use the same package and individual INF choices in the boot-entry form; OMB prepares a derived WIM and loads the drivers before connecting SSTR. Windows Setup answers do not apply to this source. For custom WinPE ISOs (without `install.wim`/`.esd`) and standalone `boot.wim` files, **Custom WinPE (as-is)** mode boots the original `boot.wim` via `wimboot` without replacing `winpeshl.ini` or injecting `omb-setup.cmd`. ARM64 is not supported yet.
+
+## Target Windows OS drivers (SMB, SFTP, and local copy)
+
+In addition to WinPE drivers (network and storage injected into `boot.wim`, uploaded via the Web UI only), OMB supports injecting target Windows OS drivers (chipset, graphics, Wi-Fi, audio, etc.) during `offlineServicing` matched by SMBIOS hardware model.
+
+Unpacked drivers (`.inf`, `.sys`, `.cat`, `.dll` — not `.zip`/`.exe`) can be added in three ways:
+- via **Library → Drivers → OS Drivers (by model)** (`/drivers?tab=os`);
+- over **SMB** (`\\omb.example.invalid\os-drivers`) or **SFTP** (`sftp://omb.example.invalid:2022/os-drivers`) after enabling the local file server on **System → Storages** (`/storages`);
+- locally on the server from an already mounted SMB share (`/mnt/omb-smb/<key>`):
+
+~~~sh
+sudo rsync -rt --info=progress2 \
+  --exclude='.DS_Store' --exclude='._*' --exclude='Thumbs.db' --exclude='desktop.ini' \
+  /mnt/omb-smb/<key>/Drivers/ \
+  /var/lib/omb/os-drivers/
+
+sudo chown -R root:omb-images /var/lib/omb/os-drivers/
+sudo find /var/lib/omb/os-drivers/ -type d -exec chmod 2775 {} +
+sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
+~~~
+
+Folder rules and example layout under `/var/lib/omb/os-drivers/`:
+
+~~~text
+os-drivers/
+├── _common/                  # shared drivers for all models
+├── ThinkPad_T14_Intel/       # model/platform-specific pack
+│   ├── Audio/
+│   └── WLAN/
+└── Latitude_5440/
+~~~
+
+- top-level folder names (`slug`): ASCII letters, digits, `_`, `-`, `.` only (up to 120 characters, must not start with `.`; folders with spaces, non-ASCII characters, or symlinks are skipped);
+- arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images); verify unpacked `.inf` count with `find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l`;
+- `_common` is automatically marked for all models;
+- after copying, click **Rescan** on `/drivers?tab=os` and open the pack page `/drivers/os/{id}` to refine SMBIOS model patterns (with live match counts) or manage **Contents & files** (uploading/deleting subfolders, built-in CP866 decoder for Windows ZIPs, non-ASCII path warning, and ZIP export). For same-series Intel/AMD variants such as Lenovo ThinkPad, match by the 4-character `Product` prefix from Machines, e.g., `21HD*` vs `21J3*`.
+- in `X:\pe.cmd` auto-partitioning mode (`dism /Apply-Image`), `omb-boot` automatically generates `X:\omb-drv.cmd`, installs matched packs via `dism.exe /Add-Driver`, logs to `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the machine’s **Boot history** (the log and DISM attempts table also appear in `OMBReport` **Report history**).
+
+## Relocating OMB data to a separate disk
+
+Heavy OMB directories (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) can be relocated to another mounted disk (for example, `/data/omb`):
+- **Via Web UI:** once a mounted disk with sufficient free space is detected, **System → Storages** (`/storages`) displays a **“Relocate data…”** button in the **Server local disk** card header. After relocation, both the OMB data disk and the `/` system disk are shown, and the previous backup can be removed with **“Delete old backup…”**.
+- **Via CLI:** `sudo omb relocate-data /data/omb`, status via `omb relocate-data --status`, cleanup via `sudo omb relocate-data --cleanup-old`.
 
 ## Diagnostics
 

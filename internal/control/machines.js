@@ -92,6 +92,7 @@
     var editBtn = ev.target.closest('[data-machine-edit-btn]');
     if (editBtn && editDialog && typeof editDialog.showModal === 'function') {
       ev.preventDefault();
+      var machineId = editBtn.getAttribute('data-machine-id') || '';
       var mac = editBtn.getAttribute('data-mac') || '';
       var name = editBtn.getAttribute('data-name') || '';
       var maker = editBtn.getAttribute('data-maker') || '';
@@ -105,15 +106,15 @@
 
       var editForm = document.getElementById('machine-edit-form');
       if (editForm) {
-        editForm.action = '/machines/' + mac;
-        editForm.setAttribute('data-target-row', 'm-' + mac);
+        editForm.action = '/machines/' + machineId;
+        editForm.setAttribute('data-target-row', 'm-' + machineId);
         var status = editForm.querySelector('[data-row-status]');
         if (status) status.hidden = true;
       }
 
       var deleteForm = document.getElementById('machine-delete-form');
       if (deleteForm) {
-        deleteForm.action = '/machines/' + mac + '/delete';
+        deleteForm.action = '/machines/' + machineId + '/delete';
       }
 
       var nameInput = document.getElementById('edit-machine-name');

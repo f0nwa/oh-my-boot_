@@ -50,6 +50,9 @@ func (s *loadingMenuStore) MenuDraft(context.Context) (MenuDraft, bool, error) {
 func (s *loadingMenuStore) UbuntuAutoinstall(context.Context, int64) (UbuntuAutoinstallFile, error) {
 	return UbuntuAutoinstallFile{UserData: []byte("#cloud-config\n")}, nil
 }
+func (s *loadingMenuStore) WindowsAnswer(context.Context, int64) (WindowsAnswerVariant, error) {
+	return WindowsAnswerVariant{ID: 1, Title: "Clean", State: "ready", SHA256: strings.Repeat("a", 64)}, nil
+}
 
 func loadingStore(role string) *loadingMenuStore {
 	return &loadingMenuStore{authOnlyStore: authOnlyStore{user: User{ID: 1, Role: role, Enabled: true}}}
@@ -94,9 +97,9 @@ func TestEventsHTTPContentDoesNotReadDHCP(t *testing.T) {
 }
 
 func TestBackgroundGETSkipsMenuSummary(t *testing.T) {
-	for _, path := range []string{"/api/system/metrics", "/events/services", "/events/content?tab=requests", "/images/storages/1/folders", "/ubuntu-autoinstall/1/download"} {
+	for _, path := range []string{"/api/system/metrics", "/events/services", "/events/content?tab=requests", "/images/storages/1/folders", "/ubuntu-autoinstall/1/download", "/answers/1/download"} {
 		store := loadingStore("observer")
-		s := &Server{Store: store, Images: &fakeImagesAPI{catalog: images.Catalog{
+		s := &Server{Store: store, WindowsAnswers: &editorAgent{files: map[int64][]byte{1: []byte("<unattend/>")}}, Images: &fakeImagesAPI{catalog: images.Catalog{
 			Storages: []images.Storage{{ID: 1, Kind: "local", Uploads: true, State: "ready"}},
 		}}}
 		libraryGet(t, s, path)

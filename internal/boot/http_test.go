@@ -601,7 +601,7 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 
 	// 6. Existing manual mark must not be overwritten or cleared by /boot/choice.
 	manualSetAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	manual := LocalBootMark{MAC: mac, Source: LocalBootSourceManual, SetBy: "admin", SetAt: manualSetAt}
+	manual := LocalBootMark{MachineKey: "mac:" + mac, MAC: mac, Source: LocalBootSourceManual, SetBy: "admin", SetAt: manualSetAt}
 	if err := store.SetLocalBootMark(t.Context(), manual); err != nil {
 		t.Fatal(err)
 	}
@@ -622,6 +622,64 @@ func TestBootChoiceUpdatesLocalBootMarks(t *testing.T) {
 	got, found, err = store.GetLocalBootMark(t.Context(), mac)
 	if err != nil || !found || got != manual {
 		t.Fatalf("manual mark deleted by /boot/choice clear: got %+v found=%v err=%v", got, found, err)
+	}
+}
+
+func TestGateIsolatesDifferentUUIDsSharingSameMAC(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewPublisher(filepath.Join(dir, "menu.ipxe"), []byte("#!ipxe\nexit\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAccess(NewAccessPolicyManager("", "198.51.100.0/24"))
+	aiMgr := NewAfterInstallManager("")
+	if err := aiMgr.Update(AfterInstallPolicy{
+		ServerMode:             AfterInstallServerPause,
+		PauseSeconds:           3,
+		LocalBootWindowMinutes: 60,
+		Installations: map[int64]AfterInstallInstallationPolicy{
+			10: {ID: 10, Title: "Win11", Server: AfterInstallInherit},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pub.SetAfterInstall(aiMgr)
+	store := NewMemoryLocalBootStore()
+	pub.SetLocalBootStore(store)
+
+	h, err := NewDynamicHandler(dir, pub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const sharedMAC = "00:e0:4c:68:01:2a"
+	const uuidA = "4c4c4544-0000-0000-0000-000000000001"
+	const uuidB = "4c4c4544-0000-0000-0000-000000000002"
+
+	reqChoice := httptest.NewRequest(http.MethodGet, "/boot/choice?id=10&mac="+sharedMAC+"&uuid="+uuidA, nil)
+	reqChoice.RemoteAddr = "198.51.100.42:12345"
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, reqChoice)
+	if res.Code != http.StatusOK {
+		t.Fatalf("choice status=%d", res.Code)
+	}
+
+	// Machine B on the exact same USB-Ethernet MAC must get menu, not local disk.
+	reqGateB := httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+sharedMAC+"&uuid="+uuidB+"&platform=efi", nil)
+	reqGateB.RemoteAddr = "198.51.100.43:12345"
+	resB := httptest.NewRecorder()
+	h.ServeHTTP(resB, reqGateB)
+	if !strings.Contains(resB.Body.String(), "set omb_gate menu") || strings.Contains(resB.Body.String(), "set omb_gate local") {
+		t.Fatalf("machine B on shared MAC got wrong gate script:\n%s", resB.Body.String())
+	}
+
+	// Machine A must still get the pause/local script.
+	reqGateA := httptest.NewRequest(http.MethodGet, "/boot/gate?mac="+sharedMAC+"&uuid="+uuidA+"&platform=efi", nil)
+	reqGateA.RemoteAddr = "198.51.100.42:12346"
+	resA := httptest.NewRecorder()
+	h.ServeHTTP(resA, reqGateA)
+	if !strings.Contains(resA.Body.String(), "set omb_gate local") {
+		t.Fatalf("machine A expected local gate script, got:\n%s", resA.Body.String())
 	}
 }
 

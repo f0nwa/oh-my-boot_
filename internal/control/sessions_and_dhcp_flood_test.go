@@ -40,7 +40,13 @@ type dhcpIgnoreTestStore struct {
 
 func (s *dhcpIgnoreTestStore) Machines(context.Context) ([]MachineInfo, error) {
 	out := make([]MachineInfo, 0, len(s.machines))
-	for _, m := range s.machines {
+	var nextID int64 = 1
+	for k, m := range s.machines {
+		if m.ID <= 0 {
+			m.ID = nextID
+			nextID++
+			s.machines[k] = m
+		}
 		out = append(out, m)
 	}
 	return out, nil
@@ -52,9 +58,14 @@ func (s *dhcpIgnoreTestStore) AddMachine(context.Context, string, MachineEdit) (
 func (s *dhcpIgnoreTestStore) ApplyMachineImport(context.Context, []machineImportChange) error {
 	return nil
 }
-func (s *dhcpIgnoreTestStore) EditMachine(context.Context, string, MachineEdit) error { return nil }
-func (s *dhcpIgnoreTestStore) DeleteMachine(_ context.Context, mac string) error {
-	delete(s.machines, mac)
+func (s *dhcpIgnoreTestStore) EditMachine(context.Context, int64, MachineEdit) error { return nil }
+func (s *dhcpIgnoreTestStore) DeleteMachine(_ context.Context, id int64) error {
+	for k, m := range s.machines {
+		if m.ID == id {
+			delete(s.machines, k)
+			return nil
+		}
+	}
 	return nil
 }
 func (s *dhcpIgnoreTestStore) SetMachineNetworkDriver(_ context.Context, mac, driver string) error {
@@ -290,7 +301,7 @@ func TestSessionResetAndDHCPIgnoreHandlersAndRBAC(t *testing.T) {
 	}{
 		{"/sessions/smb/disconnect", url.Values{"session_id": {"1001"}, "ip": {"10.30.0.42"}}},
 		{"/sessions/http/cancel", url.Values{"transfer_id": {"7"}}},
-		{"/events/machines/de:ad:be:ef:00:99/dhcp-ignore", url.Values{"ignored": {"1"}}},
+		{"/events/machines/by-mac/dhcp-ignore", url.Values{"mac": {"de:ad:be:ef:00:99"}, "ignored": {"1"}}},
 	} {
 		if res := menuPost(t, baseServer, tc.path, tc.vals); res.Code != http.StatusForbidden {
 			t.Fatalf("observer POST %s = %d, want 403", tc.path, res.Code)
@@ -311,13 +322,13 @@ func TestSessionResetAndDHCPIgnoreHandlersAndRBAC(t *testing.T) {
 	if len(httpAPI.ids) != 1 || httpAPI.ids[0] != 7 {
 		t.Fatalf("unexpected HTTP cancel calls: %+v", httpAPI.ids)
 	}
-	if res := menuPost(t, baseServer, "/events/machines/de:ad:be:ef:00:99/dhcp-ignore", url.Values{"ignored": {"1"}}); res.Code != http.StatusForbidden {
+	if res := menuPost(t, baseServer, "/events/machines/by-mac/dhcp-ignore", url.Values{"mac": {"de:ad:be:ef:00:99"}, "ignored": {"1"}}); res.Code != http.StatusForbidden {
 		t.Fatalf("operator DHCP ignore = %d, want 403", res.Code)
 	}
 
 	// Admin can ignore and unignore a MAC in DHCP and syncs dnsmasq rules.
 	store.user.Role = "admin"
-	res := menuPost(t, baseServer, "/events/machines/de:ad:be:ef:00:99/dhcp-ignore", url.Values{"ignored": {"1"}, "return_to": {"/"}})
+	res := menuPost(t, baseServer, "/events/machines/by-mac/dhcp-ignore", url.Values{"mac": {"de:ad:be:ef:00:99"}, "ignored": {"1"}, "return_to": {"/"}})
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("admin DHCP ignore = %d %s", res.Code, res.Body.String())
 	}
@@ -329,12 +340,13 @@ func TestSessionResetAndDHCPIgnoreHandlersAndRBAC(t *testing.T) {
 	}
 
 	// Network driver form must reject "ignore".
-	if res := menuPost(t, baseServer, "/events/machines/de:ad:be:ef:00:99/network-driver", url.Values{"network_driver": {"ignore"}}); res.Code != http.StatusBadRequest {
+	store.machines["de:ad:be:ef:00:99"] = MachineInfo{ID: 99, MachineKey: "mac:de:ad:be:ef:00:99", MAC: "de:ad:be:ef:00:99", DHCPIgnored: true}
+	if res := menuPost(t, baseServer, "/events/machines/99/network-driver", url.Values{"network_driver": {"ignore"}}); res.Code != http.StatusBadRequest {
 		t.Fatalf("network-driver accepted ignore: %d", res.Code)
 	}
 
 	// Unignore removes the rule.
-	res = menuPost(t, baseServer, "/events/machines/de:ad:be:ef:00:99/dhcp-ignore", url.Values{"ignored": {"0"}, "return_to": {"/machines"}})
+	res = menuPost(t, baseServer, "/events/machines/99/dhcp-ignore", url.Values{"ignored": {"0"}, "return_to": {"/machines"}})
 	if res.Code != http.StatusSeeOther || !strings.HasPrefix(res.Header().Get("Location"), "/machines?message=") {
 		t.Fatalf("admin DHCP unignore = %d loc=%q", res.Code, res.Header().Get("Location"))
 	}

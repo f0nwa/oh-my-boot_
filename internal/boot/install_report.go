@@ -21,6 +21,9 @@ const (
 	maxInstallReportDrivers        = 200
 	maxInstallReportProblemDevices = 64
 	maxInstallReportSetupErrBytes  = 16 << 10
+	maxInstallReportRAMModules     = 32
+	maxInstallReportDisks          = 32
+	maxInstallReportGPUs           = 16
 )
 
 type rawInstallReportDriver struct {
@@ -47,6 +50,102 @@ type rawInstallReportProblemDevice struct {
 	InstanceID   string `json:"instance_id"`
 }
 
+type rawInstallReportCPU struct {
+	Model   string `json:"model"`
+	Cores   int    `json:"cores"`
+	Threads int    `json:"threads"`
+	Sockets int    `json:"sockets"`
+}
+
+type rawInstallReportRAMModule struct {
+	Slot          string `json:"slot"`
+	CapacityBytes int64  `json:"capacity_bytes"`
+	Type          string `json:"type"`
+	SpeedMHz      int    `json:"speed_mhz"`
+	Manufacturer  string `json:"manufacturer"`
+}
+
+type rawInstallReportRAM struct {
+	TotalBytes int64           `json:"total_bytes"`
+	Type       string          `json:"type"`
+	SpeedMHz   int             `json:"speed_mhz"`
+	Modules    json.RawMessage `json:"modules"`
+}
+
+type rawInstallReportDisk struct {
+	Model        string `json:"model"`
+	SizeBytes    int64  `json:"size_bytes"`
+	BusType      string `json:"bus_type"`
+	MediaType    string `json:"media_type"`
+	HealthStatus string `json:"health_status"`
+}
+
+type rawInstallReportGPU struct {
+	Name      string `json:"name"`
+	VRAMBytes int64  `json:"vram_bytes"`
+}
+
+type rawInstallReportBIOS struct {
+	Version string `json:"version"`
+	Date    string `json:"date"`
+}
+
+type rawInstallReportMotherboard struct {
+	Manufacturer string `json:"manufacturer"`
+	Product      string `json:"product"`
+}
+
+type rawInstallReportOSInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Build   string `json:"build"`
+}
+
+type rawInstallReportSecurity struct {
+	SecureBoot string `json:"secure_boot"`
+	TPMPresent bool   `json:"tpm_present"`
+	TPMReady   bool   `json:"tpm_ready"`
+	TPMVersion string `json:"tpm_version"`
+}
+
+type rawInstallReportBattery struct {
+	Name       string `json:"name"`
+	DesignMWh  int64  `json:"design_mwh"`
+	FullMWh    int64  `json:"full_mwh"`
+	HealthPct  int    `json:"health_pct"`
+	CycleCount int    `json:"cycle_count"`
+}
+
+type rawInstallReportNIC struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	MAC         string `json:"mac"`
+	MediaType   string `json:"media_type"`
+}
+
+type rawInstallReportHardware struct {
+	BIOS        *rawInstallReportBIOS        `json:"bios"`
+	Motherboard *rawInstallReportMotherboard `json:"motherboard"`
+	OS          *rawInstallReportOSInfo      `json:"os"`
+	Security    *rawInstallReportSecurity    `json:"security"`
+	CPU         *rawInstallReportCPU         `json:"cpu"`
+	RAM         *rawInstallReportRAM         `json:"ram"`
+	Disks       json.RawMessage              `json:"disks"`
+	GPUs        json.RawMessage              `json:"gpus"`
+	Battery     *rawInstallReportBattery     `json:"battery"`
+	NICs        json.RawMessage              `json:"nics"`
+}
+
+type rawInstallReportSoftware struct {
+	Slug       string `json:"slug"`
+	Name       string `json:"name"`
+	Context    string `json:"context"`
+	Status     string `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms"`
+	Message    string `json:"message"`
+}
+
 type installReportRequest struct {
 	Token          string          `json:"token"`
 	Hostname       string          `json:"hostname"`
@@ -57,8 +156,14 @@ type installReportRequest struct {
 	Drivers        json.RawMessage `json:"drivers"`
 	ShortProblems  json.RawMessage `json:"u"`
 	ProblemDevices json.RawMessage `json:"problem_devices"`
-	ShortSetupErr  *string         `json:"e"`
-	SetupErrLog    *string         `json:"setuperr_log"`
+	ShortSetupErr     *string         `json:"e"`
+	SetupErrLog       *string         `json:"setuperr_log"`
+	ShortOSDriversLog *string         `json:"dl"`
+	OSDriversLog      *string         `json:"os_drivers_log"`
+	ShortHardware     json.RawMessage `json:"hw"`
+	Hardware       json.RawMessage `json:"hardware"`
+	ShortSoftware  json.RawMessage `json:"sw"`
+	Software       json.RawMessage `json:"software"`
 }
 
 func firstNonEmpty(a, b string) string {
@@ -142,7 +247,263 @@ func decodeFlexArray[T any](raw json.RawMessage) []T {
 func (r installReportRequest) hasDetail() bool {
 	return len(r.ShortDrivers) > 0 || len(r.Drivers) > 0 ||
 		len(r.ShortProblems) > 0 || len(r.ProblemDevices) > 0 ||
-		r.ShortSetupErr != nil || r.SetupErrLog != nil
+		r.ShortSetupErr != nil || r.SetupErrLog != nil ||
+		r.ShortOSDriversLog != nil || r.OSDriversLog != nil ||
+		len(r.ShortHardware) > 0 || len(r.Hardware) > 0
+}
+
+func normalizeBusType(raw string) string {
+	v := sanitizeReportField(raw, 24)
+	switch strings.ToLower(v) {
+	case "nvme":
+		return "NVMe"
+	case "sata":
+		return "SATA"
+	case "sas":
+		return "SAS"
+	case "virtio":
+		return "VirtIO"
+	case "scsi":
+		return "SCSI"
+	case "raid":
+		return "RAID"
+	case "ide", "ata":
+		return "ATA"
+	case "mmc":
+		return "MMC"
+	case "usb":
+		return "USB"
+	case "", "unknown", "unspecified", "0":
+		return ""
+	default:
+		return v
+	}
+}
+
+func normalizeMediaType(raw string) string {
+	v := sanitizeReportField(raw, 24)
+	switch strings.ToLower(v) {
+	case "ssd", "solid state drive", "nvme":
+		return "SSD"
+	case "hdd", "hard disk drive":
+		return "HDD"
+	case "", "unknown", "unspecified", "0":
+		return ""
+	default:
+		return v
+	}
+}
+
+func normalizeHealthStatus(raw string) string {
+	switch strings.ToLower(sanitizeReportField(raw, 24)) {
+	case "healthy", "ok", "passed":
+		return "Healthy"
+	case "warning", "degraded", "predictive failure":
+		return "Warning"
+	case "unhealthy", "failed", "bad", "error":
+		return "Unhealthy"
+	default:
+		return ""
+	}
+}
+
+func normalizeSecureBootState(raw string) string {
+	switch strings.ToLower(sanitizeReportField(raw, 24)) {
+	case "enabled", "on", "true", "1":
+		return "enabled"
+	case "disabled", "off", "false", "0":
+		return "disabled"
+	case "unsupported", "legacy", "bios":
+		return "unsupported"
+	default:
+		return ""
+	}
+}
+
+func normalizeNICMedia(raw string) string {
+	v := strings.ToLower(sanitizeReportField(raw, 32))
+	if strings.Contains(v, "wi-fi") || strings.Contains(v, "wifi") || strings.Contains(v, "802.11") || strings.Contains(v, "wireless") {
+		return "Wi-Fi"
+	}
+	if v != "" {
+		return "Ethernet"
+	}
+	return ""
+}
+
+func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var src rawInstallReportHardware
+	if err := json.Unmarshal(raw, &src); err != nil {
+		return nil
+	}
+	hw := &InstallReportHardware{}
+	if src.BIOS != nil {
+		ver := cleanSMBIOSValue(sanitizeReportField(src.BIOS.Version, 128))
+		dt := sanitizeReportField(src.BIOS.Date, 32)
+		if ver != "" || dt != "" {
+			hw.BIOS = &InstallReportBIOS{Version: ver, Date: dt}
+		}
+	}
+	if src.Motherboard != nil {
+		maker := cleanSMBIOSValue(sanitizeReportField(src.Motherboard.Manufacturer, 120))
+		prod := cleanSMBIOSValue(sanitizeReportField(src.Motherboard.Product, 120))
+		if maker != "" || prod != "" {
+			hw.Motherboard = &InstallReportMotherboard{Manufacturer: maker, Product: prod}
+		}
+	}
+	if src.OS != nil {
+		name := sanitizeReportField(src.OS.Name, 160)
+		ver := sanitizeReportField(src.OS.Version, 64)
+		bld := sanitizeReportField(src.OS.Build, 64)
+		if name != "" || ver != "" || bld != "" {
+			hw.OS = &InstallReportOSInfo{Name: name, Version: ver, Build: bld}
+		}
+	}
+	if src.Security != nil {
+		sb := normalizeSecureBootState(src.Security.SecureBoot)
+		tpmVer := sanitizeReportField(src.Security.TPMVersion, 32)
+		if sb != "" || src.Security.TPMPresent || tpmVer != "" {
+			hw.Security = &InstallReportSecurity{
+				SecureBoot: sb,
+				TPMPresent: src.Security.TPMPresent,
+				TPMReady:   src.Security.TPMReady,
+				TPMVersion: tpmVer,
+			}
+		}
+	}
+	if src.CPU != nil {
+		cpu := &InstallReportCPU{
+			Model:   sanitizeReportField(src.CPU.Model, 160),
+			Cores:   max(0, min(src.CPU.Cores, 1024)),
+			Threads: max(0, min(src.CPU.Threads, 4096)),
+			Sockets: max(0, min(src.CPU.Sockets, 64)),
+		}
+		if cpu.Model != "" || cpu.Cores > 0 || cpu.Threads > 0 {
+			hw.CPU = cpu
+		}
+	}
+	if src.RAM != nil {
+		ram := &InstallReportRAM{
+			TotalBytes: max(int64(0), src.RAM.TotalBytes),
+			Type:       sanitizeReportField(src.RAM.Type, 24),
+			SpeedMHz:   max(0, min(src.RAM.SpeedMHz, 100000)),
+		}
+		var modSum int64
+		for _, m := range decodeFlexArray[rawInstallReportRAMModule](src.RAM.Modules) {
+			if len(ram.Modules) >= maxInstallReportRAMModules {
+				break
+			}
+			capBytes := max(int64(0), m.CapacityBytes)
+			slot := sanitizeReportField(m.Slot, 48)
+			mtype := sanitizeReportField(m.Type, 24)
+			speed := max(0, min(m.SpeedMHz, 100000))
+			maker := cleanSMBIOSValue(sanitizeReportField(m.Manufacturer, 64))
+			if capBytes <= 0 && slot == "" && maker == "" {
+				continue
+			}
+			modSum += capBytes
+			if ram.Type == "" && mtype != "" {
+				ram.Type = mtype
+			}
+			if ram.SpeedMHz == 0 && speed > 0 {
+				ram.SpeedMHz = speed
+			}
+			ram.Modules = append(ram.Modules, InstallReportRAMModule{
+				Slot:          slot,
+				CapacityBytes: capBytes,
+				Type:          mtype,
+				SpeedMHz:      speed,
+				Manufacturer:  maker,
+			})
+		}
+		if modSum > 0 && (ram.TotalBytes == 0 || modSum > ram.TotalBytes) {
+			ram.TotalBytes = modSum
+		}
+		if ram.TotalBytes > 0 || ram.Type != "" || len(ram.Modules) > 0 {
+			hw.RAM = ram
+		}
+	}
+	for _, d := range decodeFlexArray[rawInstallReportDisk](src.Disks) {
+		if len(hw.Disks) >= maxInstallReportDisks {
+			break
+		}
+		model := sanitizeReportField(d.Model, 160)
+		size := max(int64(0), d.SizeBytes)
+		bus := normalizeBusType(d.BusType)
+		media := normalizeMediaType(d.MediaType)
+		if model == "" && size <= 0 {
+			continue
+		}
+		hw.Disks = append(hw.Disks, InstallReportDisk{
+			Model:        model,
+			SizeBytes:    size,
+			BusType:      bus,
+			MediaType:    media,
+			HealthStatus: normalizeHealthStatus(d.HealthStatus),
+		})
+	}
+	for _, g := range decodeFlexArray[rawInstallReportGPU](src.GPUs) {
+		if len(hw.GPUs) >= maxInstallReportGPUs {
+			break
+		}
+		name := sanitizeReportField(g.Name, 160)
+		vram := max(int64(0), g.VRAMBytes)
+		if name == "" {
+			continue
+		}
+		hw.GPUs = append(hw.GPUs, InstallReportGPU{
+			Name:      name,
+			VRAMBytes: vram,
+		})
+	}
+	if src.Battery != nil {
+		design := max(int64(0), src.Battery.DesignMWh)
+		full := max(int64(0), src.Battery.FullMWh)
+		pct := max(0, min(src.Battery.HealthPct, 100))
+		if pct == 0 && design > 0 && full > 0 {
+			pct = int((full*100 + design/2) / design)
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		cycles := max(0, min(src.Battery.CycleCount, 100000))
+		bname := sanitizeReportField(src.Battery.Name, 96)
+		if design > 0 || full > 0 || pct > 0 {
+			hw.Battery = &InstallReportBattery{
+				Name:       bname,
+				DesignMWh:  design,
+				FullMWh:    full,
+				HealthPct:  pct,
+				CycleCount: cycles,
+			}
+		}
+	}
+	for _, n := range decodeFlexArray[rawInstallReportNIC](src.NICs) {
+		if len(hw.NICs) >= 16 {
+			break
+		}
+		name := sanitizeReportField(n.Name, 64)
+		desc := sanitizeReportField(n.Description, 160)
+		mac, _ := NormalizeMAC(strings.ReplaceAll(strings.TrimSpace(n.MAC), "-", ":"))
+		media := normalizeNICMedia(n.MediaType)
+		if desc == "" && name == "" && mac == "" {
+			continue
+		}
+		hw.NICs = append(hw.NICs, InstallReportNIC{
+			Name:        name,
+			Description: desc,
+			MAC:         mac,
+			MediaType:   media,
+		})
+	}
+	if hw.IsEmpty() {
+		return nil
+	}
+	return hw
 }
 
 func (r installReportRequest) sanitizeDetail() InstallReportDetail {
@@ -203,6 +564,58 @@ func (r installReportRequest) sanitizeDetail() InstallReportDetail {
 		rawLog = *r.SetupErrLog
 	}
 	detail.SetupErrLog = sanitizeReportLog(rawLog, maxInstallReportSetupErrBytes)
+
+	var rawDrvLog string
+	if r.ShortOSDriversLog != nil {
+		rawDrvLog = *r.ShortOSDriversLog
+	} else if r.OSDriversLog != nil {
+		rawDrvLog = *r.OSDriversLog
+	}
+	detail.OSDriversLog = sanitizeReportLog(rawDrvLog, maxInstallReportSetupErrBytes)
+	detail.OSDriverRuns = parseOSDriversLog(detail.OSDriversLog)
+	rawHW := r.ShortHardware
+	if len(rawHW) == 0 {
+		rawHW = r.Hardware
+	}
+	detail.Hardware = sanitizeHardware(rawHW)
+
+	rawSW := r.ShortSoftware
+	if len(rawSW) == 0 {
+		rawSW = r.Software
+	}
+	for _, item := range decodeFlexArray[rawInstallReportSoftware](rawSW) {
+		if len(detail.Software) >= 64 {
+			break
+		}
+		slug := sanitizeReportField(item.Slug, 64)
+		name := sanitizeReportField(item.Name, 160)
+		if slug == "" && name == "" {
+			continue
+		}
+		ctxKind := strings.ToLower(strings.TrimSpace(item.Context))
+		if ctxKind != SoftwareContextUser {
+			ctxKind = SoftwareContextSystem
+		}
+		st := strings.ToLower(strings.TrimSpace(item.Status))
+		switch st {
+		case "installed", "copied", "staged_for_user", "failed":
+		default:
+			st = "failed"
+		}
+		dur := item.DurationMs
+		if dur < 0 {
+			dur = 0
+		}
+		detail.Software = append(detail.Software, InstallReportSoftwareResult{
+			Slug:       slug,
+			Name:       name,
+			Context:    ctxKind,
+			Status:     st,
+			ExitCode:   item.ExitCode,
+			DurationMs: dur,
+			Message:    sanitizeReportField(item.Message, 300),
+		})
+	}
 	return detail
 }
 
@@ -221,6 +634,72 @@ func sanitizeReportHostname(raw string) string {
 		}
 	}
 	return b.String()
+}
+
+func parseOSDriversLog(raw string) []InstallReportOSDriverRun {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var (
+		runs    []InstallReportOSDriverRun
+		pending *InstallReportOSDriverRun
+	)
+	extractPack := func(rest string) string {
+		s := strings.TrimSpace(strings.Trim(rest, `"`))
+		if idx := strings.LastIndexAny(s, `\/`); idx >= 0 {
+			s = s[idx+1:]
+		}
+		return sanitizeReportField(s, 120)
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Missing folder:"); ok {
+			if pending != nil {
+				runs = append(runs, *pending)
+				pending = nil
+			}
+			if pack := extractPack(rest); pack != "" {
+				runs = append(runs, InstallReportOSDriverRun{
+					Pack:     pack,
+					Status:   "missing",
+					ExitCode: 2,
+				})
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Adding drivers:"); ok {
+			if pending != nil {
+				pending.Status = "error"
+				runs = append(runs, *pending)
+			}
+			if pack := extractPack(rest); pack != "" {
+				pending = &InstallReportOSDriverRun{
+					Pack:   pack,
+					Status: "error",
+				}
+			} else {
+				pending = nil
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "[OMB] Exit code:"); ok && pending != nil {
+			code, err := strconv.Atoi(strings.TrimSpace(rest))
+			if err == nil {
+				pending.ExitCode = code
+				if code == 0 {
+					pending.Status = "ok"
+				} else {
+					pending.Status = "error"
+				}
+			}
+			runs = append(runs, *pending)
+			pending = nil
+		}
+	}
+	if pending != nil {
+		runs = append(runs, *pending)
+	}
+	return runs
 }
 
 // sanitizeReportSerial trims, drops SMBIOS/DMI placeholders and keeps safe
@@ -282,7 +761,11 @@ func resolveInstallReportMAC(ctx context.Context, store InstallReportTokenStore,
 }
 
 func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicitMAC, remoteAddr string, installationID int64, osKind string) (string, bool) {
-	if publisher == nil || !publisher.AfterInstall().InstallReportEnabled() {
+	if publisher == nil {
+		return "", false
+	}
+	hasSoftware := publisher.Software().HasPackagesForInstallation(installationID)
+	if !publisher.AfterInstall().InstallReportEnabled() && !hasSoftware {
 		return "", false
 	}
 	store := publisher.InstallReportTokens()
@@ -297,14 +780,23 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 	if err != nil {
 		return "", false
 	}
+	ttl := InstallReportTokenTTL
+	if hasSoftware {
+		ttl = time.Duration(SoftwareInstallTokenTTL) * time.Second
+	}
 	now := time.Now().UTC()
+	machineKey := ComputeMachineKey("", "", mac)
+	if id, ok := publisher.OSDrivers().ResolveIdentity(mac, remoteAddr); ok && id.MachineKey != "" {
+		machineKey = id.MachineKey
+	}
 	if err := store.CreateInstallReportToken(ctx, InstallReportToken{
 		TokenHash:      hash,
+		MachineKey:     machineKey,
 		MAC:            mac,
 		InstallationID: installationID,
 		OSKind:         osKind,
 		CreatedAt:      now,
-		ExpiresAt:      now.Add(InstallReportTokenTTL),
+		ExpiresAt:      now.Add(ttl),
 	}); err != nil {
 		return "", false
 	}
@@ -419,6 +911,7 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 			if req.hasDetail() || host != "" || serial != "" {
 				if dataStore, ok := store.(InstallReportDataStore); ok {
 					_ = dataStore.SaveInstallReport(r.Context(), InstallReportRecord{
+						MachineKey:     tok.MachineKey,
 						MAC:            tok.MAC,
 						InstallationID: tok.InstallationID,
 						OSKind:         tok.OSKind,
@@ -435,6 +928,7 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host, serial),
 					RemoteAddr: r.RemoteAddr,
 					MAC:        tok.MAC,
+					MachineKey: tok.MachineKey,
 					At:         now,
 					Status:     http.StatusOK,
 				})

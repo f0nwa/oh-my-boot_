@@ -77,6 +77,7 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 
 	wikiHref := regexp.MustCompile(`href="/wiki/([^"#]+)(?:#([^"]+))?"`)
 	cyrillic := regexp.MustCompile(`\p{Cyrillic}`)
+	reCodeTags := regexp.MustCompile(`(?s)<pre>.*?</pre>|<code>.*?</code>`)
 
 	for _, tc := range []struct {
 		lang string
@@ -90,8 +91,8 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 			if len(cat.Sections) != 6 {
 				t.Errorf("got %d sections, want 6", len(cat.Sections))
 			}
-			if len(cat.Articles) != 17 {
-				t.Errorf("got %d articles, want 17", len(cat.Articles))
+			if len(cat.Articles) != 18 {
+				t.Errorf("got %d articles, want 18", len(cat.Articles))
 			}
 			for i, art := range cat.Articles {
 				if art.Title == "" || art.Summary == "" {
@@ -109,6 +110,13 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 				body := string(art.HTML)
 				if strings.Contains(body, "<details") || strings.Contains(body, "<summary") {
 					t.Errorf("article %q contains forbidden <details>/<summary>", art.Slug)
+				}
+				proseOnly := reCodeTags.ReplaceAllString(body, "")
+				if strings.Contains(proseOnly, "**") {
+					t.Errorf("article %q contains raw unrendered ** outside code blocks", art.Slug)
+				}
+				if strings.Contains(proseOnly, "#### ") || strings.Contains(proseOnly, "### ") || strings.Contains(proseOnly, "## ") {
+					t.Errorf("article %q contains raw unrendered markdown heading outside code blocks", art.Slug)
 				}
 				if tc.lang == "en" {
 					if cyrillic.MatchString(art.Title) || cyrillic.MatchString(art.Summary) || cyrillic.MatchString(art.SectionTitle) || cyrillic.MatchString(body) {
@@ -153,6 +161,56 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 		if ruArt.Slug != enArt.Slug || ruArt.SectionID != enArt.SectionID || ruArt.Order != enArt.Order {
 			t.Errorf("article %d mismatch: ru=(%s,%s,%d) en=(%s,%s,%d)", i, ruArt.Slug, ruArt.SectionID, ruArt.Order, enArt.Slug, enArt.SectionID, enArt.Order)
 		}
+	}
+}
+
+func TestRenderMarkdownBoldAroundCodeAndLinksAndNestedOrderedLists(t *testing.T) {
+	md := strings.Join([]string{
+		"#### Окно `GUID Setting`",
+		"",
+		"- **Локальное хранилище (`/var/lib/omb/images/iso`):** доступно сразу.",
+		"- **`stable`** и **[ссылка](/storages)**.",
+		"",
+		"1. Первый шаг",
+		"2. Второй шаг:",
+		"   - Подпункт A с **жирным (`code`)**",
+		"   - Подпункт B",
+		"3. Третий шаг:",
+		"   `продолжение строки`",
+		"4. Четвёртый шаг",
+		"",
+		"- Пункт с кодом:",
+		"  ```bash",
+		"  echo ok",
+		"  ```",
+		"- Следующий пункт",
+	}, "\n")
+
+	rendered, toc, _ := RenderMarkdown(md)
+	got := string(rendered)
+
+	if len(toc) != 0 {
+		t.Errorf("h4 should not clutter h2/h3 TOC, got %+v", toc)
+	}
+	for _, want := range []string{
+		`<h4 id="okno-guid-setting">Окно <code>GUID Setting</code></h4>`,
+		`<strong>Локальное хранилище (<code>/var/lib/omb/images/iso</code>):</strong>`,
+		`<strong><code>stable</code></strong>`,
+		`<strong><a href="/storages">ссылка</a></strong>`,
+		`<li>Второй шаг:<ul><li>Подпункт A с <strong>жирным (<code>code</code>)</strong></li><li>Подпункт B</li></ul></li>`,
+		`<li>Третий шаг:<br><code>продолжение строки</code></li>`,
+		`<li>Четвёртый шаг</li>`,
+		`<li>Пункт с кодом:<div class="wiki-code-block">`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing expected HTML %q in:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "<ol>") != 1 {
+		t.Errorf("expected a single continuous <ol>, got %d in:\n%s", strings.Count(got, "<ol>"), got)
+	}
+	if strings.Contains(got, "**") || strings.Contains(got, "####") {
+		t.Errorf("raw markdown markers leaked into HTML:\n%s", got)
 	}
 }
 

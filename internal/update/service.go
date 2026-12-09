@@ -5,17 +5,19 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
 
 type Installer interface {
-	Check(context.Context, string) (Release, error)
-	Apply(string, Release, func(string)) error
+	Check(context.Context, string, func(kind, text string)) (Release, error)
+	Apply(string, Release, func(string), func(kind, text string)) error
 	Pending() (bool, error)
 	Committed(Release) bool
 }
@@ -23,6 +25,7 @@ type Installer interface {
 type Service struct {
 	dir       string
 	installer Installer
+	log       *updateLog
 	mux       *http.ServeMux
 	mu        sync.Mutex
 	status    Status
@@ -37,7 +40,7 @@ func NewService(dir string, installer Installer) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{dir: dir, installer: installer, status: status, mux: http.NewServeMux()}
+	s := &Service{dir: dir, installer: installer, log: newUpdateLog(dir), status: status, mux: http.NewServeMux()}
 	switch status.State {
 	case "checking":
 		status.State, status.Reason = "rejected", "interrupted"
@@ -64,6 +67,7 @@ func NewService(dir string, installer Installer) (*Service, error) {
 	s.mux.HandleFunc("POST /upload", s.upload)
 	s.mux.HandleFunc("POST /install", s.install)
 	s.mux.HandleFunc("GET /status", s.getStatus)
+	s.mux.HandleFunc("GET /log", s.getLog)
 	return s, nil
 }
 
@@ -108,6 +112,7 @@ func (s *Service) getStatus(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := s.status
+	status.LogBytes = s.log.Size()
 	if status.State != "checking" && status.State != "installing" {
 		pending, err := s.installer.Pending()
 		switch {
@@ -118,6 +123,32 @@ func (s *Service) getStatus(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	respond(w, 200, status)
+}
+
+func (s *Service) getLog(w http.ResponseWriter, r *http.Request) {
+	var offset int64
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	s.mu.Lock()
+	id := s.status.ID
+	s.mu.Unlock()
+
+	chunk, err := s.log.ReadChunk(id, offset, maxLogReadSize)
+	if err != nil {
+		log.Printf("read update log: %v", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(500)
+		_ = json.NewEncoder(w).Encode(LogChunk{ID: id})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(200)
+	_ = json.NewEncoder(w).Encode(chunk)
 }
 
 func (s *Service) checkPending(w http.ResponseWriter) bool {
@@ -151,6 +182,11 @@ func (s *Service) beginUpload(w http.ResponseWriter) (Status, bool) {
 		return Status{}, false
 	}
 	next := Status{ID: rand.Text(), State: "checking"}
+	if err := s.log.Reset(); err != nil {
+		log.Printf("reset update log: %v", err)
+	}
+	s.log.Append("phase", "Проверка архива обновления")
+	next.LogBytes = s.log.Size()
 	if err := s.save(next); err != nil {
 		respond(w, 500, Status{State: "failed", Reason: "service_error"})
 		return Status{}, false
@@ -175,6 +211,7 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request) {
 	if code != 200 {
 		next.State = "rejected"
 	}
+	next.LogBytes = s.log.Size()
 	if err := s.save(next); err != nil {
 		next.State, next.Reason, next.Detail, code = "failed", "service_error", "", 500
 		s.status = next
@@ -205,6 +242,8 @@ func (s *Service) install(w http.ResponseWriter, r *http.Request) {
 	}
 	next := s.status
 	next.State, next.Phase, next.Detail = "installing", "preflight", ""
+	s.log.Append("phase", fmt.Sprintf("Установка обновления %s -> %s (%s)", next.Release.Current, next.Release.Target, next.Release.Channel))
+	next.LogBytes = s.log.Size()
 	if err := s.save(next); err != nil {
 		respond(w, 500, Status{State: "failed", Reason: "service_error"})
 		return
@@ -213,21 +252,52 @@ func (s *Service) install(w http.ResponseWriter, r *http.Request) {
 	respond(w, 202, next)
 }
 
+func phaseLogLabel(phase string) string {
+	switch phase {
+	case "backup":
+		return "Этап: резервное копирование"
+	case "apply":
+		return "Этап: установка пакета и миграции"
+	case "verify":
+		return "Этап: проверка служб и PXE-меню"
+	case "rollback":
+		return "Этап: автоматический откат"
+	case "rolled_back":
+		return "Откат завершён: предыдущая версия восстановлена"
+	default:
+		return "Этап: " + phase
+	}
+}
+
 func (s *Service) apply(status Status) {
 	err := s.installer.Apply(filepath.Join(s.dir, "stage", "apt-repo"), status.Release, func(phase string) {
+		if phase == "rolled_back" {
+			s.log.Append("ok", phaseLogLabel(phase))
+		} else {
+			s.log.Append("phase", phaseLogLabel(phase))
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		status.Phase = phase
+		status.LogBytes = s.log.Size()
 		if err := s.save(status); err != nil {
 			s.status = status
 		}
-	})
+	}, s.log.Append)
 	if err != nil {
 		log.Printf("install OMB update %s: %v", status.ID, err)
+		if detail := ErrorDetail(err); detail != "" {
+			s.log.Append("err", "Update failed: "+detail)
+		} else {
+			s.log.Append("err", "Update failed: "+err.Error())
+		}
+	} else {
+		s.log.Append("ok", fmt.Sprintf("Обновление установлено: %s.", status.Release.Target))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status = s.finish(status, err == nil, ErrorDetail(err))
+	status.LogBytes = s.log.Size()
 	if err := s.save(status); err != nil {
 		s.status = status
 	}

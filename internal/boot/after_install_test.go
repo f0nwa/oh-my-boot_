@@ -127,7 +127,7 @@ func TestResolveGateExpiresChoiceAtWindowBoundary(t *testing.T) {
 func TestDeleteLocalBootChoicePreservesReplacement(t *testing.T) {
 	store := NewMemoryLocalBootStore()
 	const mac = "52:54:00:11:22:33"
-	expired := LocalBootMark{MAC: mac, Source: LocalBootSourceChoice, InstallationID: 1, SetAt: time.Now().Add(-time.Hour)}
+	expired := LocalBootMark{MachineKey: "mac:" + mac, MAC: mac, Source: LocalBootSourceChoice, InstallationID: 1, SetAt: time.Now().Add(-time.Hour)}
 	fresh := expired
 	fresh.SetAt = fresh.SetAt.Add(time.Hour)
 	manual := expired

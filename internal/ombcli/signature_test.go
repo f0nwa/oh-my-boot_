@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"omb/internal/setup"
 )
 
 func installTestReleaseKey(t *testing.T, root string) func([]byte) []byte {
@@ -128,6 +130,7 @@ func TestUpdateRejectsMissingOrInvalidSHA256SUMSSignature(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			writeTestOSRelease(t, root, "ubuntu", "24.04")
 			_ = installTestReleaseKey(t, root)
 			debRequested := false
 
@@ -157,8 +160,15 @@ func TestUpdateRejectsMissingOrInvalidSHA256SUMSSignature(t *testing.T) {
 				Lang:            "en",
 				Out:             &bytes.Buffer{},
 				ErrOut:          &bytes.Buffer{},
-				Euid:            func() int { return 0 },
-				Runner:          &mockRunner{},
+				Euid: func() int { return 0 },
+				Runner: &mockRunner{
+					fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+						if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+							return []byte("amd64\n"), nil
+						}
+						return nil, nil
+					},
+				},
 			}
 			err := app.Update(context.Background(), UpdateOptions{Channel: "stable", Yes: true})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {

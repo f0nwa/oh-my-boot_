@@ -82,9 +82,26 @@ func editorPost(s *Server, path string, form url.Values) *httptest.ResponseRecor
 	return res
 }
 
+func labConfig() unattend.Config {
+	c := unattend.Default()
+	c.LanguageSettings = unattend.UnattendedLanguageSettings{
+		ImageLanguage:      "ru-RU",
+		LocaleAndKeyboard:  unattend.LocaleAndKeyboard{Locale: "ru-RU", Keyboard: "00000419"},
+		LocaleAndKeyboard2: &unattend.LocaleAndKeyboard{Locale: "en-US", Keyboard: "00000409"},
+		GeoLocation:        "203",
+	}
+	c.TimeZoneSettings = unattend.ExplicitTimeZoneSettings{TimeZone: "Russian Standard Time"}
+	c.PESettings = unattend.DefaultPESettings{EditionSettings: unattend.UnattendedEditionSettings{Edition: "pro"}, BypassRequirementsCheck: true}
+	c.AccountSettings = unattend.UnattendedAccountSettings{Accounts: []unattend.Account{{Name: "admin", Group: "Administrators"}}, AutoLogonSettings: unattend.OwnAutoLogonSettings{}, ObscurePasswords: true}
+	c.WifiSettings = unattend.SkipWifiSettings{}
+	c.BypassNetworkCheck = true
+	c.LaunchToThisPC = true
+	c.ShowFileExtensions = true
+	return c
+}
+
 func labForm() url.Values {
-	c, _ := editorPreset("lab")
-	form := unattend.FormValues(c)
+	form := unattend.FormValues(labConfig())
 	form.Set("title", "Windows 11 Lab")
 	form.Set("folder", "Windows")
 	return form
@@ -202,7 +219,7 @@ func TestEditorRefusesFilesOver1MB(t *testing.T) {
 	}
 }
 
-func TestEditorSectionsPresetsRowsAndPreview(t *testing.T) {
+func TestEditorSectionsRowsAndPreview(t *testing.T) {
 	s, _, _ := editorServer("operator", "ru")
 	form := labForm()
 	form.Set("section", "accounts")
@@ -211,11 +228,11 @@ func TestEditorSectionsPresetsRowsAndPreview(t *testing.T) {
 	if !strings.Contains(body, `data-section="accounts">`) || !strings.Contains(body, "AccountSettings.UnattendedAccountSettings.Accounts.3.Name") {
 		t.Fatal("section or added row missing")
 	}
-	form = labForm()
-	form.Set("preset", "windows")
-	body = editorPost(s, "/answers/editor", form).Body.String()
-	if !strings.Contains(body, `value="InteractiveMicrosoftAccountSettings" data-variant checked`) {
-		t.Fatal("preset not applied")
+	if strings.Contains(body, "ed-presets") {
+		t.Fatal("preset bar should not be rendered")
+	}
+	if !strings.Contains(body, `data-code-preview data-preview-source="#ed-xml" data-lang="xml" data-title="autounattend.xml"`) {
+		t.Fatal("expected XML button to open CodeMirror preview")
 	}
 	form = labForm()
 	form.Set("do", "preview")
@@ -262,5 +279,192 @@ func TestEditorEnglishPageHasNoRussian(t *testing.T) {
 	}
 	if found := cyrillic.FindAllString(body, 5); len(found) > 0 {
 		t.Errorf("opened file page has Russian text %q", found)
+	}
+}
+
+func TestEditorScriptsEmptyStateAndDeleteButton(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+	body := editorGet(s, "/answers/editor").Body.String()
+	if !strings.Contains(body, `data-scripts-empty`) || !strings.Contains(body, "Скрипты не добавлены") {
+		t.Fatal("expected scripts empty state block on new editor")
+	}
+	if !strings.Contains(body, `<template data-row-template="ScriptSettings.Scripts">`) {
+		t.Fatal("expected script row template for zero-row initialization")
+	}
+	if !strings.Contains(body, `data-scripts-table-wrap hidden><table class="ed-table" data-rows="ScriptSettings.Scripts"><thead>`) {
+		t.Fatal("expected scripts table wrap to start hidden when there are no scripts")
+	}
+	if !strings.Contains(body, `<tbody></tbody></table>`) {
+		t.Fatal("expected empty tbody when there are no scripts")
+	}
+
+	// When a script is present, the table is shown and includes the × delete button.
+	form := labForm()
+	form.Set("section", "scripts")
+	form.Set("ScriptSettings.Scripts.0.Name", "Setup RDP")
+	form.Set("ScriptSettings.Scripts.0.Content", "Write-Host ok")
+	form.Set("ScriptSettings.Scripts.0.Phase", "System")
+	form.Set("ScriptSettings.Scripts.0.Type", "Ps1")
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	if !strings.Contains(posted, `data-scripts-table-wrap><table class="ed-table" data-rows="ScriptSettings.Scripts">`) {
+		t.Fatal("expected scripts table wrap to be visible when scripts exist")
+	}
+	if !strings.Contains(posted, `data-script-delete`) {
+		t.Fatal("expected × delete button on script row")
+	}
+
+	// English localization check.
+	sEN, _, _ := editorServer("admin", "en")
+	bodyEN := editorGet(sEN, "/answers/editor").Body.String()
+	if !strings.Contains(bodyEN, "No scripts added") {
+		t.Fatal("expected English scripts empty state text")
+	}
+}
+
+func TestEditorImportedScriptsAndCustomXMLCompactLayout(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+
+	// Empty custom components state on a fresh editor page.
+	fresh := editorGet(s, "/answers/editor").Body.String()
+	if !strings.Contains(fresh, "Кодировки UTF-8, UTF-16 и Windows-1251 определяются автоматически.") {
+		t.Fatal("expected shortened encoding hint in scripts section")
+	}
+	if !strings.Contains(fresh, `data-components-empty`) || !strings.Contains(fresh, "Свои компоненты не добавлены") {
+		t.Fatal("expected custom components empty state block")
+	}
+	if !strings.Contains(fresh, `<template data-row-template="Components">`) {
+		t.Fatal("expected custom component row template")
+	}
+	if !strings.Contains(fresh, `data-components-table-wrap hidden><table class="ed-table" data-rows="Components"><thead>`) {
+		t.Fatal("expected custom components table wrap to start hidden when empty")
+	}
+
+	// ImportedScripts + ExtraXML + custom Components present.
+	form := labForm()
+	form.Set("section", "scripts")
+	form.Set("ImportedScripts.0.Name", "Specialize.ps1")
+	form.Set("ImportedScripts.0.Phase", "System")
+	form.Set("ImportedScripts.0.Content", "Write-Host 'one'\nWrite-Host 'two'")
+	form.Set("ExtraXML.0.Pass", "oobeSystem")
+	form.Set("ExtraXML.0.Component", "Microsoft-Windows-Shell-Setup")
+	form.Set("ExtraXML.0.Path", "OOBE")
+	form.Set("ExtraXML.0.XML", "<HideEULAPage>true</HideEULAPage>\n<ProtectYourPC>3</ProtectYourPC>")
+	form.Set("Components.0.Key.Component", "Microsoft-Windows-Deployment")
+	form.Set("Components.0.Key.Pass", "specialize")
+	form.Set("Components.0.Value", "<RunSynchronous/>")
+
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		`data-kept-block="ImportedScripts"`,
+		`data-kept-undo="ImportedScripts"`,
+		`data-kept-label="Specialize.ps1"`,
+		`<span class="chip">Система</span>`,
+		`data-code-preview data-lang="powershell" data-title="Specialize.ps1"`,
+		`data-kept-block="ExtraXML"`,
+		`data-kept-undo="ExtraXML"`,
+		`Microsoft-Windows-Shell-Setup / OOBE`,
+		`<span class="chip mono">oobeSystem</span>`,
+		`data-code-preview data-lang="xml" data-title="Microsoft-Windows-Shell-Setup / OOBE"`,
+		`data-components-table-wrap><table class="ed-table" data-rows="Components">`,
+		`data-component-delete`,
+	} {
+		if !strings.Contains(posted, want) {
+			t.Errorf("expected %q in rendered editor page", want)
+		}
+	}
+
+	// English localization check for both sections.
+	sEN, _, _ := editorServer("admin", "en")
+	postedEN := editorPost(sEN, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		"UTF-8, UTF-16, and Windows-1251 encodings are detected automatically.",
+		"From the original file",
+		"Read-only · kept on build",
+		"Read-only · overrides form settings",
+		"No custom components added",
+		"Add component",
+	} {
+		if !strings.Contains(postedEN, want) {
+			t.Errorf("expected English text %q in rendered editor page", want)
+		}
+	}
+	if found := cyrillic.FindAllString(postedEN, 5); len(found) > 0 {
+		t.Errorf("English editor page with imported scripts and custom XML contains Cyrillic: %q", found)
+	}
+}
+
+func TestEditorMoreOptionsSubtabsNoDetails(t *testing.T) {
+	s, _, _ := editorServer("admin", "ru")
+	fresh := editorGet(s, "/answers/editor").Body.String()
+	for _, forbidden := range []string{"<details", "<summary", "step-more"} {
+		if strings.Contains(fresh, forbidden) {
+			t.Errorf("answer editor must not render %q", forbidden)
+		}
+	}
+	for _, want := range []string{
+		`data-subtabs="disk"`,
+		`data-subpanel="disk:main"`,
+		`data-subpanel="disk:more"`,
+		`data-subtabs="accounts"`,
+		`data-subpanel="accounts:main"`,
+		`data-subpanel="accounts:more"`,
+		`data-subtabs="explorer"`,
+		`data-subpanel="explorer:main"`,
+		`data-subpanel="explorer:more"`,
+		`data-subtabs="look"`,
+		`data-subpanel="look:main"`,
+		`data-subpanel="look:more"`,
+	} {
+		if !strings.Contains(fresh, want) {
+			t.Errorf("expected %q in rendered editor page", want)
+		}
+	}
+
+	// Modify options in secondary sub-tabs and check both HTML badges and JSON preview marks.
+	form := labForm()
+	form.Set("PasswordExpirationSettings.$type", "UnlimitedPasswordExpirationSettings")
+	form.Set("StartPinsSettings.$type", "EmptyStartPinsSettings")
+	form.Set("TaskbarIcons.$type", "EmptyTaskbarIcons")
+	form.Set("TurnOffSystemSounds", "true")
+
+	posted := editorPost(s, "/answers/editor", form).Body.String()
+	for _, want := range []string{
+		`data-subtab-count="accounts">1</span>`,
+		`data-subtab-count="explorer">2</span>`,
+		`data-subtab-count="look">1</span>`,
+	} {
+		if !strings.Contains(posted, want) {
+			t.Errorf("expected subtab counter %q in rendered editor page", want)
+		}
+	}
+
+	previewForm := url.Values{}
+	for k, vals := range form {
+		previewForm[k] = append([]string(nil), vals...)
+	}
+	previewForm.Set("do", "preview")
+	rec := editorPost(s, "/answers/editor", previewForm)
+	var resp struct {
+		Marks map[string]struct {
+			More int `json:"more"`
+		} `json:"marks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode preview json: %v", err)
+	}
+	if resp.Marks["accounts"].More != 1 || resp.Marks["explorer"].More != 2 || resp.Marks["look"].More != 1 {
+		t.Fatalf("unexpected more counts in preview marks: %+v", resp.Marks)
+	}
+
+	// English localization check.
+	sEN, _, _ := editorServer("admin", "en")
+	freshEN := editorGet(sEN, "/answers/editor").Body.String()
+	for _, want := range []string{"Main", "Advanced", "Password policy", "Pins and icons", "Effects and input"} {
+		if !strings.Contains(freshEN, want) {
+			t.Errorf("expected English subtab label %q", want)
+		}
+	}
+	if found := cyrillic.FindAllString(freshEN, 5); len(found) > 0 {
+		t.Errorf("English editor page with subtabs contains Cyrillic: %q", found)
 	}
 }

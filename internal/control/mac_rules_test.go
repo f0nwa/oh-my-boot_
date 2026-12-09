@@ -85,7 +85,7 @@ func (b *rulesBook) DeleteMacRule(_ context.Context, id int64) error {
 func newRulesBook(role string) *rulesBook {
 	store := machinesFixture()
 	store.user.Role = role
-	store.machines["bc:24:11:04:2a:ed"] = MachineInfo{MAC: "bc:24:11:04:2a:ed", FirstSeen: time.Now().Add(-time.Hour), LastSeen: time.Now()}
+	store.machines["bc:24:11:04:2a:ed"] = MachineInfo{ID: 10, MachineKey: "mac:bc:24:11:04:2a:ed", MAC: "bc:24:11:04:2a:ed", FirstSeen: time.Now().Add(-time.Hour), LastSeen: time.Now()}
 	return &rulesBook{
 		bookStore: store,
 		nextID:    2,
@@ -249,7 +249,7 @@ func TestMacRulesOnTheMachinesPage(t *testing.T) {
 
 func TestMachinePageShowsTheRule(t *testing.T) {
 	store := newRulesBook("observer")
-	page := libraryGet(t, &Server{Store: store}, "/events/machines/bc:24:11:04:2a:ed")
+	page := libraryGet(t, &Server{Store: store}, "/events/machines/10")
 	if !strings.Contains(page, "Стенд Proxmox") || !strings.Contains(page, `href="/machines?rule=1"`) || !strings.Contains(page, "Proxmox (виртуальная карта)") {
 		t.Fatalf("machine page: %s", page)
 	}

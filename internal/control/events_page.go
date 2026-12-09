@@ -24,7 +24,7 @@ func needsDraftSummary(r *http.Request) bool {
 		return false
 	}
 	switch r.Pattern {
-	case "GET /images/storages/{id}/folders", "GET /ubuntu-autoinstall/{id}/download":
+	case "GET /images/storages/{id}/folders", "GET /ubuntu-autoinstall/{id}/download", "GET /answers/{id}/download":
 		return false
 	}
 	switch p {

@@ -42,7 +42,7 @@
 
 ## Web Panel & Boot Menu
 
-The HTTPS web control panel (`omb-control`, `:8443`) uses an instrument-console design with light and dark themes, English and Russian UI, and a built-in knowledge base (`/wiki`):
+The HTTPS web control panel (`omb-control`, port `443` by default, configurable) uses an instrument-console design with light and dark themes, English and Russian UI, and a built-in knowledge base (`/wiki`):
 
 <p align="center">
   <picture>
@@ -63,14 +63,15 @@ Real iPXE boot menu screenshot on a test virtual machine:
 
 - **Draft-based boot menu with rollback:** unified Legacy BIOS and UEFI menu, folders, an unpublished draft invisible to clients until published, version history, and snapshot rollback.
 - **Image catalog and storage.** ISO, `boot.wim`, and `install.wim` / `.esd` on local, SMB, and NFS storage. Browser uploads, ISO intake over SMB and SFTP, ISO version inspection, bulk actions, automatic scans, image migration, and disk usage reporting.
-- **Windows deployment (x64):** automatic WinPE preparation when saving a boot entry, independent `boot.wim` and `install.wim` / `.esd` overrides, `autounattend.xml` creation and uploads, and WinPE driver packages imported from a folder or ZIP.
-- **Ubuntu Autoinstall:** an editor for scripts with manual partitioning, automatic disk wiping, or disk selection by serial number. [Control panel guide](docs/en/control-installation.md#ubuntu-autoinstall).
-- **Service WinPE environments:** network boot for WinPE maintenance images with injected drivers and read-only SMB media delivery.
-- **UEFI Secure Boot & network drivers:** signed `shim 16.1 → iPXE` chain (Microsoft UEFI CA 2011 and 2023), global, per-machine, and MAC-prefix UEFI driver selection (`ipxe.efi` vs `snponly.efi`) without restarting DHCP, an SCCM preparation script, and a WinPE USB builder ([Secure Boot guide](docs/en/secure-boot.md)).
-- **Machine inventory & live telemetry:** live **Now** view with stage-by-stage progress, HTTP/DHCP/TFTP and system event logs, automatic machine inventory with vendor and model, CSV import/export, and MAC-prefix rules.
-- **Security & enterprise auth:** HTTPS, role-based access (`admin` / `operator` / `observer`), local accounts with password policy and TOTP 2FA (plus trusted browsers), Active Directory / LDAP and Keycloak (OIDC) sign-in, and built-in bilingual Wiki (`/wiki`).
+- **Windows deployment (x64):** automatic WinPE preparation when saving a boot entry, independent `boot.wim` and `install.wim` / `.esd` overrides, `autounattend.xml` editor with fullscreen CodeMirror 6, WinPE driver packages, and automatic SMBIOS-matched Windows OS driver injection (including `X:\pe.cmd`).
+- **Post-scripts & software repository:** shared post-install script library (`/scripts`) for Windows and Ubuntu with controlled syncing into answer files, plus a centralized software & files repository (`/software`, `system` and `user` contexts via Active Setup / XDG autostart).
+- **Ubuntu Autoinstall:** an editor and `user-data` upload with manual partitioning, automatic disk wiping, or disk selection by serial number. [Control panel guide](docs/en/control-installation.md#ubuntu-autoinstall).
+- **Service & custom WinPE environments:** network boot for Strelec (`SSTR`) with WinPE drivers and Custom WinPE (as-is) mode for your own `boot.wim` / WinPE ISOs without replacing `winpeshl.ini`.
+- **UEFI Secure Boot & network drivers:** signed `shim 16.1 → iPXE` chain (Microsoft UEFI CA 2011 and 2023), custom OMB Secure Boot certificate with multi-signing under **System → Certificates** (`/certificates`, `omb sb-sign`), and global, per-machine, and MAC-prefix UEFI driver selection (`ipxe.efi` vs `snponly.efi`) without restarting DHCP ([Secure Boot guide](docs/en/secure-boot.md)).
+- **Machine inventory & live telemetry:** live **Activity** screen with stage-by-stage progress and a unified Operations Center, hardware machine identity (`SMBIOS UUID → serial → MAC`, `+N MAC`), extended `OMBReport` with hardware inventory (CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, battery, Secure Boot/TPM), “Needs attention” marker with hardware drift diff, HTTP/DHCP/TFTP and system event logs, CSV import/export, and MAC-prefix rules.
+- **Security & enterprise auth:** HTTPS, role-based access (`admin` / `operator` / `observer`), administrator confirmation for sensitive actions, local accounts with password policy and TOTP 2FA (plus trusted browsers), Active Directory / LDAP and Keycloak (OIDC) sign-in, and built-in bilingual Wiki (`/wiki`).
 
-**In the `dev` branch for 0.2.7**, OMB adds background ISO downloads over HTTP(S) with optional checksum verification, queued SHA-256 indexing, minimizable file upload dialogs, WinPE driver package names and descriptions, Ubuntu `user-data` uploads, and in-place editing of Windows and editor-generated Ubuntu scripts. See the embedded Wiki in the corresponding build for details.
+> Detailed step-by-step guides for every section are built right into the web panel (**Wiki**, `/wiki`) and indexed in global search (`⌘K`).
 
 ---
 
@@ -109,7 +110,7 @@ Full step-by-step setup, UFW firewall configuration, and `omb-setup` walkthrough
 
 | Segment | Ports | Purpose |
 | --- | --- | --- |
-| **Management** | `TCP 8443` *(req.)*, `TCP 2022` *(SFTP)*, `TCP 445` *(SMB `[iso]`)* | `omb-control` HTTPS web panel and optional ISO upload services |
+| **Management** | `TCP 443` *(default, configurable)*, `TCP 2022` *(SFTP)*, `TCP 445` *(SMB `[iso]`, `[os-drivers]`, `[software]`)* | `omb-control` HTTPS web panel and optional local file server |
 | **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP menu (`omb-boot`), Samba `[ombwinpe]` |
 
 For the complete port table (including outbound NAS / AD / Keycloak / NTP ports) and ready-to-use `ufw` rules, see [Network ports and firewall](docs/en/installation.md#network-ports-and-firewall).
@@ -147,17 +148,21 @@ curl -fsSL https://raw.githubusercontent.com/f0nwa/oh-my-boot_/main/scripts/prox
 
 ### First Sign-In & `omb` CLI
 
-Once `omb-setup` completes, open `https://<server-ip>:8443` and sign in as `admin` with the password you set.
+Once `omb-setup` completes, open `https://<server-ip>` (or your chosen port, e.g. `:8443`) and sign in as `admin` with the password you set.
 
 For day-2 server operations from the terminal, use the `omb` CLI:
 
 ```sh
-sudo omb status                         # version, channel, 7 services, and UFW status
-sudo omb channel [stable|dev]           # inspect or switch release channel
-sudo omb update                         # online update with DB backup and SHA-256 check
+sudo omb status                              # version, channel, 7 services, and UFW status
+sudo omb channel [stable|dev]                # inspect or switch release channel
+sudo omb update                              # online update with DB backup and SHA-256 check
 sudo omb update --deb ./omb_<ver>_amd64.deb  # update from a local .deb (+ nearby SHA256SUMS)
-sudo omb reset-password [user]          # reset a local account password
-sudo omb reset-2fa [user]               # reset a user's TOTP 2FA
+sudo omb reset-password [user]               # reset a local account password
+sudo omb reset-2fa [user]                    # reset a user's TOTP 2FA
+sudo omb relocate-data [/data/omb]           # move heavy data to another disk (--status, --cleanup-old)
+sudo omb samba-reload                        # rebuild smb.conf with /etc/samba/omb-custom.d/*.conf
+sudo omb sb-sign <file.efi> [-o out.efi]     # sign an EFI file with OMB's Secure Boot certificate
+sudo omb uninstall [--dry-run]               # cleanly remove OMB from the server
 ```
 
 ---
@@ -175,7 +180,6 @@ Open **Wiki** in the control panel header (`/wiki`). The article sources are ava
 | **Architecture, services, databases, and boot pipeline** | [docs/en/architecture.md](docs/en/architecture.md) | [docs/architecture.md](docs/architecture.md) |
 | **UEFI Secure Boot: signing chain and troubleshooting** | [docs/en/secure-boot.md](docs/en/secure-boot.md) | [docs/secure-boot.md](docs/secure-boot.md) |
 | **Network boot paths (with diagrams)** | — | [docs/secure-boot-boot-paths.md](docs/secure-boot-boot-paths.md) |
-| **Secure Boot: preparing domain laptops with SCCM** | [docs/en/secure-boot-sccm.md](docs/en/secure-boot-sccm.md) | [docs/secure-boot-sccm.md](docs/secure-boot-sccm.md) |
 | **Ubuntu Desktop PXE guide** | [docs/en/ubuntu-desktop-pxe.md](docs/en/ubuntu-desktop-pxe.md) | [docs/ubuntu-desktop-pxe.md](docs/ubuntu-desktop-pxe.md) |
 | **Windows 10 WinPE guide** | [docs/en/windows-winpe-pxe.md](docs/en/windows-winpe-pxe.md) | [docs/windows-winpe-pxe.md](docs/windows-winpe-pxe.md) |
 | **Windows 11 WinPE guide** | [docs/en/windows11-winpe-pxe.md](docs/en/windows11-winpe-pxe.md) | [docs/windows11-winpe-pxe.md](docs/windows11-winpe-pxe.md) |

@@ -108,6 +108,7 @@
       <div class="addr-box"><span><span class="muted">SMB:</span> <span class="mono">{{.FileServer.SMBAddress}}</span>{{if not .FileServer.SMBEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.SMBAddress}}">{{t "Скопировать"}}</button></div>
       <div class="addr-box"><span><span class="muted">SFTP:</span> <span class="mono">{{.FileServer.UserSFTPAddress .Info.User.Username}}</span>{{if not .FileServer.SFTPEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.UserSFTPAddress .Info.User.Username}}">{{t "Скопировать"}}</button></div>
     </div>
+    <p class="account-fs-wiki"><a href="/wiki/storages-and-file-server#{{if eq lang "en"}}local-file-server-smb-iso-os-drivers-software-and-sftpv3{{else}}lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3{{end}}">{{t "Как подключиться: протоколы, каталоги и порты (Wiki)"}} →</a></p>
   </section>
   {{end}}
 </div>

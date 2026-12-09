@@ -149,6 +149,9 @@ type bootWIMRow struct {
 	MaintenanceActiveClients int
 	Downloads                []imageDownload
 	DeleteBlockedReason      string
+	AddedAt                  *time.Time
+	AddedVia                 string
+	Author                   string
 }
 
 func (r bootWIMRow) MatchesFilter(show string) bool {
@@ -184,6 +187,9 @@ type installWIMRow struct {
 	MaintenanceActiveClients int
 	Downloads                []imageDownload
 	DeleteBlockedReason      string
+	AddedAt                  *time.Time
+	AddedVia                 string
+	Author                   string
 }
 
 func (r installWIMRow) MatchesFilter(show string) bool {
@@ -307,18 +313,21 @@ type pageData struct {
 	SystemCat             string
 	SystemEventError      string
 	Editor                *editorView
-	USB                   *usbView
 	Journal               *journalView
 	Wiki                  *wikiView
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport  *boot.InstallReportRecord
 	MachineInstallReports []boot.InstallReportSummary
+	AttentionPolicy       MachineAttentionPolicy
 	MachineTab            string
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
 	PostScripts           *postScriptsPageData
+	Software              *softwarePageData
+	SoftwareNew           *softwareNewPageData
+	SoftwareDetail        *softwareDetailPageData
 	Info                  requestContext
 	CSRF                  string
 	Lang                  string
@@ -327,6 +336,7 @@ type pageData struct {
 	PasswordPolicy        PasswordPolicy
 	FileServer            fileServerView
 	DataRoot              *localstorage.DataRootState
+	RelocateInfo          *agent.DataRelocateInfo
 	Integrations          IntegrationsView
 	LDAPEnabled           bool
 	KeycloakEnabled       bool
@@ -416,13 +426,17 @@ type pageData struct {
 	DriverPackages        []DriverPackage
 	DriverUsage           driverUsage
 	DriverConfigs         []DriverConfig
-	ActiveTab             string
-	OSDriverPacks         []OSDriverPack
-	KnownMachineModels    []KnownMachineModel
-	OSDriversSMBHost      string
-	OSDriversSFTPPort     int
-	OSDriversSMBEnabled   bool
-	OSDriversSFTPEnabled  bool
+	ActiveTab              string
+	OSDriverPacks          []OSDriverPack
+	SoftwarePackages       []SoftwarePackage
+	SelectedSoftware       []SoftwarePackage
+	OSDriverPack           OSDriverPack
+	OSDriverUsage          map[int64]OSDriverPackUsage
+	DriverPackageEdited    map[string]ResourceEdit
+	OSDriverEdited         map[int64]ResourceEdit
+	OSDriversHasFiles      bool
+	KnownMachineModels     []KnownMachineModel
+	KnownMachineModelsJSON string
 	InstallationHistory   *InstallationHistoryPage
 	Metrics               SystemSnapshot
 	StorageSpace          *storageSpaceView
@@ -512,6 +526,9 @@ func parsePages(lang string) *template.Template {
 		"sysEventLinkLabel":   systemEventLinkLabel,
 		"machineStage":        machineStageLabel,
 		"machineCol":          machineCol,
+		"hwView":              func(hw *boot.InstallReportHardware, threshold ...int) *machineHardwareView { return buildHardwareView(hw, lang, threshold...) },
+		"hwHasData":           func(hw *boot.InstallReportHardware) bool { return !hw.IsEmpty() },
+		"hwDiffLabel":         func(field string) string { return hardwareDiffFieldLabel(field, lang) },
 		"machineImportFields": func() []string { return []string{"name", "manufacturer", "product", "note"} },
 		"deref":               func(v *bool) bool { return v != nil && *v },
 		"dict": func(kv ...any) map[string]any {
@@ -531,6 +548,7 @@ func parsePages(lang string) *template.Template {
 		"installImageFilterList": installImageFilters,
 		"indexCount":             func(n int) string { return indexCountLabel(lang, n) },
 		"size":            func(n int64) string { return humanSize(lang, n) },
+		"sizeU":           func(n uint64) string { return humanSize(lang, int64(n)) },
 		"sharePct":        func(part, total int64) string { return formatSharePct(lang, part, total) },
 		"clampPercent":    func(p int) int { return min(max(p, 0), 100) },
 		"queuePos":        func(i int) int { return i + 1 },

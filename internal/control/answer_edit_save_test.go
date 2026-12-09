@@ -120,7 +120,7 @@ func TestWindowsAnswerEditorSaveUpdateAndSaveAsNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _ := editorPreset("lab")
+	cfg := labConfig()
 	doc, err := unattend.Generate(d, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestWindowsAnswerEditorSaveUpdateAndSaveAsNew(t *testing.T) {
 	}
 
 	// POST /answers/editor/save with save_mode=new creates a new script leaving #10 intact
-	cfg2, _ := editorPreset("windows")
+	cfg2 := unattend.Default()
 	formNew := unattend.FormValues(cfg2)
 	formNew.Set("csrf", csrf)
 	formNew.Set("source_id", "10")

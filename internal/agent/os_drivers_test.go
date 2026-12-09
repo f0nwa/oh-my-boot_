@@ -2,8 +2,11 @@ package agent
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,4 +159,270 @@ func writeTestZIP(dst string, files map[string]string) error {
 		}
 	}
 	return zw.Close()
+}
+
+func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Create initial pack with two subfolders + one loose file.
+	packDir := filepath.Join(root, "Lenovo_E14")
+	for rel, body := range map[string]string{
+		"Chipset/iaLPSS.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"Chipset/iaLPSS.sys": "binary-chipset",
+		"WLAN/Netwtw6e.inf":  "[Version]\nSignature=\"$Windows NT$\"\n",
+		"readme.txt":         "notes",
+	} {
+		dst := filepath.Join(packDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	contents, err := mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	if contents.INFCount != 2 || contents.FileCount != 4 || len(contents.Entries) != 3 {
+		t.Fatalf("unexpected contents summary: %+v", contents)
+	}
+	if contents.Entries[0].Name != "Chipset" || contents.Entries[0].Kind != "dir" || len(contents.Entries[0].INFs) != 1 {
+		t.Fatalf("unexpected first entry: %+v", contents.Entries[0])
+	}
+	if contents.Entries[2].Name != "readme.txt" || contents.Entries[2].Kind != "file" {
+		t.Fatalf("unexpected root file entry: %+v", contents.Entries[2])
+	}
+
+	// Add a new subfolder via multipart ZIP.
+	zipPath := filepath.Join(t.TempDir(), "audio.zip")
+	if err := writeTestZIP(zipPath, map[string]string{
+		"AudioPack/HDXRT.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"AudioPack/HDXRT.sys": "audio-driver-bytes",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	fw, err := mw.CreateFormFile("archive", "audio.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zf, err := os.Open(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(fw, zf)
+	_ = zf.Close()
+	_ = mw.Close()
+
+	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart: %v", err)
+	}
+	if scan.INFCount != 3 || scan.FileCount != 6 {
+		t.Fatalf("unexpected scan after add: %+v", scan)
+	}
+
+	// Reject traversal in DeletePackEntries.
+	if _, err := mgr.DeletePackEntries(ctx, "Lenovo_E14", []string{"../escape"}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+		t.Fatalf("expected ErrOSDriverUnsafeArchive for traversal, got %v", err)
+	}
+
+	// Delete WLAN and readme.txt.
+	scan, err = mgr.DeletePackEntries(ctx, "Lenovo_E14", []string{"WLAN", "readme.txt"})
+	if err != nil {
+		t.Fatalf("DeletePackEntries: %v", err)
+	}
+	if scan.INFCount != 2 || scan.FileCount != 4 {
+		t.Fatalf("unexpected scan after delete: %+v", scan)
+	}
+	contents, err = mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack after delete: %v", err)
+	}
+	if len(contents.Entries) != 2 || contents.Entries[0].Name != "Audio" || contents.Entries[1].Name != "Chipset" {
+		t.Fatalf("unexpected entries after delete: %+v", contents.Entries)
+	}
+
+	// CreateEmptyPack creates a new empty pack dir and is idempotent on existing dirs.
+	emptyScan, err := mgr.CreateEmptyPack(ctx, "HP_ProBook_640")
+	if err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+	if emptyScan.Slug != "HP_ProBook_640" || emptyScan.INFCount != 0 || emptyScan.FileCount != 0 {
+		t.Fatalf("unexpected empty pack scan: %+v", emptyScan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "HP_ProBook_640")); err != nil {
+		t.Fatalf("expected empty pack dir to exist: %v", err)
+	}
+}
+
+func TestOSDriverManagerExport(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Create two packs with subfolders and a symlink to verify symlinks are skipped.
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("Dell_5440/Audio/hda.inf", "[Version]")
+	writeFile("Dell_5440/Audio/hda.sys", "SYS")
+	writeFile("Dell_5440/WLAN/wifi.inf", "[Version]")
+	writeFile("Dell_5440/readme.txt", "notes")
+	writeFile("_common/Net/e1d.inf", "[Version]")
+	if err := os.Symlink("/etc/passwd", filepath.Join(root, "Dell_5440", "Audio", "evil.lnk")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "Empty_Pack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	readZIP := func(items []OSDriverExportItem) map[string]string {
+		t.Helper()
+		exp, err := mgr.PrepareExport(ctx, items)
+		if err != nil {
+			t.Fatalf("PrepareExport(%+v): %v", items, err)
+		}
+		var buf bytes.Buffer
+		if err := exp.Stream(ctx, &buf); err != nil {
+			t.Fatalf("Stream(%+v): %v", items, err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatalf("zip.NewReader: %v", err)
+		}
+		got := make(map[string]string, len(zr.File))
+		for _, f := range zr.File {
+			if f.Method != zip.Store {
+				t.Fatalf("expected zip.Store for %s, got method %d", f.Name, f.Method)
+			}
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			got[f.Name] = string(b)
+		}
+		return got
+	}
+
+	// 1. Single pack export
+	single := readZIP([]OSDriverExportItem{{Slug: "Dell_5440"}})
+	if len(single) != 4 || single["Dell_5440/Audio/hda.inf"] != "[Version]" || single["Dell_5440/readme.txt"] != "notes" {
+		t.Fatalf("unexpected single pack ZIP: %+v", single)
+	}
+	if _, hasSymlink := single["Dell_5440/Audio/evil.lnk"]; hasSymlink {
+		t.Fatalf("symlink must not be exported")
+	}
+
+	// 2. Single subfolder entry export
+	sub := readZIP([]OSDriverExportItem{{Slug: "Dell_5440", Entry: "Audio"}})
+	if len(sub) != 2 || sub["Audio/hda.inf"] != "[Version]" || sub["Audio/hda.sys"] != "SYS" {
+		t.Fatalf("unexpected subfolder ZIP: %+v", sub)
+	}
+
+	// 3. Single root file entry export
+	rootFile := readZIP([]OSDriverExportItem{{Slug: "Dell_5440", Entry: "readme.txt"}})
+	if len(rootFile) != 1 || rootFile["readme.txt"] != "notes" {
+		t.Fatalf("unexpected root file ZIP: %+v", rootFile)
+	}
+
+	// 4. Multi-pack export
+	multi := readZIP([]OSDriverExportItem{{Slug: "Dell_5440"}, {Slug: "_common"}})
+	if len(multi) != 5 || multi["_common/Net/e1d.inf"] != "[Version]" {
+		t.Fatalf("unexpected multi-pack ZIP: %+v", multi)
+	}
+
+	// 5. Reject traversal / empty pack
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "../etc"}}); err == nil {
+		t.Fatal("expected error for traversal slug")
+	}
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "Dell_5440", Entry: "../_common"}}); err == nil {
+		t.Fatal("expected error for traversal entry")
+	}
+	if _, err := mgr.PrepareExport(ctx, []OSDriverExportItem{{Slug: "Empty_Pack"}}); !errors.Is(err, ErrOSDriverExportEmpty) {
+		t.Fatalf("expected ErrOSDriverExportEmpty, got %v", err)
+	}
+}
+
+func TestOSDriverManagerCP866ZIPAndNonASCIIInspect(t *testing.T) {
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Build a ZIP with a legacy Windows CP866 non-UTF8 entry name: "Сеть/wifi.inf"
+	// CP866: С=0x91, е=0xA5, т=0xE2, ь=0xEC
+	cp866Name := string([]byte{0x91, 0xA5, 0xE2, 0xEC}) + "/wifi.inf"
+	zipPath := filepath.Join(t.TempDir(), "cp866.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.CreateHeader(&zip.FileHeader{
+		Name:    cp866Name,
+		Method:  zip.Store,
+		NonUTF8: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("[Version]\n"))
+	w2, err := zw.Create("ASCII/lan.inf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte("[Version]\n"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	scan, err := mgr.ImportZIP(ctx, "Lenovo_E14", zipPath)
+	if err != nil {
+		t.Fatalf("ImportZIP CP866 failed: %v", err)
+	}
+	if scan.INFCount != 2 {
+		t.Fatalf("expected 2 INFs, got %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Lenovo_E14", "Сеть", "wifi.inf")); err != nil {
+		t.Fatalf("expected CP866 path decoded to UTF-8 Сеть/wifi.inf: %v", err)
+	}
+
+	contents, err := mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack failed: %v", err)
+	}
+	if contents.NonASCIICount != 1 {
+		t.Fatalf("expected NonASCIICount=1, got %+v", contents)
+	}
+	foundCyrillic := false
+	for _, e := range contents.Entries {
+		if e.Name == "Сеть" {
+			foundCyrillic = true
+			if e.NonASCIICount != 1 {
+				t.Fatalf("expected entry Сеть NonASCIICount=1, got %+v", e)
+			}
+		} else if e.Name == "ASCII" && e.NonASCIICount != 0 {
+			t.Fatalf("expected entry ASCII NonASCIICount=0, got %+v", e)
+		}
+	}
+	if !foundCyrillic {
+		t.Fatalf("expected Сеть entry in %+v", contents.Entries)
+	}
 }

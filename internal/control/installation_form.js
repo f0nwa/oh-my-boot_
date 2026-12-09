@@ -417,7 +417,7 @@
   function editionsLabel(count, summary) {
     if (!summary && !count) return "";
     if (summary && count > 1) {
-      return summary + " · " + count + (en ? " ed." : " ред.");
+      return count + (en ? " ed." : " ред.") + " (" + summary + ")";
     }
     return summary || (count + (en ? " ed." : " ред."));
   }
@@ -456,46 +456,71 @@
       (opts.isEmpty ? " is-empty" : "") +
       (opts.inline ? " wim-slot-inline" : "");
 
-    if (opts.slotLabel || opts.originText) {
-      var head = el("div", "wim-slot-head");
-      if (opts.slotLabel) {
-        head.appendChild(el("span", "wim-slot-label", opts.slotLabel));
+    if (!opts.inline && (opts.roleName || opts.roleFile)) {
+      var role = el("div", "wim-slot-role");
+      if (opts.roleName) {
+        role.appendChild(el("span", "wim-slot-role-name", opts.roleName));
       }
-      if (opts.originText) {
-        head.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
+      if (opts.roleFile) {
+        role.appendChild(el("span", "wim-slot-role-file", opts.roleFile));
       }
-      container.appendChild(head);
+      container.appendChild(role);
     }
 
     var main = el("div", "wim-slot-main");
-    main.appendChild(el("div", "wim-slot-title" + (opts.isEmpty ? " muted" : ""), opts.title));
+    var top = el("div", "wim-slot-top");
+    top.appendChild(el("span", "wim-slot-title" + (opts.isEmpty ? " muted" : ""), opts.title));
+    if (opts.originText) {
+      top.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
+    }
+    main.appendChild(top);
+
+    var specItems = [];
     if (opts.pathLine) {
-      var pEl = el("div", "wim-slot-path mono", opts.pathLine);
-      pEl.title = opts.pathLine;
-      main.appendChild(pEl);
+      specItems.push({ kind: "path", text: opts.pathLine });
     }
     if (opts.specs && opts.specs.length) {
-      var specs = el("div", "wim-slot-specs");
       opts.specs.forEach(function (sp) {
-        if (!sp || !sp.text) return;
-        specs.appendChild(el("span", "chip " + (sp.cls || ""), sp.text));
+        if (sp && sp.text) specItems.push(sp);
+      });
+    }
+    if (specItems.length) {
+      var specs = el("div", "wim-slot-specs");
+      specItems.forEach(function (sp, idx) {
+        if (idx > 0) {
+          specs.appendChild(el("span", "wim-spec-sep", "·"));
+        }
+        if (sp.kind === "path") {
+          var pEl = el("span", "mono wim-spec-path", sp.text);
+          pEl.title = sp.text;
+          specs.appendChild(pEl);
+        } else if (sp.dot) {
+          var wrap = el("span", sp.dot === "warn" ? "wim-spec-warn" : "wim-spec-status");
+          wrap.appendChild(el("span", "dot " + (sp.dot === "warn" ? "dot-accent" : "dot-ok")));
+          wrap.appendChild(el("span", sp.mono ? "mono" : "", sp.text));
+          specs.appendChild(wrap);
+        } else {
+          var tEl = el("span", sp.mono ? "mono" : "", sp.text);
+          if (sp.title) tEl.title = sp.title;
+          specs.appendChild(tEl);
+        }
       });
       main.appendChild(specs);
     }
     container.appendChild(main);
 
     var actions = el("div", "wim-slot-actions");
-    if (opts.canPick) {
-      var pickBtn = el("button", "btn btn-sm", opts.pickLabel);
-      pickBtn.type = "button";
-      pickBtn.dataset.wimPick = opts.kind;
-      actions.appendChild(pickBtn);
-    }
     if (opts.canReset) {
       var resetBtn = el("button", "btn btn-sm btn-ghost", en ? "From ISO" : "Из ISO");
       resetBtn.type = "button";
       resetBtn.dataset.wimReset = opts.kind;
       actions.appendChild(resetBtn);
+    }
+    if (opts.canPick) {
+      var pickBtn = el("button", "btn btn-sm", opts.pickLabel);
+      pickBtn.type = "button";
+      pickBtn.dataset.wimPick = opts.kind;
+      actions.appendChild(pickBtn);
     }
     if (opts.emptyLinkHref) {
       var lnk = el("a", "btn btn-sm", opts.emptyLinkLabel);
@@ -611,14 +636,16 @@
     if (bootItem) {
       var specs = [];
       var ab = formatArchBuild(bootItem.arch, bootItem.build);
-      if (ab) specs.push({ text: ab, cls: "chip-mono" });
-      specs.push({ text: en ? "As-is" : "Как есть", cls: "chip-ok" });
+      if (ab) specs.push({ text: ab, mono: true });
+      specs.push({ text: en ? "As-is" : "Как есть", dot: "ok" });
       renderSlotCard(customWinPESlot, {
         kind: "custom_boot",
         inline: true,
         title: bootItem.title,
+        originText: en ? "Standalone file" : "Отдельный файл",
+        originClass: "chip-file",
         pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
-        specs: [{ text: en ? "Standalone file" : "Отдельный файл", cls: "chip-file" }].concat(specs),
+        specs: specs,
         canPick: !isEditPage,
         pickLabel: en ? "Change…" : "Изменить…",
         fixedNote: isEditPage ? (en ? "Fixed for this entry" : "Закреплён за загрузкой") : ""
@@ -685,16 +712,17 @@
     if (bootItem) {
       var bSpecs = [];
       var bAB = formatArchBuild(bootItem.arch, bootItem.build);
-      if (bAB) bSpecs.push({ text: bAB, cls: "chip-mono" });
+      if (bAB) bSpecs.push({ text: bAB, mono: true });
       bSpecs.push(bootItem.has_setup_exe
-        ? { text: "setup.exe", cls: "chip-ok" }
-        : { text: en ? "WinPE only · no setup.exe" : "Только WinPE · без setup.exe", cls: "chip-warn" });
-      if (bootItem.size_text) bSpecs.push({ text: bootItem.size_text, cls: "chip-mono" });
+        ? { text: "setup.exe", dot: "ok", mono: true }
+        : { text: en ? "WinPE only · no setup.exe" : "Только WinPE · без setup.exe", dot: "warn" });
+      if (bootItem.size_text) bSpecs.push({ text: bootItem.size_text, mono: true });
       renderSlotCard(bootSlot, {
         kind: "boot",
-        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
+        roleName: en ? "Boot environment" : "Среда загрузки",
+        roleFile: "boot.wim",
         originText: bootItem.source_kind === "file" ? (en ? "Standalone file" : "Отдельный файл") : (en ? "From ISO" : "Из ISO"),
-        originClass: bootItem.source_kind === "file" ? "chip-file" : "chip-iso",
+        originClass: bootItem.source_kind === "file" ? "chip-file" : "",
         title: bootItem.title,
         pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, ""),
         specs: bSpecs,
@@ -706,15 +734,13 @@
     } else if (!isBareWim) {
       var curSpecs = [];
       var curAB = isoMeta ? formatArchBuild(isoMeta.arch, isoMeta.build) : "";
-      if (curAB) curSpecs.push({ text: curAB, cls: "chip-mono" });
-      curSpecs.push({ text: "setup.exe", cls: "chip-ok" });
+      if (curAB) curSpecs.push({ text: curAB, mono: true });
+      curSpecs.push({ text: "setup.exe", dot: "ok", mono: true });
       renderSlotCard(bootSlot, {
         kind: "boot",
-        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
-        originText: en ? "From selected ISO" : "Из выбранного ISO",
-        originClass: "chip-iso",
-        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
-        pathLine: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
+        roleName: en ? "Boot environment" : "Среда загрузки",
+        roleFile: "boot.wim",
+        title: en ? "From selected ISO" : "Из выбранного ISO",
         specs: curSpecs,
         canPick: bootCatalog.length > 0,
         pickLabel: en ? "Replace…" : "Заменить…"
@@ -722,7 +748,8 @@
     } else {
       renderSlotCard(bootSlot, {
         kind: "boot",
-        slotLabel: en ? "Boot environment · boot.wim" : "Среда загрузки · boot.wim",
+        roleName: en ? "Boot environment" : "Среда загрузки",
+        roleFile: "boot.wim",
         originText: en ? "Required" : "Обязательно",
         originClass: "chip-warn",
         title: en ? "No ready boot.wim available" : "Нет готового boot.wim",
@@ -738,14 +765,15 @@
     if (instItem) {
       var iSpecs = [];
       var iAB = formatArchBuild(instItem.arch, instItem.build);
-      if (iAB) iSpecs.push({ text: iAB, cls: "chip-mono" });
+      if (iAB) iSpecs.push({ text: iAB, mono: true });
       var edLbl = editionsLabel(instItem.edition_count, instItem.editions_summary);
-      if (edLbl) iSpecs.push({ text: edLbl });
-      if (instItem.size_text) iSpecs.push({ text: instItem.size_text, cls: "chip-mono" });
+      if (edLbl) iSpecs.push({ text: edLbl, title: instItem.editions_summary || "" });
+      if (instItem.size_text) iSpecs.push({ text: instItem.size_text, mono: true });
       var canPickInst = !(isEditPage && isBareWim);
       renderSlotCard(instSlot, {
         kind: "install",
-        slotLabel: (en ? "Install image · " : "Образ установки · ") + (instItem.install_file || "install.wim"),
+        roleName: en ? "Install image" : "Образ установки",
+        roleFile: instItem.install_file || "install.wim",
         originText: instItem.install_file || "install.wim",
         originClass: "chip-file",
         title: instItem.title,
@@ -763,19 +791,17 @@
       var isoArchs = uniqueWIMArchs(isoWIM);
       var isoBuild = maxWIMBuild(isoWIM);
       var isoAB = formatArchBuild(isoArchs.length ? isoArchs[0] : "", isoBuild);
-      if (isoAB) isoInstSpecs.push({ text: isoAB, cls: "chip-mono" });
+      if (isoAB) isoInstSpecs.push({ text: isoAB, mono: true });
       if (isoWIM && isoWIM.images && isoWIM.images.length) {
         var names = uniqueNonEmpty(isoWIM.images.map(function (im) { return im.display_name || im.name || im.edition_id; }));
         var shortNames = names.slice(0, 2).join(", ") + (names.length > 2 ? "…" : "");
-        isoInstSpecs.push({ text: editionsLabel(isoWIM.images.length, shortNames) });
+        isoInstSpecs.push({ text: editionsLabel(isoWIM.images.length, shortNames), title: names.join(", ") });
       }
       renderSlotCard(instSlot, {
         kind: "install",
-        slotLabel: en ? "Install image · install.wim" : "Образ установки · install.wim",
-        originText: en ? "From selected ISO" : "Из выбранного ISO",
-        originClass: "chip-iso",
-        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
-        pathLine: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
+        roleName: en ? "Install image" : "Образ установки",
+        roleFile: "install.wim",
+        title: en ? "From selected ISO" : "Из выбранного ISO",
         specs: isoInstSpecs,
         canPick: installCatalog.length > 0,
         pickLabel: en ? "Replace…" : "Заменить…"
@@ -783,7 +809,8 @@
     } else {
       renderSlotCard(instSlot, {
         kind: "install",
-        slotLabel: en ? "Install image · install.wim / .esd" : "Образ установки · install.wim / .esd",
+        roleName: en ? "Install image" : "Образ установки",
+        roleFile: "install.wim / .esd",
         originText: en ? "Required" : "Обязательно",
         originClass: "chip-warn",
         title: en ? "No ready install.wim / .esd available" : "Нет готовых install.wim / .esd",
@@ -1334,12 +1361,52 @@
       }
     }
 
+    var swStep = document.getElementById("software-packages-step");
+    if (swStep) {
+      var showSW = !!(windows || isUbuntu);
+      swStep.hidden = !showSW;
+      swStep.disabled = !showSW;
+      text("software-packages-step-no", windows ? "6" : "4");
+      var swSelect = document.getElementById("sw-picker-select");
+      var swList = document.getElementById("sw-order-list");
+      var targetOS = windows ? "windows" : (isUbuntu ? "ubuntu" : "");
+      if (swSelect && targetOS) {
+        var selectedSet = {};
+        if (swList) {
+          swList.querySelectorAll("[data-sw-row]").forEach(function (row) {
+            selectedSet[row.dataset.swRow] = true;
+          });
+        }
+        for (var oi = 1; oi < swSelect.options.length; oi++) {
+          var opt = swSelect.options[oi];
+          var optOS = opt.dataset.os || "any";
+          var compat = optOS === "any" || optOS === targetOS;
+          opt.hidden = !compat || !!selectedSet[opt.value];
+          opt.disabled = opt.hidden;
+        }
+        if (swSelect.selectedIndex > 0 && swSelect.options[swSelect.selectedIndex].disabled) {
+          swSelect.value = "";
+        }
+      }
+      if (swList) {
+        var rows = swList.querySelectorAll("[data-sw-row]");
+        rows.forEach(function (row, idx) {
+          var numEl = row.querySelector("[data-sw-num]");
+          if (numEl) numEl.textContent = String(idx + 1);
+          var upBtn = row.querySelector("[data-sw-up]");
+          var downBtn = row.querySelector("[data-sw-down]");
+          if (upBtn) upBtn.disabled = idx === 0;
+          if (downBtn) downBtn.disabled = idx === rows.length - 1;
+        });
+      }
+    }
+
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
       var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE;
       aiStep.hidden = isServiceWinPE;
       aiStep.disabled = isServiceWinPE;
-      text("after-install-step-no", windows ? "6" : isUbuntu ? "4" : "3");
+      text("after-install-step-no", windows ? "7" : isUbuntu ? "5" : "3");
       var winNoAnswer = !!(windows && (!answer || answer.value === "0"));
       var aiClientRow = document.getElementById("after-install-client-row");
       var aiWinHint = document.getElementById("after-install-win-no-answer-hint");
@@ -1406,6 +1473,97 @@
       if (resetBtn.dataset.wimReset === "boot" && bootInput) bootInput.value = "0";
       if (resetBtn.dataset.wimReset === "install" && instInput) instInput.value = "0";
       update();
+      return;
+    }
+    var swAddBtn = e.target.closest("#sw-picker-add");
+    if (swAddBtn) {
+      e.preventDefault();
+      var swSel = document.getElementById("sw-picker-select");
+      var swList = document.getElementById("sw-order-list");
+      if (swSel && swList && swSel.value) {
+        var opt = swSel.options[swSel.selectedIndex];
+        var row = document.createElement("div");
+        row.className = "sw-order-row";
+        row.dataset.swRow = opt.value;
+        row.dataset.os = opt.dataset.os || "any";
+        var hid = document.createElement("input");
+        hid.type = "hidden";
+        hid.name = "software_package_ids";
+        hid.value = opt.value;
+        var num = document.createElement("span");
+        num.className = "sw-num";
+        num.setAttribute("data-sw-num", "");
+        var main = document.createElement("div");
+        main.className = "sw-order-main";
+        var strong = document.createElement("strong");
+        strong.textContent = opt.dataset.name || opt.textContent;
+        var sub = document.createElement("div");
+        sub.className = "muted mono";
+        sub.textContent = opt.dataset.size || "";
+        main.appendChild(strong);
+        main.appendChild(sub);
+        var chip = document.createElement("span");
+        chip.className = opt.dataset.ctx === "user" ? "chip chip-accent" : "chip";
+        chip.textContent = opt.dataset.ctx === "user" ? (en ? "On logon" : "При входе") : (en ? "System" : "Система");
+        var acts = document.createElement("div");
+        acts.className = "sw-order-actions";
+        var bUp = document.createElement("button");
+        bUp.type = "button";
+        bUp.className = "btn btn-sm";
+        bUp.setAttribute("data-sw-up", "");
+        bUp.textContent = "↑";
+        var bDown = document.createElement("button");
+        bDown.type = "button";
+        bDown.className = "btn btn-sm";
+        bDown.setAttribute("data-sw-down", "");
+        bDown.textContent = "↓";
+        var bRem = document.createElement("button");
+        bRem.type = "button";
+        bRem.className = "btn btn-sm";
+        bRem.setAttribute("data-sw-remove", "");
+        bRem.textContent = "×";
+        acts.appendChild(bUp);
+        acts.appendChild(bDown);
+        acts.appendChild(bRem);
+        row.appendChild(hid);
+        row.appendChild(num);
+        row.appendChild(main);
+        row.appendChild(chip);
+        row.appendChild(acts);
+        swList.appendChild(row);
+        swSel.value = "";
+        update();
+      }
+      return;
+    }
+    var swUp = e.target.closest("[data-sw-up]");
+    if (swUp) {
+      e.preventDefault();
+      var rUp = swUp.closest("[data-sw-row]");
+      if (rUp && rUp.previousElementSibling) {
+        rUp.parentNode.insertBefore(rUp, rUp.previousElementSibling);
+        update();
+      }
+      return;
+    }
+    var swDown = e.target.closest("[data-sw-down]");
+    if (swDown) {
+      e.preventDefault();
+      var rDown = swDown.closest("[data-sw-row]");
+      if (rDown && rDown.nextElementSibling) {
+        rDown.parentNode.insertBefore(rDown.nextElementSibling, rDown);
+        update();
+      }
+      return;
+    }
+    var swRem = e.target.closest("[data-sw-remove]");
+    if (swRem) {
+      e.preventDefault();
+      var rRem = swRem.closest("[data-sw-row]");
+      if (rRem) {
+        rRem.remove();
+        update();
+      }
       return;
     }
     var moreBtn = e.target.closest("[data-step-more]");

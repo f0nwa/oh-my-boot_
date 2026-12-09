@@ -136,7 +136,7 @@ func (a *App) selectLocalUser(ctx context.Context, dsn, requested string, reader
 		))
 	}
 
-	fmt.Fprintf(a.out(), "  %s\n", a.white(a.t("Локальные пользователи:", "Local users:")))
+	fmt.Fprintf(a.out(), "  %s\n", a.bold(a.t("Локальные пользователи:", "Local users:")))
 	for i, u := range users {
 		status := a.t("активен", "enabled")
 		if !u.Enabled {
@@ -151,7 +151,7 @@ func (a *App) selectLocalUser(ctx context.Context, dsn, requested string, reader
 			}
 		}
 		meta += ")"
-		fmt.Fprintf(a.out(), "    %s %s  %s\n", a.amber(fmt.Sprintf("%d)", i+1)), a.white(u.Username), a.dim(meta))
+		fmt.Fprintf(a.out(), "    %s %s  %s\n", a.amber(fmt.Sprintf("%d)", i+1)), a.bold(u.Username), a.dim(meta))
 	}
 	fmt.Fprintln(a.out())
 

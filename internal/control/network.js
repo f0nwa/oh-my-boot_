@@ -41,13 +41,30 @@
   var inpAIWindow = form.querySelector('input[name="after_install_local_boot_window"]');
   var chkAIClient = form.querySelector('input[name="after_install_client_uefi_first"]');
   var chkAIReport = form.querySelector('input[name="after_install_report_enabled"]');
+  var attnGroup = document.getElementById('net-attention-group');
+  var attnEnabled = document.getElementById('net-attention-enabled');
+  var attnItems = document.getElementById('net-attention-items');
+  var attnBattery = document.getElementById('net-attention-battery');
+  var attnBatteryThreshold = document.getElementById('net-attention-battery-threshold');
+  function syncAttentionState() {
+    var reportOn = !chkAIReport || chkAIReport.checked;
+    if (attnGroup) attnGroup.classList.toggle('is-disabled', !reportOn);
+    if (attnItems) attnItems.classList.toggle('is-disabled', !reportOn || (attnEnabled && !attnEnabled.checked));
+    if (attnBattery && attnBatteryThreshold) attnBatteryThreshold.disabled = !attnBattery.checked;
+  }
+  if (chkAIReport) chkAIReport.addEventListener('change', syncAttentionState);
+  if (attnEnabled) attnEnabled.addEventListener('change', syncAttentionState);
+  if (attnBattery) attnBattery.addEventListener('change', syncAttentionState);
+  syncAttentionState();
 
   var initialValues = {};
   var fieldTab = {};
-  var trackedElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
-  for (var i = 0; i < trackedElements.length; i++) {
-    var el = trackedElements[i];
-    if (!el.name) continue;
+  var rawElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
+  var trackedElements = [];
+  for (var i = 0; i < rawElements.length; i++) {
+    var el = rawElements[i];
+    if (!el.name || (el.form && el.form !== form)) continue;
+    trackedElements.push(el);
     var pane = el.closest ? el.closest('[data-net-pane]') : null;
     if (pane && pane.dataset.netPane) {
       fieldTab[el.name] = pane.dataset.netPane;

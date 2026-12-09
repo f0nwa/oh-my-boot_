@@ -25,6 +25,10 @@ func (s PostgresStore) RecentPaged(limit int, beforeTime *time.Time, beforeID in
 }
 
 func (s PostgresStore) RecentPagedQuery(limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]Event, error) {
+	return s.RecentPagedFilter(limit, beforeTime, beforeID, mac, "", q)
+}
+
+func (s PostgresStore) RecentPagedFilter(limit int, beforeTime *time.Time, beforeID int64, mac, machineKey, q string) ([]Event, error) {
 	if limit < 1 || limit > 1000 {
 		limit = 50
 	}
@@ -49,19 +53,23 @@ func (s PostgresStore) RecentPagedQuery(limit int, beforeTime *time.Time, before
 		argIdx++
 	}
 
-	if mac != "" {
+	if machineKey != "" {
+		conditions = append(conditions, fmt.Sprintf("machine_key = $%d", argIdx))
+		args = append(args, machineKey)
+		argIdx++
+	} else if mac != "" {
 		conditions = append(conditions, fmt.Sprintf("mac = $%d", argIdx))
 		args = append(args, mac)
 		argIdx++
 	}
 
 	for _, tok := range strings.Fields(strings.TrimSpace(q)) {
-		conditions = append(conditions, fmt.Sprintf("(kind ILIKE $%d OR path ILIKE $%d OR remote_addr ILIKE $%d OR mac ILIKE $%d)", argIdx, argIdx, argIdx, argIdx))
+		conditions = append(conditions, fmt.Sprintf("(kind ILIKE $%d OR path ILIKE $%d OR remote_addr ILIKE $%d OR mac ILIKE $%d OR machine_key ILIKE $%d)", argIdx, argIdx, argIdx, argIdx, argIdx))
 		args = append(args, "%"+tok+"%")
 		argIdx++
 	}
 
-	query := "SELECT id, occurred_at, kind, path, remote_addr, mac, status, bytes, size FROM boot_events"
+	query := "SELECT id, occurred_at, kind, path, remote_addr, mac, machine_key, status, bytes, size FROM boot_events"
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
@@ -77,7 +85,7 @@ func (s PostgresStore) RecentPagedQuery(limit int, beforeTime *time.Time, before
 	events := make([]Event, 0, limit)
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.At, &e.Kind, &e.Path, &e.RemoteAddr, &e.MAC, &e.Status, &e.Bytes, &e.Size); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.Kind, &e.Path, &e.RemoteAddr, &e.MAC, &e.MachineKey, &e.Status, &e.Bytes, &e.Size); err != nil {
 			return nil, err
 		}
 		events = append(events, e)
@@ -86,9 +94,15 @@ func (s PostgresStore) RecentPagedQuery(limit int, beforeTime *time.Time, before
 }
 
 func (s PostgresStore) Insert(ctx context.Context, event Event) error {
+	mk := event.MachineKey
+	if mk == "" && event.MAC != "" {
+		if m, ok := NormalizeMAC(event.MAC); ok {
+			mk = "mac:" + m
+		}
+	}
 	_, err := s.Pool.Exec(ctx,
-		"INSERT INTO boot_events (occurred_at, kind, path, remote_addr, mac, status, bytes, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-		event.At, event.Kind, event.Path, event.RemoteAddr, event.MAC, event.Status, event.Bytes, event.Size,
+		"INSERT INTO boot_events (occurred_at, kind, path, remote_addr, mac, machine_key, status, bytes, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		event.At, event.Kind, event.Path, event.RemoteAddr, event.MAC, mk, event.Status, event.Bytes, event.Size,
 	)
 	return err
 }

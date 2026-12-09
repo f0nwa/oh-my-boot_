@@ -115,6 +115,7 @@ type ImagesAPI interface {
 	ListMigrations(ctx context.Context) ([]*images.MigrationJob, error)
 	GetMigration(ctx context.Context, id string) (*images.MigrationJob, error)
 	CancelMigration(ctx context.Context, id string) error
+	FailMigration(ctx context.Context, id, errMsg string) error
 	CommitDeleteSource(ctx context.Context, id string) error
 }
 
@@ -199,6 +200,7 @@ type Server struct {
 	SMB               SMBMountAPI
 	NFS               NFSMountAPI
 	LocalMounts       LocalMountAPI
+	DataRelocate      DataRelocateAPI
 	WindowsISO        WindowsISOAPI
 	WindowsWIM        WindowsWIMAPI
 	UbuntuISO         UbuntuISOAPI
@@ -209,6 +211,7 @@ type Server struct {
 	DriverExport      DriverPackageExportAPI
 	DriverConfigs     DriverConfigAPI
 	OSDrivers         OSDriverAPI
+	Software          SoftwareAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
 	SystemTime        SystemTimeAPI
@@ -387,14 +390,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events/content", s.protect("view", s.eventsContent))
 	mux.HandleFunc("GET /events/services", s.protect("view", s.eventsServices))
 	mux.HandleFunc("GET /events/journal", s.protect("delete", s.eventsJournal))
-	mux.HandleFunc("GET /events/machines/{mac}", s.protect("view", s.machinePage))
-	mux.HandleFunc("GET /events/machines/{mac}/install-report.json", s.protect("view", s.machineInstallReportJSON))
-	mux.HandleFunc("GET /events/machines/{mac}/install-reports/{id}", s.protect("view", s.machineInstallReportByID))
-	mux.HandleFunc("POST /events/machines/{mac}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
-	mux.HandleFunc("POST /events/machines/{mac}/dhcp-ignore", s.protect("network", withPageErrors(s.machinePage, s.machineDHCPIgnore)))
-	mux.HandleFunc("POST /events/machines/{mac}/local-boot", s.protect("images", withPageErrors(s.machinePage, s.machineLocalBoot)))
-	mux.HandleFunc("POST /events/machines/{mac}/edit", s.protect("images", withPageErrors(s.machinePage, s.machineEdit)))
-	mux.HandleFunc("POST /events/machines/{mac}/delete", s.protect("delete", withPageErrors(s.machinePage, s.machineDelete)))
+	mux.HandleFunc("GET /events/machines/by-mac", s.protect("view", s.machineByMACPage))
+	mux.HandleFunc("POST /events/machines/by-mac/dhcp-ignore", s.protect("network", withPageErrors(s.machineByMACPage, s.machineDHCPIgnoreByMAC)))
+	mux.HandleFunc("GET /events/machines/{id}", s.protect("view", s.machinePage))
+	mux.HandleFunc("GET /events/machines/{id}/install-report.json", s.protect("view", s.machineInstallReportJSON))
+	mux.HandleFunc("GET /events/machines/{id}/install-reports/{report_id}", s.protect("view", s.machineInstallReportByID))
+	mux.HandleFunc("POST /events/machines/{id}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
+	mux.HandleFunc("POST /events/machines/{id}/dhcp-ignore", s.protect("network", withPageErrors(s.machinePage, s.machineDHCPIgnore)))
+	mux.HandleFunc("POST /events/machines/{id}/local-boot", s.protect("images", withPageErrors(s.machinePage, s.machineLocalBoot)))
+	mux.HandleFunc("POST /events/machines/{id}/attention/ack", s.protect("images", s.machineAttentionAck))
+	mux.HandleFunc("POST /machines/attention-policy", s.protect("admin", s.machineAttentionPolicySave))
+	mux.HandleFunc("POST /events/machines/{id}/edit", s.protect("images", withPageErrors(s.machinePage, s.machineEdit)))
+	mux.HandleFunc("POST /events/machines/{id}/delete", s.protect("delete", withPageErrors(s.machinePage, s.machineDelete)))
 	mux.HandleFunc("POST /sessions/smb/disconnect", s.protect("images", withPageErrors(s.nowPage, s.disconnectSMBSession)))
 	mux.HandleFunc("POST /sessions/http/cancel", s.protect("images", withPageErrors(s.nowPage, s.cancelHTTPTransfer)))
 	mux.HandleFunc("POST /maintenance/enable", s.protect("network", withPageErrors(s.storagesPage, s.maintenanceEnable)))
@@ -405,8 +412,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/system/clear", s.protect("delete", withPageErrors(s.eventsPage, s.systemEventsClear)))
 	mux.HandleFunc("GET /machines", s.protect("view", s.machinesPage))
 	mux.HandleFunc("POST /machines", s.protect("images", withPageErrors(s.machinesPage, s.machineAdd)))
-	mux.HandleFunc("POST /machines/{mac}", s.protect("images", withPageErrors(s.machinesPage, s.machineTableEdit)))
-	mux.HandleFunc("POST /machines/{mac}/delete", s.protect("delete", withPageErrors(s.machinesPage, s.machineTableDelete)))
+	mux.HandleFunc("POST /machines/{id}", s.protect("images", withPageErrors(s.machinesPage, s.machineTableEdit)))
+	mux.HandleFunc("POST /machines/{id}/delete", s.protect("delete", withPageErrors(s.machinesPage, s.machineTableDelete)))
 	mux.HandleFunc("POST /machines/driver-batch", s.protect("images", withPageErrors(s.machinesPage, s.machinesDriverBatch)))
 	mux.HandleFunc("POST /machines/delete-batch", s.protect("delete", withPageErrors(s.machinesPage, s.machinesDeleteBatch)))
 	mux.HandleFunc("GET /assets/machines.js", machinesScript)
@@ -436,6 +443,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/menu-order.js", menuOrderScript)
 	mux.HandleFunc("POST /menu/items/{key}/move", s.protect("menu", withPageErrors(s.menuPage, s.menuItemMove)))
 	mux.HandleFunc("POST /menu/items/{key}/remove", s.protect("menu", withPageErrors(s.menuPage, s.menuItemRemove)))
+	mux.HandleFunc("POST /menu/items/remove-batch", s.protect("menu", withPageErrors(s.menuPage, s.menuItemsRemoveBatch)))
 	mux.HandleFunc("POST /menu/items/{key}/title", s.protect("menu", withPageErrors(s.menuPage, s.menuItemRename)))
 	mux.HandleFunc("GET /users", s.protect("users", s.usersPage))
 	mux.HandleFunc("POST /users/create", s.protect("users", s.userCreate))
@@ -455,9 +463,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /integrations/keycloak/toggle", s.protect("admin", s.integrationKeycloakToggle))
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
-	mux.HandleFunc("GET /usb", s.protect("view", s.usbPage))
-	mux.HandleFunc("GET /usb/cert-kit.zip", s.protect("view", s.usbCertKit))
-	mux.HandleFunc("GET /assets/usb.js", usbScript)
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
 	mux.HandleFunc("POST /ubuntu-autoinstall/upload", s.protect("images", withPageErrors(s.answersPage, s.ubuntuAutoinstallUpload)))
 	mux.HandleFunc("POST /ubuntu-autoinstall/preview", s.protect("images", s.ubuntuAutoinstallPreview))
@@ -476,11 +481,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /system/web-port", s.protect("network", s.systemWebPortUpdate))
 	mux.HandleFunc("GET /api/system/metrics", s.protect("view", s.systemMetricsAPI))
 	mux.HandleFunc("GET /api/system/update", s.protect("admin", s.systemUpdateStatus))
+	mux.HandleFunc("GET /api/system/update/log", s.protect("admin", s.systemUpdateLog))
 	mux.HandleFunc(updateUploadRoute, s.protect("admin", s.systemUpdateUpload))
 	mux.HandleFunc(updateInstallRoute, s.protect("admin", s.systemUpdateInstall))
 	mux.HandleFunc("POST /answers/{id}/inspect", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerInspect)))
 	mux.HandleFunc("GET /answers/editor", s.protect("view", s.answerEditorNew))
 	mux.HandleFunc("GET /answers/{id}/edit", s.protect("view", s.answerEditorEdit))
+	mux.HandleFunc("GET /answers/{id}/download", s.protect("view", s.windowsAnswerDownload))
 	mux.HandleFunc("POST /answers/editor", s.protect("view", s.answerEditorPost))
 	mux.HandleFunc("POST /answers/editor/save", s.protect("images", s.answerEditorSave))
 	mux.HandleFunc("GET /assets/answer_editor.js", answerEditorScript)
@@ -505,13 +512,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("GET /drivers/os/export", s.protect("images", s.osDriversExportAll))
+	mux.HandleFunc("POST /drivers/os/export", s.protect("images", s.osDriversExportBatch))
+	mux.HandleFunc("GET /drivers/os/{id}", s.protect("view", s.osDriverPackPage))
+	mux.HandleFunc("GET /drivers/os/{id}/export", s.protect("images", s.osDriverPackExportOne))
+	mux.HandleFunc("GET /drivers/os/{id}/contents", s.protect("view", s.osDriverPackContents))
 	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
+	mux.HandleFunc("POST /drivers/os/create", s.protect("images", s.osDriverPackCreate))
 	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
+	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
+	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))
 	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
 	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
 	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
+	mux.HandleFunc("GET /software", s.protect("view", s.softwarePage))
+	mux.HandleFunc("GET /software/new", s.protect("menu", s.softwareNewPage))
+	mux.HandleFunc("POST /software/create", s.protect("menu", s.softwareCreate))
+	mux.HandleFunc("POST /software/sync", s.protect("menu", s.softwareSyncDisk))
+	mux.HandleFunc("POST /software/delete-batch", s.protect("delete", s.softwareDeleteBatch))
+	mux.HandleFunc("GET /software/{id}", s.protect("view", s.softwareDetailPage))
+	mux.HandleFunc("POST /software/{id}/update", s.protect("menu", s.softwareUpdate))
+	mux.HandleFunc("POST /software/{id}/upload", s.protect("menu", s.softwareUpload))
+	mux.HandleFunc("POST /software/{id}/scan", s.protect("menu", s.softwareRescanOne))
+	mux.HandleFunc("POST /software/{id}/files/delete", s.protect("menu", s.softwareDeleteEntry))
+	mux.HandleFunc("GET /software/{id}/export", s.protect("view", s.softwareExport))
+	mux.HandleFunc("POST /software/{id}/delete", s.protect("delete", s.softwareDelete))
+	mux.HandleFunc("GET /assets/software.js", s.softwareScript)
 	mux.HandleFunc("GET /images/storages/{id}/folders", s.protect("view", s.imagesFolders))
 	mux.HandleFunc("POST /images/upload/{id}", s.protect("images", s.imagesUpload))
 	mux.HandleFunc("POST /images/url/probe", s.protect("images", s.imagesURLProbe))
@@ -558,6 +586,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /images/nfs/{id}/retry", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRetry)))
 	mux.HandleFunc("POST /images/nfs/{id}/remove", s.protect("nfs", withPageErrors(s.storagesPage, s.imagesNFSRemove)))
 	mux.HandleFunc("GET /api/storages/local-disks", s.protect("admin", s.apiLocalDisks))
+	mux.HandleFunc("GET /api/storages/relocate-info", s.protect("admin", s.apiRelocateInfo))
+	mux.HandleFunc("POST /storages/relocate", s.protect("admin", withPageErrors(s.storagesPage, s.storagesRelocateStart)))
+	mux.HandleFunc("POST /storages/relocate/cleanup-old", s.protect("admin", withPageErrors(s.storagesPage, s.storagesRelocateCleanupOld)))
 	mux.HandleFunc("POST /images/local-dir", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirCreate)))
 	mux.HandleFunc("POST /images/local-dir/{id}/remove", s.protect("admin", withPageErrors(s.storagesPage, s.imagesLocalDirRemove)))
 	mux.HandleFunc("POST /images/storages/{id}/rename", s.protect("smb", withPageErrors(s.storagesPage, s.storageRename)))
@@ -644,7 +675,19 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					http.Error(w, "Форма больше 512 КиБ", http.StatusRequestEntityTooLarge)
 					return
 				}
-			} else if r.Pattern == "POST /drivers/os/import" {
+			} else if r.Pattern == "POST /software/{id}/upload" {
+				csrf := r.Header.Get("X-CSRF-Token")
+				if csrf == "" {
+					csrf = r.URL.Query().Get("csrf")
+				}
+				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
+					s.rejectCSRF(w, r, user, action)
+					return
+				}
+				headerCSRF = true
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
+				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxSoftwarePackageBytes+(16<<20))
+			} else if r.Pattern == "POST /drivers/os/import" || r.Pattern == "POST /drivers/os/{id}/items/add" {
 				csrf := r.Header.Get("X-CSRF-Token")
 				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
 					s.rejectCSRF(w, r, user, action)
@@ -698,7 +741,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			} else if r.Pattern == "POST /answers/upload" || r.Pattern == "POST /answers/{id}/inspect" {
 				r.Body = http.MaxBytesReader(w, r.Body, maxWindowsAnswerBytes+(32<<10))
 				err = r.ParseMultipartForm(2 << 20)
-			} else if r.Pattern == "POST /drivers/packages/export" {
+			} else if r.Pattern == "POST /drivers/packages/export" || r.Pattern == "POST /drivers/os/export" {
 				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				err = r.ParseForm()
 			} else if r.Pattern == "POST /certificates/secure-boot/import" || r.Pattern == "POST /certificates/secure-boot/csr/complete" {
@@ -1084,6 +1127,14 @@ func (s *Server) storagesPage(w http.ResponseWriter, r *http.Request) {
 			data.DataRoot = resp.DataRoot
 		}
 	}
+	if relAPI := s.dataRelocateAPI(); relAPI != nil {
+		if info, err := relAPI.RelocateInfo(r.Context()); err == nil {
+			data.RelocateInfo = &info
+			if data.DataRoot == nil && info.DataRoot != nil && info.DataRoot.DataDir != "" {
+				data.DataRoot = info.DataRoot
+			}
+		}
+	}
 	render(w, "storages", data)
 }
 
@@ -1435,7 +1486,7 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.loadSystemTime(r.Context(), &data)
-	s.loadWebPort(&data)
+	s.loadWebPort(r, &data)
 	if data.Info.User.Role == "admin" {
 		_, code := s.currentUpdate(r.Context())
 		data.SystemUpdateEnabled = code == http.StatusOK

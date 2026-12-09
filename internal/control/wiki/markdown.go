@@ -18,7 +18,7 @@ type TOCEntry struct {
 var (
 	reOrderedItem = regexp.MustCompile(`^\d+\.\s+(.*)$`)
 	reLink        = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)\)`)
-	reBold        = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	reBold        = regexp.MustCompile(`\*\*((?:[^*\n]|\*[^*\n])+?)\*\*`)
 	reItalic      = regexp.MustCompile(`\*([^*\n]+)\*`)
 )
 
@@ -75,35 +75,29 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 			if i < len(lines) {
 				i++ // skip closing ```
 			}
-			code := strings.Join(codeLines, "\n")
-			label := lang
-			if label == "" {
-				label = "text"
-			}
-			out.WriteString(`<div class="wiki-code-block"><div class="wiki-code-head"><span>`)
-			out.WriteString(html.EscapeString(label))
-			out.WriteString(`</span><button type="button" class="wiki-code-copy" data-wiki-copy>`)
-			out.WriteString(copyText)
-			out.WriteString(`</button></div><pre><code>`)
-			out.WriteString(html.EscapeString(code))
-			out.WriteString("</code></pre></div>\n")
-			addPlain(code)
+			writeCodeBlock(&out, lang, strings.Join(codeLines, "\n"), copyText, addPlain)
 			continue
 		}
 
-		// Headings ## and ###
-		if strings.HasPrefix(trimmed, "### ") || strings.HasPrefix(trimmed, "## ") {
+		// Headings ##, ###, and ####
+		if strings.HasPrefix(trimmed, "#### ") || strings.HasPrefix(trimmed, "### ") || strings.HasPrefix(trimmed, "## ") {
 			level := 2
 			rawTitle := ""
-			if strings.HasPrefix(trimmed, "### ") {
+			switch {
+			case strings.HasPrefix(trimmed, "#### "):
+				level = 4
+				rawTitle = strings.TrimSpace(strings.TrimPrefix(trimmed, "#### "))
+			case strings.HasPrefix(trimmed, "### "):
 				level = 3
 				rawTitle = strings.TrimSpace(strings.TrimPrefix(trimmed, "### "))
-			} else {
+			default:
 				rawTitle = strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
 			}
 			cleanText := stripInlineMarkdown(rawTitle)
 			id := uniqueAnchorID(cleanText, usedIDs)
-			toc = append(toc, TOCEntry{Level: level, ID: id, Text: cleanText})
+			if level <= 3 {
+				toc = append(toc, TOCEntry{Level: level, ID: id, Text: cleanText})
+			}
 			fmt.Fprintf(&out, "<h%d id=\"%s\">%s</h%d>\n", level, html.EscapeString(id), renderInline(rawTitle), level)
 			addPlain(cleanText)
 			i++
@@ -195,6 +189,9 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
 			out.WriteString("<ul>\n")
 			for i < len(lines) {
+				if leadingSpaces(lines[i]) >= 2 {
+					break
+				}
 				t := strings.TrimSpace(lines[i])
 				if !strings.HasPrefix(t, "- ") && !strings.HasPrefix(t, "* ") {
 					break
@@ -203,26 +200,7 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 				out.WriteString("<li>" + renderInline(item))
 				addPlain(stripInlineMarkdown(item))
 				i++
-				// Optional single level of nested bullet items (indented by >= 2 spaces)
-				var nested []string
-				for i < len(lines) {
-					raw := lines[i]
-					if (strings.HasPrefix(raw, "  - ") || strings.HasPrefix(raw, "  * ") || strings.HasPrefix(raw, "    - ") || strings.HasPrefix(raw, "    * ")) {
-						nt := strings.TrimSpace(raw)
-						nested = append(nested, strings.TrimSpace(nt[2:]))
-						i++
-					} else {
-						break
-					}
-				}
-				if len(nested) > 0 {
-					out.WriteString("<ul>")
-					for _, n := range nested {
-						out.WriteString("<li>" + renderInline(n) + "</li>")
-						addPlain(stripInlineMarkdown(n))
-					}
-					out.WriteString("</ul>")
-				}
+				i = renderListItemChildren(lines, i, &out, copyText, addPlain)
 				out.WriteString("</li>\n")
 			}
 			out.WriteString("</ul>\n")
@@ -233,15 +211,20 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 		if reOrderedItem.MatchString(trimmed) {
 			out.WriteString("<ol>\n")
 			for i < len(lines) {
+				if leadingSpaces(lines[i]) >= 2 {
+					break
+				}
 				t := strings.TrimSpace(lines[i])
 				m := reOrderedItem.FindStringSubmatch(t)
 				if m == nil {
 					break
 				}
 				item := strings.TrimSpace(m[1])
-				out.WriteString("<li>" + renderInline(item) + "</li>\n")
+				out.WriteString("<li>" + renderInline(item))
 				addPlain(stripInlineMarkdown(item))
 				i++
+				i = renderListItemChildren(lines, i, &out, copyText, addPlain)
+				out.WriteString("</li>\n")
 			}
 			out.WriteString("</ol>\n")
 			continue
@@ -262,6 +245,7 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 				strings.HasPrefix(t, "```") ||
 				strings.HasPrefix(t, "## ") ||
 				strings.HasPrefix(t, "### ") ||
+				strings.HasPrefix(t, "#### ") ||
 				strings.HasPrefix(t, ">") ||
 				strings.HasPrefix(t, "- ") ||
 				strings.HasPrefix(t, "* ") ||
@@ -279,6 +263,90 @@ func RenderMarkdownWithLang(src, lang string) (template.HTML, []TOCEntry, string
 	}
 
 	return template.HTML(out.String()), toc, plain.String()
+}
+
+func leadingSpaces(line string) int {
+	n := 0
+	for n < len(line) && line[n] == ' ' {
+		n++
+	}
+	return n
+}
+
+func stripIndent(line string, maxSpaces int) string {
+	n := 0
+	for n < len(line) && n < maxSpaces && line[n] == ' ' {
+		n++
+	}
+	return line[n:]
+}
+
+func writeCodeBlock(out *strings.Builder, lang, code, copyText string, addPlain func(string)) {
+	label := lang
+	if label == "" {
+		label = "text"
+	}
+	out.WriteString(`<div class="wiki-code-block"><div class="wiki-code-head"><span>`)
+	out.WriteString(html.EscapeString(label))
+	out.WriteString(`</span><button type="button" class="wiki-code-copy" data-wiki-copy>`)
+	out.WriteString(copyText)
+	out.WriteString(`</button></div><pre><code>`)
+	out.WriteString(html.EscapeString(code))
+	out.WriteString("</code></pre></div>\n")
+	addPlain(code)
+}
+
+func renderListItemChildren(lines []string, i int, out *strings.Builder, copyText string, addPlain func(string)) int {
+	for i < len(lines) {
+		raw := lines[i]
+		indent := leadingSpaces(raw)
+		if indent < 2 {
+			break
+		}
+		nt := strings.TrimSpace(raw)
+		if nt == "" {
+			break
+		}
+		// Indented fenced code block inside list item
+		if strings.HasPrefix(nt, "```") {
+			lang := strings.TrimSpace(strings.TrimPrefix(nt, "```"))
+			i++
+			var codeLines []string
+			for i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+				codeLines = append(codeLines, stripIndent(lines[i], indent))
+				i++
+			}
+			if i < len(lines) {
+				i++ // skip closing ```
+			}
+			writeCodeBlock(out, lang, strings.Join(codeLines, "\n"), copyText, addPlain)
+			continue
+		}
+		// Nested unordered bullet items
+		if strings.HasPrefix(nt, "- ") || strings.HasPrefix(nt, "* ") {
+			out.WriteString("<ul>")
+			for i < len(lines) {
+				if leadingSpaces(lines[i]) < 2 {
+					break
+				}
+				sub := strings.TrimSpace(lines[i])
+				if !strings.HasPrefix(sub, "- ") && !strings.HasPrefix(sub, "* ") {
+					break
+				}
+				item := strings.TrimSpace(sub[2:])
+				out.WriteString("<li>" + renderInline(item) + "</li>")
+				addPlain(stripInlineMarkdown(item))
+				i++
+			}
+			out.WriteString("</ul>")
+			continue
+		}
+		// Indented continuation line inside the list item
+		out.WriteString("<br>" + renderInline(nt))
+		addPlain(stripInlineMarkdown(nt))
+		i++
+	}
+	return i
 }
 
 func isTableDivider(line string) bool {
@@ -312,42 +380,68 @@ func splitTableRow(line string) []string {
 }
 
 func renderInline(s string) string {
-	// Split by backtick inline code first so markdown inside `code` is never interpreted.
+	// Strip any NUL bytes so sentinel tokens cannot be forged by input.
+	s = strings.ReplaceAll(s, "\x00", "")
+
+	// 1. Protect inline `code` spans with sentinels so bold/italic can wrap code
+	//    (e.g. **Local storage (`/var/lib/omb`):**) without breaking `**` pairs,
+	//    while markdown characters inside `code` are never interpreted.
+	var codes []string
+	var withCodeTokens strings.Builder
 	parts := strings.Split(s, "`")
-	var out strings.Builder
 	for i, part := range parts {
 		if i%2 == 1 {
-			out.WriteString("<code>")
-			out.WriteString(html.EscapeString(part))
-			out.WriteString("</code>")
+			if i == len(parts)-1 {
+				// Unmatched trailing backtick: keep literal.
+				withCodeTokens.WriteByte('`')
+				withCodeTokens.WriteString(part)
+				continue
+			}
+			idx := len(codes)
+			codes = append(codes, "<code>"+html.EscapeString(part)+"</code>")
+			fmt.Fprintf(&withCodeTokens, "\x00C%d\x00", idx)
 			continue
 		}
-		out.WriteString(renderInlineText(part))
+		withCodeTokens.WriteString(part)
 	}
-	return out.String()
-}
+	tokenized := withCodeTokens.String()
 
-func renderInlineText(s string) string {
-	// Process links [text](url) first so URLs aren't mangled by italic/bold.
-	var out strings.Builder
+	// 2. Protect Markdown links [label](href) with sentinels so bold/italic can
+	//    wrap links and URLs are never mangled by emphasis regexes.
+	var links []string
+	var withLinkTokens strings.Builder
 	last := 0
-	for _, loc := range reLink.FindAllStringSubmatchIndex(s, -1) {
-		out.WriteString(renderEmphasis(s[last:loc[0]]))
-		label := s[loc[2]:loc[3]]
-		href := strings.TrimSpace(s[loc[4]:loc[5]])
+	for _, loc := range reLink.FindAllStringSubmatchIndex(tokenized, -1) {
+		withLinkTokens.WriteString(tokenized[last:loc[0]])
+		label := tokenized[loc[2]:loc[3]]
+		href := strings.TrimSpace(tokenized[loc[4]:loc[5]])
+		renderedLabel := renderEmphasis(label)
+		idx := len(links)
 		if isSafeHref(href) {
 			extra := ""
 			if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
 				extra = ` target="_blank" rel="noopener noreferrer"`
 			}
-			out.WriteString(`<a href="` + html.EscapeString(href) + `"` + extra + `>` + renderEmphasis(label) + `</a>`)
+			links = append(links, `<a href="`+html.EscapeString(href)+`"`+extra+`>`+renderedLabel+`</a>`)
 		} else {
-			out.WriteString(renderEmphasis(label))
+			links = append(links, renderedLabel)
 		}
+		fmt.Fprintf(&withLinkTokens, "\x00L%d\x00", idx)
 		last = loc[1]
 	}
-	out.WriteString(renderEmphasis(s[last:]))
-	return out.String()
+	withLinkTokens.WriteString(tokenized[last:])
+
+	// 3. Escape remaining text and apply **bold** / *italic*.
+	res := renderEmphasis(withLinkTokens.String())
+
+	// 4. Restore link sentinels, then code sentinels (links may contain code).
+	for idx, linkHTML := range links {
+		res = strings.ReplaceAll(res, fmt.Sprintf("\x00L%d\x00", idx), linkHTML)
+	}
+	for idx, codeHTML := range codes {
+		res = strings.ReplaceAll(res, fmt.Sprintf("\x00C%d\x00", idx), codeHTML)
+	}
+	return res
 }
 
 func renderEmphasis(s string) string {

@@ -5,14 +5,13 @@ Under “Library → Installation scripts”, choose “Add script…” → Win
 ## The page
 
 - **Contents on the left:** 12 sections — language and region, disk and setup, edition and key, name and time, accounts, Explorer and Start, appearance, network and VMs, remove apps, tweaks and security, scripts, custom XML. Marks: “changed” — the section differs from Windows defaults; a number — how many apps, scripts or custom XML elements; “N notes” — the section has notes.
-- **One section in the middle.** Above it are presets: “Windows defaults”, “Language and key only — disk by hand”, “Lab: local account, automatic sign-in”. A preset replaces all settings.
-- **Tabs on the right:** “Result” — a plain summary; “XML” — the whole file with changed lines highlighted; “Notes” — for example, plain-text passwords or Windows protection turned off. “Wipes the disk” appears when the file partitions the disk itself; its menu item gets “WIPES DISK”.
-- **Saving a script.** Enter a title for the library. You can attach the script to any compatible Windows boot entry. When editing, **“Save”** updates the current record and **“Save as new”** creates a separate one. The published menu serves the previous XML until you republish the draft.
-- **Download autounattend.xml** — the same file, for USB, ISO or checking.
+- **One section in the middle.** Advanced options in steps 2, 5, 6, and 7 are organized into sub-tabs with a live counter of non-default settings. Step 11 (“Scripts”) and step 12 (“Custom XML”) use card layouts; a fullscreen **CodeMirror 6** editor with syntax highlighting, line numbers, and search is available for scripts and XML, along with inserting and saving via the shared **Library → Post-scripts** (`/scripts`) library.
+- **Tabs on the right:** “Result” — a plain summary; “Notes” — for example, plain-text passwords or Windows protection turned off; **⛶ XML** button — fullscreen read-only CodeMirror 6 preview of the generated `autounattend.xml` with copy support. “Wipes the disk” appears when the file partitions the disk itself; its menu item gets “WIPES DISK”.
+- **Saving and downloading a script.** Enter a title for the library. You can attach the script to any compatible Windows boot entry. When editing, **“Save”** updates the current record and **“Save as new”** creates a separate one. The published menu serves the previous XML until you republish the draft. Any ready `autounattend.xml` can be downloaded from the editor or directly from the row’s `☰` menu on `/answers` (“Download autounattend.xml”).
 - The computer name field suggests names from the machine list.
 - Generator errors (“line longer than 255 characters”, “at least one administrator is needed” and so on) are shown above the form, and the input stays.
 - You can download a file larger than 1 MiB from the editor. The library accepts files up to 1 MiB.
-- The page works without JavaScript: moving between sections, presets and “another row” submit the form. With JavaScript, sections switch in place and the summary and XML follow every change.
+- The page works without JavaScript: moving between sections and “another row” submit the form. With JavaScript, sections switch in place and the summary and XML follow every change.
 
 All roles can open and download scripts. Administrators and operators can save them. The audit log records `windows-answer.create` or `windows-answer.update` with `editor=1`. Computers in the trusted PXE segment can fetch the file, including passwords and keys. “Obscure passwords” encodes passwords in base64.
 

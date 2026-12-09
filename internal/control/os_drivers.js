@@ -1,34 +1,6 @@
 (function () {
   'use strict';
 
-  var uploadDialog = document.getElementById('os-driver-upload-dialog');
-  var openUploadBtn = document.getElementById('os-driver-open-upload');
-  var uploadForm = document.getElementById('os-driver-upload-form');
-  var slugInput = document.getElementById('os-driver-slug');
-  var titleInput = document.getElementById('os-driver-title');
-  var descInput = document.getElementById('os-driver-desc');
-  var commonCheck = document.getElementById('os-driver-common');
-  var patternsWrap = document.getElementById('os-driver-patterns-wrap');
-  var patternsInput = document.getElementById('os-driver-patterns');
-  var zipRadio = document.getElementById('os-driver-kind-zip');
-  var folderRadio = document.getElementById('os-driver-kind-folder');
-  var zipInput = document.getElementById('os-driver-zip-file');
-  var folderInput = document.getElementById('os-driver-folder-files');
-  var zipWrap = document.getElementById('os-driver-zip-wrap');
-  var folderWrap = document.getElementById('os-driver-folder-wrap');
-  var progressWrap = document.getElementById('os-driver-upload-progress');
-  var progressBar = document.getElementById('os-driver-upload-bar');
-  var progressText = document.getElementById('os-driver-upload-status');
-  var errorBox = document.getElementById('os-driver-upload-error');
-  var submitBtn = document.getElementById('os-driver-upload-submit');
-
-  function toggleUploadKind() {
-    if (!zipWrap || !folderWrap) return;
-    var isFolder = folderRadio && folderRadio.checked;
-    zipWrap.hidden = isFolder;
-    folderWrap.hidden = !isFolder;
-  }
-
   function toggleCommonPatterns(chk, wrap) {
     if (!chk || !wrap) return;
     wrap.hidden = chk.checked;
@@ -44,20 +16,274 @@
       .slice(0, 120);
   }
 
+  function formatSize(bytes) {
+    var n = Number(bytes) || 0;
+    if (n <= 0) return '—';
+    var isEn = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
+    var units = isEn ? ['B', 'KB', 'MB', 'GB', 'TB'] : ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+    var idx = 0;
+    var val = n;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    var txt = idx === 0 ? String(Math.round(val)) : val.toFixed(val >= 10 ? 1 : 2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+    if (!isEn) txt = txt.replace('.', ',');
+    return txt + ' ' + units[idx];
+  }
+
+  function appendPatternLine(ta, pattern) {
+    if (!ta || !pattern) return;
+    var val = pattern.trim();
+    if (!val) return;
+    var lines = ta.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var lower = val.toLowerCase();
+    var exists = lines.some(function (l) { return l.toLowerCase() === lower; });
+    if (!exists) {
+      lines.push(val);
+      ta.value = lines.join('\n');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function uploadSingleSubdir(packID, subdir, fd, csrf, onProgress, txtNet) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      var url = '/drivers/os/' + encodeURIComponent(packID) + '/items/add?subdir=' + encodeURIComponent(subdir);
+      xhr.open('POST', url, true);
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      xhr.upload.onprogress = function (e) {
+        if (onProgress && e.lengthComputable && e.total > 0) {
+          onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var parsed = null;
+          try { parsed = JSON.parse(xhr.responseText); } catch (_) {}
+          resolve(parsed);
+          return;
+        }
+        var msg = 'HTTP ' + xhr.status;
+        try {
+          var errObj = JSON.parse(xhr.responseText);
+          if (errObj && errObj.error) msg = errObj.error;
+        } catch (_) {}
+        reject(new Error(msg));
+      };
+      xhr.onerror = function () {
+        reject(new Error(txtNet || 'Network error'));
+      };
+      xhr.send(fd);
+    });
+  }
+
+  function uploadSubdirQueue(packID, items, csrf, progressBar, progressText, txtUploading, txtUnpacking, txtNet) {
+    var total = items.length;
+    var lastResp = null;
+    var chain = Promise.resolve();
+    items.forEach(function (item, idx) {
+      chain = chain.then(function () {
+        var prefix = total > 1 ? '(' + (idx + 1) + '/' + total + ') ' + item.subdir + ': ' : '';
+        if (progressText) progressText.textContent = prefix + (txtUploading || 'Uploading...');
+        return uploadSingleSubdir(packID, item.subdir, item.fd, csrf, function (pct) {
+          var overall = Math.round(((idx + pct / 100) / total) * 100);
+          if (progressBar) progressBar.style.width = overall + '%';
+          if (progressText) {
+            progressText.textContent = pct < 100
+              ? prefix + (txtUploading || 'Uploading...') + ' ' + pct + '%'
+              : prefix + (txtUnpacking || 'Unpacking...');
+          }
+        }, txtNet).then(function (resp) {
+          lastResp = resp;
+        });
+      });
+    });
+    return chain.then(function () { return lastResp; });
+  }
+
+  function renderMultiZipPreview(previewEl, files) {
+    if (!previewEl) return;
+    if (!files || files.length < 2) {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      return;
+    }
+    previewEl.innerHTML = '';
+    for (var i = 0; i < files.length; i++) {
+      var chip = document.createElement('span');
+      chip.className = 'chip mono';
+      chip.textContent = files[i].name + ' → ' + (suggestSlugFromName(files[i].name) || 'drivers') + '/';
+      previewEl.appendChild(chip);
+    }
+    previewEl.hidden = false;
+  }
+
+  function buildQueueFromInputs(isFolder, zipInput, folderInput, singleSubdir) {
+    var items = [];
+    if (isFolder) {
+      var files = folderInput ? folderInput.files : null;
+      if (!files || !files.length) return items;
+      var fd = new FormData();
+      for (var i = 0; i < files.length; i++) {
+        fd.append('file', files[i], files[i].webkitRelativePath || files[i].name);
+      }
+      var rel = files[0].webkitRelativePath || files[0].name;
+      var sub = (singleSubdir || '').trim() || suggestSlugFromName(rel.split('/')[0]) || 'drivers';
+      items.push({ subdir: sub, fd: fd });
+      return items;
+    }
+    var zips = zipInput ? zipInput.files : null;
+    if (!zips || !zips.length) return items;
+    if (zips.length === 1) {
+      var fd1 = new FormData();
+      fd1.append('archive', zips[0], zips[0].name);
+      var sub1 = (singleSubdir || '').trim() || suggestSlugFromName(zips[0].name) || 'drivers';
+      items.push({ subdir: sub1, fd: fd1 });
+      return items;
+    }
+    for (var j = 0; j < zips.length; j++) {
+      var fdN = new FormData();
+      fdN.append('archive', zips[j], zips[j].name);
+      var subN = suggestSlugFromName(zips[j].name) || ('pack_' + (j + 1));
+      items.push({ subdir: subN, fd: fdN });
+    }
+    return items;
+  }
+
+  // ===================== UPLOAD / CREATE PACK DIALOG (/drivers?tab=os) =====================
+  var uploadDialog = document.getElementById('os-driver-upload-dialog');
+  var openUploadBtn = document.getElementById('os-driver-open-upload');
+  var uploadForm = document.getElementById('os-driver-upload-form');
+  var uploadTabs = document.querySelectorAll('[data-os-upload-tab]');
+  var paneExisting = document.getElementById('os-upload-pane-existing');
+  var paneNew = document.getElementById('os-upload-pane-new');
+  var existingPackSelect = document.getElementById('os-existing-pack');
+  var existingZipRadio = document.getElementById('os-existing-kind-zip');
+  var existingFolderRadio = document.getElementById('os-existing-kind-folder');
+  var existingZipWrap = document.getElementById('os-existing-zip-wrap');
+  var existingFolderWrap = document.getElementById('os-existing-folder-wrap');
+  var existingZipInput = document.getElementById('os-existing-zip-file');
+  var existingFolderInput = document.getElementById('os-existing-folder-files');
+  var existingZipPreview = document.getElementById('os-existing-zip-preview');
+  var existingSubdirWrap = document.getElementById('os-existing-subdir-wrap');
+  var existingSubdirInput = document.getElementById('os-existing-subdir');
+
+  var slugInput = document.getElementById('os-driver-slug');
+  var titleInput = document.getElementById('os-driver-title');
+  var descInput = document.getElementById('os-driver-desc');
+  var commonCheck = document.getElementById('os-driver-common');
+  var patternsWrap = document.getElementById('os-driver-patterns-wrap');
+  var patternsInput = document.getElementById('os-driver-patterns');
+  var zipRadio = document.getElementById('os-driver-kind-zip');
+  var folderRadio = document.getElementById('os-driver-kind-folder');
+  var zipInput = document.getElementById('os-driver-zip-file');
+  var folderInput = document.getElementById('os-driver-folder-files');
+  var zipWrap = document.getElementById('os-driver-zip-wrap');
+  var folderWrap = document.getElementById('os-driver-folder-wrap');
+  var newZipPreview = document.getElementById('os-driver-zip-preview');
+  var progressWrap = document.getElementById('os-driver-upload-progress');
+  var progressBar = document.getElementById('os-driver-upload-bar');
+  var progressText = document.getElementById('os-driver-upload-status');
+  var errorBox = document.getElementById('os-driver-upload-error');
+  var submitBtn = document.getElementById('os-driver-upload-submit');
+
+  var activeUploadTab = uploadForm ? (uploadForm.dataset.defaultTab || 'new') : 'new';
+  var slugManuallyEdited = false;
+
+  function updateUploadSubmitLabel() {
+    if (!submitBtn || !uploadForm) return;
+    if (activeUploadTab === 'existing') {
+      submitBtn.textContent = uploadForm.dataset.txtSubmitExisting || 'Upload to pack';
+      return;
+    }
+    var hasFiles = (folderRadio && folderRadio.checked)
+      ? !!(folderInput && folderInput.files && folderInput.files.length)
+      : !!(zipInput && zipInput.files && zipInput.files.length);
+    submitBtn.textContent = hasFiles
+      ? (uploadForm.dataset.txtSubmitNewFiles || 'Create & upload')
+      : (uploadForm.dataset.txtSubmitNew || 'Create pack');
+  }
+
+  function setUploadTab(tab) {
+    activeUploadTab = tab;
+    uploadTabs.forEach(function (btn) {
+      var isAct = btn.dataset.osUploadTab === tab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    if (paneExisting) paneExisting.hidden = tab !== 'existing';
+    if (paneNew) paneNew.hidden = tab !== 'new';
+    if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
+    updateUploadSubmitLabel();
+  }
+
+  uploadTabs.forEach(function (btn) {
+    btn.addEventListener('click', function () { setUploadTab(btn.dataset.osUploadTab); });
+  });
+
+  function toggleExistingKind() {
+    if (!existingZipWrap || !existingFolderWrap) return;
+    var isFolder = existingFolderRadio && existingFolderRadio.checked;
+    existingZipWrap.hidden = isFolder;
+    existingFolderWrap.hidden = !isFolder;
+    if (isFolder && existingZipPreview) existingZipPreview.hidden = true;
+    if (existingSubdirWrap) existingSubdirWrap.hidden = !isFolder && existingZipInput && existingZipInput.files && existingZipInput.files.length > 1;
+  }
+
+  function toggleUploadKind() {
+    if (!zipWrap || !folderWrap) return;
+    var isFolder = folderRadio && folderRadio.checked;
+    zipWrap.hidden = isFolder;
+    folderWrap.hidden = !isFolder;
+    if (isFolder && newZipPreview) newZipPreview.hidden = true;
+    updateUploadSubmitLabel();
+  }
+
   if (openUploadBtn && uploadDialog) {
     openUploadBtn.addEventListener('click', function () {
-      if (errorBox) {
-        errorBox.hidden = true;
-        errorBox.textContent = '';
-      }
+      if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
       if (progressWrap) progressWrap.hidden = true;
       if (submitBtn) submitBtn.disabled = false;
+      slugManuallyEdited = false;
+      setUploadTab(uploadForm ? (uploadForm.dataset.defaultTab || 'new') : 'new');
       uploadDialog.showModal();
+    });
+  }
+
+  if (existingZipRadio) existingZipRadio.addEventListener('change', toggleExistingKind);
+  if (existingFolderRadio) existingFolderRadio.addEventListener('change', toggleExistingKind);
+  if (existingZipInput) {
+    existingZipInput.addEventListener('change', function () {
+      var files = existingZipInput.files;
+      renderMultiZipPreview(existingZipPreview, files);
+      if (existingSubdirWrap) existingSubdirWrap.hidden = !!(files && files.length > 1);
+      if (files && files.length === 1 && existingSubdirInput) {
+        existingSubdirInput.value = suggestSlugFromName(files[0].name);
+      }
+    });
+  }
+  if (existingFolderInput) {
+    existingFolderInput.addEventListener('change', function () {
+      if (existingFolderInput.files && existingFolderInput.files[0] && existingSubdirInput) {
+        var rel = existingFolderInput.files[0].webkitRelativePath || existingFolderInput.files[0].name;
+        existingSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
+      }
     });
   }
 
   if (zipRadio) zipRadio.addEventListener('change', toggleUploadKind);
   if (folderRadio) folderRadio.addEventListener('change', toggleUploadKind);
+  if (slugInput) {
+    slugInput.addEventListener('input', function () { slugManuallyEdited = slugInput.value.trim() !== ''; });
+  }
+  if (titleInput) {
+    titleInput.addEventListener('input', function () {
+      if (!slugManuallyEdited && slugInput) {
+        slugInput.value = suggestSlugFromName(titleInput.value);
+      }
+    });
+  }
   if (commonCheck) {
     commonCheck.addEventListener('change', function () {
       toggleCommonPatterns(commonCheck, patternsWrap);
@@ -69,170 +295,119 @@
 
   if (zipInput) {
     zipInput.addEventListener('change', function () {
-      if (zipInput.files && zipInput.files[0] && slugInput && !slugInput.value.trim()) {
+      renderMultiZipPreview(newZipPreview, zipInput.files);
+      if (zipInput.files && zipInput.files.length === 1 && slugInput && !slugInput.value.trim()) {
         slugInput.value = suggestSlugFromName(zipInput.files[0].name);
       }
+      updateUploadSubmitLabel();
     });
   }
   if (folderInput) {
     folderInput.addEventListener('change', function () {
       if (folderInput.files && folderInput.files[0] && slugInput && !slugInput.value.trim()) {
         var rel = folderInput.files[0].webkitRelativePath || folderInput.files[0].name;
-        var top = rel.split('/')[0];
-        slugInput.value = suggestSlugFromName(top);
+        slugInput.value = suggestSlugFromName(rel.split('/')[0]);
       }
+      updateUploadSubmitLabel();
     });
   }
 
   if (uploadForm) {
     uploadForm.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      if (errorBox) {
-        errorBox.hidden = true;
-        errorBox.textContent = '';
+      if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; }
+      var csrf = uploadForm.dataset.csrf || '';
+
+      function showErr(msg) {
+        if (submitBtn) submitBtn.disabled = false;
+        if (errorBox) { errorBox.textContent = msg; errorBox.hidden = false; }
       }
-      var slug = (slugInput ? slugInput.value : '').trim();
-      if (!slug) {
-        if (errorBox) {
-          errorBox.textContent = uploadForm.dataset.errSlug || 'Укажите имя папки пакета';
-          errorBox.hidden = false;
+
+      if (activeUploadTab === 'existing') {
+        var targetID = existingPackSelect ? existingPackSelect.value : '';
+        if (!targetID) { showErr(uploadForm.dataset.errPack || 'Select a target pack'); return; }
+        var isExFolder = existingFolderRadio && existingFolderRadio.checked;
+        var exQueue = buildQueueFromInputs(isExFolder, existingZipInput, existingFolderInput, existingSubdirInput ? existingSubdirInput.value : '');
+        if (exQueue.length === 0) {
+          showErr(isExFolder ? (uploadForm.dataset.errFiles || 'Choose folder') : (uploadForm.dataset.errZip || 'Choose ZIP archive'));
+          return;
         }
+        if (progressWrap) progressWrap.hidden = false;
+        if (progressBar) progressBar.style.width = '0%';
+        if (submitBtn) submitBtn.disabled = true;
+
+        uploadSubdirQueue(
+          targetID, exQueue, csrf, progressBar, progressText,
+          uploadForm.dataset.txtUploading, uploadForm.dataset.txtUnpacking, uploadForm.dataset.errNet
+        ).then(function () {
+          window.location.href = '/drivers/os/' + encodeURIComponent(targetID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Uploaded');
+        }).catch(function (err) {
+          showErr(err.message || (uploadForm.dataset.errNet || 'Network error'));
+        });
         return;
       }
-      var isFolder = folderRadio && folderRadio.checked;
-      var fd = new FormData();
-      if (isFolder) {
-        var files = folderInput ? folderInput.files : null;
-        if (!files || !files.length) {
-          if (errorBox) {
-            errorBox.textContent = uploadForm.dataset.errFiles || 'Выберите папку с драйверами';
-            errorBox.hidden = false;
-          }
-          return;
-        }
-        for (var i = 0; i < files.length; i++) {
-          var f = files[i];
-          fd.append('file', f, f.webkitRelativePath || f.name);
-        }
-      } else {
-        var zip = zipInput && zipInput.files ? zipInput.files[0] : null;
-        if (!zip) {
-          if (errorBox) {
-            errorBox.textContent = uploadForm.dataset.errZip || 'Выберите ZIP-архив с драйверами';
-            errorBox.hidden = false;
-          }
-          return;
-        }
-        fd.append('archive', zip, zip.name);
-      }
 
-      var params = new URLSearchParams();
-      params.set('slug', slug);
-      if (titleInput && titleInput.value.trim()) params.set('title', titleInput.value.trim());
-      if (descInput && descInput.value.trim()) params.set('description', descInput.value.trim());
-      if (commonCheck && commonCheck.checked) params.set('is_common', '1');
-      if (patternsInput && patternsInput.value.trim()) params.set('model_patterns', patternsInput.value.trim());
-
-      var csrf = uploadForm.dataset.csrf || '';
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', '/drivers/os/import?' + params.toString(), true);
-      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      // Tab: New pack (optional files).
+      var slug = (slugInput ? slugInput.value : '').trim();
+      if (!slug) { showErr(uploadForm.dataset.errSlug || 'Enter folder slug'); return; }
+      var isNewFolder = folderRadio && folderRadio.checked;
+      var newQueue = buildQueueFromInputs(isNewFolder, zipInput, folderInput, '');
 
       if (progressWrap) progressWrap.hidden = false;
       if (progressBar) progressBar.style.width = '0%';
-      if (progressText) progressText.textContent = uploadForm.dataset.txtUploading || 'Загрузка...';
+      if (progressText) progressText.textContent = uploadForm.dataset.txtCreating || 'Creating pack...';
       if (submitBtn) submitBtn.disabled = true;
 
-      xhr.upload.onprogress = function (e) {
-        if (e.lengthComputable && e.total > 0) {
-          var pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
-          if (progressBar) progressBar.style.width = pct + '%';
-          if (progressText) {
-            progressText.textContent = pct < 100
-              ? (uploadForm.dataset.txtUploading || 'Загрузка...') + ' ' + pct + '%'
-              : (uploadForm.dataset.txtUnpacking || 'Распаковка и индексация...');
+      var body = new URLSearchParams();
+      body.set('csrf', csrf);
+      body.set('slug', slug);
+      if (titleInput && titleInput.value.trim()) body.set('title', titleInput.value.trim());
+      if (descInput && descInput.value.trim()) body.set('description', descInput.value.trim());
+      if (commonCheck && commonCheck.checked) body.set('is_common', '1');
+      if (patternsInput && patternsInput.value.trim()) body.set('model_patterns', patternsInput.value.trim());
+
+      fetch('/drivers/os/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: body.toString()
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            if (!resp.ok || !data || !data.ok || !data.pack) {
+              throw new Error((data && data.error) || ('HTTP ' + resp.status));
+            }
+            return data.pack;
+          });
+        })
+        .then(function (pack) {
+          var newID = pack.ID || pack.id;
+          if (newQueue.length === 0) {
+            window.location.href = '/drivers/os/' + encodeURIComponent(newID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtCreated || 'Created');
+            return;
           }
-        }
-      };
-
-      xhr.onload = function () {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          window.location.href = '/drivers?tab=os&message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Пакет драйверов ОС загружен');
-          return;
-        }
-        if (submitBtn) submitBtn.disabled = false;
-        var msg = 'HTTP ' + xhr.status;
-        try {
-          var parsed = JSON.parse(xhr.responseText);
-          if (parsed && parsed.error) msg = parsed.error;
-        } catch (_) {}
-        if (errorBox) {
-          errorBox.textContent = msg;
-          errorBox.hidden = false;
-        }
-      };
-
-      xhr.onerror = function () {
-        if (submitBtn) submitBtn.disabled = false;
-        if (errorBox) {
-          errorBox.textContent = uploadForm.dataset.errNet || 'Ошибка сети при загрузке';
-          errorBox.hidden = false;
-        }
-      };
-
-      xhr.send(fd);
+          return uploadSubdirQueue(
+            newID, newQueue, csrf, progressBar, progressText,
+            uploadForm.dataset.txtUploading, uploadForm.dataset.txtUnpacking, uploadForm.dataset.errNet
+          ).then(function () {
+            window.location.href = '/drivers/os/' + encodeURIComponent(newID) + '?message=' + encodeURIComponent(uploadForm.dataset.txtDone || 'Uploaded');
+          });
+        })
+        .catch(function (err) {
+          showErr(err.message || (uploadForm.dataset.errNet || 'Network error'));
+        });
     });
   }
 
-  // Model-binding edit dialog.
-  var editDialog = document.getElementById('os-driver-edit-dialog');
-  var editForm = document.getElementById('os-driver-edit-form');
-  var editSlugLabel = document.getElementById('os-driver-edit-slug');
-  var editTitle = document.getElementById('os-driver-edit-title');
-  var editDesc = document.getElementById('os-driver-edit-desc');
-  var editCommon = document.getElementById('os-driver-edit-common');
-  var editPatternsWrap = document.getElementById('os-driver-edit-patterns-wrap');
-  var editPatterns = document.getElementById('os-driver-edit-patterns');
-
-  if (editCommon) {
-    editCommon.addEventListener('change', function () {
-      toggleCommonPatterns(editCommon, editPatternsWrap);
-    });
-  }
-
-  document.querySelectorAll('.os-driver-edit-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      if (!editDialog || !editForm) return;
-      editForm.action = '/drivers/os/' + encodeURIComponent(btn.dataset.id) + '/metadata';
-      if (editSlugLabel) editSlugLabel.textContent = btn.dataset.slug || '';
-      if (editTitle) editTitle.value = btn.dataset.title || '';
-      if (editDesc) editDesc.value = btn.dataset.description || '';
-      if (editCommon) {
-        editCommon.checked = btn.dataset.common === '1';
-        toggleCommonPatterns(editCommon, editPatternsWrap);
-      }
-      if (editPatterns) editPatterns.value = btn.dataset.patterns || '';
-      editDialog.showModal();
-    });
-  });
-
-  // Known machine model suggestion buttons inside both upload and edit dialogs.
+  // Static model suggestion buttons (in upload dialog on /drivers?tab=os).
   document.querySelectorAll('.os-model-suggest-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var targetId = btn.dataset.target;
       var ta = targetId ? document.getElementById(targetId) : null;
-      if (!ta) return;
-      var val = (btn.dataset.pattern || '').trim();
-      if (!val) return;
-      var lines = ta.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-      if (lines.indexOf(val) === -1) {
-        lines.push(val);
-        ta.value = lines.join('\n');
-      }
+      appendPatternLine(ta, btn.dataset.pattern || '');
     });
   });
 
-  // Dialog open/close helpers for the OS drivers tab.
+  // Dialog open/close helpers.
   document.addEventListener('click', function (ev) {
     var closeBtn = ev.target.closest('[data-close-dialog]');
     if (closeBtn) {
@@ -247,9 +422,10 @@
     }
   });
 
-  // Client-side multi-token live search for OS driver packs.
+  // Client-side multi-token live search for OS driver packs table (/drivers?tab=os).
   var osSearchForm = document.querySelector('[data-os-driver-search]');
   var osSearchInput = document.getElementById('os-driver-q');
+  var osTableWrap = document.querySelector('[data-os-driver-table]');
   var osEmpty = document.getElementById('os-driver-empty');
   if (osSearchForm) {
     osSearchForm.addEventListener('submit', function (ev) { ev.preventDefault(); });
@@ -257,28 +433,743 @@
   if (osSearchInput) {
     osSearchInput.addEventListener('input', function () {
       var tokens = osSearchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      var cards = document.querySelectorAll('[data-os-driver-card]');
+      var rows = document.querySelectorAll('[data-os-driver-row]');
       var visible = 0;
-      cards.forEach(function (card) {
-        var text = (card.textContent || '').toLowerCase();
+      rows.forEach(function (row) {
+        var text = (row.textContent || '').toLowerCase();
         var match = tokens.length === 0 || tokens.every(function (tok) { return text.indexOf(tok) !== -1; });
-        card.hidden = !match;
+        row.hidden = !match;
         if (match) visible++;
       });
-      if (osEmpty) osEmpty.hidden = visible > 0 || cards.length === 0;
+      if (osTableWrap) osTableWrap.hidden = visible === 0 && rows.length > 0;
+      if (osEmpty) osEmpty.hidden = visible > 0 || rows.length === 0;
     });
   }
 
-  // Copy SMB/SFTP address buttons.
-  document.querySelectorAll('.os-copy-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var text = btn.dataset.copy || '';
-      if (!text || !navigator.clipboard) return;
-      navigator.clipboard.writeText(text).then(function () {
-        var orig = btn.textContent;
-        btn.textContent = btn.dataset.copied || 'Скопировано';
-        setTimeout(function () { btn.textContent = orig; }, 1500);
-      });
+  // ===================== PACK DETAIL PAGE (/drivers/os/{id}) =====================
+  var editCommon = document.getElementById('os-driver-edit-common');
+  var editPatternsWrap = document.getElementById('os-driver-edit-patterns-wrap');
+  if (editCommon && editPatternsWrap) {
+    editCommon.addEventListener('change', function () {
+      toggleCommonPatterns(editCommon, editPatternsWrap);
     });
-  });
+  }
+
+  // Smart SMBIOS model matching + common prefix grouping.
+  var smartSuggestEl = document.getElementById('os-model-smart-suggest');
+  var matchSummaryEl = document.getElementById('os-model-match-summary');
+  var pickerDialog = document.getElementById('os-model-picker-dialog');
+  var pickerSearch = document.getElementById('os-model-picker-q');
+  var pickerBody = document.getElementById('os-model-picker-body');
+
+  function wildcardMatch(pattern, value) {
+    var p = (pattern || '').trim().toLowerCase();
+    var v = (value || '').trim().toLowerCase();
+    if (!p || !v) return false;
+    var escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    try {
+      return new RegExp('^' + escaped + '$', 'i').test(v);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function computePrefixGroups(models) {
+    var map = Object.create(null);
+    function addCandidate(prefix, m) {
+      var clean = prefix.trim();
+      if (clean.length < 4) return;
+      var key = clean.toLowerCase();
+      if (!map[key]) {
+        map[key] = { prefix: clean, pattern: clean + '*', products: Object.create(null), modelCount: 0, machineCount: 0, manufacturer: m.manufacturer || '' };
+      }
+      var pKey = (m.product || '').toLowerCase();
+      if (!map[key].products[pKey]) {
+        map[key].products[pKey] = true;
+        map[key].modelCount++;
+        map[key].machineCount += (m.count || 0);
+      }
+    }
+
+    models.forEach(function (m) {
+      var prod = (m.product || '').trim();
+      if (prod.length < 5) return;
+      // 1) Multi-word prefixes (e.g. "ThinkPad E14", "Latitude 5440").
+      var words = prod.split(/\s+/);
+      if (words.length >= 2) {
+        var acc = words[0];
+        for (var i = 1; i < words.length; i++) {
+          if (acc.length >= 4) addCandidate(acc, m);
+          acc += ' ' + words[i];
+        }
+      }
+      // 2) Leading 4-char alphanumeric code prefix (e.g. Lenovo "21HD", Dell "0B8A").
+      var lead = prod.slice(0, 4);
+      if (/^[A-Za-z0-9]{4}$/.test(lead) && prod.length > 4 && prod.charAt(4) !== ' ') {
+        addCandidate(lead, m);
+      }
+    });
+
+    var groups = Object.keys(map).map(function (k) { return map[k]; }).filter(function (g) {
+      return g.modelCount >= 2;
+    });
+    // Sort by modelCount desc, then prefix length desc (prefer more specific group when counts tie).
+    groups.sort(function (a, b) {
+      if (b.modelCount !== a.modelCount) return b.modelCount - a.modelCount;
+      if (b.prefix.length !== a.prefix.length) return b.prefix.length - a.prefix.length;
+      return b.machineCount - a.machineCount;
+    });
+    // Drop shorter redundant prefix if a longer prefix covers the exact same set of models.
+    var kept = [];
+    groups.forEach(function (g) {
+      var redundant = kept.some(function (k) {
+        return k.modelCount === g.modelCount && k.prefix.toLowerCase().indexOf(g.prefix.toLowerCase()) === 0;
+      });
+      if (!redundant) kept.push(g);
+    });
+    return kept;
+  }
+
+  if (smartSuggestEl) {
+    var knownModels = [];
+    try {
+      knownModels = JSON.parse(smartSuggestEl.dataset.models || '[]') || [];
+    } catch (_) {
+      knownModels = [];
+    }
+    var targetTa = document.getElementById(smartSuggestEl.dataset.target || '');
+    var isReadonly = smartSuggestEl.dataset.readonly === '1';
+    var packTokens = ((smartSuggestEl.dataset.packTitle || '') + ' ' + (smartSuggestEl.dataset.packSlug || ''))
+      .toLowerCase().split(/[^a-z0-9а-яё]+/i).filter(function (t) { return t.length >= 2; });
+    var prefixGroups = computePrefixGroups(knownModels);
+
+    function scoreText(text) {
+      var lower = (text || '').toLowerCase();
+      var s = 0;
+      packTokens.forEach(function (tok) {
+        if (lower.indexOf(tok) !== -1) s += 3;
+      });
+      return s;
+    }
+
+    function currentPatterns() {
+      if (!targetTa) return [];
+      return targetTa.value.split(/[\r\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+
+    function renderMatchSummary() {
+      if (!matchSummaryEl || !targetTa) return;
+      var pats = currentPatterns();
+      if (pats.length === 0) {
+        matchSummaryEl.hidden = true;
+        return;
+      }
+      var matchedModels = 0;
+      var matchedMachines = 0;
+      knownModels.forEach(function (m) {
+        var prod = m.product || '';
+        var mfgProd = m.manufacturer ? (m.manufacturer + ' ' + prod) : prod;
+        if (pats.some(function (p) { return wildcardMatch(p, prod) || wildcardMatch(p, mfgProd); })) {
+          matchedModels++;
+          matchedMachines += (m.count || 0);
+        }
+      });
+      matchSummaryEl.hidden = false;
+      if (matchedModels > 0) {
+        matchSummaryEl.textContent = (smartSuggestEl.dataset.lblMatched || 'Matches:') + ' ' +
+          matchedModels + ' ' + (smartSuggestEl.dataset.lblModels || 'models') +
+          ' (' + matchedMachines + ' ' + (smartSuggestEl.dataset.lblMachines || 'machines') + ')';
+      } else {
+        matchSummaryEl.textContent = smartSuggestEl.dataset.lblNoMatch || 'No matches';
+      }
+    }
+
+    function makeSuggestChip(pattern, label, added) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip os-model-suggest-btn' + (added ? ' is-added' : '');
+      btn.textContent = label;
+      btn.disabled = isReadonly;
+      btn.addEventListener('click', function () {
+        appendPatternLine(targetTa, pattern);
+        renderSmartSuggest();
+        if (pickerDialog && pickerDialog.open) renderPicker();
+      });
+      return btn;
+    }
+
+    function renderSmartSuggest() {
+      var pats = currentPatterns();
+      var patSet = Object.create(null);
+      pats.forEach(function (p) { patSet[p.toLowerCase()] = true; });
+
+      smartSuggestEl.innerHTML = '';
+      var lbl = document.createElement('span');
+      lbl.className = 'hint';
+      lbl.textContent = smartSuggestEl.dataset.lblFrom || 'From Machines:';
+      smartSuggestEl.appendChild(lbl);
+
+      // Combine top prefix groups + top relevant individual models.
+      var candidates = [];
+      prefixGroups.forEach(function (g) {
+        candidates.push({
+          pattern: g.pattern,
+          label: g.pattern + ' · ' + g.modelCount + ' ' + (smartSuggestEl.dataset.lblModels || 'models'),
+          score: scoreText(g.prefix + ' ' + g.manufacturer) + 2,
+          count: g.machineCount
+        });
+      });
+      knownModels.forEach(function (m) {
+        var label = (m.manufacturer ? m.manufacturer + ' · ' : '') + m.product;
+        candidates.push({
+          pattern: m.product,
+          label: label,
+          score: scoreText(label),
+          count: m.count || 0
+        });
+      });
+      candidates.sort(function (a, b) {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.count - a.count;
+      });
+
+      var limit = knownModels.length <= 6 && prefixGroups.length === 0 ? 6 : 4;
+      var shown = 0;
+      var seenPat = Object.create(null);
+      for (var i = 0; i < candidates.length && shown < limit; i++) {
+        var c = candidates[i];
+        var k = c.pattern.toLowerCase();
+        if (seenPat[k]) continue;
+        seenPat[k] = true;
+        smartSuggestEl.appendChild(makeSuggestChip(c.pattern, c.label, !!patSet[k]));
+        shown++;
+      }
+
+      if ((knownModels.length > 4 || prefixGroups.length > 0) && pickerDialog) {
+        var moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'btn btn-sm';
+        moreBtn.textContent = (smartSuggestEl.dataset.lblAll || 'All models') + ' (' + knownModels.length + ')…';
+        moreBtn.addEventListener('click', function () {
+          if (pickerSearch) pickerSearch.value = '';
+          renderPicker();
+          pickerDialog.showModal();
+        });
+        smartSuggestEl.appendChild(moreBtn);
+      }
+
+      renderMatchSummary();
+    }
+
+    function renderPicker() {
+      if (!pickerBody) return;
+      var q = (pickerSearch ? pickerSearch.value : '').trim().toLowerCase();
+      var tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      var pats = currentPatterns();
+      var patSet = Object.create(null);
+      pats.forEach(function (p) { patSet[p.toLowerCase()] = true; });
+
+      pickerBody.innerHTML = '';
+      var hasAny = false;
+
+      var matchedGroups = prefixGroups.filter(function (g) {
+        var hay = (g.pattern + ' ' + g.manufacturer).toLowerCase();
+        return tokens.length === 0 || tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+      });
+      if (matchedGroups.length > 0) {
+        hasAny = true;
+        var gWrap = document.createElement('div');
+        var gTitle = document.createElement('p');
+        gTitle.className = 'os-model-picker-group-title';
+        gTitle.textContent = smartSuggestEl.dataset.lblGroup || 'Common prefix';
+        gWrap.appendChild(gTitle);
+        var gList = document.createElement('div');
+        gList.className = 'os-model-picker-list';
+        matchedGroups.forEach(function (g) {
+          var txt = g.pattern + ' · ' + g.modelCount + ' ' + (smartSuggestEl.dataset.lblModels || 'models') +
+            ' (' + g.machineCount + ' ' + (smartSuggestEl.dataset.lblMachines || 'machines') + ')';
+          gList.appendChild(makeSuggestChip(g.pattern, txt, !!patSet[g.pattern.toLowerCase()]));
+        });
+        gWrap.appendChild(gList);
+        pickerBody.appendChild(gWrap);
+      }
+
+      var matchedModels = knownModels.filter(function (m) {
+        var hay = ((m.manufacturer || '') + ' ' + (m.product || '')).toLowerCase();
+        return tokens.length === 0 || tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+      });
+      if (matchedModels.length > 0) {
+        hasAny = true;
+        var mWrap = document.createElement('div');
+        var mTitle = document.createElement('p');
+        mTitle.className = 'os-model-picker-group-title';
+        mTitle.textContent = smartSuggestEl.dataset.lblAll || 'All models';
+        mWrap.appendChild(mTitle);
+        var mList = document.createElement('div');
+        mList.className = 'os-model-picker-list';
+        matchedModels.forEach(function (m) {
+          var txt = (m.manufacturer ? m.manufacturer + ' · ' : '') + m.product +
+            (m.count ? ' (' + m.count + ')' : '');
+          mList.appendChild(makeSuggestChip(m.product, txt, !!patSet[(m.product || '').toLowerCase()]));
+        });
+        mWrap.appendChild(mList);
+        pickerBody.appendChild(mWrap);
+      }
+
+      if (!hasAny) {
+        var empty = document.createElement('p');
+        empty.className = 'muted';
+        empty.textContent = smartSuggestEl.dataset.lblEmpty || 'Nothing found.';
+        pickerBody.appendChild(empty);
+      }
+    }
+
+    if (targetTa) {
+      targetTa.addEventListener('input', function () {
+        renderSmartSuggest();
+      });
+    }
+    if (pickerSearch) {
+      pickerSearch.addEventListener('input', renderPicker);
+    }
+    renderSmartSuggest();
+  }
+
+  // ===================== PACK CONTENTS MASTER-DETAIL (2A) =====================
+  var contentsRoot = document.getElementById('os-pack-contents-root');
+  if (contentsRoot) {
+    var packID = contentsRoot.dataset.packId;
+    var packSlug = contentsRoot.dataset.packSlug || '';
+    var canExport = contentsRoot.dataset.canExport === '1';
+    var canDelete = contentsRoot.dataset.canDelete === '1';
+    var csrfToken = contentsRoot.dataset.csrf || '';
+    var packDownloadBtn = document.getElementById('os-pack-download-btn');
+    var nonASCIIWarnEl = document.getElementById('os-contents-nonascii-warn');
+    var statusEl = document.getElementById('os-contents-status');
+    var splitEl = document.getElementById('os-contents-split');
+    var listEl = document.getElementById('os-contents-list');
+    var detailEl = document.getElementById('os-contents-detail');
+    var infBadgeEl = document.getElementById('os-contents-inf-badge');
+    var summaryEl = document.getElementById('os-contents-summary');
+    var filterForm = document.querySelector('[data-os-contents-search]');
+    var filterInput = document.getElementById('os-contents-q');
+
+    var contentsState = null;
+    var selectedEntryName = null;
+    var confirmDeleteEntry = null;
+    var deletingEntry = false;
+
+    if (filterForm) {
+      filterForm.addEventListener('submit', function (ev) { ev.preventDefault(); });
+    }
+    if (filterInput) {
+      filterInput.addEventListener('input', renderContents);
+    }
+
+    function updateHeaderSummary(data) {
+      if (!data) return;
+      if (packDownloadBtn) packDownloadBtn.hidden = !(data.file_count > 0);
+      if (nonASCIIWarnEl) {
+        var nonASCII = data.non_ascii_count || 0;
+        if (nonASCII > 0) {
+          nonASCIIWarnEl.hidden = false;
+          nonASCIIWarnEl.textContent = (contentsRoot.dataset.txtNonascii || 'Non-ASCII paths detected:') + ' ' + nonASCII + '. ' + (contentsRoot.dataset.txtNonasciiHint || '');
+        } else {
+          nonASCIIWarnEl.hidden = true;
+          nonASCIIWarnEl.textContent = '';
+        }
+      }
+      if (infBadgeEl) infBadgeEl.textContent = (data.inf_count || 0) + ' INF';
+      if (summaryEl) {
+        var dirCount = (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;
+        summaryEl.textContent = (dirCount > 0 ? dirCount + ' ' + (contentsRoot.dataset.txtFolders || 'folders') + ' · ' : '') +
+          (data.inf_count || 0) + ' INF · ' +
+          (data.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' +
+          formatSize(data.size_bytes || 0);
+      }
+    }
+
+    function renderContents() {
+      if (!contentsState) return;
+      var entries = contentsState.entries || [];
+      updateHeaderSummary(contentsState);
+
+      if (entries.length === 0) {
+        if (splitEl) splitEl.hidden = true;
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = contentsRoot.dataset.txtEmpty || 'No files yet.';
+        }
+        return;
+      }
+
+      var tokens = (filterInput ? filterInput.value : '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var visible = entries.filter(function (e) {
+        if (tokens.length === 0) return true;
+        var hay = (e.name || '').toLowerCase() + ' ' + (e.infs || []).map(function (inf) { return inf.path; }).join(' ').toLowerCase();
+        return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+      });
+
+      if (statusEl) statusEl.hidden = true;
+      if (splitEl) splitEl.hidden = false;
+
+      if (!visible.some(function (e) { return e.name === selectedEntryName; })) {
+        selectedEntryName = visible.length ? visible[0].name : null;
+        confirmDeleteEntry = null;
+      }
+
+      listEl.innerHTML = '';
+      if (visible.length === 0) {
+        var noMatch = document.createElement('p');
+        noMatch.className = 'muted';
+        noMatch.textContent = contentsRoot.dataset.txtNothing || 'Nothing found.';
+        listEl.appendChild(noMatch);
+        detailEl.innerHTML = '';
+        var selMsg = document.createElement('p');
+        selMsg.className = 'muted';
+        selMsg.textContent = contentsRoot.dataset.txtSelect || 'Select a subfolder.';
+        detailEl.appendChild(selMsg);
+        return;
+      }
+
+      visible.forEach(function (entry) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'os-contents-item' + (entry.name === selectedEntryName ? ' is-active' : '');
+
+        var main = document.createElement('span');
+        main.className = 'os-contents-item-main';
+        var nm = document.createElement('span');
+        nm.className = 'os-contents-item-name';
+        nm.textContent = entry.kind === 'dir' ? entry.name + '/' : entry.name;
+        var sub = document.createElement('span');
+        sub.className = 'os-contents-item-sub';
+        sub.textContent = entry.kind === 'dir'
+          ? (entry.inf_count || 0) + ' INF · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files')
+          : (contentsRoot.dataset.txtRootFile || 'Root file');
+        main.appendChild(nm);
+        main.appendChild(sub);
+
+        var sz = document.createElement('span');
+        sz.className = 'os-contents-item-size';
+        sz.textContent = formatSize(entry.size_bytes || 0);
+
+        btn.appendChild(main);
+        btn.appendChild(sz);
+        btn.addEventListener('click', function () {
+          selectedEntryName = entry.name;
+          confirmDeleteEntry = null;
+          renderContents();
+        });
+        listEl.appendChild(btn);
+      });
+
+      var cur = visible.find(function (e) { return e.name === selectedEntryName; });
+      detailEl.innerHTML = '';
+      if (!cur) return;
+
+      var head = document.createElement('div');
+      head.className = 'os-contents-detail-head';
+      var hLeft = document.createElement('div');
+      var h3 = document.createElement('h3');
+      h3.className = 'mono';
+      h3.textContent = cur.kind === 'dir' ? cur.name + '/' : cur.name;
+      var meta = document.createElement('p');
+      meta.className = 'hint';
+      meta.textContent = 'Y:\\os-drivers\\' + packSlug + '\\' + cur.name + ' · ' +
+        (cur.inf_count || 0) + ' INF · ' +
+        (cur.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' +
+        formatSize(cur.size_bytes || 0);
+      hLeft.appendChild(h3);
+      hLeft.appendChild(meta);
+      head.appendChild(hLeft);
+
+      var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
+      if (showExport || canDelete) {
+        var hActs = document.createElement('div');
+        hActs.className = 'os-pack-actions';
+        if (showExport) {
+          var dlLink = document.createElement('a');
+          dlLink.className = 'btn btn-sm';
+          dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
+          dlLink.setAttribute('download', '');
+          dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
+          hActs.appendChild(dlLink);
+        }
+        if (canDelete) {
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-sm btn-danger-outline';
+          delBtn.textContent = cur.kind === 'dir'
+            ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
+            : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
+          delBtn.addEventListener('click', function () {
+            confirmDeleteEntry = cur.name;
+            renderContents();
+          });
+          hActs.appendChild(delBtn);
+        }
+        head.appendChild(hActs);
+      }
+      detailEl.appendChild(head);
+
+      if (canDelete && confirmDeleteEntry === cur.name) {
+        var bar = document.createElement('div');
+        bar.className = 'os-contents-confirm';
+        var msg = document.createElement('span');
+        msg.textContent = (contentsRoot.dataset.txtConfirmDel || 'Delete from disk') + ': ';
+        var strong = document.createElement('strong');
+        strong.className = 'mono';
+        strong.textContent = cur.kind === 'dir' ? cur.name + '/' : cur.name;
+        msg.appendChild(strong);
+
+        var acts = document.createElement('div');
+        acts.className = 'os-contents-confirm-actions';
+        var cancelB = document.createElement('button');
+        cancelB.type = 'button';
+        cancelB.className = 'btn btn-sm';
+        cancelB.textContent = contentsRoot.dataset.txtCancel || 'Cancel';
+        cancelB.disabled = deletingEntry;
+        cancelB.addEventListener('click', function () {
+          confirmDeleteEntry = null;
+          renderContents();
+        });
+
+        var okB = document.createElement('button');
+        okB.type = 'button';
+        okB.className = 'btn btn-sm btn-danger';
+        okB.textContent = deletingEntry
+          ? (contentsRoot.dataset.txtDeleting || 'Deleting...')
+          : (contentsRoot.dataset.txtConfirmBtn || 'Confirm delete');
+        okB.disabled = deletingEntry;
+        okB.addEventListener('click', function () {
+          deleteEntry(cur.name);
+        });
+        acts.appendChild(cancelB);
+        acts.appendChild(okB);
+        bar.appendChild(msg);
+        bar.appendChild(acts);
+        detailEl.appendChild(bar);
+      }
+
+      var infs = cur.infs || [];
+      if (infs.length === 0) {
+        var noInf = document.createElement('p');
+        noInf.className = 'muted';
+        noInf.textContent = contentsRoot.dataset.txtNoInf || 'No .inf files.';
+        detailEl.appendChild(noInf);
+      } else {
+        var tbl = document.createElement('table');
+        tbl.className = 'os-inf-table';
+        var thead = document.createElement('thead');
+        var htr = document.createElement('tr');
+        var th1 = document.createElement('th');
+        th1.textContent = contentsRoot.dataset.txtInfCol || 'INF';
+        var th2 = document.createElement('th');
+        th2.className = 'col-right';
+        th2.textContent = contentsRoot.dataset.txtSizeCol || 'Size';
+        htr.appendChild(th1);
+        htr.appendChild(th2);
+        thead.appendChild(htr);
+        tbl.appendChild(thead);
+
+        var tbody = document.createElement('tbody');
+        infs.forEach(function (inf) {
+          var tr = document.createElement('tr');
+          var td1 = document.createElement('td');
+          td1.className = 'mono';
+          td1.textContent = inf.path;
+          var td2 = document.createElement('td');
+          td2.className = 'col-right mono muted nowrap';
+          td2.textContent = formatSize(inf.size_bytes || 0);
+          tr.appendChild(td1);
+          tr.appendChild(td2);
+          tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        detailEl.appendChild(tbl);
+      }
+    }
+
+    function deleteEntry(name) {
+      if (deletingEntry) return;
+      deletingEntry = true;
+      renderContents();
+
+      var body = new URLSearchParams();
+      body.set('csrf', csrfToken);
+      body.append('name', name);
+
+      fetch('/drivers/os/' + encodeURIComponent(packID) + '/items/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: body.toString()
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            if (!resp.ok || !data || !data.ok) {
+              throw new Error((data && data.error) || ('HTTP ' + resp.status));
+            }
+            return data;
+          });
+        })
+        .then(function (data) {
+          deletingEntry = false;
+          confirmDeleteEntry = null;
+          if (data.contents) {
+            contentsState = data.contents;
+            renderContents();
+          } else {
+            loadContents();
+          }
+        })
+        .catch(function (err) {
+          deletingEntry = false;
+          confirmDeleteEntry = null;
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.textContent = err.message || (contentsRoot.dataset.txtError || 'Error');
+          }
+          renderContents();
+        });
+    }
+
+    function loadContents() {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = contentsRoot.dataset.txtLoading || 'Loading...';
+      }
+      fetch('/drivers/os/' + encodeURIComponent(packID) + '/contents', { credentials: 'same-origin' })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          contentsState = data;
+          renderContents();
+        })
+        .catch(function () {
+          if (splitEl) splitEl.hidden = true;
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.innerHTML = '';
+            var txt = document.createElement('span');
+            txt.textContent = (contentsRoot.dataset.txtError || 'Failed to load') + ' ';
+            var retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-sm';
+            retryBtn.textContent = contentsRoot.dataset.txtRetry || 'Retry';
+            retryBtn.addEventListener('click', loadContents);
+            statusEl.appendChild(txt);
+            statusEl.appendChild(retryBtn);
+          }
+        });
+    }
+
+    loadContents();
+
+    // Add drivers into existing pack dialog (supports multi-ZIP or folder).
+    var addDialog = document.getElementById('os-driver-add-dialog');
+    var openAddBtn = document.getElementById('os-pack-open-add');
+    var addForm = document.getElementById('os-driver-add-form');
+    var addZipRadio = document.getElementById('os-add-kind-zip');
+    var addFolderRadio = document.getElementById('os-add-kind-folder');
+    var addZipWrap = document.getElementById('os-add-zip-wrap');
+    var addFolderWrap = document.getElementById('os-add-folder-wrap');
+    var addZipInput = document.getElementById('os-add-zip-file');
+    var addFolderInput = document.getElementById('os-add-folder-files');
+    var addZipPreview = document.getElementById('os-add-zip-preview');
+    var addSubdirWrap = document.getElementById('os-add-subdir-wrap');
+    var addSubdirInput = document.getElementById('os-add-subdir');
+    var addProgWrap = document.getElementById('os-add-progress');
+    var addProgBar = document.getElementById('os-add-bar');
+    var addProgStatus = document.getElementById('os-add-status');
+    var addErrBox = document.getElementById('os-add-error');
+    var addSubmitBtn = document.getElementById('os-add-submit');
+
+    function toggleAddKind() {
+      if (!addZipWrap || !addFolderWrap) return;
+      var isFolder = addFolderRadio && addFolderRadio.checked;
+      addZipWrap.hidden = isFolder;
+      addFolderWrap.hidden = !isFolder;
+      if (isFolder && addZipPreview) addZipPreview.hidden = true;
+      if (addSubdirWrap) addSubdirWrap.hidden = !isFolder && addZipInput && addZipInput.files && addZipInput.files.length > 1;
+    }
+
+    if (addZipRadio) addZipRadio.addEventListener('change', toggleAddKind);
+    if (addFolderRadio) addFolderRadio.addEventListener('change', toggleAddKind);
+
+    if (openAddBtn && addDialog) {
+      openAddBtn.addEventListener('click', function () {
+        if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
+        if (addProgWrap) addProgWrap.hidden = true;
+        if (addSubmitBtn) addSubmitBtn.disabled = false;
+        if (addSubdirInput) addSubdirInput.value = '';
+        if (addSubdirWrap) addSubdirWrap.hidden = false;
+        if (addZipPreview) { addZipPreview.hidden = true; addZipPreview.innerHTML = ''; }
+        if (addZipInput) addZipInput.value = '';
+        if (addFolderInput) addFolderInput.value = '';
+        addDialog.showModal();
+      });
+    }
+
+    if (addZipInput) {
+      addZipInput.addEventListener('change', function () {
+        var files = addZipInput.files;
+        renderMultiZipPreview(addZipPreview, files);
+        if (addSubdirWrap) addSubdirWrap.hidden = !!(files && files.length > 1);
+        if (files && files.length === 1 && addSubdirInput) {
+          addSubdirInput.value = suggestSlugFromName(files[0].name);
+        }
+      });
+    }
+    if (addFolderInput) {
+      addFolderInput.addEventListener('change', function () {
+        if (addFolderInput.files && addFolderInput.files[0] && addSubdirInput) {
+          var rel = addFolderInput.files[0].webkitRelativePath || addFolderInput.files[0].name;
+          addSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
+        }
+      });
+    }
+
+    if (addForm) {
+      addForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
+        var isFolder = addFolderRadio && addFolderRadio.checked;
+        var queue = buildQueueFromInputs(isFolder, addZipInput, addFolderInput, addSubdirInput ? addSubdirInput.value : '');
+        if (queue.length === 0) {
+          if (addErrBox) {
+            addErrBox.textContent = isFolder ? (addForm.dataset.errFiles || 'Choose folder') : (addForm.dataset.errZip || 'Choose ZIP archive');
+            addErrBox.hidden = false;
+          }
+          return;
+        }
+        if (addProgWrap) addProgWrap.hidden = false;
+        if (addProgBar) addProgBar.style.width = '0%';
+        if (addSubmitBtn) addSubmitBtn.disabled = true;
+
+        uploadSubdirQueue(
+          addForm.dataset.packId || packID, queue, addForm.dataset.csrf || '',
+          addProgBar, addProgStatus, addForm.dataset.txtUploading, addForm.dataset.txtUnpacking, addForm.dataset.errNet
+        ).then(function (lastResp) {
+          if (addSubmitBtn) addSubmitBtn.disabled = false;
+          if (lastResp && lastResp.contents) {
+            contentsState = lastResp.contents;
+            selectedEntryName = queue[queue.length - 1].subdir;
+            renderContents();
+          } else {
+            loadContents();
+          }
+          if (addDialog && addDialog.open) addDialog.close();
+        }).catch(function (err) {
+          if (addSubmitBtn) addSubmitBtn.disabled = false;
+          if (addErrBox) {
+            addErrBox.textContent = err.message || (addForm.dataset.errNet || 'Network error');
+            addErrBox.hidden = false;
+          }
+        });
+      });
+    }
+  }
 })();

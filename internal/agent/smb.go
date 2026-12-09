@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -49,6 +51,24 @@ type SMBManager struct {
 	// Probe checks that a mounted share can be read. Nil uses probeDir.
 	Probe      func(path string) error
 	WriteProbe func(path string) error
+	// SupportsUTF8 reports whether the kernel can mount CIFS with iocharset=utf8 (nls_utf8).
+	// Nil uses kernelSupportsNLSUTF8.
+	SupportsUTF8 func(context.Context) bool
+}
+
+func (m *SMBManager) supportsUTF8(ctx context.Context) bool {
+	if m.SupportsUTF8 != nil {
+		return m.SupportsUTF8(ctx)
+	}
+	return kernelSupportsNLSUTF8(ctx)
+}
+
+func kernelSupportsNLSUTF8(ctx context.Context) bool {
+	if _, err := os.Stat("/sys/module/nls_utf8"); err == nil {
+		return true
+	}
+	cmd := exec.CommandContext(ctx, "modinfo", "-n", "nls_utf8")
+	return cmd.Run() == nil
 }
 
 func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpath string) error {
@@ -79,11 +99,15 @@ func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpa
 	target := filepath.Join(m.UploadRoot, key)
 	unitName := smbUnitName(target)
 	unitPath := filepath.Join(m.UnitDir, unitName)
+	utf8OK := m.supportsUTF8(ctx)
+	if !utf8OK {
+		log.Printf("oh my boot_: kernel module nls_utf8 is unavailable; mounting SMB upload %s without iocharset=utf8 (install linux-modules-extra for Cyrillic paths)", key)
+	}
 	if info, err := os.Lstat(unitPath); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("refusing to replace non-regular upload mount unit")
 		}
-		if _, err := ensureMountUnitIOCharsetUTF8(unitPath); err != nil {
+		if _, err := syncMountUnitIOCharsetUTF8(unitPath, utf8OK); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -92,7 +116,10 @@ func (m *SMBManager) EnableUpload(ctx context.Context, key, server, share, subpa
 		if err := os.MkdirAll(target, 0755); err != nil {
 			return err
 		}
-		options := "credentials=" + credPath + ",rw,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0640,dir_mode=0750,iocharset=utf8"
+		options := "credentials=" + credPath + ",rw,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0640,dir_mode=0750"
+		if utf8OK {
+			options += ",iocharset=utf8"
+		}
 		unit := "[Unit]\nDescription=oh my boot_ SMB ISO upload " + key + "\nAfter=network-online.target\nWants=network-online.target\n\n" +
 			"[Mount]\nWhat=" + source + "\nWhere=" + target + "\nType=cifs\nOptions=" + options + "\n\n" +
 			"[Install]\nWantedBy=multi-user.target\n"
@@ -182,7 +209,12 @@ func (m *SMBManager) Mount(ctx context.Context, req SMBMountRequest) error {
 	if err := writeAtomic(credPath, []byte("username="+req.Username+"\npassword="+req.Password+"\n"+optionalDomain(req.Domain)), 0600); err != nil {
 		return err
 	}
-	options := "credentials=" + credPath + ",ro,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0440,dir_mode=0550,iocharset=utf8"
+	options := "credentials=" + credPath + ",ro,nosuid,nodev,noexec,uid=" + m.ImagesUID + ",gid=" + m.ImagesGID + ",file_mode=0440,dir_mode=0550"
+	if m.supportsUTF8(ctx) {
+		options += ",iocharset=utf8"
+	} else {
+		log.Printf("oh my boot_: kernel module nls_utf8 is unavailable; mounting SMB %s without iocharset=utf8 (install linux-modules-extra for Cyrillic paths)", req.Key)
+	}
 	unit := "[Unit]\nDescription=oh my boot_ SMB ISO storage " + req.Key + "\nAfter=network-online.target\nWants=network-online.target\n\n" +
 		"[Mount]\nWhat=" + source + "\nWhere=" + target + "\nType=cifs\nOptions=" + options + "\n\n" +
 		"[Install]\nWantedBy=multi-user.target\n"
@@ -309,24 +341,28 @@ func validCredential(value string, optional bool) bool {
 	return len(value) <= 1024 && !strings.HasPrefix(value, " ") && !strings.ContainsAny(value, "\x00\r\n")
 }
 
-// EnsureIOCharsetUTF8 adds iocharset=utf8 to existing managed SMB mount unit
-// files that omit an iocharset option, then reloads systemd without unmounting
-// active shares. Active shares pick up UTF-8 on their next remount or reboot.
+// EnsureIOCharsetUTF8 synchronizes iocharset=utf8 across existing managed SMB
+// mount unit files based on kernel nls_utf8 availability, then reloads systemd
+// without unmounting active shares. When nls_utf8 is available, missing
+// iocharset=utf8 is added; when nls_utf8 is absent, iocharset=utf8 is removed
+// so shares do not fail with mount error(79) after reboot.
 func (m *SMBManager) EnsureIOCharsetUTF8(ctx context.Context) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.ensureIOCharsetUTF8Locked(ctx)
+	updated, _, err := m.ensureIOCharsetUTF8Locked(ctx)
+	return updated, err
 }
 
-func (m *SMBManager) ensureIOCharsetUTF8Locked(ctx context.Context) (int, error) {
+func (m *SMBManager) ensureIOCharsetUTF8Locked(ctx context.Context) (int, bool, error) {
 	if m.Systemctl == nil || m.UnitDir == "" || m.CredentialsDir == "" || m.MountRoot == "" {
-		return 0, nil
+		return 0, false, nil
 	}
+	utf8OK := m.supportsUTF8(ctx)
 	updated := 0
 	var problems []error
 	for _, target := range m.mountTargets() {
 		unitPath := filepath.Join(m.UnitDir, smbUnitName(target))
-		changed, err := ensureMountUnitIOCharsetUTF8(unitPath)
+		changed, err := syncMountUnitIOCharsetUTF8(unitPath, utf8OK)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", filepath.Base(unitPath), err))
 			continue
@@ -335,15 +371,18 @@ func (m *SMBManager) ensureIOCharsetUTF8Locked(ctx context.Context) (int, error)
 			updated++
 		}
 	}
+	if !utf8OK && (updated > 0 || len(m.mountTargets()) > 0) {
+		log.Printf("oh my boot_: kernel module nls_utf8 is unavailable; SMB mounts will omit iocharset=utf8 (install linux-modules-extra for Cyrillic paths)")
+	}
 	if updated > 0 {
 		if err := m.Systemctl.Run(ctx, "daemon-reload"); err != nil {
 			problems = append(problems, err)
 		}
 	}
-	return updated, errors.Join(problems...)
+	return updated, utf8OK, errors.Join(problems...)
 }
 
-func ensureMountUnitIOCharsetUTF8(unitPath string) (bool, error) {
+func syncMountUnitIOCharsetUTF8(unitPath string, wantUTF8 bool) (bool, error) {
 	data, err := os.ReadFile(unitPath)
 	if err != nil {
 		return false, err
@@ -361,22 +400,41 @@ func ensureMountUnitIOCharsetUTF8(unitPath string) (bool, error) {
 			continue
 		}
 		opts := strings.TrimSpace(strings.TrimPrefix(line, "Options="))
-		hasCharset := false
-		for _, part := range strings.Split(opts, ",") {
-			if strings.HasPrefix(strings.TrimSpace(part), "iocharset=") {
-				hasCharset = true
-				break
+		if wantUTF8 {
+			hasCharset := false
+			for _, part := range strings.Split(opts, ",") {
+				if strings.HasPrefix(strings.TrimSpace(part), "iocharset=") {
+					hasCharset = true
+					break
+				}
+			}
+			if hasCharset {
+				return false, nil
+			}
+			if opts == "" {
+				lines[i] = "Options=iocharset=utf8"
+			} else {
+				lines[i] = "Options=" + opts + ",iocharset=utf8"
+			}
+			changed = true
+			break
+		}
+		// Kernel lacks nls_utf8: strip iocharset=utf8 so remounts/reboots succeed.
+		parts := strings.Split(opts, ",")
+		kept := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if strings.EqualFold(strings.TrimSpace(part), "iocharset=utf8") {
+				changed = true
+				continue
+			}
+			if strings.TrimSpace(part) != "" {
+				kept = append(kept, part)
 			}
 		}
-		if hasCharset {
+		if !changed {
 			return false, nil
 		}
-		if opts == "" {
-			lines[i] = "Options=iocharset=utf8"
-		} else {
-			lines[i] = "Options=" + opts + ",iocharset=utf8"
-		}
-		changed = true
+		lines[i] = "Options=" + strings.Join(kept, ",")
 		break
 	}
 	if !changed {

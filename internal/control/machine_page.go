@@ -270,7 +270,7 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 	for _, e := range httpEvents {
 		if e.Kind == "hello" {
 			text := "Машина сообщила о себе"
-			if manufacturer, product, version, serial, _, ok := helloDetails(e); ok {
+			if manufacturer, product, version, _, serial, _, ok := helloDetails(e); ok {
 				raw := strings.TrimSpace(strings.Join([]string{manufacturer, product}, " "))
 				if version != "" && !strings.EqualFold(version, product) {
 					raw = strings.TrimSpace(raw + " (" + version + ")")
@@ -287,6 +287,36 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 			if q, err := url.ParseQuery(rawQ); err == nil {
 				if packs := strings.TrimSpace(q.Get("packs")); packs != "" {
 					steps = append(steps, machineStep{At: e.At, Stage: "WinPE", Text: "Подобраны драйверы ОС", Raw: packs})
+				}
+			}
+			continue
+		}
+		if e.Kind == "os_drivers_run" {
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				pack := strings.TrimSpace(q.Get("pack"))
+				status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				code := strings.TrimSpace(q.Get("code"))
+				if pack != "" {
+					step := machineStep{At: e.At, Stage: "WinPE"}
+					switch status {
+					case "ok":
+						step.Text = "Драйверы ОС установлены"
+						step.Raw = pack + " · OK"
+					case "missing":
+						step.Text = "Папка драйверов ОС не найдена"
+						step.Raw = pack
+						step.Failed = true
+					default:
+						step.Text = "Ошибка установки драйверов ОС"
+						if code != "" {
+							step.Raw = pack + " · exit " + code
+						} else {
+							step.Raw = pack
+						}
+						step.Failed = true
+					}
+					steps = append(steps, step)
 				}
 			}
 			continue
@@ -319,6 +349,66 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 				step.localBootMode = "expired"
 			}
 			steps = append(steps, step)
+			continue
+		}
+		if e.Kind == "software" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
+			if fileProblem(e) != "" {
+				installCompleteSteps = append(installCompleteSteps, machineStep{
+					At:     e.At,
+					Stage:  "ПО",
+					Text:   "Ошибка загрузки файла ПО",
+					Raw:    fileName(e.Path),
+					Failed: true,
+				})
+			}
+			continue
+		}
+		if e.Kind == "software_run" {
+			recordIP(e.At, ip)
+			recordSeen(e.At)
+			_, rawQ, _ := strings.Cut(e.Path, "?")
+			if q, err := url.ParseQuery(rawQ); err == nil {
+				slug := strings.TrimSpace(q.Get("slug"))
+				label := strings.TrimSpace(q.Get("name"))
+				if label == "" {
+					label = slug
+				}
+				status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				code := strings.TrimSpace(q.Get("code"))
+				if label != "" {
+					step := machineStep{
+						At:         e.At,
+						Stage:      "ПО",
+						installKey: installCompleteInstallationKey(e.Path),
+					}
+					switch status {
+					case "installed":
+						step.Text = "Пакет ПО установлен"
+						if code != "" {
+							step.Raw = label + " · exit " + code
+						} else {
+							step.Raw = label
+						}
+					case "copied":
+						step.Text = "Файлы ПО скопированы"
+						step.Raw = label
+					case "staged_for_user":
+						step.Text = "ПО подготовлено для входа"
+						step.Raw = label
+					default:
+						step.Text = "Ошибка установки ПО"
+						if code != "" {
+							step.Raw = label + " · exit " + code
+						} else {
+							step.Raw = label
+						}
+						step.Failed = true
+					}
+					installCompleteSteps = append(installCompleteSteps, step)
+				}
+			}
 			continue
 		}
 		if e.Kind == "install_complete" {
@@ -458,7 +548,7 @@ func buildMachineSessionsForMAC(httpEvents []boot.Event, dhcp []agent.DHCPEvent,
 					continue
 				}
 				for _, st := range sessions[i].Steps {
-					if st.installKey == cs.installKey && !st.installComplete {
+					if st.installKey == cs.installKey && !st.installComplete && st.Stage != "ПО" {
 						target = i
 						break
 					}
@@ -663,27 +753,102 @@ func filterDHCPByMAC(dhcp []agent.DHCPEvent, mac string) []agent.DHCPEvent {
 	return out
 }
 
-// machinePage shows one machine: where its boots stopped and every step of
-// the selected attempt.
-func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+// filterDHCPNearHTTPEvents restricts DHCP events on a shared MAC to a ±20 min
+// window around this machine's own HTTP events so leases from other physical
+// machines sharing the same USB-Ethernet adapter do not pollute the timeline.
+func filterDHCPNearHTTPEvents(dhcp []agent.DHCPEvent, httpEvents []boot.Event) []agent.DHCPEvent {
+	if len(httpEvents) == 0 {
+		return nil
+	}
+	const window = 20 * time.Minute
+	var out []agent.DHCPEvent
+	for _, d := range dhcp {
+		for _, h := range httpEvents {
+			diff := d.At.Sub(h.At)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= window {
+				out = append(out, d)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// machineByMACPage resolves a MAC link (from DHCP logs or /now) to the matching
+// machine card, a filtered /machines list when the MAC is shared, or a
+// temporary MAC-only view when the MAC is not yet in the book.
+func (s *Server) machineByMACPage(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mac")))
+	if mac == "" {
+		mac = strings.ToLower(strings.TrimSpace(r.PostFormValue("mac")))
+	}
 	if !macAddress.MatchString(mac) {
 		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
 		return
 	}
+	if matches, ok := s.findMachinesByMAC(r.Context(), mac); ok {
+		if len(matches) == 1 {
+			q := r.URL.Query()
+			q.Del("mac")
+			target := fmt.Sprintf("/events/machines/%d", matches[0].ID)
+			if enc := q.Encode(); enc != "" {
+				target += "?" + enc
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
+			return
+		}
+		if len(matches) > 1 {
+			http.Redirect(w, r, "/machines?q="+url.QueryEscape(mac), http.StatusSeeOther)
+			return
+		}
+	}
+	s.renderMachinePage(w, r, nil, mac)
+}
+
+// machinePage shows one machine by its numeric ID: where its boots stopped and
+// every step of the selected attempt.
+func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	s.renderMachinePage(w, r, &machine, machine.MAC)
+}
+
+func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, knownMachine *MachineInfo, mac string) {
 	data := pageData{Info: requestInfo(r), MACFilter: mac, Message: r.URL.Query().Get("message"), Error: pageError(r), Form: pageForm(r)}
+	machineKey := "mac:" + mac
+	sharedMAC := false
+	if knownMachine != nil {
+		machineKey = knownMachine.EffectiveKey()
+		sharedMAC = knownMachine.SharedMACCount > 1
+	}
 	marks, aiPolicy, localBootOK := s.loadLocalBootContext(r.Context())
 	if localBootOK {
-		st := buildMachineLocalBootState(mac, marks, aiPolicy, time.Now())
+		st := buildMachineLocalBootState(machineKey, marks, aiPolicy, time.Now())
 		data.MachineLocalBoot = &st
 	}
 	var httpEvents []boot.Event
 	if s.Boot == nil {
 		data.EventError = "Служба Boot недоступна"
-	} else if v, err := s.Boot.EventsPaged(r.Context(), 500, nil, 0, mac); err != nil {
+	} else if v, err := s.Boot.EventsPagedByKey(r.Context(), 500, nil, 0, machineKey); err != nil {
 		data.EventError = "Журнал временно недоступен"
 	} else {
 		httpEvents = v
+		if len(httpEvents) == 0 && boot.IsHardwareMachineKey(machineKey) && !sharedMAC && mac != "" {
+			if legacy, err := s.Boot.EventsPaged(r.Context(), 500, nil, 0, mac); err == nil {
+				httpEvents = legacy
+			}
+		}
 	}
 	var dhcp []agent.DHCPEvent
 	if s.Agent == nil {
@@ -702,6 +867,9 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 	}
 	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
 	macDHCP := filterDHCPByMAC(resolvedDHCP, mac)
+	if sharedMAC {
+		macDHCP = filterDHCPNearHTTPEvents(macDHCP, httpEvents)
+	}
 	rows := machineRowsWith(httpEvents, macDHCP, install, names, now)
 	if len(rows) > 0 {
 		transfers := s.bootTransfers(r.Context())
@@ -712,9 +880,19 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		attachActiveSMBSessions(rows, rawSMB, httpEvents, now)
 	}
 	detectDHCPFlood(rows, macDHCP, now)
-	book := s.machineBook(r.Context(), rows, httpEvents)
+	allMachines, hasBook := s.machineBookList(r.Context(), rows, httpEvents)
 	rules := s.macRules(r.Context())
-	describeMachines(rows, book, rules)
+	if hasBook {
+		bookMap := make(map[string]MachineInfo, len(allMachines))
+		for _, m := range allMachines {
+			if _, exists := bookMap[m.MAC]; !exists {
+				bookMap[m.MAC] = m
+			}
+		}
+		describeMachines(rows, bookMap, rules)
+	} else {
+		describeMachines(rows, nil, rules)
+	}
 	var matchedRow *machineRow
 	for _, row := range rows {
 		if row.MAC == mac {
@@ -724,9 +902,19 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if book != nil {
-		info, known := book[mac]
-		if !known {
+	if hasBook || knownMachine != nil {
+		var info MachineInfo
+		known := false
+		if knownMachine != nil {
+			info = *knownMachine
+			known = true
+			for _, m := range allMachines {
+				if m.ID == knownMachine.ID {
+					info = m
+					break
+				}
+			}
+		} else {
 			info = MachineInfo{MAC: mac, Rule: rules.match(mac)}
 		}
 		defaultDriver := ""
@@ -745,14 +933,27 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 		data.Machine = card
 	}
 	if s.Boot != nil {
-		if rep, err := s.Boot.LatestInstallReport(r.Context(), mac); err == nil {
+		if rep, err := s.Boot.LatestInstallReport(r.Context(), machineKey); err == nil {
 			data.MachineInstallReport = rep
+			if data.Machine != nil && data.Machine.Hardware.IsEmpty() && rep != nil && !rep.Detail.Hardware.IsEmpty() {
+				hw := *rep.Detail.Hardware
+				at := rep.CreatedAt
+				data.Machine.Hardware = &hw
+				data.Machine.HardwareOS = rep.OSKind
+				data.Machine.HardwareAt = &at
+			}
 		}
 		if data.MachineInstallReport != nil {
-			if list, err := s.Boot.ListInstallReports(r.Context(), mac); err == nil {
+			if list, err := s.Boot.ListInstallReports(r.Context(), machineKey); err == nil {
 				data.MachineInstallReports = list
 			}
 		}
+	}
+	attnPolicy := s.machineAttentionPolicy(r.Context())
+	data.AttentionPolicy = attnPolicy
+	if data.Machine != nil {
+		lang := normalizeLanguage(data.Info.User.Language)
+		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, attnPolicy, lang)
 	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
@@ -779,6 +980,7 @@ type machineCard struct {
 	ActiveHTTP     *activeHTTPTransfer
 	DHCPFlood      bool
 	DHCPFloodCount int
+	Attention      MachineAttentionState
 }
 
 // cleanMachineText trims a field typed into the machine form and checks its
@@ -810,10 +1012,15 @@ func parseMachineEdit(r *http.Request) (MachineEdit, bool) {
 
 // machineEdit stores a machine's name, note and maker or model override.
 func (s *Server) machineEdit(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found {
+		http.NotFound(w, r)
 		return
 	}
 	edit, valid := parseMachineEdit(r)
@@ -821,34 +1028,39 @@ func (s *Server) machineEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Слишком длинный текст или недопустимые символы", http.StatusBadRequest)
 		return
 	}
-	if err := book.EditMachine(r.Context(), mac, edit); err != nil {
+	if err := book.EditMachine(r.Context(), id, edit); err != nil {
 		http.Error(w, "Не удалось сохранить машину", http.StatusServiceUnavailable)
 		return
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", mac)
-	msg := fmt.Sprintf("Машина %s сохранена", mac)
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", machine.MAC)
+	msg := fmt.Sprintf("Машина %s сохранена", machine.MAC)
 	if edit.Name != "" {
-		msg = fmt.Sprintf("Машина «%s» (%s) сохранена", edit.Name, mac)
+		msg = fmt.Sprintf("Машина «%s» (%s) сохранена", edit.Name, machine.MAC)
 	}
-	http.Redirect(w, r, "/events/machines/"+mac+"?message="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/events/machines/%d?message=%s", id, url.QueryEscape(msg)), http.StatusSeeOther)
 }
 
 // machineDelete removes a machine from the book.
 func (s *Server) machineDelete(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
-	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), mac) })
-	result, message := driverMutationResult(saved, err, fmt.Sprintf("Машина %s удалена из списка", mac))
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, mac)
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), id) })
+	result, message := driverMutationResult(saved, err, fmt.Sprintf("Машина %s удалена из списка", machine.MAC))
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, machine.MAC)
 	if !saved {
 		http.Error(w, "Не удалось удалить машину", http.StatusServiceUnavailable)
 		return
 	}
-	s.bookCache.forget(mac)
+	s.bookCache.forget(machine.EffectiveKey())
 	http.Redirect(w, r, "/events?message="+url.QueryEscape(message), http.StatusSeeOther)
 }
 
@@ -873,27 +1085,33 @@ type machineInstallReportPayload struct {
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
 	HasSetupErr      bool                     `json:"has_setup_err"`
+	Hardware         *machineHardwareView     `json:"hardware,omitempty"`
 	Detail           boot.InstallReportDetail `json:"detail"`
 }
 
 // machineInstallReportByID returns a single saved OS installation report as
 // JSON for switching between historical reports inside the machine dialog.
 func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
-	if !macAddress.MatchString(mac) {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	machineID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || machineID <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	reportID, err := strconv.ParseInt(r.PathValue("report_id"), 10, 64)
+	if err != nil || reportID <= 0 {
 		http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), machineID)
+	if !found {
+		http.NotFound(w, r)
 		return
 	}
 	if s.Boot == nil {
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
 	}
-	rep, err := s.Boot.InstallReportByID(r.Context(), mac, id)
+	rep, err := s.Boot.InstallReportByID(r.Context(), machine.EffectiveKey(), reportID)
 	if err != nil {
 		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
 		return
@@ -901,6 +1119,10 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 	if rep == nil {
 		http.NotFound(w, r)
 		return
+	}
+	lang := langRU
+	if rc, ok := r.Context().Value(ctxKey{}).(requestContext); ok {
+		lang = normalizeLanguage(rc.User.Language)
 	}
 	payload := machineInstallReportPayload{
 		ID:               rep.ID,
@@ -910,8 +1132,9 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		Hostname:         rep.Hostname,
 		Serial:           rep.Serial,
 		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
-		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
+		DownloadURL:      fmt.Sprintf("/events/machines/%d/install-report.json?id=%d", machineID, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
+		Hardware:         buildHardwareView(rep.Detail.Hardware, lang, s.machineAttentionPolicy(r.Context()).EffectiveBatteryWearThresholdPct()),
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -922,9 +1145,14 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 // machineInstallReportJSON downloads a structured OS installation report
 // (latest by default, or specific ?id=N) for a machine as a formatted JSON attachment.
 func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
-	if !macAddress.MatchString(mac) {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	machineID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || machineID <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), machineID)
+	if !found {
+		http.NotFound(w, r)
 		return
 	}
 	if s.Boot == nil {
@@ -933,7 +1161,6 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 	}
 	var (
 		rep      *boot.InstallReportRecord
-		err      error
 		reportID int64
 	)
 	if rawID := strings.TrimSpace(r.URL.Query().Get("id")); rawID != "" {
@@ -942,9 +1169,9 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 			http.Error(w, "Неверный идентификатор отчёта", http.StatusBadRequest)
 			return
 		}
-		rep, err = s.Boot.InstallReportByID(r.Context(), mac, reportID)
+		rep, err = s.Boot.InstallReportByID(r.Context(), machine.EffectiveKey(), reportID)
 	} else {
-		rep, err = s.Boot.LatestInstallReport(r.Context(), mac)
+		rep, err = s.Boot.LatestInstallReport(r.Context(), machine.EffectiveKey())
 	}
 	if err != nil {
 		http.Error(w, "Не удалось загрузить отчёт об установке", http.StatusServiceUnavailable)
@@ -960,9 +1187,9 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out = append(out, '\n')
-	filename := "omb-install-report-" + strings.ReplaceAll(mac, ":", "-") + ".json"
+	filename := "omb-install-report-" + strings.ReplaceAll(machine.MAC, ":", "-") + ".json"
 	if reportID > 0 {
-		filename = fmt.Sprintf("omb-install-report-%s-%d.json", strings.ReplaceAll(mac, ":", "-"), reportID)
+		filename = fmt.Sprintf("omb-install-report-%s-%d.json", strings.ReplaceAll(machine.MAC, ":", "-"), reportID)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

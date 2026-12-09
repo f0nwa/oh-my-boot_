@@ -7,7 +7,7 @@ summary: Connecting SMB and NFS, downloading ISOs from URLs, SHA-256 indexing, m
 keywords: [storages, smb, nfs, sftp, file server, migration, rescan, maintenance, drain, ISO upload, URL, SHA-256]
 ---
 
-All ISO image sources are managed under [System → Storages](/storages). The same page shows detailed local disk usage across ISOs, `boot.wim`, Ubuntu sources, answer files, and USB archives (without double-counting deduplicated driver WIMs).
+All ISO image sources are managed under [System → Storages](/storages). The same page shows detailed local disk usage across ISOs, `boot.wim`, Ubuntu sources, answer files, OS drivers, and software packages (without double-counting deduplicated driver WIMs).
 
 ## Storage types
 
@@ -45,16 +45,36 @@ An administrator can move any ISO image from one storage to another without recr
 2. OMB checks free space, write access on the target storage, and confirms no active WinPE SMB sessions are reading the image.
 3. The file streams to a temporary `.part` file preserving its relative path, renames atomically, `omb-control` transactionally rebinds `windows_profiles`, `ubuntu_sources`, `image_names`, and `image_inspections`, `omb-agent` remounts active loop mounts, and the source file is then removed.
 
-## Local file server (SMB `[iso]` and SFTPv3)
+## Local file server (SMB `[iso]` / `[os-drivers]` / `[software]` and SFTPv3)
 
-For convenient uploading of large images (Windows, Strelec, Ubuntu) from admin workstations straight into `/var/lib/omb/images/iso`, OMB includes a local file server. Enable it from the `☰` menu on the local storage row in `/storages`:
+For convenient uploading of large images (Windows, Strelec, Ubuntu), unpacked target Windows OS drivers, and software packages from admin workstations straight onto the server, OMB includes a local file server. Enable it from the `☰` menu on the local storage row in `/storages`:
 
-- **Samba share `[iso]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombwinpe]`, which is restricted to the PXE subnet.
-- **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb/images/iso`, blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
+- **Samba shares `[iso]`, `[os-drivers]`, and `[software]`:** managed via `/etc/omb/samba-usermap.conf` (`omb-fs-<id>` accounts). Strictly isolated from the boot-only RO share `[ombwinpe]`, which is restricted to the PXE subnet.
+- **Built-in SFTPv3 (`:2022`, configurable in `1024–65535`):** runs inside `omb-control`, strictly jailed to `/var/lib/omb/images/iso` (root `/`) and the virtual `/os-drivers` directory (`/var/lib/omb/os-drivers`), blocks `../` traversal, symlinks, and junk uploads (`.DS_Store`, `._*`, `Thumbs.db`).
+
+### Protocols, ports, and directories
+
+| Protocol | Port (TCP) | Purpose | Address / directory |
+| --- | --- | --- | --- |
+| **SMB (Samba)** | `445` | ISO images (`/var/lib/omb/images/iso`) | `\\<server>\iso` (Windows) · `smb://<server>/iso` (macOS / Linux) |
+| **SMB (Samba)** | `445` | OS drivers (`/var/lib/omb/os-drivers`) | `\\<server>\os-drivers` (Windows) · `smb://<server>/os-drivers` (macOS / Linux) |
+| **SMB (Samba)** | `445` | Software & files (`/var/lib/omb/software`) | `\\<server>\software` (Windows) · `smb://<server>/software` (macOS / Linux) |
+| **SFTPv3** | `2022` (configurable in `1024–65535`) | ISO images (`/var/lib/omb/images/iso`) | `sftp://<login>@<server>:2022/` (root `/`) |
+| **SFTPv3** | `2022` (configurable in `1024–65535`) | OS drivers (`/var/lib/omb/os-drivers`) | `sftp://<login>@<server>:2022/os-drivers` |
 
 Administrators grant per-user permissions (`none` / `ro` / `rw`) on [System → Users](/users). Each permitted user sets their own separate file-access password (12+ characters) in [Account](/account), which also displays ready-to-copy connection addresses for Windows, macOS, and Linux.
 
 SFTP accepts up to 16 concurrent connections. If you reach the limit, close idle sessions or reduce your client’s number of parallel connections. For SFTP uploads, leave at least 512 MiB of free disk space in addition to the size of the file.
+
+## Relocating OMB data to another disk
+
+If the system disk is small, heavy OMB directories (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) can be moved to a separate mounted disk (e.g. `/data/omb`) via persistent systemd bind-mount units:
+
+1. Partition, format, and mount the new disk via `/etc/fstab` (for example, at `/data`).
+2. Relocate data in either way:
+   - **Via Web UI:** once a mounted disk with enough free space is detected, a **“Relocate data…”** button automatically appears in the **Server local disk** card header on [Storages](/storages). Select the disk, confirm stopping services with the administrator password, and wait for the page to reload automatically.
+   - **Via CLI:** run `sudo omb relocate-data /data/omb` (check status with `omb relocate-data --status`).
+3. After relocation, the disk card shows both filesystems (the OMB data disk and the `/` system disk). Previous files are kept as a backup; once you verify everything works, remove them with **“Delete old backup…”** in the Web UI or `sudo omb relocate-data --cleanup-old`.
 
 ## Maintenance mode and Drain
 

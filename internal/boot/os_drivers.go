@@ -16,6 +16,7 @@ const (
 	OSDriversModeManual = "manual"
 
 	maxCachedHelloIdentities = 4096
+	helloIdentityTTL         = 2 * time.Hour
 )
 
 // OSDriverPackPolicy describes one OS driver pack synced from omb-control.
@@ -39,12 +40,14 @@ type OSDriversPolicy struct {
 	Installations map[int64]OSDriversInstallationPolicy `json:"installations,omitempty"`
 }
 
-// HelloIdentity caches the most recent SMBIOS manufacturer/product/version/serial reported via /boot/hello.
+// HelloIdentity caches the most recent SMBIOS manufacturer/product/version/serial/uuid reported via /boot/hello.
 type HelloIdentity struct {
 	Manufacturer string
 	Product      string
 	Version      string
 	Serial       string
+	UUID         string
+	MachineKey   string
 	SeenAt       time.Time
 }
 
@@ -120,16 +123,18 @@ func (m *OSDriversManager) Update(p OSDriversPolicy) error {
 	return nil
 }
 
-// RecordHello caches a client's SMBIOS manufacturer/product/version/serial from /boot/hello.
-func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, version, serial string) {
+// RecordHello caches a client's SMBIOS manufacturer/product/version/serial/uuid from /boot/hello.
+func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, version, serial, uuid string) {
 	if m == nil {
 		return
 	}
-	manufacturer = cleanSMBIOSValue(manufacturer)
-	product = cleanSMBIOSValue(product)
-	version = cleanSMBIOSValue(version)
-	serial = cleanSMBIOSValue(serial)
-	if manufacturer == "" && product == "" && version == "" && serial == "" {
+	manufacturer = CleanSMBIOSValue(manufacturer)
+	product = CleanSMBIOSValue(product)
+	version = CleanSMBIOSValue(version)
+	serial = CleanSMBIOSValue(serial)
+	normUUID := NormalizeSMBIOSUUID(uuid)
+	machineKey := ComputeMachineKey(normUUID, serial, mac)
+	if manufacturer == "" && product == "" && version == "" && serial == "" && normUUID == "" && machineKey == "" {
 		return
 	}
 	id := HelloIdentity{
@@ -137,6 +142,8 @@ func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, v
 		Product:      product,
 		Version:      version,
 		Serial:       serial,
+		UUID:         normUUID,
+		MachineKey:   machineKey,
 		SeenAt:       time.Now().UTC(),
 	}
 	ip := clientIPKey(remoteAddr)
@@ -154,6 +161,31 @@ func (m *OSDriversManager) RecordHello(mac, remoteAddr, manufacturer, product, v
 	if ip != "" {
 		m.helloByIP[ip] = id
 	}
+}
+
+// ResolveIdentity returns the freshest cached /boot/hello identity for a client,
+// preferring IP match over MAC match so two machines sharing a USB-Ethernet MAC
+// resolve independently when on distinct IPs.
+func (m *OSDriversManager) ResolveIdentity(mac, remoteAddr string) (HelloIdentity, bool) {
+	if m == nil {
+		return HelloIdentity{}, false
+	}
+	cutoff := time.Now().UTC().Add(-helloIdentityTTL)
+	ip := clientIPKey(remoteAddr)
+	normMAC, hasMAC := NormalizeMAC(mac)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if ip != "" {
+		if id, ok := m.helloByIP[ip]; ok && !id.SeenAt.Before(cutoff) {
+			return id, true
+		}
+	}
+	if hasMAC {
+		if id, ok := m.helloByMAC[normMAC]; ok && !id.SeenAt.Before(cutoff) {
+			return id, true
+		}
+	}
+	return HelloIdentity{}, false
 }
 
 // LookupHello returns the cached SMBIOS identity for mac or remoteAddr.
@@ -375,12 +407,7 @@ func WinPEOSDriverPaths(slugs []string) []string {
 }
 
 func cleanSMBIOSValue(v string) string {
-	v = strings.TrimSpace(v)
-	switch strings.ToLower(v) {
-	case "", "to be filled by o.e.m.", "default string", "system serial number", "system product name", "system manufacturer", "system version", "not specified", "none", "0", "00000000-0000-0000-0000-000000000000":
-		return ""
-	}
-	return v
+	return CleanSMBIOSValue(v)
 }
 
 func hardwareCandidates(manufacturer, product, version string) []string {

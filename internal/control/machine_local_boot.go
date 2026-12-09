@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,8 +50,8 @@ func localBootShowsMenu(mode string) bool {
 	return mode == "menu_key" || mode == "expired"
 }
 
-func buildMachineLocalBootState(mac string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, now time.Time) machineLocalBootState {
-	norm := strings.ToLower(strings.TrimSpace(mac))
+func buildMachineLocalBootState(machineKey string, marks map[string]boot.LocalBootMark, policy boot.AfterInstallPolicy, now time.Time) machineLocalBootState {
+	norm, _ := boot.NormalizeMachineKey(machineKey)
 	mark, hasMark := marks[norm]
 	gate := policy.ResolveGate(mark, hasMark, now)
 	st := machineLocalBootState{
@@ -104,42 +105,54 @@ func (s *Server) loadLocalBootContext(ctx context.Context) (map[string]boot.Loca
 	}
 	marks := make(map[string]boot.LocalBootMark, len(list))
 	for _, m := range list {
-		marks[strings.ToLower(strings.TrimSpace(m.MAC))] = m
+		key := m.MachineKey
+		if key == "" && m.MAC != "" {
+			key = "mac:" + strings.ToLower(strings.TrimSpace(m.MAC))
+		}
+		if norm, ok := boot.NormalizeMachineKey(key); ok {
+			marks[norm] = m
+		}
 	}
 	return marks, pol, true
 }
 
 func (s *Server) machineLocalBoot(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
-	if !macAddress.MatchString(mac) {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if !found {
+		http.NotFound(w, r)
 		return
 	}
 	if s.Boot == nil {
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
 	}
+	key := machine.EffectiveKey()
 	info := requestInfo(r)
 	action := strings.TrimSpace(r.PostFormValue("action"))
 	var message string
 	switch action {
 	case "set":
-		if err := s.Boot.SetLocalBootMark(r.Context(), mac, info.User.Username); err != nil {
+		if err := s.Boot.SetLocalBootMark(r.Context(), key, machine.MAC, info.User.Username); err != nil {
 			http.Error(w, "Не удалось сохранить пометку загрузки с диска", http.StatusServiceUnavailable)
 			return
 		}
-		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.local_boot.set", "ok", mac)
+		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.local_boot.set", "ok", machine.MAC)
 		message = "Машина будет загружаться с диска"
 	case "clear":
-		if err := s.Boot.ClearLocalBootMark(r.Context(), mac); err != nil {
+		if err := s.Boot.ClearLocalBootMark(r.Context(), key); err != nil {
 			http.Error(w, "Не удалось снять пометку загрузки с диска", http.StatusServiceUnavailable)
 			return
 		}
-		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.local_boot.clear", "ok", mac)
+		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.local_boot.clear", "ok", machine.MAC)
 		message = "Машине возвращено меню загрузки"
 	default:
 		http.Error(w, "Недопустимое действие", http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/events/machines/%s?message=%s", mac, url.QueryEscape(message)), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/events/machines/%d?message=%s", id, url.QueryEscape(message)), http.StatusSeeOther)
 }

@@ -272,6 +272,13 @@
   const status = byID("status");
   const cardStatus = byID("card-status");
   const confirm = byID("confirm");
+  const consoleBox = byID("console");
+  const logBody = byID("log");
+  const logBadge = byID("log-badge");
+  const logCount = byID("log-count");
+  const logToggle = byID("log-toggle");
+  const logCopy = byID("log-copy");
+  const showLastBtn = byID("show-last");
   const csrf = form.elements.csrf.value;
   let state = { state: "idle" };
   let pending = false;
@@ -280,6 +287,14 @@
   let reloadPending = false;
   let observedInstall = "";
   let generation = 0;
+  let logID = "";
+  let logOffset = 0;
+  let logLines = [];
+  let logFetching = false;
+  let logCollapsed = false;
+  let showLastLog = false;
+  let reconnectLine = null;
+  let pollTimer = null;
   const rejectionReasons = ["invalid_archive", "verification_failed", "too_large"];
   const maxArchiveBytes = 1024 ** 3;
 
@@ -302,6 +317,160 @@
     return "v" + version.replace("~dev.", "-dev.");
   }
 
+  function resetLogView() {
+    logID = "";
+    logOffset = 0;
+    logLines = [];
+    reconnectLine = null;
+    if (logBody) logBody.textContent = "";
+    updateLogMeta();
+  }
+
+  function appendLogElement(ts, kind, text) {
+    if (!logBody) return;
+    const row = document.createElement("div");
+    row.className = "omb-update-line" +
+      (kind === "phase" ? " omb-update-line-phase"
+        : kind === "err" ? " omb-update-line-err"
+        : kind === "ok" ? " omb-update-line-ok"
+        : kind === "dim" ? " omb-update-line-dim"
+        : "");
+    const tsSpan = document.createElement("span");
+    tsSpan.className = "omb-update-line-ts";
+    tsSpan.textContent = ts || "";
+    const textSpan = document.createElement("span");
+    textSpan.textContent = kind === "phase" ? "▸ " + text : text;
+    row.appendChild(tsSpan);
+    row.appendChild(textSpan);
+    logBody.appendChild(row);
+    return row;
+  }
+
+  function setReconnectLine(visible) {
+    if (!logBody) return;
+    if (visible) {
+      if (!reconnectLine) {
+        const atBottom = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight < 36;
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        reconnectLine = appendLogElement(ts, "dim", label("reconnect") || "");
+        if (atBottom) logBody.scrollTop = logBody.scrollHeight;
+      }
+      return;
+    }
+    if (reconnectLine) {
+      reconnectLine.remove();
+      reconnectLine = null;
+    }
+  }
+
+  function updateLogMeta() {
+    if (logCount) {
+      logCount.textContent = logLines.length > 0 ? (logLines.length + " " + (label("log-lines") || "")) : "";
+    }
+    if (logCopy) {
+      logCopy.disabled = logLines.length === 0;
+    }
+    if (logBadge) {
+      let badgeKey = "";
+      let badgeCls = "pill";
+      if (state.state === "checking" || state.state === "installing") {
+        badgeKey = "log-running";
+        badgeCls = "pill pill-accent";
+      } else if (state.state === "installed" || state.state === "ready") {
+        badgeKey = "log-done";
+        badgeCls = "pill pill-ok";
+      } else if (state.state === "rolled_back") {
+        badgeKey = "log-rolled-back";
+        badgeCls = "pill pill-bad";
+      } else if (["rejected", "failed", "recovery_required"].includes(state.state)) {
+        badgeKey = "log-error";
+        badgeCls = "pill pill-bad";
+      }
+      logBadge.hidden = !badgeKey;
+      if (badgeKey) {
+        logBadge.className = badgeCls;
+        logBadge.textContent = label(badgeKey) || "";
+      }
+    }
+    if (consoleBox && logBody && logToggle) {
+      consoleBox.classList.toggle("is-collapsed", logCollapsed);
+      logBody.hidden = logCollapsed;
+      logToggle.setAttribute("aria-expanded", logCollapsed ? "false" : "true");
+      logToggle.textContent = label(logCollapsed ? "log-expand" : "log-collapse") || "";
+    }
+  }
+
+  async function fetchLog() {
+    if (logFetching || !dialog.open || !consoleBox) return;
+    const expectedID = state.id || "";
+    const serverBytes = state.log_bytes || 0;
+    if (expectedID && expectedID !== logID && logID !== "") {
+      resetLogView();
+    }
+    if (serverBytes === 0 && logLines.length === 0 && state.state !== "checking" && state.state !== "installing") {
+      return;
+    }
+    if (serverBytes > 0 && serverBytes <= logOffset && expectedID === logID) {
+      return;
+    }
+    logFetching = true;
+    try {
+      const res = await fetch("/api/system/update/log?offset=" + encodeURIComponent(String(logOffset)), {
+        headers: { Accept: "application/json" },
+        redirect: "error"
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data.next_offset !== "number") return;
+      if (data.reset || (data.id && logID && data.id !== logID)) {
+        resetLogView();
+      }
+      if (data.id) logID = data.id;
+      if (data.chunk) {
+        setReconnectLine(false);
+        const atBottom = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight < 36;
+        const parts = data.chunk.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          const raw = parts[i];
+          if (!raw) continue;
+          const firstTab = raw.indexOf("\t");
+          const secondTab = firstTab >= 0 ? raw.indexOf("\t", firstTab + 1) : -1;
+          let ts = "", kind = "info", text = raw;
+          if (firstTab >= 0 && secondTab >= 0) {
+            ts = raw.slice(0, firstTab);
+            kind = raw.slice(firstTab + 1, secondTab);
+            text = raw.slice(secondTab + 1);
+          }
+          logLines.push({ ts, kind, text });
+          appendLogElement(ts, kind, text);
+        }
+        if (atBottom && !logCollapsed) {
+          logBody.scrollTop = logBody.scrollHeight;
+        }
+      }
+      logOffset = data.next_offset;
+      updateLogMeta();
+      if (data.next_offset < data.size) {
+        window.setTimeout(fetchLog, 50);
+      }
+    } catch {
+      // Ignore transient log poll errors during omb-control restart.
+    } finally {
+      logFetching = false;
+    }
+  }
+
+  function schedulePoll() {
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    const active = state.state === "checking" || state.state === "installing";
+    const interval = dialog.open && active ? 1000 : 2500;
+    pollTimer = window.setTimeout(refresh, interval);
+  }
+
   function render(reconnecting = false) {
     const installing = state.state === "installing";
     const active = state.state === "checking" || installing;
@@ -311,6 +480,11 @@
     const recover = state.state === "recovery_required";
     const release = state.release || {};
     const message = changeMessage(state, reconnecting);
+    const hasLog = logLines.length > 0 || (state.log_bytes || 0) > 0;
+    const autoConsole = active || ready || recover || completed ||
+      ["rejected", "failed", "rolled_back"].includes(state.state);
+    const showConsole = Boolean(consoleBox) && ((autoConsole && (active || hasLog)) || (showLastLog && hasLog));
+
     cardStatus.hidden = state.state === "idle" || state.state === "installed";
     if (!cardStatus.hidden && cardStatus.textContent !== message) cardStatus.textContent = message;
     if (status.textContent !== message) status.textContent = message;
@@ -326,6 +500,15 @@
     install.disabled = pending || !ready;
     byID("background").hidden = !installing;
     byID("recovery").hidden = !recover;
+    if (consoleBox) {
+      consoleBox.hidden = !showConsole;
+      dialog.classList.toggle("has-console", showConsole);
+      setReconnectLine(reconnecting && showConsole);
+      updateLogMeta();
+    }
+    if (showLastBtn) {
+      showLastBtn.hidden = form.hidden || showConsole || !hasLog;
+    }
     if (ready && release.current && release.target) {
       byID("transition").textContent = displayVersion(release.current) + " → " + displayVersion(release.target) +
         " · " + release.channel;
@@ -352,7 +535,10 @@
   }
 
   async function refresh() {
-    if (pending || polling || document.hidden || reloadPending) return;
+    if (pending || polling || document.hidden || reloadPending) {
+      schedulePoll();
+      return;
+    }
     polling = true;
     const expected = generation;
     try {
@@ -376,10 +562,12 @@
       }
       state = next;
       render();
+      if (dialog.open) fetchLog();
     } catch {
       if (state.state === "installing") render(true);
     } finally {
       polling = false;
+      schedulePoll();
     }
   }
 
@@ -387,6 +575,11 @@
     const prior = state;
     generation++;
     pending = true;
+    if (path === "/system/update/upload") {
+      resetLogView();
+      logCollapsed = false;
+      showLastLog = false;
+    }
     state = { ...state, state: optimisticState };
     render();
     try {
@@ -400,11 +593,14 @@
       pending = false;
       if (state.state === "unavailable" && prior.state === "ready") state = prior;
       render();
+      if (dialog.open) fetchLog();
       if (state.state === "installing") refresh();
+      else schedulePoll();
     }
   }
 
   trigger.addEventListener("click", () => {
+    showLastLog = false;
     dialog.showModal();
     render();
     if (form.hidden) byID("title").focus();
@@ -412,9 +608,51 @@
   });
   dialog.addEventListener("close", () => {
     observedInstall = "";
+    showLastLog = false;
     if (reloadPending) window.location.reload();
     else render();
   });
+  if (logToggle) {
+    logToggle.addEventListener("click", () => {
+      logCollapsed = !logCollapsed;
+      updateLogMeta();
+      if (!logCollapsed && logBody) {
+        logBody.scrollTop = logBody.scrollHeight;
+      }
+    });
+  }
+  if (logCopy) {
+    logCopy.addEventListener("click", () => {
+      if (logLines.length === 0) return;
+      const text = logLines.map((l) => (l.ts ? l.ts + " " : "") + l.text).join("\n");
+      const done = () => {
+        logCopy.textContent = label("log-copied") || "";
+        window.setTimeout(() => {
+          logCopy.textContent = label("log-copy") || "";
+        }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch {}
+        ta.remove();
+        done();
+      }
+    });
+  }
+  if (showLastBtn) {
+    showLastBtn.addEventListener("click", () => {
+      showLastLog = true;
+      logCollapsed = false;
+      render();
+      fetchLog();
+    });
+  }
   file.addEventListener("change", () => {
     file.setCustomValidity("");
     render();
@@ -449,7 +687,6 @@
     byID("title").focus();
   });
   document.addEventListener("visibilitychange", refresh);
-  window.setInterval(refresh, 2500);
   refresh();
 })();
 
@@ -459,6 +696,8 @@
   var form = document.getElementById("web-port-form");
   var stepForm = document.getElementById("web-port-step-form");
   var stepWait = document.getElementById("web-port-step-wait");
+  var stepReady = document.getElementById("web-port-step-ready");
+  var stepRollback = document.getElementById("web-port-step-rollback");
   var input = document.getElementById("web-port-input");
   var preview = document.getElementById("web-port-preview");
   var errBox = document.getElementById("web-port-error");
@@ -466,21 +705,46 @@
   var waitBadge = document.getElementById("web-port-wait-badge");
   var waitURL = document.getElementById("web-port-wait-url");
   var waitGo = document.getElementById("web-port-wait-go");
+  var readyBadge = document.getElementById("web-port-ready-badge");
+  var readyURL = document.getElementById("web-port-ready-url");
+  var readyGo = document.getElementById("web-port-ready-go");
+  var rollbackBadge = document.getElementById("web-port-rollback-badge");
+  var rollbackTarget = document.getElementById("web-port-rollback-target");
+  var rollbackRetry = document.getElementById("web-port-rollback-retry");
   if (!form || !input || !submitBtn) return;
 
   var currentPort = parseInt(form.getAttribute("data-current-port") || "0", 10);
-  var host = form.getAttribute("data-host") || window.location.hostname;
+  var host = window.location.hostname || form.getAttribute("data-host") || "";
   var reserved = { 8080: true, 445: true, 2022: true, 5432: true };
   var presets = dlg.querySelectorAll("[data-port-preset]");
+  var countdownTimer = null;
+  var probeStartTimer = null;
   var probeTimer = null;
+  var probeAbort = null;
 
   function isValidPort(p) {
     if (!Number.isInteger(p) || reserved[p]) return false;
     return p === 443 || (p >= 1024 && p <= 65535);
   }
 
+  function formatHostForURL(h) {
+    if (!h) return "";
+    if (h.indexOf(":") !== -1 && h.charAt(0) !== "[") {
+      return "[" + h + "]";
+    }
+    return h;
+  }
+
   function formatURL(p) {
-    return p === 443 ? "https://" + host : "https://" + host + ":" + p;
+    var h = formatHostForURL(host);
+    return p === 443 ? "https://" + h : "https://" + h + ":" + p;
+  }
+
+  function showStep(name) {
+    if (stepForm) stepForm.hidden = name !== "form";
+    if (stepWait) stepWait.hidden = name !== "wait";
+    if (stepReady) stepReady.hidden = name !== "ready";
+    if (stepRollback) stepRollback.hidden = name !== "rollback";
   }
 
   function syncUI() {
@@ -499,17 +763,32 @@
     });
   }
 
+  function stopCountdown() {
+    if (countdownTimer) {
+      window.clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
   function stopProbe() {
+    stopCountdown();
+    if (probeStartTimer) {
+      window.clearTimeout(probeStartTimer);
+      probeStartTimer = null;
+    }
     if (probeTimer) {
       window.clearInterval(probeTimer);
       probeTimer = null;
+    }
+    if (probeAbort) {
+      try { probeAbort.abort(); } catch (e) {}
+      probeAbort = null;
     }
   }
 
   function openDialog() {
     stopProbe();
-    if (stepForm) stepForm.hidden = false;
-    if (stepWait) stepWait.hidden = true;
+    showStep("form");
     if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
     input.value = String(currentPort);
     syncUI();
@@ -526,6 +805,28 @@
       dlg.close();
     });
   });
+
+  dlg.addEventListener("close", stopProbe);
+  window.addEventListener("pagehide", stopProbe);
+
+  if (waitGo) {
+    waitGo.addEventListener("click", function (e) {
+      if (waitGo.getAttribute("aria-disabled") === "true") {
+        e.preventDefault();
+      }
+    });
+  }
+
+  if (rollbackRetry) {
+    rollbackRetry.addEventListener("click", function () {
+      stopProbe();
+      showStep("form");
+      if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
+      syncUI();
+      input.focus();
+      input.select();
+    });
+  }
 
   presets.forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -568,26 +869,93 @@
         return data;
       });
     }).then(function (data) {
-      var targetURL = data.url || formatURL(parseInt(input.value, 10));
+      stopProbe();
+      var oldPort = data.old_port || currentPort;
       var targetPort = data.port || parseInt(input.value, 10);
-      if (stepForm) stepForm.hidden = true;
-      if (stepWait) stepWait.hidden = false;
-      if (waitBadge) waitBadge.textContent = ":" + targetPort;
-      if (waitURL) waitURL.textContent = targetURL;
-      if (waitGo) waitGo.setAttribute("href", targetURL + "/system");
+      var targetURL = host ? formatURL(targetPort) : (data.url || formatURL(targetPort));
+      var targetSystemURL = targetURL + "/system";
 
-      var attempts = 0;
-      probeTimer = window.setInterval(function () {
-        attempts++;
-        if (attempts > 18) {
+      if (waitBadge) waitBadge.textContent = ":" + oldPort + " → :" + targetPort;
+      if (waitURL) waitURL.textContent = targetURL;
+      if (waitGo) {
+        waitGo.setAttribute("href", targetSystemURL);
+        waitGo.setAttribute("aria-disabled", "true");
+        waitGo.classList.add("is-disabled");
+      }
+      if (readyBadge) readyBadge.textContent = ":" + targetPort;
+      if (readyURL) readyURL.textContent = targetURL;
+      if (readyGo) readyGo.setAttribute("href", targetSystemURL);
+      if (rollbackBadge) rollbackBadge.textContent = ":" + oldPort;
+      if (rollbackTarget) rollbackTarget.textContent = ":" + targetPort;
+
+      showStep("wait");
+
+      var labelReady = (waitGo && waitGo.getAttribute("data-label-ready")) || "";
+      var secUnit = (waitGo && waitGo.getAttribute("data-sec-unit")) || "s";
+      var remaining = 3;
+      if (waitGo && labelReady) {
+        waitGo.textContent = labelReady + " (" + remaining + " " + secUnit + ")";
+      }
+      countdownTimer = window.setInterval(function () {
+        remaining--;
+        if (remaining > 0) {
+          if (waitGo && labelReady) {
+            waitGo.textContent = labelReady + " (" + remaining + " " + secUnit + ")";
+          }
+          return;
+        }
+        stopCountdown();
+        if (stepRollback && !stepRollback.hidden) return;
+        showStep("ready");
+      }, 1000);
+
+      // Same-origin rollback detector: never makes cross-port fetch (which CSP
+      // default-src 'self' and self-signed TLS reject). Instead polls the old
+      // origin after restart to detect if omb-agent rolled back to oldPort.
+      var startedAt = Date.now();
+      var sawDown = false;
+      var probeInFlight = false;
+
+      function probeOldOrigin() {
+        var elapsed = Date.now() - startedAt;
+        if (elapsed >= 26000) {
           stopProbe();
           return;
         }
-        fetch(targetURL + "/login", { mode: "no-cors", cache: "no-store" }).then(function () {
-          stopProbe();
-          window.location.href = targetURL + "/system";
-        }).catch(function () {});
-      }, 1500);
+        if (probeInFlight) return;
+        probeInFlight = true;
+
+        var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        probeAbort = ctrl;
+        var abortTimer = ctrl ? window.setTimeout(function () {
+          try { ctrl.abort(); } catch (e) {}
+        }, 1800) : null;
+
+        fetch("/login", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(function (resp) {
+          if (abortTimer) window.clearTimeout(abortTimer);
+          probeInFlight = false;
+          if (probeAbort === ctrl) probeAbort = null;
+          if (resp && resp.ok && (sawDown || (Date.now() - startedAt) >= 5000)) {
+            stopProbe();
+            showStep("rollback");
+          }
+        }).catch(function () {
+          if (abortTimer) window.clearTimeout(abortTimer);
+          probeInFlight = false;
+          if (probeAbort === ctrl) probeAbort = null;
+          sawDown = true;
+        });
+      }
+
+      probeStartTimer = window.setTimeout(function () {
+        probeOldOrigin();
+        probeTimer = window.setInterval(probeOldOrigin, 1500);
+      }, 2000);
     }).catch(function (err) {
       if (errBox) {
         errBox.textContent = err && err.message ? err.message : (form.getAttribute("data-msg-network") || "");

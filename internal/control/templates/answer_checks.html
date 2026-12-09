@@ -6,7 +6,7 @@
 <div class="answer-check-list">{{range $sum.Visible}}<div class="answer-check-item">
 {{if ne .SHA256 $.SHA256}}<span class="dot dot-accent"></span>{{else}}<span class="dot {{if eq .Result "success"}}dot-ok{{else}}dot-error{{end}}"></span>{{end}}
 <span class="answer-check-item-text">{{if .ProfileTitle}}{{.ProfileTitle}}{{else}}{{t .Label}}{{end}}</span>
-<small class="answer-meta">{{if .ProfileTitle}}{{t .Label}} · {{end}}{{.Author}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Local.Format "2006-01-02 15:04 MST"}}</time></small>
+<small class="answer-meta">{{if .ProfileTitle}}{{t .Label}} · {{end}}{{.Author}} · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.CreatedAt.Local.Format "02.01.2006 15:04 MST"}}">{{.CreatedAt.Local.Format "02.01.2006 15:04"}}</time></small>
 </div>{{end}}</div>
 <button type="button" class="answer-check-history" data-answer-history data-check-kind="{{.Kind}}" data-check-id="{{.ID}}" data-check-title="{{.Title}}" data-check-sha="{{.SHA256}}">{{if gt $sum.MoreCount 0}}{{t "ещё"}} {{$sum.MoreCount}}{{else}}{{t "История"}}{{end}}</button>
 {{else}}<span class="muted">{{t "Не проверено"}}</span>{{end}}

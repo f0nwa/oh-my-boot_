@@ -260,9 +260,9 @@ func (a *App) style(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-func (a *App) white(s string) string     { return a.style("1;97", s) }
+func (a *App) bold(s string) string      { return a.style("1", s) }
 func (a *App) dim(s string) string       { return a.style("2", s) }
-func (a *App) muted(s string) string     { return a.style("37", s) }
+func (a *App) muted(s string) string     { return a.style("2", s) }
 func (a *App) amber(s string) string     { return a.style("33", s) }
 func (a *App) amberBold(s string) string { return a.style("1;33", s) }
 func (a *App) green(s string) string     { return a.style("32", s) }
@@ -272,7 +272,7 @@ func (a *App) cyan(s string) string      { return a.style("36", s) }
 // PrintHeader renders the Variant 1 «oh my boot_» banner with subtitle.
 func (a *App) PrintHeader(subtitle string) {
 	fmt.Fprintf(a.out(), "%s%s  %s\n%s\n",
-		a.white("oh my boot"),
+		a.bold("oh my boot"),
 		a.amberBold("_"),
 		a.dim(subtitle),
 		a.dim(ruleLine),

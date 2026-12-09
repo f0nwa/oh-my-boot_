@@ -122,14 +122,14 @@ func TestAfterInstallSyncPushesPolicyAndMarksToBoot(t *testing.T) {
 		t.Fatalf("policy not synced: %+v", got)
 	}
 
-	if err := client.SetLocalBootMark(context.Background(), "52:54:00:aa:bb:cc", "admin"); err != nil {
+	if err := client.SetLocalBootMark(context.Background(), "mac:52:54:00:aa:bb:cc", "52:54:00:aa:bb:cc", "admin"); err != nil {
 		t.Fatalf("SetLocalBootMark: %v", err)
 	}
 	marks, err := client.LocalBootMarks(context.Background())
 	if err != nil || len(marks) != 1 || marks[0].MAC != "52:54:00:aa:bb:cc" || marks[0].SetBy != "admin" {
 		t.Fatalf("LocalBootMarks: %+v err=%v", marks, err)
 	}
-	if err := client.ClearLocalBootMark(context.Background(), "52:54:00:aa:bb:cc"); err != nil {
+	if err := client.ClearLocalBootMark(context.Background(), "mac:52:54:00:aa:bb:cc"); err != nil {
 		t.Fatalf("ClearLocalBootMark: %v", err)
 	}
 	marks, err = client.LocalBootMarks(context.Background())

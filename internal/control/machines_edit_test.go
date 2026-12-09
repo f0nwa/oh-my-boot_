@@ -46,10 +46,10 @@ func TestAddMachineByHand(t *testing.T) {
 		t.Fatalf("add: %d %s", res.Code, res.Body)
 	}
 	loc := res.Header().Get("Location")
-	if !strings.HasPrefix(loc, "/machines?") || !strings.Contains(loc, "sort=name") || !strings.HasSuffix(loc, "#m-bc:24:11:aa:bb:01") {
+	if !strings.HasPrefix(loc, "/machines?") || !strings.Contains(loc, "sort=name") {
 		t.Fatalf("location=%q", loc)
 	}
-	m, ok := store.machines["bc:24:11:aa:bb:01"]
+	m, ok := store.machines["mac:bc:24:11:aa:bb:01"]
 	if !ok || !m.Manual || m.Name != "Бухгалтерия-3" || m.Model() != "ThinkPad T14" || m.Note != "ждёт установки" || m.FirstSeen.IsZero() {
 		t.Fatalf("stored %+v", m)
 	}
@@ -57,12 +57,12 @@ func TestAddMachineByHand(t *testing.T) {
 		t.Fatalf("audit=%v", store.audits)
 	}
 	page := libraryGet(t, s, "/machines")
-	if !strings.Contains(page, "ещё не загружалась") || !strings.Contains(page, `id="m-bc:24:11:aa:bb:01"`) {
+	if !strings.Contains(page, "ещё не загружалась") || !strings.Contains(page, `id="m-4"`) {
 		t.Fatalf("manual machine not marked: %s", page)
 	}
 	// The first boot clears the mark.
 	_ = store.SeeMachines(context.Background(), []MachineSeen{{MAC: "bc:24:11:aa:bb:01", IP: "10.30.0.50", Firmware: "UEFI", At: time.Now()}})
-	if store.machines["bc:24:11:aa:bb:01"].Manual {
+	if store.machines["mac:bc:24:11:aa:bb:01"].Manual {
 		t.Fatal("still manual after booting")
 	}
 }
@@ -76,7 +76,7 @@ func TestAddMachineRejectsBadAndDuplicateMACs(t *testing.T) {
 	}
 	res = menuPost(t, s, "/machines", url.Values{"mac": {"3C-52-82-01-02-03"}})
 	body := res.Body.String()
-	if res.Code != http.StatusConflict || !strings.Contains(body, "Такой MAC уже есть в списке") || !strings.Contains(body, `href="/events/machines/3c:52:82:01:02:03">Открыть машину`) {
+	if res.Code != http.StatusConflict || !strings.Contains(body, "Такой MAC уже есть в списке") || !strings.Contains(body, `href="/events/machines/3">Открыть машину`) {
 		t.Fatalf("duplicate: %d %s", res.Code, body)
 	}
 	if store.machines["3c:52:82:01:02:03"].Name != "" || len(store.audits) != 0 {
@@ -91,27 +91,27 @@ func TestEditMachineFromTheTable(t *testing.T) {
 	store := operatorBook()
 	s := &Server{Store: store}
 	mac := "3c:52:82:01:02:03"
-	res := menuPost(t, s, "/machines/"+mac, url.Values{"name": {"hr-laptop"}, "manufacturer": {"HP"}, "product": {"EliteBook 840 G8"}, "note": {"отдел кадров"}, "q": {"hp"}, "sort": {"ip"}})
+	res := menuPost(t, s, "/machines/3", url.Values{"name": {"hr-laptop"}, "manufacturer": {"HP"}, "product": {"EliteBook 840 G8"}, "note": {"отдел кадров"}, "q": {"hp"}, "sort": {"ip"}})
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("edit: %d %s", res.Code, res.Body)
 	}
 	loc, _ := url.Parse(res.Header().Get("Location"))
-	if loc.Path != "/machines" || loc.Query().Get("q") != "hp" || loc.Query().Get("sort") != "ip" || loc.Query().Get("message") == "" || loc.Fragment != "m-"+mac {
+	if loc.Path != "/machines" || loc.Query().Get("q") != "hp" || loc.Query().Get("sort") != "ip" || loc.Query().Get("message") == "" || loc.Fragment != "m-3" {
 		t.Fatalf("location=%q", res.Header().Get("Location"))
 	}
 	if m := store.machines[mac]; m.Name != "hr-laptop" || m.Note != "отдел кадров" || m.Serial != "5CG1234XYZ" {
 		t.Fatalf("stored %+v", m)
 	}
-	if len(store.audits) != 1 || store.audits[0] != "machine.edit ok "+mac {
+	if len(store.audits) != 1 || store.audits[0] != "machine.edit ok 3" {
 		t.Fatalf("audit=%v", store.audits)
 	}
 	// A return address is only ever this page.
-	res = menuPost(t, s, "/machines/"+mac, url.Values{"name": {"x"}, "q": {"//evil.example"}, "sort": {"../../x"}})
+	res = menuPost(t, s, "/machines/3", url.Values{"name": {"x"}, "q": {"//evil.example"}, "sort": {"../../x"}})
 	if loc := res.Header().Get("Location"); !strings.HasPrefix(loc, "/machines?") || strings.Contains(loc, "sort=") {
 		t.Fatalf("location=%q", loc)
 	}
-	if res := menuPost(t, s, "/machines/not-a-mac", url.Values{"name": {"x"}}); res.Code != http.StatusBadRequest {
-		t.Fatalf("bad mac: %d", res.Code)
+	if res := menuPost(t, s, "/machines/not-a-id", url.Values{"name": {"x"}}); res.Code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", res.Code)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestMachineTableRights(t *testing.T) {
 	store := machinesFixture() // observer
 	s := &Server{Store: store}
 	page := libraryGet(t, s, "/machines")
-	if strings.Contains(page, `method="post" action="/machines"`) || strings.Contains(page, `action="/machines/bc:24:11:52:02:37"`) || strings.Contains(page, "/delete") || strings.Contains(page, "machines.js") {
+	if strings.Contains(page, `method="post" action="/machines"`) || strings.Contains(page, `action="/machines/1"`) || strings.Contains(page, "/delete") || strings.Contains(page, "machines.js") {
 		t.Fatal("observer sees edit forms")
 	}
 	if res := menuPost(t, s, "/machines", url.Values{"mac": {"bc:24:11:aa:bb:01"}}); res.Code != http.StatusForbidden {
@@ -130,7 +130,7 @@ func TestMachineTableRights(t *testing.T) {
 	if !strings.Contains(page, `method="post" action="/machines"`) || !strings.Contains(page, `id="machine-edit-form"`) || !strings.Contains(page, `data-mac="bc:24:11:52:02:37"`) || strings.Contains(page, "/delete") || strings.Contains(page, `id="machine-delete-form"`) {
 		t.Fatal("operator forms wrong")
 	}
-	if res := menuPost(t, s, "/machines/bc:24:11:52:02:37/delete", url.Values{}); res.Code != http.StatusForbidden {
+	if res := menuPost(t, s, "/machines/1/delete", url.Values{}); res.Code != http.StatusForbidden {
 		t.Fatalf("operator delete: %d", res.Code)
 	}
 	store.user.Role = "admin"
@@ -138,11 +138,11 @@ func TestMachineTableRights(t *testing.T) {
 	if !strings.Contains(page, `id="machine-delete-form"`) {
 		t.Fatal("admin has no delete")
 	}
-	res := menuPost(t, s, "/machines/bc:24:11:52:02:37/delete", url.Values{"q": {"vm"}})
+	res := menuPost(t, s, "/machines/1/delete", url.Values{"q": {"vm"}})
 	if res.Code != http.StatusSeeOther || !strings.HasPrefix(res.Header().Get("Location"), "/machines?") || !strings.Contains(res.Header().Get("Location"), "q=vm") {
 		t.Fatalf("admin delete: %d %q", res.Code, res.Header().Get("Location"))
 	}
-	if _, ok := store.machines["bc:24:11:52:02:37"]; ok || store.audits[len(store.audits)-1] != "machine.delete ok bc:24:11:52:02:37" {
+	if _, ok := store.machines["bc:24:11:52:02:37"]; ok || store.audits[len(store.audits)-1] != "machine.delete ok 1" {
 		t.Fatalf("not deleted: %v", store.audits)
 	}
 }

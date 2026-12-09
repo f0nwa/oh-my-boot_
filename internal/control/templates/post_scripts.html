@@ -16,17 +16,17 @@
 {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
 <div class="toolbar">
+  <form method="get" action="/scripts" class="search search-form" data-ps-search>
+    {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
+    <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, описанию, тексту…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
+    <span class="search-spinner" aria-hidden="true"></span>
+  </form>
   <div class="filters" id="post-scripts-filters">
     <a href="/scripts{{if $p.Query}}?q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "all"}} class="active"{{end}}>{{t "Все"}} <span class="mono">{{$p.TotalAll}}</span></a>
     <a href="/scripts?show=windows{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "windows"}} class="active"{{end}}>Windows <span class="mono">{{$p.TotalWindows}}</span></a>
     <a href="/scripts?show=ubuntu{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "ubuntu"}} class="active"{{end}}>Ubuntu <span class="mono">{{$p.TotalUbuntu}}</span></a>
     <a href="/scripts?show=outdated{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "outdated"}} class="active"{{end}}>{{t "Есть обновления"}} <span class="mono">{{$p.TotalOutdated}}</span></a>
   </div>
-  <form method="get" action="/scripts" class="search search-form" data-ps-search>
-    {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
-    <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, описанию, тексту…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
-    <span class="search-spinner" aria-hidden="true"></span>
-  </form>
 </div>
 
 <div id="post-scripts-table-area">
@@ -39,7 +39,8 @@
         <th class="col-mid">{{t "ОС / Тип"}}</th>
         <th class="col-mid">{{t "Этап"}}</th>
         <th class="col-mid">{{t "Где используется"}}</th>
-        <th class="col-mid">{{t "Обновлён"}}</th>
+        <th class="col-mid">{{t "Создан"}}</th>
+        <th class="col-mid">{{t "Изменён"}}</th>
         <th class="col-right">{{t "Действия"}}</th>
       </tr>
     </thead>
@@ -66,7 +67,8 @@
           <span class="muted">{{t "Не используется"}}</span>
           {{end}}
         </td>
-        <td class="col-mid nowrap mono">{{.UpdatedAtText}}</td>
+        <td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .CreatedAt "Actor" .Author "EmptyDash" false)}}</td>
+        <td class="col-mid nowrap answer-time-cell">{{template "answer_file_stamp" (dict "At" .EditedAt "Actor" .UpdatedBy "EmptyDash" true)}}</td>
         <td class="col-right">
           <div class="row-actions-group">
             {{if and $p.CanEdit .OutdatedCount}}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -546,7 +547,8 @@ func HandlerWithUbuntuISO(next http.Handler, manager UbuntuISOAPI) http.Handler 
 			return
 		}
 		if err := rebinder.Rebind(r.Context(), req); err != nil {
-			http.Error(w, "Ubuntu ISO rebind failed", http.StatusServiceUnavailable)
+			log.Printf("ubuntu-iso rebind %d: %v", req.ID, err)
+			http.Error(w, "Ubuntu ISO rebind failed: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

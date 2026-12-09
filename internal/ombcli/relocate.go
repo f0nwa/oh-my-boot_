@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -27,7 +29,7 @@ const minRelocateMarginBytes uint64 = 512 << 20 // 512 MiB
 
 // RelocateData moves OMB's four heavy data directories (iso, tftp, drivers, uefica-usb)
 // to another mounted disk via systemd bind-mounts, or reports/cleans up previous state.
-func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
+func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) (retErr error) {
 	statePath := a.resolve(localstorage.DefaultDataRootStatePath)
 
 	if opts.Status {
@@ -110,7 +112,7 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 	}
 
 	a.PrintHeader(a.t("перенос каталога данных", "relocate data directory"))
-	a.printKV(a.t("Целевой каталог:", "Target directory:"), a.white(targetDir))
+	a.printKV(a.t("Целевой каталог:", "Target directory:"), a.bold(targetDir))
 	a.printKV(a.t("Раздел:", "Mount point:"), fmt.Sprintf("%s (%s)", mountPoint, mountEntry.FSType))
 	a.printKV(a.t("Объём данных:", "Data size:"), fmt.Sprintf("%.2f GiB (%d %s)", float64(totalBytes)/(1<<30), totalFiles, a.t("файлов", "files")))
 	a.printKV(a.t("Свободно на диске:", "Available space:"), fmt.Sprintf("%.2f GiB", float64(freeBytes)/(1<<30)))
@@ -127,6 +129,32 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 	}
 
 	// Remember which optional services were active before stopping.
+	statusPath := filepath.Join(a.stateDir(), "relocate-status.json")
+	startedAt := a.now().UTC()
+	_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+		State:     "running",
+		TargetDir: targetDir,
+		StartedAt: startedAt,
+	})
+	defer func() {
+		if retErr != nil {
+			_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+				State:      "error",
+				TargetDir:  targetDir,
+				Error:      retErr.Error(),
+				StartedAt:  startedAt,
+				FinishedAt: a.now().UTC(),
+			})
+			return
+		}
+		_ = localstorage.SaveRelocateStatus(statusPath, localstorage.RelocateStatus{
+			State:      "ok",
+			TargetDir:  targetDir,
+			StartedAt:  startedAt,
+			FinishedAt: a.now().UTC(),
+		})
+	}()
+
 	wasDnsmasq := a.isServiceActive(ctx, "omb-dnsmasq.service")
 	wasSMBD := a.isServiceActive(ctx, "smbd.service")
 
@@ -154,28 +182,48 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 		}
 	}
 
-	// Copy the 4 directories into targetDir.
+	// Recalculate exact file count and size after services are stopped so
+	// concurrent writes before user confirmation do not cause false mismatches.
+	totalBytes = 0
+	totalFiles = 0
+	for _, b := range localstorage.CoreDataBindings {
+		bytesN, filesN, err := dirStats(a.resolve(b.Target))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			restartServices()
+			return fmt.Errorf("measure %s: %w", b.Target, err)
+		}
+		totalBytes += bytesN
+		totalFiles += filesN
+	}
+
+	// Copy the core directories into targetDir.
 	if err := os.MkdirAll(resolvedTarget, 0o755); err != nil {
 		restartServices()
 		return fmt.Errorf("create target dir: %w", err)
 	}
+	_ = os.Chmod(resolvedTarget, 0o755)
 	var copiedBytes uint64
 	var copiedFiles int64
 	for _, b := range localstorage.CoreDataBindings {
 		src := a.resolve(b.Target)
 		dst := filepath.Join(resolvedTarget, b.Key)
 		if err := os.MkdirAll(dst, b.Mode.Perm()); err != nil {
+			_ = os.RemoveAll(resolvedTarget)
 			restartServices()
 			return fmt.Errorf("prepare %s: %w", dst, err)
 		}
 		if _, err := os.Stat(src); err == nil {
-			if err := copyTree(src, dst); err != nil {
+			if err := copyTreeWithChown(src, dst, defaultLchown); err != nil {
+				_ = os.RemoveAll(resolvedTarget)
 				restartServices()
 				return fmt.Errorf("copy %s -> %s: %w", b.Target, dst, err)
 			}
+		} else {
+			applyBindingOwnership(dst, b)
 		}
 		bBytes, bFiles, err := dirStats(dst)
 		if err != nil {
+			_ = os.RemoveAll(resolvedTarget)
 			restartServices()
 			return fmt.Errorf("verify %s: %w", dst, err)
 		}
@@ -183,6 +231,7 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) error {
 		copiedFiles += bFiles
 	}
 	if copiedFiles != totalFiles || copiedBytes != totalBytes {
+		_ = os.RemoveAll(resolvedTarget)
 		restartServices()
 		return fmt.Errorf("copy verification mismatch: got %d files (%d bytes), expected %d files (%d bytes)", copiedFiles, copiedBytes, totalFiles, totalBytes)
 	}
@@ -345,7 +394,7 @@ func (a *App) relocateStatus(ctx context.Context, statePath string) error {
 		a.printKV(a.t("Каталог данных:", "Data directory:"), a.t("системный диск (по умолчанию)", "system disk (default)"))
 		return nil
 	}
-	a.printKV(a.t("Каталог данных:", "Data directory:"), a.white(st.DataDir))
+	a.printKV(a.t("Каталог данных:", "Data directory:"), a.bold(st.DataDir))
 	if st.MountPoint != "" {
 		a.printKV(a.t("Раздел:", "Mount point:"), fmt.Sprintf("%s (%s)", st.MountPoint, st.FSType))
 	}
@@ -450,7 +499,52 @@ func dirStats(root string) (uint64, int64, error) {
 	return total, files, err
 }
 
+func defaultLchown(path string, uid, gid int) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	return os.Lchown(path, uid, gid)
+}
+
+func applyBindingOwnership(dir string, b localstorage.DataBinding) {
+	if os.Geteuid() == 0 {
+		uid, gid := -1, -1
+		if b.Owner != "" {
+			if u, err := user.Lookup(b.Owner); err == nil {
+				if parsed, err := strconv.Atoi(u.Uid); err == nil {
+					uid = parsed
+				}
+			}
+		}
+		if b.Group != "" {
+			if g, err := user.LookupGroup(b.Group); err == nil {
+				if parsed, err := strconv.Atoi(g.Gid); err == nil {
+					gid = parsed
+				}
+			}
+		}
+		if uid >= 0 || gid >= 0 {
+			_ = os.Lchown(dir, uid, gid)
+		}
+	}
+	_ = os.Chmod(dir, b.Mode)
+}
+
 func copyTree(srcRoot, dstRoot string) error {
+	return copyTreeWithChown(srcRoot, dstRoot, defaultLchown)
+}
+
+func copyTreeWithChown(srcRoot, dstRoot string, lchownFn func(path string, uid, gid int) error) error {
+	preserveOwner := func(dst string, info fs.FileInfo) error {
+		if lchownFn == nil {
+			return nil
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil
+		}
+		return lchownFn(dst, int(st.Uid), int(st.Gid))
+	}
 	return filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -468,6 +562,10 @@ func copyTree(srcRoot, dstRoot string) error {
 			if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
 				return err
 			}
+			// chown must run before chmod so setgid/setuid bits are not cleared.
+			if err := preserveOwner(dst, info); err != nil {
+				return err
+			}
 			return os.Chmod(dst, info.Mode())
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -475,7 +573,10 @@ func copyTree(srcRoot, dstRoot string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(target, dst)
+			if err := os.Symlink(target, dst); err != nil {
+				return err
+			}
+			return preserveOwner(dst, info)
 		}
 		if !info.Mode().IsRegular() {
 			return nil
@@ -494,6 +595,12 @@ func copyTree(srcRoot, dstRoot string) error {
 			return err
 		}
 		if err := out.Close(); err != nil {
+			return err
+		}
+		if err := preserveOwner(dst, info); err != nil {
+			return err
+		}
+		if err := os.Chmod(dst, info.Mode()); err != nil {
 			return err
 		}
 		return os.Chtimes(dst, info.ModTime(), info.ModTime())

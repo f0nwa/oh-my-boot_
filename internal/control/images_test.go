@@ -125,6 +125,9 @@ func (f *fakeImagesAPI) GetMigration(context.Context, string) (*images.Migration
 func (f *fakeImagesAPI) CancelMigration(context.Context, string) error {
 	return f.err
 }
+func (f *fakeImagesAPI) FailMigration(context.Context, string, string) error {
+	return f.err
+}
 func (f *fakeImagesAPI) CommitDeleteSource(context.Context, string) error {
 	return f.err
 }

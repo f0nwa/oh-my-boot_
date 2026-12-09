@@ -221,10 +221,14 @@ func (m *SMBManager) RecoverMounts(ctx context.Context) ([]string, error) {
 	}
 	var actions []string
 	var problems []error
-	if updated, err := m.ensureIOCharsetUTF8Locked(ctx); err != nil {
+	if updated, utf8OK, err := m.ensureIOCharsetUTF8Locked(ctx); err != nil {
 		problems = append(problems, err)
 	} else if updated > 0 {
-		actions = append(actions, fmt.Sprintf("added iocharset=utf8 to %d SMB mount unit(s)", updated))
+		if utf8OK {
+			actions = append(actions, fmt.Sprintf("added iocharset=utf8 to %d SMB mount unit(s)", updated))
+		} else {
+			actions = append(actions, fmt.Sprintf("removed iocharset=utf8 from %d SMB mount unit(s) (nls_utf8 unavailable)", updated))
+		}
 	}
 	creds, err := filepath.Glob(filepath.Join(m.CredentialsDir, "*.cred"))
 	if err != nil {

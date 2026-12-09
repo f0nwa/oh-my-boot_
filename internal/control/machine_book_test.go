@@ -14,7 +14,15 @@ import (
 type bookStore struct {
 	authOnlyStore
 	machines map[string]MachineInfo
+	nextID   int64
 	audits   []string
+}
+
+func (b *bookStore) ensureID(m *MachineInfo) {
+	if m.ID <= 0 {
+		b.nextID++
+		m.ID = b.nextID
+	}
 }
 
 func (b *bookStore) Audit(_ context.Context, _ int64, action, result, detail string) error {
@@ -24,7 +32,11 @@ func (b *bookStore) Audit(_ context.Context, _ int64, action, result, detail str
 
 func (b *bookStore) Machines(context.Context) ([]MachineInfo, error) {
 	var out []MachineInfo
-	for _, m := range b.machines {
+	for k, m := range b.machines {
+		if m.ID <= 0 {
+			b.ensureID(&m)
+			b.machines[k] = m
+		}
 		out = append(out, m)
 	}
 	return out, nil
@@ -32,33 +44,49 @@ func (b *bookStore) Machines(context.Context) ([]MachineInfo, error) {
 
 func (b *bookStore) SeeMachines(_ context.Context, seen []MachineSeen) error {
 	for _, s := range seen {
-		m, ok := b.machines[s.MAC]
+		key := s.effectiveKey()
+		m, ok := b.machines[key]
 		if !ok {
-			m = MachineInfo{MAC: s.MAC, FirstSeen: s.At}
+			m, ok = b.machines[s.MAC]
 		}
+		if !ok {
+			m = MachineInfo{MachineKey: key, MAC: s.MAC, FirstSeen: s.At}
+			b.ensureID(&m)
+		}
+		m.MachineKey = key
+		m.MAC = s.MAC
 		m.LastSeen, m.LastIP, m.Firmware, m.Manual = s.At, s.IP, s.Firmware, false
 		if !s.DetectedAt.IsZero() && (m.DetectedAt == nil || s.DetectedAt.After(*m.DetectedAt)) {
 			at := s.DetectedAt
 			m.Manufacturer, m.Product, m.Serial, m.UUID, m.DetectedAt = s.Manufacturer, s.Product, s.Serial, s.UUID, &at
 		}
-		b.machines[s.MAC] = m
+		delete(b.machines, s.MAC)
+		b.machines[key] = m
 	}
 	return nil
 }
 
-func (b *bookStore) EditMachine(_ context.Context, mac string, e MachineEdit) error {
-	m := b.machines[mac]
-	m.MAC, m.Name, m.Note, m.ManufacturerOverride, m.ProductOverride = mac, e.Name, e.Note, e.Manufacturer, e.Product
-	b.machines[mac] = m
+func (b *bookStore) EditMachine(_ context.Context, id int64, e MachineEdit) error {
+	for k, m := range b.machines {
+		if m.ID == id {
+			m.Name, m.Note, m.ManufacturerOverride, m.ProductOverride = e.Name, e.Note, e.Manufacturer, e.Product
+			b.machines[k] = m
+			return nil
+		}
+	}
 	return nil
 }
 
 func (b *bookStore) AddMachine(_ context.Context, mac string, e MachineEdit) (bool, error) {
-	if _, ok := b.machines[mac]; ok {
-		return false, nil
+	for _, m := range b.machines {
+		if m.MAC == mac {
+			return false, nil
+		}
 	}
 	now := time.Now()
-	b.machines[mac] = MachineInfo{MAC: mac, FirstSeen: now, LastSeen: now, Manual: true, Name: e.Name, Note: e.Note, ManufacturerOverride: e.Manufacturer, ProductOverride: e.Product}
+	m := MachineInfo{MachineKey: "mac:" + mac, MAC: mac, FirstSeen: now, LastSeen: now, Manual: true, Name: e.Name, Note: e.Note, ManufacturerOverride: e.Manufacturer, ProductOverride: e.Product}
+	b.ensureID(&m)
+	b.machines[m.MachineKey] = m
 	return true, nil
 }
 
@@ -68,13 +96,18 @@ func (b *bookStore) ApplyMachineImport(ctx context.Context, items []machineImpor
 			_, _ = b.AddMachine(ctx, it.MAC, it.Edit)
 			continue
 		}
-		_ = b.EditMachine(ctx, it.MAC, it.Edit)
+		_ = b.EditMachine(ctx, it.MachineID, it.Edit)
 	}
 	return nil
 }
 
-func (b *bookStore) DeleteMachine(_ context.Context, mac string) error {
-	delete(b.machines, mac)
+func (b *bookStore) DeleteMachine(_ context.Context, id int64) error {
+	for k, m := range b.machines {
+		if m.ID == id {
+			delete(b.machines, k)
+			return nil
+		}
+	}
 	return nil
 }
 
@@ -98,11 +131,11 @@ func TestHelloReportsFillTheBookButAreNotBootSteps(t *testing.T) {
 	if len(seen) != 1 || seen[0].Manufacturer != "Dell Inc." || seen[0].Product != "OptiPlex 7090" || seen[0].Serial != "7XK2JQ3" || !seen[0].DetectedAt.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("seen=%+v", seen)
 	}
-	if _, product, version, _, uuid, _ := helloDetails(events[1]); product != "QEMU Standard PC" || version != "" || uuid != "" {
+	if _, product, version, _, _, uuid, _ := helloDetails(events[1]); product != "QEMU Standard PC" || version != "" || uuid != "" {
 		t.Fatalf("placeholders kept: %q %q %q", product, version, uuid)
 	}
-	if _, product, version, _, _, ok := helloDetails(helloEvent(mac, t0, "manufacturer=LENOVO&product=21HM002CRT&version=ThinkPad+T14+Gen+4")); !ok || product != "21HM002CRT" || version != "ThinkPad T14 Gen 4" {
-		t.Fatalf("lenovo version parse failed: %q %q %v", product, version, ok)
+	if _, product, version, bios, _, _, ok := helloDetails(helloEvent(mac, t0, "manufacturer=LENOVO&product=21HM002CRT&version=ThinkPad+T14+Gen+4&bios=N3XET55W+(1.30)")); !ok || product != "21HM002CRT" || version != "ThinkPad T14 Gen 4" || bios != "N3XET55W (1.30)" {
+		t.Fatalf("lenovo version/bios parse failed: %q %q %q %v", product, version, bios, ok)
 	}
 	info := MachineInfo{MAC: mac, Manufacturer: "Dell Inc.", Product: "OptiPlex 7090"}
 	if got := machineLabel(&info, mac); got != "Dell Inc. OptiPlex 7090" {
@@ -129,11 +162,11 @@ func TestHelloReportsFillTheBookButAreNotBootSteps(t *testing.T) {
 func TestMachinePageNamesAndEditsAMachine(t *testing.T) {
 	mac := "bc:24:11:52:02:37"
 	store := &bookStore{authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true}}, machines: map[string]MachineInfo{
-		mac: {MAC: mac, FirstSeen: time.Now().Add(-time.Hour), LastSeen: time.Now(), Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN1"},
+		mac: {ID: 7, MachineKey: "mac:" + mac, MAC: mac, FirstSeen: time.Now().Add(-time.Hour), LastSeen: time.Now(), Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN1"},
 	}}
 	s := &Server{Store: store}
-	page := libraryGet(t, s, "/events/machines/"+mac)
-	for _, want := range []string{"Standard PC (Q35 &#43; ICH9, 2009)", "SN1", "Proxmox Server Solutions GmbH", `action="/events/machines/` + mac + `/edit"`} {
+	page := libraryGet(t, s, "/events/machines/7")
+	for _, want := range []string{"Standard PC (Q35 &#43; ICH9, 2009)", "SN1", "Proxmox Server Solutions GmbH", `action="/events/machines/7/edit"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q: %s", want, page)
 		}
@@ -141,21 +174,21 @@ func TestMachinePageNamesAndEditsAMachine(t *testing.T) {
 	if strings.Contains(page, "/delete") {
 		t.Fatal("operator sees delete")
 	}
-	res := menuPost(t, s, "/events/machines/"+mac+"/edit", url.Values{"name": {"test-vm-17"}, "product": {"Lab VM"}, "note": {"стенд"}})
+	res := menuPost(t, s, "/events/machines/7/edit", url.Values{"name": {"test-vm-17"}, "product": {"Lab VM"}, "note": {"стенд"}})
 	if res.Code != http.StatusSeeOther || store.machines[mac].Name != "test-vm-17" || store.machines[mac].Model() != "Lab VM" {
 		t.Fatalf("edit: %d %+v", res.Code, store.machines[mac])
 	}
-	if page := libraryGet(t, s, "/events/machines/"+mac); !strings.Contains(page, "<h1>test-vm-17</h1>") {
+	if page := libraryGet(t, s, "/events/machines/7"); !strings.Contains(page, "<h1>test-vm-17</h1>") {
 		t.Fatalf("named page: %s", page)
 	}
-	if res := menuPost(t, s, "/events/machines/"+mac+"/edit", url.Values{"name": {strings.Repeat("x", 81)}}); res.Code != http.StatusBadRequest {
+	if res := menuPost(t, s, "/events/machines/7/edit", url.Values{"name": {strings.Repeat("x", 81)}}); res.Code != http.StatusBadRequest {
 		t.Fatalf("long name: %d", res.Code)
 	}
-	if res := menuPost(t, s, "/events/machines/"+mac+"/delete", url.Values{}); res.Code != http.StatusForbidden {
+	if res := menuPost(t, s, "/events/machines/7/delete", url.Values{}); res.Code != http.StatusForbidden {
 		t.Fatalf("operator delete: %d", res.Code)
 	}
 	store.user.Role = "admin"
-	if res := menuPost(t, s, "/events/machines/"+mac+"/delete", url.Values{}); res.Code != http.StatusSeeOther || len(store.machines) != 0 {
+	if res := menuPost(t, s, "/events/machines/7/delete", url.Values{}); res.Code != http.StatusSeeOther || len(store.machines) != 0 {
 		t.Fatalf("admin delete: %d", res.Code)
 	}
 }
@@ -195,15 +228,15 @@ func TestMachinesSeenCapturesOSHostnameAndFallbackSerial(t *testing.T) {
 	store := &bookStore{
 		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
 		machines: map[string]MachineInfo{
-			mac:      {MAC: mac, FirstSeen: t0, LastSeen: osAt, Serial: "7XK2JQ3", OSHostname: "DESKTOP-5440", OSHostnameOS: "windows", OSHostnameAt: &osAt},
-			macNamed: {MAC: macNamed, FirstSeen: t0, LastSeen: osAt, Name: "БУХ-ПК-07", Serial: "PF4A91K2", OSHostname: "NB-DEV-042", OSHostnameOS: "ubuntu", OSHostnameAt: &osAt},
+			mac:      {ID: 1, MachineKey: "mac:" + mac, MAC: mac, FirstSeen: t0, LastSeen: osAt, Serial: "7XK2JQ3", OSHostname: "DESKTOP-5440", OSHostnameOS: "windows", OSHostnameAt: &osAt},
+			macNamed: {ID: 2, MachineKey: "mac:" + macNamed, MAC: macNamed, FirstSeen: t0, LastSeen: osAt, Name: "БУХ-ПК-07", Serial: "PF4A91K2", OSHostname: "NB-DEV-042", OSHostnameOS: "ubuntu", OSHostnameAt: &osAt},
 		},
 	}
 	s := &Server{Store: store}
 	page := libraryGet(t, s, "/machines")
 	for _, want := range []string{
-		`href="/events/machines/` + mac + `" class="mono">DESKTOP-5440</a><br><small class="mono muted">` + mac + `</small>`,
-		`href="/events/machines/` + macNamed + `" class="machine-name-accent">БУХ-ПК-07</a><br><small class="mono muted">` + macNamed + ` · NB-DEV-042</small>`,
+		`href="/events/machines/1" class="mono">DESKTOP-5440</a><br><small class="mono muted">` + mac + `</small>`,
+		`href="/events/machines/2" class="machine-name-accent">БУХ-ПК-07</a><br><small class="mono muted">` + macNamed + ` · NB-DEV-042</small>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("/machines missing combined 1B markup %q", want)

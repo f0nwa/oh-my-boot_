@@ -104,7 +104,9 @@ ALTER TABLE windows_answer_variants DROP COLUMN IF EXISTS profile_id;
 CREATE TABLE IF NOT EXISTS menu_draft (id SMALLINT PRIMARY KEY CHECK (id = 1), title TEXT NOT NULL, label TEXT NOT NULL, message TEXT NOT NULL, local_timeout INT NOT NULL DEFAULT 10 CHECK (local_timeout BETWEEN 1 AND 3600), local_timer BOOLEAN NOT NULL DEFAULT true, diagnostics_on BOOLEAN NOT NULL DEFAULT true, default_installation_id BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 
 CREATE TABLE IF NOT EXISTS machines (
-    mac TEXT PRIMARY KEY CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    machine_key TEXT NOT NULL UNIQUE CHECK (machine_key <> ''),
+    mac TEXT NOT NULL DEFAULT '' CHECK (mac = '' OR mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
     first_seen TIMESTAMPTZ NOT NULL,
     last_seen TIMESTAMPTZ NOT NULL,
     last_ip TEXT NOT NULL DEFAULT '',
@@ -118,16 +120,68 @@ CREATE TABLE IF NOT EXISTS machines (
     manufacturer_override TEXT NOT NULL DEFAULT '',
     product_override TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS machines_last_seen_idx ON machines (last_seen DESC);
+CREATE INDEX IF NOT EXISTS machines_mac_idx ON machines (mac);
+
+CREATE TABLE IF NOT EXISTS machine_macs (
+    machine_id BIGINT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    mac TEXT NOT NULL CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
+    first_seen TIMESTAMPTZ NOT NULL,
+    last_seen TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (machine_id, mac)
+);
+CREATE INDEX IF NOT EXISTS machine_macs_mac_idx ON machine_macs (mac);
+
+CREATE TABLE IF NOT EXISTS mac_overrides (
+    mac TEXT PRIMARY KEY CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
     network_driver TEXT NOT NULL DEFAULT '' CHECK (network_driver IN ('', 'ipxe', 'snp')),
     dhcp_ignored BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS machines_last_seen_idx ON machines (last_seen DESC);
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '';
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname TEXT NOT NULL DEFAULT '';
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname_os TEXT NOT NULL DEFAULT '';
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS os_hostname_at TIMESTAMPTZ;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_json JSONB;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_os TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_at TIMESTAMPTZ;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_prev_json JSONB;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_prev_at TIMESTAMPTZ;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS hardware_diff_json JSONB;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_id BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_os TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_at TIMESTAMPTZ;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_problem_count INT NOT NULL DEFAULT 0;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_problem_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_setup_err_count INT NOT NULL DEFAULT 0;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_setup_err_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_report_id BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_at TIMESTAMPTZ;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS bios_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_count INT NOT NULL DEFAULT 0;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_preview TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS machine_attention_policy (
+    id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    check_hardware BOOLEAN NOT NULL DEFAULT TRUE,
+    check_problems BOOLEAN NOT NULL DEFAULT TRUE,
+    check_setup_err BOOLEAN NOT NULL DEFAULT TRUE,
+    check_disk_health BOOLEAN NOT NULL DEFAULT TRUE,
+    check_battery BOOLEAN NOT NULL DEFAULT TRUE,
+    check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO machine_attention_policy (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_disk_health BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_battery BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_software_errors BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS battery_wear_threshold_pct INT NOT NULL DEFAULT 80 CHECK (battery_wear_threshold_pct >= 10 AND battery_wear_threshold_pct <= 95);
 CREATE TABLE IF NOT EXISTS mac_prefix_rules (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title TEXT NOT NULL CHECK (title <> ''),
@@ -659,6 +713,39 @@ CREATE TABLE IF NOT EXISTS post_script_links (
 
 CREATE INDEX IF NOT EXISTS post_script_links_script_idx
     ON post_script_links (post_script_id);
+
+CREATE TABLE IF NOT EXISTS software_packages (
+    id BIGSERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    target_os TEXT NOT NULL DEFAULT 'windows',
+    action_mode TEXT NOT NULL DEFAULT 'install',
+    exec_context TEXT NOT NULL DEFAULT 'system',
+    first_user_only BOOLEAN NOT NULL DEFAULT FALSE,
+    dest_dir_windows TEXT NOT NULL DEFAULT '',
+    dest_dir_ubuntu TEXT NOT NULL DEFAULT '',
+    install_command TEXT NOT NULL DEFAULT '',
+    success_codes TEXT NOT NULL DEFAULT '0,3010',
+    timeout_seconds INT NOT NULL DEFAULT 600,
+    file_count INT NOT NULL DEFAULT 0,
+    total_bytes BIGINT NOT NULL DEFAULT 0,
+    files_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS installation_software_packages (
+    installation_id BIGINT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+    package_id BIGINT NOT NULL REFERENCES software_packages(id) ON DELETE RESTRICT,
+    sort_order INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (installation_id, package_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_installation_software_packages_inst
+    ON installation_software_packages (installation_id, sort_order);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,

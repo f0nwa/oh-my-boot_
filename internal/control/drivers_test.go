@@ -689,3 +689,95 @@ func TestDriversTableHidesReadyState(t *testing.T) {
 		t.Fatalf("expected error state and message in error config table cell:\n%s", errCellPrefix)
 	}
 }
+
+func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
+	createdAt := time.Date(2026, 12, 8, 9, 15, 0, 0, time.UTC)
+	pkg := DriverPackage{
+		SHA256:    strings.Repeat("a", 64),
+		Title:     "VirtIO SCSI",
+		Author:    "vlad",
+		CreatedAt: createdAt,
+		Inventory: drivers.Inventory{
+			SHA256: strings.Repeat("a", 64),
+			Files: []drivers.File{
+				{Path: "vioscsi.inf", Size: 8192},
+				{Path: "vioscsi.sys", Size: 262144},
+				{Path: "vioscsi.cat", Size: 16384},
+			},
+			INFs: []drivers.INF{
+				{Path: "vioscsi.inf", Architecture: "amd64", Class: "SCSIAdapter"},
+			},
+		},
+	}
+	if got, want := pkg.TotalSize(), int64(8192+262144+16384); got != want {
+		t.Fatalf("TotalSize() = %d, want %d", got, want)
+	}
+
+	editedAt := time.Date(2026, 12, 8, 15, 45, 0, 0, time.UTC)
+	authors := ResourceAuthors{}
+	applyResourceAuthorEvent(&authors, "driver-package.update", "sha256="+pkg.SHA256+" title=VirtIO SCSI", "ivanov", editedAt)
+	if got := authors.DriverPackageEdited[pkg.SHA256]; got.Actor != "ivanov" || !got.At.Equal(editedAt) {
+		t.Fatalf("DriverPackageEdited = %+v, want actor=ivanov at=%v", got, editedAt)
+	}
+
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{
+			lang: "ru",
+			want: []string{
+				`<th class="col-mid">Конфигурации, №</th>`,
+				`<th class="col-mid">Загружен</th>`,
+				`<th class="col-mid">Изменён</th>`,
+				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
+				`1 INF · 3 файлов`,
+				humanSize("ru", pkg.TotalSize()),
+				createdAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">vlad</span>`,
+				editedAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">ivanov</span>`,
+			},
+		},
+		{
+			lang: "en",
+			want: []string{
+				`<th class="col-mid">Configurations, #</th>`,
+				`<th class="col-mid">Uploaded</th>`,
+				`<th class="col-mid">Changed</th>`,
+				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
+				`1 INF · 3 files`,
+				humanSize("en", pkg.TotalSize()),
+				createdAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">vlad</span>`,
+				editedAt.Local().Format("02.01.2006 15:04"),
+				`<span class="answer-who">ivanov</span>`,
+			},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "drivers", pageData{
+			Info: requestContext{
+				User: User{ID: 1, Username: "admin", Role: "admin", Language: tc.lang},
+				CSRF: "tok",
+				Path: "/drivers",
+			},
+			ActiveTab:           "winpe",
+			DriverPackages:      []DriverPackage{pkg},
+			DriverPackageEdited: authors.DriverPackageEdited,
+			DriverUsage: driverUsage{
+				Available: true,
+				Packages:  map[string][]int64{pkg.SHA256: {4, 6, 9}},
+			},
+		})
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("lang=%s: missing %q in WinPE driver packages HTML", tc.lang, want)
+			}
+		}
+		if strings.Contains(body, `>№ 4<`) {
+			t.Errorf("lang=%s: unexpected repeated № prefix in configs column", tc.lang)
+		}
+	}
+}

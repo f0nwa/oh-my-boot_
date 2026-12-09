@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +78,50 @@ func (s *Server) currentUpdate(ctx context.Context) (update.Status, int) {
 func (s *Server) systemUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	status, code := s.currentUpdate(r.Context())
 	writeUpdateResponse(w, status, code)
+}
+
+func (s *Server) systemUpdateLog(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	var offset int64
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://omb-update/log?offset=%d", offset), nil)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(update.LogChunk{})
+		return
+	}
+	client := s.updateClient
+	if client == nil {
+		client = defaultUpdateClient
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(update.LogChunk{})
+		return
+	}
+	defer res.Body.Close()
+	var chunk update.LogChunk
+	if err := json.NewDecoder(io.LimitReader(res.Body, 128<<10)).Decode(&chunk); err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(update.LogChunk{})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(res.StatusCode)
+	_ = json.NewEncoder(w).Encode(chunk)
 }
 
 func (s *Server) systemUpdateUpload(w http.ResponseWriter, r *http.Request) {

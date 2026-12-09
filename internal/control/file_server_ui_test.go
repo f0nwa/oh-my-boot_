@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"omb/internal/control/wiki"
 )
 
 func sampleFileServerPageData(role, lang string, smbOn, sftpOn bool) pageData {
@@ -267,6 +269,55 @@ func TestFileServerUI_Account(t *testing.T) {
 		}
 		if !strings.Contains(body, `action="/account/file-password"`) {
 			t.Fatalf("missing action='/account/file-password'")
+		}
+		if !strings.Contains(body, `href="/wiki/storages-and-file-server#lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3"`) {
+			t.Fatalf("missing wiki connection link in account page")
+		}
+		if !strings.Contains(body, "Как подключиться: протоколы, каталоги и порты (Wiki)") {
+			t.Fatalf("missing wiki connection link text in account page")
+		}
+	})
+
+	t.Run("user with rw mode in English shows EN wiki anchor", func(t *testing.T) {
+		data := sampleFileServerPageData("operator", langEN, true, true)
+		data.Info.User = User{
+			ID:                  2,
+			Username:            "engineer",
+			Role:                "operator",
+			Language:            langEN,
+			FSAccessMode:        "rw",
+			HasFSPassword:       true,
+			FSPasswordChangedAt: &now,
+		}
+
+		rec := httptest.NewRecorder()
+		render(rec, "account", data)
+		body := rec.Body.String()
+
+		if !strings.Contains(body, `href="/wiki/storages-and-file-server#local-file-server-smb-iso-os-drivers-software-and-sftpv3"`) {
+			t.Fatalf("missing EN wiki connection anchor in account page")
+		}
+		if !strings.Contains(body, "How to connect: protocols, directories, and ports (Wiki)") {
+			t.Fatalf("missing EN wiki connection link text in account page")
+		}
+		for _, tc := range []struct {
+			lang   string
+			anchor string
+		}{
+			{langRU, "lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3"},
+			{langEN, "local-file-server-smb-iso-os-drivers-software-and-sftpv3"},
+		} {
+			cat, err := wiki.ForLanguage(tc.lang)
+			if err != nil {
+				t.Fatalf("wiki.ForLanguage(%s): %v", tc.lang, err)
+			}
+			art, ok := cat.Article("storages-and-file-server")
+			if !ok {
+				t.Fatalf("wiki article storages-and-file-server missing for %s", tc.lang)
+			}
+			if !strings.Contains(string(art.HTML), `id="`+tc.anchor+`"`) {
+				t.Fatalf("wiki article storages-and-file-server (%s) missing anchor id=%q", tc.lang, tc.anchor)
+			}
 		}
 	})
 

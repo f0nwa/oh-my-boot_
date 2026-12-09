@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -43,6 +44,7 @@ type UpdateOptions struct {
 	Checksums          string
 	Yes                bool
 	AllowChannelSwitch bool
+	ForceOS            bool
 }
 
 // MigrationManifest matches /usr/share/omb/migrations/manifest.json.
@@ -417,6 +419,10 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 			}
 		}
 
+		if err := a.checkHostPreflight(ctx, opts.ForceOS); err != nil {
+			return err
+		}
+
 		a.PrintHeader(a.t("обновление OMB из локального пакета", "local OMB package update"))
 	} else {
 		if targetChannel == "" {
@@ -435,6 +441,10 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		}
 		if !validRepo(repo) {
 			return fmt.Errorf("%s: %q", a.t("некорректное имя репозитория (ожидается owner/repo)", "invalid repository name (expected owner/repo)"), repo)
+		}
+
+		if err := a.checkHostPreflight(ctx, opts.ForceOS); err != nil {
+			return err
 		}
 
 		a.PrintHeader(a.t("онлайн-обновление OMB", "online OMB update"))
@@ -562,6 +572,15 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		a.PrintOK(a.t("SHA-256 пакета подтверждён.", "Package SHA-256 verified."))
 	}
 
+	// Verify migrations in the new .deb and free backup disk space BEFORE stopping services or modifying packages.
+	a.PrintStep(a.t("Предварительная проверка миграций БД и свободного места...", "Preflight check of database migrations and backup disk space..."))
+	if err := a.preflightMigrationsFromDeb(ctx, debPath, tmpDir); err != nil {
+		return err
+	}
+	if err := a.checkBackupSpace(ctx); err != nil {
+		return err
+	}
+
 	// Stop OMB services before backing up databases and installing the package
 	// so PostgreSQL dumps are consistent and free of concurrent OMB writes.
 	backupPrefix := "online."
@@ -631,10 +650,14 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 		aptArgs = append(aptArgs, "--allow-downgrades")
 	}
 	aptArgs = append(aptArgs, debPath)
+	aptEnv := []string{"DEBIAN_FRONTEND=noninteractive"}
+	if opts.ForceOS {
+		aptEnv = append(aptEnv, "OMB_FORCE_OS=1")
+	}
 	if _, err := a.runSpec(ctx, setup.CmdSpec{
 		Name: "apt-get",
 		Args: aptArgs,
-		Env:  []string{"DEBIAN_FRONTEND=noninteractive"},
+		Env:  aptEnv,
 	}); err != nil {
 		restartServices(true)
 		return fmt.Errorf("install %s: %w", debName, err)
@@ -711,6 +734,186 @@ func (a *App) Update(ctx context.Context, opts UpdateOptions) error {
 	return nil
 }
 
+const minBackupMarginBytes uint64 = 64 << 20
+
+func readOSRelease(path string) (osID, versionID string, err error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		switch k {
+		case "ID":
+			if osID == "" {
+				osID = v
+			}
+		case "VERSION_ID":
+			if versionID == "" {
+				versionID = v
+			}
+		}
+	}
+	return osID, versionID, scanner.Err()
+}
+
+func (a *App) checkHostPreflight(ctx context.Context, forceOS bool) error {
+	archOut, err := a.run(ctx, "dpkg", "--print-architecture")
+	arch := strings.TrimSpace(string(archOut))
+	if err != nil || arch != "amd64" {
+		if arch == "" {
+			arch = "unknown"
+		}
+		return fmt.Errorf("%s", a.t(
+			fmt.Sprintf("поддерживается только архитектура amd64 (обнаружена: %s)", arch),
+			fmt.Sprintf("only amd64 architecture is supported (detected: %s)", arch),
+		))
+	}
+
+	osID, versionID, _ := readOSRelease(a.resolve("/etc/os-release"))
+	supported := osID == "ubuntu" && (versionID == "24.04" || versionID == "26.04")
+	if !supported {
+		dispID := osID
+		if dispID == "" {
+			dispID = "unknown"
+		}
+		dispVer := versionID
+		if dispVer == "" {
+			dispVer = "unknown"
+		}
+		if forceOS {
+			a.PrintWarn(a.t(
+				fmt.Sprintf("неподдерживаемая ОС (%s %s), продолжаем из-за флага --force-os", dispID, dispVer),
+				fmt.Sprintf("unsupported OS (%s %s), continuing because --force-os was set", dispID, dispVer),
+			))
+		} else {
+			return fmt.Errorf("%s", a.t(
+				fmt.Sprintf("неподдерживаемая ОС: %s %s. Поддерживаются Ubuntu 24.04 или 26.04 amd64 (передайте --force-os для принудительного запуска)", dispID, dispVer),
+				fmt.Sprintf("unsupported OS: %s %s. Supported: Ubuntu 24.04 or 26.04 amd64 (pass --force-os to override)", dispID, dispVer),
+			))
+		}
+	}
+
+	auditOut, err := a.run(ctx, "dpkg", "--audit")
+	if err != nil || strings.TrimSpace(string(auditOut)) != "" {
+		return fmt.Errorf("%s", a.t(
+			"база пакетов dpkg требует внимания перед обновлением (выполните sudo dpkg --configure -a)",
+			"host dpkg database needs attention before updating (run sudo dpkg --configure -a)",
+		))
+	}
+	return nil
+}
+
+func (a *App) collectAppliedMigrations(ctx context.Context) ([]AppliedMigration, error) {
+	var applied []AppliedMigration
+	for _, db := range migrationOrder {
+		dbUser := strings.ReplaceAll(db, "_", "-")
+		out, err := a.run(ctx, "runuser", "-u", dbUser, "--",
+			"psql", "-Xw", "-At", "-F", "\t", "-d", db,
+			"-c", "SELECT id, sha256 FROM public.schema_migrations ORDER BY id")
+		if err != nil {
+			return nil, fmt.Errorf("query schema_migrations for %s: %w", db, err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			parts := strings.Split(line, "\t")
+			if len(parts) != 2 {
+				return nil, fmt.Errorf("unexpected schema_migrations row in %s: %q", db, line)
+			}
+			applied = append(applied, AppliedMigration{
+				Database: db,
+				ID:       parts[0],
+				SHA256:   parts[1],
+			})
+		}
+	}
+	return applied, nil
+}
+
+func (a *App) preflightMigrationsFromDeb(ctx context.Context, debPath, tmpDir string) error {
+	inspectDir := filepath.Join(tmpDir, "pkg-inspect")
+	if err := os.MkdirAll(inspectDir, 0o700); err != nil {
+		return fmt.Errorf("create package inspection dir: %w", err)
+	}
+	if _, err := a.run(ctx, "dpkg-deb", "-x", debPath, inspectDir); err != nil {
+		return fmt.Errorf("inspect package migrations: %w", err)
+	}
+	migRoot := filepath.Join(inspectDir, strings.TrimPrefix(DefaultMigrationsDir, "/"))
+	manifestRaw, err := os.ReadFile(filepath.Join(migRoot, "manifest.json"))
+	if err != nil {
+		return fmt.Errorf("read migrations manifest from package: %w", err)
+	}
+	var manifest MigrationManifest
+	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+		return fmt.Errorf("parse migrations manifest from package: %w", err)
+	}
+	applied, err := a.collectAppliedMigrations(ctx)
+	if err != nil {
+		return err
+	}
+	pending, err := PlanMigrations(manifest, applied)
+	if err != nil {
+		return err
+	}
+	for _, entry := range pending {
+		sqlBytes, err := os.ReadFile(filepath.Join(migRoot, entry.Path))
+		if err != nil {
+			return fmt.Errorf("read migration %s/%s from package: %w", entry.Database, entry.ID, err)
+		}
+		sum := sha256.Sum256(sqlBytes)
+		actual := hex.EncodeToString(sum[:])
+		if actual != entry.SHA256 {
+			return fmt.Errorf("migration file checksum mismatch in package for %s/%s: got %s, want %s", entry.Database, entry.ID, actual, entry.SHA256)
+		}
+	}
+	return nil
+}
+
+func (a *App) checkBackupSpace(ctx context.Context) error {
+	out, err := a.run(ctx, "runuser", "-u", "postgres", "--",
+		"psql", "-Xw", "-At", "-d", "postgres",
+		"-c", "SELECT COALESCE(sum(pg_database_size(datname::text))::bigint, 0) FROM pg_database WHERE datname IN ('omb_boot','omb_images','omb_control')")
+	if err != nil {
+		return fmt.Errorf("query database sizes: %w", err)
+	}
+	raw := strings.TrimSpace(string(out))
+	var dbBytes uint64
+	if raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse database sizes %q: %w", raw, err)
+		}
+		dbBytes = parsed
+	}
+	probeDir := nearestExistingDir(a.backupBaseDir())
+	freeBytes, err := a.freeSpaceAt(probeDir)
+	if err != nil {
+		return fmt.Errorf("check free space for backup in %s: %w", probeDir, err)
+	}
+	required := dbBytes + minBackupMarginBytes
+	if freeBytes < required {
+		return fmt.Errorf("%s", a.t(
+			fmt.Sprintf("недостаточно свободного места для резервной копии БД в %s: доступно %d МиБ, требуется минимум %d МиБ",
+				probeDir, freeBytes/(1<<20), (required+(1<<20)-1)/(1<<20)),
+			fmt.Sprintf("insufficient free space for database backup in %s: available %d MiB, required at least %d MiB",
+				probeDir, freeBytes/(1<<20), (required+(1<<20)-1)/(1<<20)),
+		))
+	}
+	return nil
+}
+
 func (a *App) applyPendingMigrations(ctx context.Context) (int, error) {
 	manifestPath := a.resolve(filepath.Join(DefaultMigrationsDir, "manifest.json"))
 	raw, err := os.ReadFile(manifestPath)
@@ -722,30 +925,9 @@ func (a *App) applyPendingMigrations(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("parse migrations manifest: %w", err)
 	}
 
-	var applied []AppliedMigration
-	for _, db := range migrationOrder {
-		dbUser := strings.ReplaceAll(db, "_", "-")
-		out, err := a.run(ctx, "runuser", "-u", dbUser, "--",
-			"psql", "-Xw", "-At", "-F", "\t", "-d", db,
-			"-c", "SELECT id, sha256 FROM public.schema_migrations ORDER BY id")
-		if err != nil {
-			return 0, fmt.Errorf("query schema_migrations for %s: %w", db, err)
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			parts := strings.Split(line, "\t")
-			if len(parts) != 2 {
-				return 0, fmt.Errorf("unexpected schema_migrations row in %s: %q", db, line)
-			}
-			applied = append(applied, AppliedMigration{
-				Database: db,
-				ID:       parts[0],
-				SHA256:   parts[1],
-			})
-		}
+	applied, err := a.collectAppliedMigrations(ctx)
+	if err != nil {
+		return 0, err
 	}
 
 	pending, err := PlanMigrations(manifest, applied)

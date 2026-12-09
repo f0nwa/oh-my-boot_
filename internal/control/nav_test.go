@@ -71,7 +71,7 @@ func TestNavigationGroupsLibraryAndSystemPages(t *testing.T) {
 		t.Fatalf("sections=%v", titles)
 	}
 	tabs := subnav(groups)
-	if len(tabs) != 6 || tabs[0].Path != "/installations" || tabs[1].Path != "/images" || tabs[1].Label != "Образы" || !tabs[2].Active || tabs[2].Path != "/drivers" || tabs[3].Path != "/answers" || tabs[4].Path != "/scripts" || tabs[5].Path != "/usb" {
+	if len(tabs) != 6 || tabs[0].Path != "/installations" || tabs[1].Path != "/images" || tabs[1].Label != "Образы" || !tabs[2].Active || tabs[2].Path != "/drivers" || tabs[3].Path != "/answers" || tabs[4].Path != "/scripts" || tabs[5].Path != "/software" {
 		t.Fatalf("library tabs=%+v", tabs)
 	}
 	if got := translate(langEN, tabs[1].Label); got != "Images" {

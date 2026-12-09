@@ -87,7 +87,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omb-update.socket
 ```
 
-Replace `192.0.2.10` with the IPv4 address of the OMB dashboard. Open **System → OMB release**, click **Upload update…**, select the archive, and click **Upload and verify**. Review the versions and click **Install**. The release card shows the status. Run `sudo journalctl -u omb-update.service` for service logs.
+Replace `192.0.2.10` with the IPv4 address of the OMB dashboard. Open **System → Overview** → **OMB release** card, click **Upload update…**, select the archive, and click **Upload and verify**. Review the versions and click **Install**. During installation, the release card streams a **live output console** (`update.log`, polled via `/api/system/update/log`) with collapse/expand and copy buttons; full service logs are also available via `sudo journalctl -u omb-update.service`.
 
 Dashboard updates upgrade the OMB package within the installed channel. The updater backs up data and verifies services and the published PXE menu. If installation fails, it attempts to restore the previous package and data. If the dashboard reports that recovery is required, use the command-line rollback below.
 
@@ -168,3 +168,17 @@ sudo omb update --deb ./omb_<version>_amd64.deb
 ```
 
 The CLI automatically locates and verifies `SHA256SUMS` next to the package (or via `--checksums <path>`), backs up all three PostgreSQL databases and `/etc/omb` to `/var/backups/omb/local.<timestamp>`, installs the package, applies cumulative SQL migrations, runs `systemctl daemon-reload`, restarts services, updates `/var/lib/omb/deployment/`, and verifies HTTPS and `omb-boot` health. For full signed repository verification and automated `rollback`, use `offline-deploy.sh update` above.
+
+## Clean uninstallation (`omb uninstall` and `apt purge`)
+
+To cleanly remove OMB from a server (systemd services, 3 PostgreSQL databases and roles, system accounts, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, restoring `/etc/samba/smb.conf` from `smb.conf.distribution`, and purging the package):
+
+```sh
+# Preview the uninstall plan without making changes
+sudo omb uninstall --dry-run
+
+# Interactive uninstall (prompts to type uninstall)
+sudo omb uninstall
+```
+
+Any external `--data-dir`, local folders attached under `/storages`, and custom Samba configs in `/etc/samba/omb-custom.d/*.conf` are preserved (unmounted only, never deleted). Running `sudo apt purge omb` executes the same cleanup.

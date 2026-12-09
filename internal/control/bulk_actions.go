@@ -578,19 +578,34 @@ func (s *Server) machinesDriverBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не выбрано ни одной машины", http.StatusBadRequest)
 		return
 	}
+	allMachines, err := book.Machines(r.Context())
+	if err != nil {
+		http.Error(w, "Список машин недоступен", http.StatusServiceUnavailable)
+		return
+	}
+	byID := make(map[int64]MachineInfo, len(allMachines))
+	for _, m := range allMachines {
+		byID[m.ID] = m
+	}
 	seen := make(map[string]bool, len(rawItems))
 	macs := make([]string, 0, len(rawItems))
+	keys := make([]string, 0, len(rawItems))
 	for _, raw := range rawItems {
-		mac := strings.ToLower(strings.TrimSpace(raw))
-		if !macAddress.MatchString(mac) {
-			http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 			return
 		}
-		if seen[mac] {
+		m, ok := byID[id]
+		if !ok || !macAddress.MatchString(m.MAC) {
 			continue
 		}
-		seen[mac] = true
-		macs = append(macs, mac)
+		keys = append(keys, m.EffectiveKey())
+		if seen[m.MAC] {
+			continue
+		}
+		seen[m.MAC] = true
+		macs = append(macs, m.MAC)
 	}
 
 	updated := 0
@@ -609,8 +624,8 @@ func (s *Server) machinesDriverBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось обновить сетевой драйвер машин", http.StatusServiceUnavailable)
 		return
 	}
-	for _, mac := range macs {
-		s.bookCache.forget(mac)
+	for _, key := range keys {
+		s.bookCache.forget(key)
 	}
 	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machines", "q", "sort", "rule")
 	redirectWithNotice(w, r, target, message)
@@ -631,25 +646,30 @@ func (s *Server) machinesDeleteBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не выбрано ни одной машины", http.StatusBadRequest)
 		return
 	}
-	seen := make(map[string]bool, len(rawItems))
-	macs := make([]string, 0, len(rawItems))
+	allMachines, _ := book.Machines(r.Context())
+	byID := make(map[int64]MachineInfo, len(allMachines))
+	for _, m := range allMachines {
+		byID[m.ID] = m
+	}
+	seen := make(map[int64]bool, len(rawItems))
+	ids := make([]int64, 0, len(rawItems))
 	for _, raw := range rawItems {
-		mac := strings.ToLower(strings.TrimSpace(raw))
-		if !macAddress.MatchString(mac) {
-			http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 			return
 		}
-		if seen[mac] {
+		if seen[id] {
 			continue
 		}
-		seen[mac] = true
-		macs = append(macs, mac)
+		seen[id] = true
+		ids = append(ids, id)
 	}
 
 	deleted := 0
 	saved, err := s.mutateBootDrivers(r.Context(), func() error {
-		for _, mac := range macs {
-			if err := book.DeleteMachine(r.Context(), mac); err != nil {
+		for _, id := range ids {
+			if err := book.DeleteMachine(r.Context(), id); err != nil {
 				return err
 			}
 			deleted++
@@ -662,8 +682,10 @@ func (s *Server) machinesDeleteBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось удалить машины", http.StatusServiceUnavailable)
 		return
 	}
-	for _, mac := range macs {
-		s.bookCache.forget(mac)
+	for _, id := range ids {
+		if m, ok := byID[id]; ok {
+			s.bookCache.forget(m.EffectiveKey())
+		}
 	}
 	target := safeSectionReturnURL(r.PostFormValue("return_to"), "/machines", "q", "sort", "rule")
 	redirectWithNotice(w, r, target, message)

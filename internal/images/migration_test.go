@@ -473,3 +473,83 @@ func TestMigrationCommitDeleteRejectsSymlinkAndDevMismatch(t *testing.T) {
 		t.Fatalf("expected mount changed error, got %v", err)
 	}
 }
+
+func TestMigrationFailAndCancelInReadyToRebindKeepFiles(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	srcPath := filepath.Join(srcDir, "win.iso")
+	dstPath := filepath.Join(dstDir, "win.iso")
+	if err := os.WriteFile(srcPath, []byte("ISO-DATA"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := &memoryMigrationRepo{
+		storages: map[int64]Storage{
+			1: {ID: 1, Name: "SMB", Kind: "smb", Root: srcDir, State: "ready", Uploads: true},
+			2: {ID: 2, Name: "Local", Kind: "local", Root: dstDir, State: "ready", Uploads: true},
+		},
+	}
+	engine := NewMigrationEngine(repo)
+
+	job, err := engine.StartMigration(context.Background(), 1, "win.iso", srcDir, 2, dstDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _ := engine.GetMigration(job.ID)
+		if got.State == "ready_to_rebind" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := engine.FailMigration(job.ID, "rebind error: 400"); err != nil {
+		t.Fatalf("FailMigration failed: %v", err)
+	}
+	got, _ := engine.GetMigration(job.ID)
+	if got.State != "failed" || got.Error != "rebind error: 400" {
+		t.Fatalf("unexpected failed job: %+v", got)
+	}
+	if engine.HasActiveOnStorage(1) || engine.HasActiveOnStorage(2) {
+		t.Fatal("expected active locks to be cleared after FailMigration")
+	}
+	if _, err := os.Stat(srcPath); err != nil {
+		t.Fatalf("source file must remain untouched: %v", err)
+	}
+	if _, err := os.Stat(dstPath); err != nil {
+		t.Fatalf("target file must remain untouched: %v", err)
+	}
+
+	// Test CancelMigration in ready_to_rebind
+	dstDir2 := t.TempDir()
+	repo.storages[3] = Storage{ID: 3, Name: "Local2", Kind: "local", Root: dstDir2, State: "ready", Uploads: true}
+	job2, err := engine.StartMigration(context.Background(), 1, "win.iso", srcDir, 3, dstDir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got2, _ := engine.GetMigration(job2.ID)
+		if got2.State == "ready_to_rebind" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := engine.CancelMigration(job2.ID); err != nil {
+		t.Fatalf("CancelMigration in ready_to_rebind failed: %v", err)
+	}
+	got2, _ := engine.GetMigration(job2.ID)
+	if got2.State != "canceled" {
+		t.Fatalf("expected canceled state, got %+v", got2)
+	}
+	if engine.HasActiveOnStorage(1) || engine.HasActiveOnStorage(3) {
+		t.Fatal("expected active locks to be cleared after CancelMigration")
+	}
+	if _, err := os.Stat(srcPath); err != nil {
+		t.Fatalf("source file must remain untouched after cancel: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstDir2, "win.iso")); err != nil {
+		t.Fatalf("target file must remain untouched after cancel: %v", err)
+	}
+}

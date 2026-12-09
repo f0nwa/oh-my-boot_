@@ -23,6 +23,47 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+func writeTestOSRelease(t *testing.T, root, id, versionID string) {
+	t.Helper()
+	etcDir := filepath.Join(root, "etc")
+	if err := os.MkdirAll(etcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf("ID=%s\nVERSION_ID=%q\n", id, versionID)
+	if err := os.WriteFile(filepath.Join(etcDir, "os-release"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stageMockDebMigrations(t *testing.T, inspectDir, srcMigDir string) error {
+	t.Helper()
+	dstMigDir := filepath.Join(inspectDir, "usr", "share", "omb", "migrations")
+	if err := os.MkdirAll(dstMigDir, 0o755); err != nil {
+		return err
+	}
+	if _, err := os.Stat(srcMigDir); os.IsNotExist(err) {
+		return os.WriteFile(filepath.Join(dstMigDir, "manifest.json"), []byte(`{"format":1,"migrations":[]}`), 0o644)
+	}
+	return filepath.WalkDir(srcMigDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcMigDir, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dstMigDir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
+
 func TestParseSHA256SumsValidation(t *testing.T) {
 	validHash := sha256Hex([]byte("deb-payload"))
 
@@ -109,6 +150,7 @@ func TestUpdateSHA256MismatchRejected(t *testing.T) {
 	debBytes := []byte("corrupted-deb-bytes")
 	wrongSHA := sha256Hex([]byte("expected-different-bytes"))
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	sign := installTestReleaseKey(t, root)
 	sums := []byte(fmt.Sprintf("%s  omb_0.2.1_amd64.deb\n", wrongSHA))
 
@@ -137,7 +179,14 @@ func TestUpdateSHA256MismatchRejected(t *testing.T) {
 		Out:             &bytes.Buffer{},
 		ErrOut:          &bytes.Buffer{},
 		Euid:            func() int { return 0 },
-		Runner:          &mockRunner{},
+		Runner: &mockRunner{
+			fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+				if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+					return []byte("amd64\n"), nil
+				}
+				return nil, nil
+			},
+		},
 	}
 
 	err := app.Update(context.Background(), UpdateOptions{Channel: "stable", Yes: true})
@@ -150,6 +199,7 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 	debBytes := []byte("fake-deb")
 	debSHA := sha256Hex(debBytes)
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	sign := installTestReleaseKey(t, root)
 	sums := []byte(fmt.Sprintf("%s  omb_0.2.0_amd64.deb\n", debSHA))
 
@@ -177,6 +227,9 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 
 	runner := &mockRunner{
 		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+				return []byte("amd64\n"), nil
+			}
 			if spec.Name == "dpkg-query" {
 				return []byte("installed\t0.2.0\tabcdef1234567890abcdef1234567890abcdef12\n"), nil
 			}
@@ -210,6 +263,7 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 	debSHA := sha256Hex(debBytes)
 	newCommit := "1111111122222222333333334444444455555555"
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	sign := installTestReleaseKey(t, root)
 	sums := []byte(fmt.Sprintf("%s  omb_0.2.1~dev.3_amd64.deb\n", debSHA))
 
@@ -282,6 +336,12 @@ func TestUpdateFullMockedExecutionDevChannelSwitch(t *testing.T) {
 		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
 			joined := strings.Join(spec.Args, " ")
 			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], migDir)
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+				return []byte("1048576\n"), nil
 			case spec.Name == "dpkg-query":
 				return []byte("installed\t0.2.0\t0000000000000000000000000000000000000000\n"), nil
 			case spec.Name == "runuser" && strings.Contains(joined, "pg_dump"):
@@ -418,6 +478,7 @@ func TestUpdateLocalDebWithAutoSHA256Sums(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	writeTestControlEnv(t, root)
 	stateDir := filepath.Join(root, "var", "lib", "omb", "deployment")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
@@ -454,6 +515,12 @@ func TestUpdateLocalDebWithAutoSHA256Sums(t *testing.T) {
 		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
 			joined := strings.Join(spec.Args, " ")
 			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], migDir)
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+				return []byte("1048576\n"), nil
 			case spec.Name == "dpkg-query":
 				return []byte("installed\t0.2.4\t0000000000000000000000000000000000000000\n"), nil
 			case spec.Name == "runuser" && strings.Contains(joined, "pg_dump"):
@@ -543,13 +610,22 @@ func TestUpdateLocalDebChecksumMismatchRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	app := &App{
-		RootDir: t.TempDir(),
+		RootDir: root,
 		Lang:    "en",
 		Out:     &bytes.Buffer{},
 		ErrOut:  &bytes.Buffer{},
 		Euid:    func() int { return 0 },
-		Runner:  &mockRunner{},
+		Runner: &mockRunner{
+			fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+				if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+					return []byte("amd64\n"), nil
+				}
+				return nil, nil
+			},
+		},
 	}
 
 	err := app.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true})
@@ -567,6 +643,7 @@ func TestUpdateLocalDebWithoutSHA256SumsWarnsAndInfersDevChannel(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	writeTestControlEnv(t, root)
 	migDir := filepath.Join(root, "usr", "share", "omb", "migrations")
 	if err := os.MkdirAll(migDir, 0o755); err != nil {
@@ -585,7 +662,15 @@ func TestUpdateLocalDebWithoutSHA256SumsWarnsAndInfersDevChannel(t *testing.T) {
 		Euid:    func() int { return 0 },
 		Runner: &mockRunner{
 			fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
-				if spec.Name == "runuser" && strings.Contains(strings.Join(spec.Args, " "), "pg_dump") {
+				joined := strings.Join(spec.Args, " ")
+				switch {
+				case spec.Name == "dpkg" && joined == "--print-architecture":
+					return []byte("amd64\n"), nil
+				case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+					return nil, stageMockDebMigrations(t, spec.Args[2], migDir)
+				case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+					return []byte("1048576\n"), nil
+				case spec.Name == "runuser" && strings.Contains(joined, "pg_dump"):
 					return []byte("PGDMP"), nil
 				}
 				return nil, nil
@@ -677,6 +762,7 @@ func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStabl
 	debBytes := []byte("stable-deb-payload")
 	debSHA := sha256Hex(debBytes)
 	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
 	sign := installTestReleaseKey(t, root)
 	sums := []byte(fmt.Sprintf("%s  omb_0.2.9_amd64.deb\n", debSHA))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -714,6 +800,12 @@ func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStabl
 		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
 			joined := strings.Join(spec.Args, " ")
 			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], filepath.Join(root, "usr", "share", "omb", "migrations"))
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+				return []byte("1048576\n"), nil
 			case spec.Name == "dpkg-query":
 				return []byte("installed\t0.2.10~dev.17\t1111111111111111111111111111111111111111\n"), nil
 			case spec.Name == "systemctl" && strings.HasPrefix(joined, "stop "):
@@ -761,5 +853,248 @@ func TestUpdateStopsServicesBeforeDumpAndRestartsOnAptFailureAndAllowsDevToStabl
 	}
 	if !sawRestartAfterFail {
 		t.Fatal("expected OMB services to be restarted after apt-get failure")
+	}
+}
+
+func TestUpdatePreflightRejectsUnsupportedOSAndAllowsForceOS(t *testing.T) {
+	pkgDir := t.TempDir()
+	localDebPath := filepath.Join(pkgDir, "omb_0.2.10_amd64.deb")
+	if err := os.WriteFile(localDebPath, []byte("deb-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "22.04")
+	writeTestControlEnv(t, root)
+	migDir := filepath.Join(root, "usr", "share", "omb", "migrations")
+	if err := os.MkdirAll(migDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migDir, "manifest.json"), []byte(`{"format":1,"migrations":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawForceEnv bool
+	runner := &mockRunner{
+		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			joined := strings.Join(spec.Args, " ")
+			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], migDir)
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+				return []byte("1024\n"), nil
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_dump"):
+				return []byte("PGDMP"), nil
+			case spec.Name == "apt-get":
+				for _, kv := range spec.Env {
+					if kv == "OMB_FORCE_OS=1" {
+						sawForceEnv = true
+					}
+				}
+				return nil, nil
+			}
+			return nil, nil
+		},
+	}
+
+	app := &App{
+		RootDir:     root,
+		Lang:        "en",
+		Out:         &bytes.Buffer{},
+		ErrOut:      &bytes.Buffer{},
+		Euid:        func() int { return 0 },
+		Runner:      runner,
+		FreeSpace:   func(string) (uint64, error) { return 10 << 30, nil },
+		HealthCheck: func(context.Context, string) error { return nil },
+	}
+
+	// Without --force-os: rejected.
+	err := app.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "--force-os") {
+		t.Fatalf("expected unsupported OS error mentioning --force-os, got %v", err)
+	}
+
+	// With --force-os: allowed and passes OMB_FORCE_OS=1 to apt-get.
+	if err := app.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true, ForceOS: true}); err != nil {
+		t.Fatalf("Update with ForceOS failed: %v", err)
+	}
+	if !sawForceEnv {
+		t.Fatal("expected OMB_FORCE_OS=1 in apt-get environment when ForceOS is true")
+	}
+}
+
+func TestUpdatePreflightRejectsNonAMD64AndDirtyDpkgAudit(t *testing.T) {
+	pkgDir := t.TempDir()
+	localDebPath := filepath.Join(pkgDir, "omb_0.2.10_amd64.deb")
+	if err := os.WriteFile(localDebPath, []byte("deb-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
+
+	// 1. Non-amd64 architecture rejected even with ForceOS.
+	appArm := &App{
+		RootDir: root,
+		Lang:    "en",
+		Out:     &bytes.Buffer{},
+		ErrOut:  &bytes.Buffer{},
+		Euid:    func() int { return 0 },
+		Runner: &mockRunner{
+			fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+				if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+					return []byte("arm64\n"), nil
+				}
+				return nil, nil
+			},
+		},
+	}
+	if err := appArm.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true, ForceOS: true}); err == nil || !strings.Contains(err.Error(), "amd64") {
+		t.Fatalf("expected amd64 error, got %v", err)
+	}
+
+	// 2. Non-empty dpkg --audit rejected.
+	appDirty := &App{
+		RootDir: root,
+		Lang:    "en",
+		Out:     &bytes.Buffer{},
+		ErrOut:  &bytes.Buffer{},
+		Euid:    func() int { return 0 },
+		Runner: &mockRunner{
+			fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+				if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--print-architecture" {
+					return []byte("amd64\n"), nil
+				}
+				if spec.Name == "dpkg" && len(spec.Args) == 1 && spec.Args[0] == "--audit" {
+					return []byte("The following packages are in a mess:\n omb\n"), nil
+				}
+				return nil, nil
+			},
+		},
+	}
+	if err := appDirty.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true}); err == nil || !strings.Contains(err.Error(), "dpkg") {
+		t.Fatalf("expected dpkg --audit error, got %v", err)
+	}
+}
+
+func TestUpdatePreflightRejectsMigrationDriftBeforeStoppingServices(t *testing.T) {
+	pkgDir := t.TempDir()
+	localDebPath := filepath.Join(pkgDir, "omb_0.2.10_amd64.deb")
+	if err := os.WriteFile(localDebPath, []byte("deb-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
+
+	// Stage a manifest with 0001_init whose SHA differs from the applied DB record.
+	migDir := filepath.Join(root, "pkg-mig")
+	if err := os.MkdirAll(filepath.Join(migDir, "omb_control"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sql1 := []byte("CREATE TABLE t1 (id int);\n")
+	if err := os.WriteFile(filepath.Join(migDir, "omb_control", "0001_init.sql"), sql1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := MigrationManifest{
+		Format: 1,
+		Migrations: []MigrationEntry{
+			{Database: "omb_control", ID: "0001_init", Path: "omb_control/0001_init.sql", SHA256: sha256Hex(sql1)},
+		},
+	}
+	rawManifest, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(migDir, "manifest.json"), rawManifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stoppedServices, ranApt bool
+	runner := &mockRunner{
+		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			joined := strings.Join(spec.Args, " ")
+			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], migDir)
+			case spec.Name == "runuser" && strings.Contains(joined, "SELECT id, sha256 FROM public.schema_migrations"):
+				if strings.Contains(joined, "-d omb_control") {
+					return []byte("0001_init\t" + sha256Hex([]byte("tampered")) + "\n"), nil
+				}
+				return nil, nil
+			case spec.Name == "systemctl" && strings.HasPrefix(joined, "stop "):
+				stoppedServices = true
+				return nil, nil
+			case spec.Name == "apt-get":
+				ranApt = true
+				return nil, nil
+			}
+			return nil, nil
+		},
+	}
+
+	app := &App{
+		RootDir:   root,
+		Lang:      "en",
+		Out:       &bytes.Buffer{},
+		ErrOut:    &bytes.Buffer{},
+		Euid:      func() int { return 0 },
+		Runner:    runner,
+		FreeSpace: func(string) (uint64, error) { return 10 << 30, nil },
+	}
+	err := app.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "drift") {
+		t.Fatalf("expected migration drift error, got %v", err)
+	}
+	if stoppedServices {
+		t.Fatal("services must not be stopped when preflight migration check fails")
+	}
+	if ranApt {
+		t.Fatal("apt-get must not run when preflight migration check fails")
+	}
+}
+
+func TestUpdatePreflightRejectsInsufficientBackupSpaceBeforeStoppingServices(t *testing.T) {
+	pkgDir := t.TempDir()
+	localDebPath := filepath.Join(pkgDir, "omb_0.2.10_amd64.deb")
+	if err := os.WriteFile(localDebPath, []byte("deb-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeTestOSRelease(t, root, "ubuntu", "24.04")
+
+	var stoppedServices bool
+	runner := &mockRunner{
+		fn: func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			joined := strings.Join(spec.Args, " ")
+			switch {
+			case spec.Name == "dpkg" && joined == "--print-architecture":
+				return []byte("amd64\n"), nil
+			case spec.Name == "dpkg-deb" && len(spec.Args) == 3 && spec.Args[0] == "-x":
+				return nil, stageMockDebMigrations(t, spec.Args[2], filepath.Join(root, "none"))
+			case spec.Name == "runuser" && strings.Contains(joined, "pg_database_size"):
+				return []byte(fmt.Sprintf("%d\n", 100<<20)), nil // 100 MiB DBs -> needs >= 164 MiB
+			case spec.Name == "systemctl" && strings.HasPrefix(joined, "stop "):
+				stoppedServices = true
+				return nil, nil
+			}
+			return nil, nil
+		},
+	}
+
+	app := &App{
+		RootDir:   root,
+		Lang:      "en",
+		Out:       &bytes.Buffer{},
+		ErrOut:    &bytes.Buffer{},
+		Euid:      func() int { return 0 },
+		Runner:    runner,
+		FreeSpace: func(string) (uint64, error) { return 80 << 20, nil }, // only 80 MiB free
+	}
+	err := app.Update(context.Background(), UpdateOptions{DebPath: localDebPath, Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "insufficient free space") {
+		t.Fatalf("expected insufficient free space error, got %v", err)
+	}
+	if stoppedServices {
+		t.Fatal("services must not be stopped when backup disk space is insufficient")
 	}
 }

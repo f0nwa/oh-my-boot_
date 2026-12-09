@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"omb/internal/drivers"
 	"omb/internal/nfsstorage"
@@ -364,12 +365,14 @@ func HandlerWithDriverManager(applier *Applier, manager *SMBManager, windows *Wi
 			return
 		}
 		if _, err := resolveWindowsISOSourceRoots(windows.allowedRoots(), req, windows.LocalRoot); err != nil {
-			http.Error(w, "invalid Windows ISO source", http.StatusBadRequest)
+			log.Printf("windows-iso rebind %d: invalid source: %v", req.ID, err)
+			http.Error(w, "invalid Windows ISO source: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		result, err := windows.Rebind(r.Context(), req)
 		if err != nil {
-			http.Error(w, "Windows ISO rebind failed", http.StatusServiceUnavailable)
+			log.Printf("windows-iso rebind %d: %v", req.ID, err)
+			http.Error(w, "Windows ISO rebind failed: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -922,6 +925,36 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"packs": packs})
 	})
+	mux.HandleFunc("POST /os-drivers/create", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Slug string `json:"slug"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			http.Error(w, "invalid json body", http.StatusBadRequest)
+			return
+		}
+		slug := strings.TrimSpace(req.Slug)
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.CreateEmptyPack(r.Context(), slug)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "create OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
 	mux.HandleFunc("POST /os-drivers/import", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
@@ -951,6 +984,126 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("GET /os-drivers/{slug}/contents", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		contents, err := manager.InspectPack(r.Context(), slug)
+		if err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				http.Error(w, "OS driver pack not found", http.StatusNotFound)
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "inspect OS driver pack failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(contents)
+	})
+	mux.HandleFunc("POST /os-drivers/{slug}/add", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		subdir := strings.TrimSpace(r.URL.Query().Get("subdir"))
+		if !ValidOSDriverSlug(slug) || !ValidOSDriverSlug(subdir) {
+			http.Error(w, "invalid OS driver pack or subfolder name", http.StatusBadRequest)
+			return
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, "invalid multipart upload", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.AddToPackMultipart(r.Context(), slug, subdir, mr)
+		if err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				http.Error(w, "OS driver pack not found", http.StatusNotFound)
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverPackEmpty), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrOSDriverPackTooLarge):
+				http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			default:
+				http.Error(w, "add OS driver subfolder failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("POST /os-drivers/{slug}/delete-entries", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		var req struct {
+			Names []string `json:"names"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid json body", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.DeletePackEntries(r.Context(), slug, req.Names)
+		if err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				http.Error(w, "OS driver pack not found", http.StatusNotFound)
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "delete OS driver entries failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
+	mux.HandleFunc("POST /os-drivers/export", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Items []OSDriverExportItem `json:"items"`
+		}
+		if !decodeAgentRequest(w, r, &req, 256<<10) {
+			return
+		}
+		exp, err := manager.PrepareExport(r.Context(), req.Items)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrInvalidOSDriverExport):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ErrOSDriverExportMissing), errors.Is(err, ErrOSDriverExportEmpty):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			default:
+				http.Error(w, "OS driver export unavailable: "+err.Error(), http.StatusServiceUnavailable)
+			}
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+		w.Header().Set("Content-Type", "application/zip")
+		if err := exp.Stream(r.Context(), w); err != nil {
+			log.Printf("OS driver export stream failed: %v", err)
+			panic(http.ErrAbortHandler)
+		}
 	})
 	mux.HandleFunc("DELETE /os-drivers/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
@@ -1057,6 +1210,57 @@ func HandlerWithSecureBoot(next http.Handler, manager *SecureBootManager) http.H
 			PEBase64:   signed,
 			Signatures: sigs,
 		})
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+// HandlerWithDataRelocate exposes /data-root/* endpoints over the agent socket.
+func HandlerWithDataRelocate(next http.Handler, manager *DataRelocateManager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /data-root/relocate-info", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		info, err := manager.Info(r.Context())
+		if err != nil {
+			http.Error(w, "read relocate info failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(info)
+	})
+	mux.HandleFunc("POST /data-root/relocate", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			TargetDir string `json:"target_dir"`
+		}
+		if !decodeJSONBody(w, r, &req, 8<<10, "invalid relocate request") {
+			return
+		}
+		st, err := manager.Start(r.Context(), req.TargetDir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(st)
+	})
+	mux.HandleFunc("POST /data-root/cleanup-old", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "data relocate manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := manager.CleanupOld(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Handle("/", next)
 	return mux

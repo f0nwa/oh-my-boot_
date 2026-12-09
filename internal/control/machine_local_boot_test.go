@@ -117,7 +117,7 @@ func TestMachineLocalBootPostRolesAndAudit(t *testing.T) {
 	// 1. Observer gets 403.
 	bs.user = User{ID: 3, Username: "obs", Role: "observer", Enabled: true}
 	form := url.Values{"csrf": {CSRFToken("test-token")}, "action": {"set"}}
-	req := httptest.NewRequest(http.MethodPost, "/events/machines/"+mac+"/local-boot", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/events/machines/1/local-boot", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
@@ -128,7 +128,7 @@ func TestMachineLocalBootPostRolesAndAudit(t *testing.T) {
 
 	// 2. Operator sets manual mark and records audit.
 	bs.user = User{ID: 2, Username: "op1", Role: "operator", Enabled: true}
-	req = httptest.NewRequest(http.MethodPost, "/events/machines/"+mac+"/local-boot", strings.NewReader(form.Encode()))
+	req = httptest.NewRequest(http.MethodPost, "/events/machines/1/local-boot", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res = httptest.NewRecorder()
@@ -144,7 +144,7 @@ func TestMachineLocalBootPostRolesAndAudit(t *testing.T) {
 	// 3. Admin clears mark and records audit.
 	bs.user = User{ID: 1, Username: "admin", Role: "admin", Enabled: true}
 	clearForm := url.Values{"csrf": {CSRFToken("test-token")}, "action": {"clear"}}
-	req = httptest.NewRequest(http.MethodPost, "/events/machines/"+mac+"/local-boot", strings.NewReader(clearForm.Encode()))
+	req = httptest.NewRequest(http.MethodPost, "/events/machines/1/local-boot", strings.NewReader(clearForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res = httptest.NewRecorder()
@@ -164,7 +164,7 @@ func TestMachineLocalBootPostRolesAndAudit(t *testing.T) {
 
 	// 4. Invalid action returns 400.
 	badForm := url.Values{"csrf": {CSRFToken("test-token")}, "action": {"invalid"}}
-	req = httptest.NewRequest(http.MethodPost, "/events/machines/"+mac+"/local-boot", strings.NewReader(badForm.Encode()))
+	req = httptest.NewRequest(http.MethodPost, "/events/machines/1/local-boot", strings.NewReader(badForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res = httptest.NewRecorder()
@@ -178,7 +178,7 @@ func TestBuildMachineLocalBootStateWindow(t *testing.T) {
 	mac := "52:54:00:aa:bb:cc"
 	setAt := time.Date(2026, 11, 30, 17, 42, 0, 0, time.UTC)
 	policy := boot.AfterInstallPolicy{LocalBootWindowMinutes: 60}
-	marks := map[string]boot.LocalBootMark{mac: {Source: boot.LocalBootSourceChoice, SetAt: setAt}}
+	marks := map[string]boot.LocalBootMark{"mac:" + mac: {MachineKey: "mac:" + mac, MAC: mac, Source: boot.LocalBootSourceChoice, SetAt: setAt}}
 	state := buildMachineLocalBootState(mac, marks, policy, setAt.Add(13*time.Minute+time.Second))
 	if state.State != "active" || !state.HasMark || !state.ExpiresAt.Equal(setAt.Add(time.Hour)) || state.MinutesLeft != 47 {
 		t.Fatalf("state before expiry = %+v", state)
@@ -187,7 +187,7 @@ func TestBuildMachineLocalBootStateWindow(t *testing.T) {
 	if state.State != "menu" || state.HasMark || !state.ExpiresAt.IsZero() {
 		t.Fatalf("state at expiry = %+v", state)
 	}
-	marks[mac] = boot.LocalBootMark{Source: boot.LocalBootSourceManual, SetAt: setAt}
+	marks["mac:"+mac] = boot.LocalBootMark{MachineKey: "mac:" + mac, MAC: mac, Source: boot.LocalBootSourceManual, SetAt: setAt}
 	state = buildMachineLocalBootState(mac, marks, policy, setAt.Add(24*time.Hour))
 	if state.State != "active" || !state.HasMark || !state.ExpiresAt.IsZero() {
 		t.Fatalf("state of old manual mark = %+v", state)
@@ -199,7 +199,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 	t0 := time.Now().Add(-13*time.Minute - time.Second)
 	bs := &bookStore{
 		authOnlyStore: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Language: langRU, Enabled: true}},
-		machines:      map[string]MachineInfo{mac: {MAC: mac, Name: "lab-01", FirstSeen: t0, LastSeen: t0}},
+		machines:      map[string]MachineInfo{mac: {ID: 1, MachineKey: "mac:" + mac, MAC: mac, Name: "lab-01", FirstSeen: t0, LastSeen: t0}},
 	}
 	store := &localBootTestStore{
 		bookStore: bs,
@@ -217,7 +217,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 	s, markStore := newLocalBootTestEnv(t, cfg, store, nil)
 
 	// 1. No mark -> neutral banner with "Загружать с диска".
-	body := libraryGet(t, s, "/events/machines/"+mac)
+	body := libraryGet(t, s, "/events/machines/1")
 	for _, want := range []string{"local-boot-strip-muted", "Показывается меню", "Загружать с диска", `name="action" value="set"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("unmarked machine page missing %q", want)
@@ -231,7 +231,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		Source:         boot.LocalBootSourceChoice,
 		SetAt:          t0,
 	})
-	body = libraryGet(t, s, "/events/machines/"+mac)
+	body = libraryGet(t, s, "/events/machines/1")
 	for _, want := range []string{
 		`class="local-boot-strip"`,
 		"Загружается с диска",
@@ -248,7 +248,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 
 	// 2a. English check on active choice mark: no Cyrillic, "5s" (not "5 since").
 	bs.user.Language = langEN
-	enBody := libraryGet(t, s, "/events/machines/"+mac)
+	enBody := libraryGet(t, s, "/events/machines/1")
 	if !strings.Contains(enBody, "5s") || strings.Contains(enBody, "5 since") {
 		t.Fatalf("EN pause seconds formatting unexpected:\n%s", enBody)
 	}
@@ -265,7 +265,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		SetBy:  "op1",
 		SetAt:  t0.Add(-24 * time.Hour),
 	})
-	body = libraryGet(t, s, "/events/machines/"+mac)
+	body = libraryGet(t, s, "/events/machines/1")
 	if !strings.Contains(body, "Бессрочно, пока не снята.") || !strings.Contains(body, "задано вручную: op1") || !strings.Contains(body, "Диск первым в UEFI: выключено (общая настройка)") {
 		t.Fatalf("manual mark banner unexpected:\n%s", body)
 	}
@@ -277,7 +277,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		Source:         boot.LocalBootSourceChoice,
 		SetAt:          t0,
 	})
-	body = libraryGet(t, s, "/events/machines/"+mac)
+	body = libraryGet(t, s, "/events/machines/1")
 	for _, want := range []string{"local-boot-strip-muted", "Показывается меню", "для загрузки отключена загрузка с диска", "Загружать с диска", "Снять пометку"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("suspended(installation_off) missing %q:\n%s", want, body)
@@ -298,7 +298,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		Source:         boot.LocalBootSourceChoice,
 		SetAt:          t0,
 	})
-	body = libraryGet(t, s2, "/events/machines/"+mac)
+	body = libraryGet(t, s2, "/events/machines/1")
 	if !strings.Contains(body, "глобальной настройкой «Показывать меню»") {
 		t.Fatalf("suspended(global_menu) banner unexpected:\n%s", body)
 	}
@@ -309,14 +309,14 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	expiredBody := libraryGet(t, s2, "/events/machines/"+mac)
+	expiredBody := libraryGet(t, s2, "/events/machines/1")
 	if !strings.Contains(expiredBody, "Пометки после установки нет") || strings.Contains(expiredBody, "Снять пометку") {
 		t.Fatal("the machine card must treat an expired mark as absent")
 	}
 
 	// 6. Observer sees banner without action buttons.
 	bs.user.Role = "observer"
-	obsBody := libraryGet(t, s, "/events/machines/"+mac)
+	obsBody := libraryGet(t, s, "/events/machines/1")
 	if !strings.Contains(obsBody, "Загружается с диска") || strings.Contains(obsBody, "/local-boot") {
 		t.Fatalf("observer should see status without action buttons:\n%s", obsBody)
 	}
@@ -345,10 +345,10 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	}
 	s, markStore := newLocalBootTestEnv(t, network.Config{AfterInstallServerMode: network.AfterInstallServerPause, AfterInstallPauseSeconds: 3}, store, nil)
 
-	// 1. With 0 active marks, the "С диска" chip is hidden; all 3 show "меню".
+	// 1. With 0 active marks, the "С диска" chip is hidden; removed boot column is absent.
 	body := libraryGet(t, s, "/machines")
-	if !strings.Contains(body, "Сетевая загрузка") || strings.Contains(body, `boot=disk`) {
-		t.Fatalf("zero marks: column missing or disk chip unexpectedly shown:\n%s", body)
+	if strings.Contains(body, "Сетевая загрузка") || strings.Contains(body, `boot=disk`) {
+		t.Fatalf("zero marks: boot column should be removed and disk chip hidden:\n%s", body)
 	}
 
 	// 2. Add an active mark, a suspended mark and an expired mark.
@@ -360,9 +360,6 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	if !strings.Contains(body, `boot=disk`) || !strings.Contains(body, `С диска <span class="mono">1</span>`) {
 		t.Fatalf("expected disk chip count=1 (suspended excluded):\n%s", body)
 	}
-	if !strings.Contains(body, "с диска") || !strings.Contains(body, "меню") {
-		t.Fatalf("expected both pills in machines table")
-	}
 
 	// 3. ?boot=disk shows only macActive (excludes macSuspended & macMenu), keeps boot=disk in search and sentinel.
 	filtered := libraryGet(t, s, "/machines?boot=disk")
@@ -373,13 +370,7 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 		t.Fatalf("?boot=disk not preserved in search form or sentinel:\n%s", filtered)
 	}
 
-	// 4. ?sort=boot puts macActive first.
-	sorted := libraryGet(t, s, "/machines?sort=boot")
-	if got := strings.Join(rowOrder(sorted, macActive, macSuspended, macMenu), " "); got != macActive+" "+macMenu+" "+macSuspended {
-		t.Fatalf("sort=boot order = %q", got)
-	}
-
-	// 5. English translation check with active marks.
+	// 4. English translation check with active marks.
 	bs.user.Language = langEN
 	enBody := libraryGet(t, s, "/machines")
 	enCheck := strings.ReplaceAll(enBody, "Русский", "")
@@ -388,11 +379,11 @@ func TestMachinesListLocalBootColumnAndFilter(t *testing.T) {
 	}
 	bs.user.Language = langRU
 
-	// 6. Boot unavailable -> column degrades to "—" and chip is hidden.
+	// 5. Boot unavailable -> disk chip is hidden.
 	sNoBoot := &Server{Store: store}
 	noBootBody := libraryGet(t, sNoBoot, "/machines")
-	if strings.Contains(noBootBody, "с диска") || strings.Contains(noBootBody, ">меню<") || strings.Contains(noBootBody, "boot=disk") {
-		t.Fatalf("when Boot is nil, column must show — without disk chip")
+	if strings.Contains(noBootBody, "boot=disk") {
+		t.Fatalf("when Boot is nil, disk chip must be hidden")
 	}
 
 	// A failed policy read cannot classify an automatic mark against a fallback window.

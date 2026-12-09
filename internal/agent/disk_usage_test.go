@@ -32,7 +32,6 @@ func TestDiskUsageCollectorCountsDirectoriesAndDeduplicatesFilesystems(t *testin
 		WindowsAnswers:       filepath.Join(root, "tftp", "windows-answers"),
 		UbuntuSources:        filepath.Join(root, "tftp", "ubuntu-sources"),
 		Drivers:              filepath.Join(root, "lib", "drivers"),
-		UEFICAUSB:            filepath.Join(root, "lib", "uefica-usb"),
 	}
 	wimKey := strings.Repeat("a", 64)
 	writeBytes(t, filepath.Join(roots.WindowsProfiles, "17", "boot.wim"), 100)
@@ -43,7 +42,6 @@ func TestDiskUsageCollectorCountsDirectoriesAndDeduplicatesFilesystems(t *testin
 	writeBytes(t, filepath.Join(roots.WindowsAnswers, "2", "omb-answer.xml"), 20)
 	writeBytes(t, filepath.Join(roots.UbuntuSources, "9", "abc", "vmlinuz"), 400)
 	writeBytes(t, filepath.Join(roots.Drivers, "pkg1", "e1000.inf"), 150)
-	writeBytes(t, filepath.Join(roots.UEFICAUSB, "k1.zip"), 80)
 
 	// Symlinks must be ignored so external files are never double-counted.
 	outside := filepath.Join(root, "outside.bin")
@@ -77,8 +75,8 @@ func TestDiskUsageCollectorCountsDirectoriesAndDeduplicatesFilesystems(t *testin
 	if report.WindowsDriverConfigs[4] != 30 || report.WindowsAnswersBytes != 20 {
 		t.Fatalf("configs/answers mismatch: %+v %d", report.WindowsDriverConfigs, report.WindowsAnswersBytes)
 	}
-	if report.UbuntuSources[9] != 400 || report.DriverPackagesBytes != 150 || report.UEFICAUSBBytes != 80 {
-		t.Fatalf("ubuntu/drivers/usb mismatch: %+v %d %d", report.UbuntuSources, report.DriverPackagesBytes, report.UEFICAUSBBytes)
+	if report.UbuntuSources[9] != 400 || report.DriverPackagesBytes != 150 {
+		t.Fatalf("ubuntu/drivers mismatch: %+v %d", report.UbuntuSources, report.DriverPackagesBytes)
 	}
 
 	// Separate filesystem for /var/lib/omb-agent must show two entries.

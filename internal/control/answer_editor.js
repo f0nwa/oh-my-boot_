@@ -31,12 +31,27 @@
   form.querySelectorAll('.ed-toc-item').forEach(function (b) {
     b.addEventListener('click', function (e) { e.preventDefault(); show(b.dataset.section); });
   });
-  form.querySelectorAll('[data-step]').forEach(function (b) {
-    b.addEventListener('click', function (e) {
-      e.preventDefault();
-      var i = order.indexOf(current.value) + Number(b.dataset.step);
-      show(order[(i + order.length) % order.length]);
+
+  // Step sub-tabs (Main / More).
+  function showSubtab(group, tab) {
+    var bar = form.querySelector('[data-subtabs="' + group + '"]');
+    if (!bar) return;
+    bar.querySelectorAll('[data-subtab]').forEach(function (b) {
+      var on = b.dataset.subtab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    ['main', 'more'].forEach(function (key) {
+      var panel = form.querySelector('[data-subpanel="' + group + ':' + key + '"]');
+      if (panel) panel.hidden = key !== tab;
+    });
+  }
+  form.querySelectorAll('[data-subtabs]').forEach(function (bar) {
+    var group = bar.dataset.subtabs;
+    bar.querySelectorAll('[data-subtab]').forEach(function (b) {
+      b.addEventListener('click', function () { showSubtab(group, b.dataset.subtab); });
+    });
+    showSubtab(group, 'main');
   });
 
   // Browsers can leave a partly visible control at the edge of a scrollport.
@@ -54,19 +69,79 @@
     else if (bounds.right > right) scroller.scrollLeft += bounds.right - right;
   });
 
-  // New list rows: copy the last row with the next number, emptied.
+  // Scripts & custom components empty state & undo helpers.
+  var scriptsPath = 'ScriptSettings.Scripts';
+  var scriptsTable = form.querySelector('table[data-rows="' + scriptsPath + '"]');
+  var scriptsUndoBar = document.getElementById('ed-scripts-undo');
+  var deletedScript = null;
+
+  var componentsPath = 'Components';
+  var componentsTable = form.querySelector('table[data-rows="' + componentsPath + '"]');
+  var componentsUndoBar = document.getElementById('ed-components-undo');
+  var deletedComponent = null;
+
+  var deletedKept = {};
+
+  function clearScriptsUndo() {
+    deletedScript = null;
+    if (scriptsUndoBar) scriptsUndoBar.hidden = true;
+  }
+
+  function clearComponentsUndo() {
+    deletedComponent = null;
+    if (componentsUndoBar) componentsUndoBar.hidden = true;
+  }
+
+  function syncScriptsEmptyState() {
+    if (!scriptsTable) return;
+    var hasRows = scriptsTable.querySelectorAll('tr[data-row]').length > 0;
+    var emptyEl = form.querySelector('[data-scripts-empty]');
+    var barEl = form.querySelector('[data-scripts-bar]');
+    var wrapEl = form.querySelector('[data-scripts-table-wrap]');
+    var addEl = form.querySelector('[data-scripts-add]');
+    if (emptyEl) emptyEl.hidden = hasRows;
+    if (barEl) barEl.hidden = !hasRows;
+    if (wrapEl) wrapEl.hidden = !hasRows;
+    if (addEl) addEl.hidden = !hasRows;
+  }
+
+  function syncComponentsEmptyState() {
+    if (!componentsTable) return;
+    var hasRows = componentsTable.querySelectorAll('tr[data-row]').length > 0;
+    var emptyEl = form.querySelector('[data-components-empty]');
+    var hintEl = form.querySelector('[data-components-hint]');
+    var wrapEl = form.querySelector('[data-components-table-wrap]');
+    var addEl = form.querySelector('[data-components-add]');
+    if (emptyEl) emptyEl.hidden = hasRows;
+    if (hintEl) hintEl.hidden = !hasRows;
+    if (wrapEl) wrapEl.hidden = !hasRows;
+    if (addEl) addEl.hidden = !hasRows;
+  }
+
+  function syncKeptBlock(kind) {
+    var block = form.querySelector('[data-kept-block="' + kind + '"]');
+    if (!block) return;
+    var count = block.querySelectorAll('[data-kept-row]').length;
+    var badge = block.querySelector('[data-kept-count]');
+    if (badge) badge.textContent = String(count);
+    block.hidden = count === 0;
+  }
+
+  // New list rows: copy template or last row with the next number, emptied.
   function addRow(path) {
     var table = form.querySelector('table[data-rows="' + path + '"]');
     if (!table) return null;
     var rows = table.querySelectorAll('tr[data-row]');
-    var last = rows[rows.length - 1];
+    var tpl = form.querySelector('template[data-row-template="' + path + '"]');
+    var source = (tpl && tpl.content && tpl.content.firstElementChild) ? tpl.content.firstElementChild : rows[rows.length - 1];
+    if (!source) return null;
     var prefix = path + '.';
     var max = -1;
     table.querySelectorAll('[name^="' + prefix + '"]').forEach(function (el) {
       var n = parseInt(el.name.slice(prefix.length), 10);
       if (n > max) max = n;
     });
-    var row = last.cloneNode(true);
+    var row = source.cloneNode(true);
     row.querySelectorAll('[name]').forEach(function (el) {
       var rest = el.name.slice(prefix.length);
       el.name = prefix + (max + 1) + rest.slice(rest.indexOf('.'));
@@ -77,7 +152,17 @@
     row.querySelectorAll('[data-loaded],[data-script-meta],[data-ps-badge]').forEach(function (el) { el.textContent = ''; });
     row.querySelectorAll('[data-ps-row-update],[data-ps-row-save]').forEach(function (el) { el.hidden = true; });
     row.querySelectorAll('input[type=file]').forEach(function (el) { el.value = ''; });
-    last.parentNode.appendChild(row);
+    row.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
+    row.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+    var parent = (rows.length > 0 && rows[rows.length - 1].parentNode) ? rows[rows.length - 1].parentNode : (table.tBodies[0] || table);
+    parent.appendChild(row);
+    if (path === scriptsPath) {
+      clearScriptsUndo();
+      syncScriptsEmptyState();
+    } else if (path === componentsPath) {
+      clearComponentsUndo();
+      syncComponentsEmptyState();
+    }
     return row;
   }
   form.querySelectorAll('[data-add]').forEach(function (b) {
@@ -88,6 +173,140 @@
       var first = row.querySelector('input,textarea');
       if (first) first.focus();
     });
+  });
+
+  form.addEventListener('click', function (e) {
+    var delBtn = e.target.closest('[data-script-delete]');
+    if (delBtn && scriptsTable) {
+      var row = delBtn.closest('tr[data-row]');
+      if (!row) return;
+      var nameIn = row.querySelector('input[name$=".Name"]');
+      var contentIn = row.querySelector('textarea[name$=".Content"]');
+      var nameVal = nameIn ? nameIn.value.trim() : '';
+      var contentVal = contentIn ? contentIn.value.trim() : '';
+      var parent = row.parentNode;
+      var nextSibling = row.nextSibling;
+      row.remove();
+      if (scriptsUndoBar && (nameVal || contentVal)) {
+        deletedScript = { row: row, parent: parent, nextSibling: nextSibling };
+        var txt = scriptsUndoBar.querySelector('[data-undo-text]');
+        if (txt) {
+          var namedTpl = scriptsUndoBar.dataset.removedNamed || '%s';
+          var unnamedTpl = scriptsUndoBar.dataset.removedUnnamed || '';
+          txt.textContent = nameVal ? namedTpl.replace('%s', nameVal) : unnamedTpl;
+        }
+        scriptsUndoBar.hidden = false;
+      } else {
+        clearScriptsUndo();
+      }
+      syncScriptsEmptyState();
+      document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
+      schedule();
+      return;
+    }
+    var undoBtn = e.target.closest('[data-scripts-undo]');
+    if (undoBtn && deletedScript) {
+      if (deletedScript.nextSibling && deletedScript.nextSibling.parentNode === deletedScript.parent) {
+        deletedScript.parent.insertBefore(deletedScript.row, deletedScript.nextSibling);
+      } else if (deletedScript.parent) {
+        deletedScript.parent.appendChild(deletedScript.row);
+      }
+      clearScriptsUndo();
+      syncScriptsEmptyState();
+      document.dispatchEvent(new CustomEvent('omb:scripts-updated'));
+      schedule();
+      return;
+    }
+    var compDelBtn = e.target.closest('[data-component-delete]');
+    if (compDelBtn && componentsTable) {
+      var compRow = compDelBtn.closest('tr[data-row]');
+      if (!compRow) return;
+      var compIn = compRow.querySelector('input[name$=".Key.Component"]');
+      var valIn = compRow.querySelector('textarea[name$=".Value"]');
+      var compName = compIn ? compIn.value.trim() : '';
+      var compVal = valIn ? valIn.value.trim() : '';
+      var compParent = compRow.parentNode;
+      var compNext = compRow.nextSibling;
+      compRow.remove();
+      if (componentsUndoBar && (compName || compVal)) {
+        deletedComponent = { row: compRow, parent: compParent, nextSibling: compNext };
+        var cTxt = componentsUndoBar.querySelector('[data-undo-text]');
+        if (cTxt) {
+          var cNamedTpl = componentsUndoBar.dataset.removedNamed || '%s';
+          var cUnnamedTpl = componentsUndoBar.dataset.removedUnnamed || '';
+          cTxt.textContent = compName ? cNamedTpl.replace('%s', compName) : cUnnamedTpl;
+        }
+        componentsUndoBar.hidden = false;
+      } else {
+        clearComponentsUndo();
+      }
+      syncComponentsEmptyState();
+      schedule();
+      return;
+    }
+    var compUndoBtn = e.target.closest('[data-components-undo]');
+    if (compUndoBtn && deletedComponent) {
+      if (deletedComponent.nextSibling && deletedComponent.nextSibling.parentNode === deletedComponent.parent) {
+        deletedComponent.parent.insertBefore(deletedComponent.row, deletedComponent.nextSibling);
+      } else if (deletedComponent.parent) {
+        deletedComponent.parent.appendChild(deletedComponent.row);
+      }
+      clearComponentsUndo();
+      syncComponentsEmptyState();
+      schedule();
+      return;
+    }
+    var keptDelBtn = e.target.closest('[data-kept-delete]');
+    if (keptDelBtn) {
+      var keptRow = keptDelBtn.closest('[data-kept-row]');
+      var keptBlock = keptDelBtn.closest('[data-kept-block]');
+      if (!keptRow || !keptBlock) return;
+      var kind = keptBlock.dataset.keptBlock;
+      deletedKept[kind] = { row: keptRow, parent: keptRow.parentNode, nextSibling: keptRow.nextSibling };
+      keptRow.remove();
+      var kUndoBar = form.querySelector('[data-kept-undo="' + kind + '"]');
+      if (kUndoBar) {
+        var kTxt = kUndoBar.querySelector('[data-undo-text]');
+        if (kTxt) {
+          var kTpl = kUndoBar.dataset.removedNamed || '%s';
+          kTxt.textContent = kTpl.replace('%s', keptDelBtn.dataset.keptLabel || '');
+        }
+        kUndoBar.hidden = false;
+      }
+      syncKeptBlock(kind);
+      schedule();
+      return;
+    }
+    var keptRestoreBtn = e.target.closest('[data-kept-restore]');
+    if (keptRestoreBtn) {
+      var rKind = keptRestoreBtn.dataset.keptRestore;
+      var saved = deletedKept[rKind];
+      if (!saved) return;
+      if (saved.nextSibling && saved.nextSibling.parentNode === saved.parent) {
+        saved.parent.insertBefore(saved.row, saved.nextSibling);
+      } else if (saved.parent) {
+        saved.parent.appendChild(saved.row);
+      }
+      delete deletedKept[rKind];
+      var rUndoBar = form.querySelector('[data-kept-undo="' + rKind + '"]');
+      if (rUndoBar) rUndoBar.hidden = true;
+      syncKeptBlock(rKind);
+      schedule();
+    }
+  });
+
+  document.addEventListener('omb:scripts-updated', function () {
+    if (!scriptsTable) return;
+    var removedAny = false;
+    scriptsTable.querySelectorAll('tr[data-row]').forEach(function (row) {
+      var rm = row.querySelector('input[type="checkbox"][name$=".remove"]');
+      if (rm && rm.checked) {
+        row.remove();
+        removedAny = true;
+      }
+    });
+    syncScriptsEmptyState();
+    if (removedAny) schedule();
   });
 
   // Script files: the encoding by the byte order mark, else UTF-8 if the
@@ -118,6 +337,19 @@
   }
   form.addEventListener('change', function (e) {
     var input = e.target;
+    if (input.matches('[data-script-file-empty]') && input.files.length) {
+      var emptyFiles = Array.prototype.slice.call(input.files);
+      Promise.all(emptyFiles.map(function (f) { return f.arrayBuffer(); })).then(function (buffers) {
+        buffers.forEach(function (buffer, i) {
+          var target = addRow(scriptsPath);
+          if (target) fillScript(target, emptyFiles[i], decodeScript(buffer));
+        });
+        input.value = '';
+        syncScriptsEmptyState();
+        schedule();
+      });
+      return;
+    }
     if (!input.matches('[data-script-file]') || !input.files.length) return;
     var row = input.closest('tr[data-row]');
     var path = row.closest('table[data-rows]').dataset.rows;
@@ -146,7 +378,6 @@
 
   // Live preview.
   var xml = document.getElementById('ed-xml');
-  var lastLines = new Set(xml.textContent.split('\n'));
   var timer = null, seq = 0;
   function text(el, s) { el.textContent = s; }
   function li(label, value, danger) {
@@ -168,25 +399,22 @@
     else { var none = document.createElement('li'); none.className = 'muted'; none.textContent = form.dataset.noquestions; questions.replaceChildren(none); }
     text(document.getElementById('ed-qcount'), String(warnings.length));
     document.getElementById('ed-wipes').hidden = !data.wipes;
-    if (data.xml) {
-      var lines = data.xml.split('\n');
-      xml.replaceChildren.apply(xml, lines.map(function (line) {
-        var s = document.createElement('span');
-        s.textContent = line + '\n';
-        if (!lastLines.has(line)) s.className = 'hl';
-        return s;
-      }));
-      lastLines = new Set(lines);
-      var first = xml.querySelector('.hl');
-      if (first) xml.scrollTop = Math.max(0, first.offsetTop - xml.offsetTop - 40);
-      text(document.getElementById('ed-xmlsize'), Math.max(1, Math.round(data.size / 1024)) + ' KB');
+    if (data.xml && xml) {
+      xml.textContent = data.xml;
     }
     Object.keys(data.marks || {}).forEach(function (id) {
       var m = data.marks[id], el = form.querySelector('[data-mark="' + id + '"]');
-      if (!el) return;
-      el.classList.toggle('bad', m.questions > 0);
-      el.classList.toggle('chg', !m.questions && !!m.mark);
-      el.textContent = m.questions > 0 ? m.questions + ' ' + form.dataset.questions : (m.mark === 'changed' ? form.dataset.changed : (m.mark || ''));
+      if (el) {
+        el.classList.toggle('bad', m.questions > 0);
+        el.classList.toggle('chg', !m.questions && !!m.mark);
+        el.textContent = m.questions > 0 ? m.questions + ' ' + form.dataset.questions : (m.mark === 'changed' ? form.dataset.changed : (m.mark || ''));
+      }
+      var subCnt = form.querySelector('[data-subtab-count="' + id + '"]');
+      if (subCnt) {
+        var n = m.more || 0;
+        subCnt.textContent = n > 0 ? String(n) : '';
+        subCnt.hidden = n === 0;
+      }
     });
   }
   function preview() {
@@ -203,6 +431,8 @@
   form.addEventListener('change', function (e) { if (e.target.matches('[data-variant]')) syncVariants(); schedule(); });
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
+  syncScriptsEmptyState();
+  syncComponentsEmptyState();
   window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
 })();

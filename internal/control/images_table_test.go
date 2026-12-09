@@ -472,12 +472,23 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	}
 	// Also add the WIM/ESD files into catalog so they are recognized as present
 	// and verify they do NOT appear on the ISO tab.
+	bootUploaded := time.Date(2026, 11, 21, 9, 15, 0, 0, time.UTC)
+	bootDiscovered := time.Date(2026, 11, 22, 14, 30, 0, 0, time.UTC)
+	instUploaded := time.Date(2026, 11, 23, 11, 45, 0, 0, time.UTC)
+	instDiscovered := time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC)
+	store.authors.Images[imageAuthorKey(5, "winpe/win11-26h2-boot.wim")] = "alice"
+	store.authors.ImageUploadedAt[imageAuthorKey(5, "winpe/win11-26h2-boot.wim")] = bootUploaded
+	store.authors.Images[imageAuthorKey(5, "wims/win11-corp.wim")] = "bob"
+	store.authors.ImageUploadedAt[imageAuthorKey(5, "wims/win11-corp.wim")] = instUploaded
+
+	bootSHA := strings.Repeat("b", 64)
+	instSHA := strings.Repeat("c", 64)
 	imgAPI := s.Images.(*fakeImagesAPI)
 	imgAPI.catalog.Images = append(imgAPI.catalog.Images,
-		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, Present: true},
-		images.Image{StorageID: 5, Path: "winpe/adk-winpe11-x64.wim", Kind: images.ImageKindWIM, Size: 392 << 20, Modified: now, Present: true},
-		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, Present: true},
-		images.Image{StorageID: 7, Path: "wims/win11-multi.esd", Kind: images.ImageKindESD, Size: 5 << 30, Modified: now, Present: true},
+		images.Image{StorageID: 5, Path: "winpe/win11-26h2-boot.wim", Kind: images.ImageKindWIM, Size: 548 << 20, Modified: now, FirstSeenAt: &bootUploaded, Present: true, SHA256: bootSHA},
+		images.Image{StorageID: 5, Path: "winpe/adk-winpe11-x64.wim", Kind: images.ImageKindWIM, Size: 392 << 20, Modified: now, FirstSeenAt: &bootDiscovered, Present: true},
+		images.Image{StorageID: 5, Path: "wims/win11-corp.wim", Kind: images.ImageKindWIM, Size: 8 << 30, Modified: now, FirstSeenAt: &instUploaded, Present: true, SHA256: instSHA},
+		images.Image{StorageID: 7, Path: "wims/win11-multi.esd", Kind: images.ImageKindESD, Size: 5 << 30, Modified: now, FirstSeenAt: &instDiscovered, Present: true},
 	)
 
 	// 1. ISO tab (default)
@@ -498,6 +509,9 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	if strings.Contains(isoPage, "win11-corp.wim") || strings.Contains(isoPage, "adk-winpe11-x64.wim") {
 		t.Fatalf("ISO tab must not list .wim/.esd files")
 	}
+	if strings.Contains(isoPage, `<th class="col-mid">SHA-256</th>`) {
+		t.Fatalf("ISO tab must not add SHA-256 table column")
+	}
 
 	// 2. boot.wim tab
 	bootPage := libraryGet(t, s, "/images?tab=boot")
@@ -513,6 +527,15 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		"10.0.26100",
 		"Отдельные",
 		"Из ISO",
+		`<th class="col-mid">SHA-256</th>`,
+		`data-full="` + bootSHA + `"`,
+		`data-full="` + strings.Repeat("d", 64) + `"`,
+		`<th class="col-mid">Добавлен</th>`,
+		`datetime="` + bootUploaded.Format(time.RFC3339) + `"`,
+		"Загружен · alice",
+		`datetime="` + bootDiscovered.Format(time.RFC3339) + `"`,
+		"Обнаружен",
+		"Загружен · vlad",
 	} {
 		if !strings.Contains(bootPage, want) {
 			t.Fatalf("boot.wim tab missing %q", want)
@@ -528,6 +551,10 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	if !strings.Contains(bootISOOnly, "boot.wim · Windows 11 Pro") || strings.Contains(bootISOOnly, "ADK WinPE 11 (чистый)") {
 		t.Fatalf("boot.wim ?show=iso filter failed")
 	}
+	bootByAuthor := libraryGet(t, s, "/images?tab=boot&q=alice")
+	if !strings.Contains(bootByAuthor, "Win11 26H2 Universal Boot") || strings.Contains(bootByAuthor, "ADK WinPE 11 (чистый)") {
+		t.Fatalf("boot.wim search by author failed")
+	}
 
 	// 3. install.wim tab
 	instPage := libraryGet(t, s, "/images?tab=install")
@@ -541,10 +568,22 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 		".wim",
 		".esd",
 		" · NAS",
+		`<th class="col-mid">SHA-256</th>`,
+		`data-full="` + instSHA + `"`,
+		`title="В очереди на расчёт"`,
+		`<th class="col-mid">Добавлен</th>`,
+		`datetime="` + instUploaded.Format(time.RFC3339) + `"`,
+		"Загружен · bob",
+		`datetime="` + instDiscovered.Format(time.RFC3339) + `"`,
+		"Обнаружен",
 	} {
 		if !strings.Contains(instPage, want) {
 			t.Fatalf("install.wim tab missing %q", want)
 		}
+	}
+	instByAuthor := libraryGet(t, s, "/images?tab=install&q=bob")
+	if !strings.Contains(instByAuthor, "Windows 11 Corp Gold") || strings.Contains(instByAuthor, "Windows 11 24H2 Multi") {
+		t.Fatalf("install.wim search by author failed")
 	}
 	if strings.Contains(instPage, "<th>Хранилище</th>") {
 		t.Fatalf("install.wim tab must not render separate Storage column")
@@ -568,5 +607,79 @@ func TestImagesPageRendersISOBootAndInstallTabs(t *testing.T) {
 	instErrPage := libraryGet(t, s, "/images?tab=install")
 	if !strings.Contains(instErrPage, "Не удалось прочитать образы install.wim") {
 		t.Fatalf("expected error banner when ListWindowsInstallImages fails")
+	}
+}
+
+func TestImagesWIMUninspectedInlineInspectButton(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name       string
+		role       string
+		lang       string
+		wantButton bool
+		wantText   string
+	}{
+		{"admin_ru", "admin", langRU, true, "↻ Проверить"},
+		{"operator_ru", "operator", langRU, true, "↻ Проверить"},
+		{"admin_en", "admin", langEN, true, "↻ Check"},
+		{"observer_ru", "observer", langRU, false, "Не проверен"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := setupImagesTableServer(t, tc.role, tc.lang)
+			imgAPI := s.Images.(*fakeImagesAPI)
+			imgAPI.catalog.Images = append(imgAPI.catalog.Images,
+				images.Image{StorageID: 7, Path: "raw/boot.wim", Kind: images.ImageKindWIM, Size: 500 << 20, Modified: now, FirstSeenAt: &now, Present: true},
+				images.Image{StorageID: 7, Path: "raw/install.wim", Kind: images.ImageKindWIM, Size: 4 << 30, Modified: now, FirstSeenAt: &now, Present: true},
+				images.Image{StorageID: 7, Path: "raw/custom.wim", Kind: images.ImageKindWIM, Size: 600 << 20, Modified: now, FirstSeenAt: &now, Present: true},
+			)
+
+			bootPage := libraryGet(t, s, "/images?tab=boot")
+			if strings.Contains(bootPage, "raw/install.wim") {
+				t.Fatalf("boot.wim tab must not list uninspected install.wim (%s)", tc.name)
+			}
+			if !strings.Contains(bootPage, "raw/boot.wim") || !strings.Contains(bootPage, "raw/custom.wim") {
+				t.Fatalf("boot.wim tab must list uninspected boot.wim and ambiguous custom.wim (%s)", tc.name)
+			}
+			if tc.lang == langRU && !strings.Contains(bootPage, `title="В очереди на расчёт"`) {
+				t.Fatalf("boot.wim tab missing queued SHA-256 indicator (%s)", tc.name)
+			}
+			bootForm := `<form method="post" action="/images/boot/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
+			bootBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
+			if tc.wantButton {
+				if !strings.Contains(bootPage, bootForm) || !strings.Contains(bootPage, bootBtn) {
+					t.Fatalf("boot.wim tab missing inline inspect button (%s)", tc.name)
+				}
+			} else {
+				if strings.Contains(bootPage, bootForm) {
+					t.Fatalf("boot.wim tab must not render inline inspect button for %s", tc.name)
+				}
+				if !strings.Contains(bootPage, tc.wantText) {
+					t.Fatalf("boot.wim tab missing fallback status %q for %s", tc.wantText, tc.name)
+				}
+			}
+
+			instPage := libraryGet(t, s, "/images?tab=install")
+			if strings.Contains(instPage, "raw/boot.wim") {
+				t.Fatalf("install.wim tab must not list uninspected boot.wim (%s)", tc.name)
+			}
+			if !strings.Contains(instPage, "raw/install.wim") || !strings.Contains(instPage, "raw/custom.wim") {
+				t.Fatalf("install.wim tab must list uninspected install.wim and ambiguous custom.wim (%s)", tc.name)
+			}
+			instForm := `<form method="post" action="/images/install/inspect" class="inspect-inline-form" data-ubuntu-inspect>`
+			instBtn := `<button class="inspect-inline">` + tc.wantText + `</button>`
+			if tc.wantButton {
+				if !strings.Contains(instPage, instForm) || !strings.Contains(instPage, instBtn) {
+					t.Fatalf("install.wim tab missing inline inspect button (%s)", tc.name)
+				}
+			} else {
+				if strings.Contains(instPage, instForm) {
+					t.Fatalf("install.wim tab must not render inline inspect button for %s", tc.name)
+				}
+				if !strings.Contains(instPage, tc.wantText) {
+					t.Fatalf("install.wim tab missing fallback status %q for %s", tc.wantText, tc.name)
+				}
+			}
+		})
 	}
 }

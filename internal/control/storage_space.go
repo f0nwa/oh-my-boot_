@@ -16,7 +16,6 @@ const (
 	artifactCategoryBootWIM = "boot_wim"
 	artifactCategoryDrivers = "drivers"
 	artifactCategoryUbuntu  = "ubuntu"
-	artifactCategoryCache   = "cache"
 )
 
 type storageSpaceInput struct {
@@ -46,11 +45,9 @@ type localDiskView struct {
 	DriverPackagesCount int
 	UbuntuBytes         int64
 	UbuntuCount         int
-	UEFICABytes         int64
 	ProfileWIMPct       string
 	DriverPct           string
 	UbuntuPct           string
-	UEFICAPct           string
 	OSOtherPct          string
 	MultiFS             bool
 }
@@ -106,7 +103,6 @@ type artifactCategoryCounts struct {
 	BootWIM int
 	Drivers int
 	Ubuntu  int
-	Cache   int
 	Orphan  int
 }
 
@@ -454,6 +450,14 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				Bytes:       driverPkgBytes,
 			})
 		}
+		if report.SoftwareBytes > 0 {
+			view.Artifacts = append(view.Artifacts, serverArtifactRow{
+				Category: artifactCategoryDrivers,
+				Title:    "ПО и файлы для пост-установки",
+				Links:    []artifactLink{{Label: "ПО и файлы", Href: "/software", IsSection: true}},
+				Bytes:    report.SoftwareBytes,
+			})
+		}
 
 		var ubuntuBytes int64
 		var ubuntuCount int
@@ -525,8 +529,6 @@ func buildStorageSpaceView(in storageSpaceInput) storageSpaceView {
 				counts.Drivers++
 			case artifactCategoryUbuntu:
 				counts.Ubuntu++
-			case artifactCategoryCache:
-				counts.Cache++
 			}
 			if a.Orphan {
 				counts.Orphan++

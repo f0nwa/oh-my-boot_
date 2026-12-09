@@ -72,9 +72,26 @@
       });
     });
 
+    document.querySelectorAll('[data-open-report-tab]').forEach(function(link) {
+      link.addEventListener('click', function(e) {
+        var target = link.getAttribute('data-open-report-tab');
+        var reportsTabBtn = document.querySelector('[data-machine-tab="reports"]');
+        if (reportsTabBtn) {
+          reportsTabBtn.click();
+        }
+        if (target) {
+          switchReportTab(target);
+        }
+        if (typeof reportPanel.scrollIntoView === 'function') {
+          e.preventDefault();
+          reportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+
     var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
     if (historyItems.length > 1) {
-      var mac = reportPanel.getAttribute('data-mac') || '';
+      var machineId = reportPanel.getAttribute('data-machine-id') || '';
       var currentId = reportPanel.getAttribute('data-current-report-id') || '';
       var headingEl = reportPanel.querySelector('[data-report-heading]');
       var metaEl = reportPanel.querySelector('[data-report-meta]');
@@ -82,8 +99,10 @@
       var downloadEl = reportPanel.querySelector('[data-report-download]');
       var problemsCountEl = reportPanel.querySelector('[data-report-count="problems"]');
       var driversCountEl = reportPanel.querySelector('[data-report-count="drivers"]');
+      var driversDotEl = reportPanel.querySelector('[data-report-drivers-dot]');
       var logDotEl = reportPanel.querySelector('[data-report-log-dot]');
       var problemsPanel = reportPanel.querySelector('[data-report-panel="problems"]');
+      var hardwarePanel = reportPanel.querySelector('[data-report-panel="hardware"]');
       var driversPanel = reportPanel.querySelector('[data-report-panel="drivers"]');
       var logPanel = reportPanel.querySelector('[data-report-panel="log"]');
       var windowsBox = reportPanel.querySelector('[data-report-windows]');
@@ -105,7 +124,26 @@
         retry: reportPanel.getAttribute('data-i18n-retry') || 'Retry',
         ubuntuSummary: reportPanel.getAttribute('data-i18n-ubuntu-summary') || 'Ubuntu first boot confirmed.',
         hostnameLabel: reportPanel.getAttribute('data-i18n-hostname-label') || 'Hostname:',
-        serialLabel: reportPanel.getAttribute('data-i18n-serial-label') || 'Serial number:'
+        serialLabel: reportPanel.getAttribute('data-i18n-serial-label') || 'Serial number:',
+        os: reportPanel.getAttribute('data-i18n-os') || 'OS',
+        bios: reportPanel.getAttribute('data-i18n-bios') || 'BIOS',
+        motherboard: reportPanel.getAttribute('data-i18n-motherboard') || 'Motherboard',
+        security: reportPanel.getAttribute('data-i18n-security') || 'Security',
+        cpu: reportPanel.getAttribute('data-i18n-cpu') || 'Processor',
+        ram: reportPanel.getAttribute('data-i18n-ram') || 'Memory (RAM)',
+        disks: reportPanel.getAttribute('data-i18n-disks') || 'Storage',
+        gpu: reportPanel.getAttribute('data-i18n-gpu') || 'Graphics',
+        battery: reportPanel.getAttribute('data-i18n-battery') || 'Battery',
+        nics: reportPanel.getAttribute('data-i18n-nics') || 'Network adapters',
+        noHardware: reportPanel.getAttribute('data-i18n-no-hardware') || 'Hardware details were not reported.',
+        drvRunsTitle: reportPanel.getAttribute('data-i18n-drv-runs-title') || 'OS driver pack installation (WinPE · DISM)',
+        drvPack: reportPanel.getAttribute('data-i18n-drv-pack') || 'Pack',
+        drvCode: reportPanel.getAttribute('data-i18n-drv-code') || 'DISM code',
+        drvOk: reportPanel.getAttribute('data-i18n-drv-ok') || 'Installed',
+        drvErr: reportPanel.getAttribute('data-i18n-drv-err') || 'Error',
+        drvMissing: reportPanel.getAttribute('data-i18n-drv-missing') || 'Folder not found',
+        drvLogShow: reportPanel.getAttribute('data-i18n-drv-log-show') || 'Show omb-drivers.log',
+        drvLogHide: reportPanel.getAttribute('data-i18n-drv-log-hide') || 'Hide omb-drivers.log'
       };
 
       var reportCache = {};
@@ -164,8 +202,70 @@
         problemsPanel.appendChild(wrap);
       }
 
-      function renderDrivers(drivers) {
+      if (driversPanel) {
+        driversPanel.addEventListener('click', function(ev) {
+          var btn = ev.target.closest('[data-toggle-drivers-log]');
+          if (!btn) return;
+          var pre = driversPanel.querySelector('[data-drivers-log-pre]');
+          if (!pre) return;
+          pre.hidden = !pre.hidden;
+          btn.textContent = pre.hidden ? i18n.drvLogShow : i18n.drvLogHide;
+        });
+      }
+
+      function renderDrivers(drivers, osDriverRuns, osDriversLog) {
         driversPanel.replaceChildren();
+        var runs = Array.isArray(osDriverRuns) ? osDriverRuns : [];
+        var drvLog = osDriversLog || '';
+        var hasRunErr = runs.some(function(r) { return r && r.status !== 'ok'; });
+        if (runs.length || drvLog) {
+          var head = el('div', 'install-report-subhead');
+          head.appendChild(el('h3', '', i18n.drvRunsTitle));
+          if (drvLog) {
+            var toggleBtn = el('button', 'btn btn-sm', hasRunErr ? i18n.drvLogHide : i18n.drvLogShow);
+            toggleBtn.type = 'button';
+            toggleBtn.setAttribute('data-toggle-drivers-log', '');
+            head.appendChild(toggleBtn);
+          }
+          driversPanel.appendChild(head);
+          if (runs.length) {
+            var rWrap = el('div', 'table-wrap');
+            var rTable = el('table', 'install-report-table');
+            var rThead = document.createElement('thead');
+            var rHtr = document.createElement('tr');
+            [i18n.drvPack, i18n.status, i18n.drvCode].forEach(function(h) {
+              rHtr.appendChild(el('th', '', h));
+            });
+            rThead.appendChild(rHtr);
+            rTable.appendChild(rThead);
+            var rTbody = document.createElement('tbody');
+            runs.forEach(function(r) {
+              var tr = document.createElement('tr');
+              tr.appendChild(dashCell(r.pack, 'mono'));
+              var stTd = document.createElement('td');
+              if (r.status === 'ok') {
+                stTd.appendChild(el('span', 'pill pill-ok', i18n.drvOk));
+              } else if (r.status === 'missing') {
+                stTd.appendChild(el('span', 'pill pill-bad', i18n.drvMissing));
+              } else {
+                stTd.appendChild(el('span', 'pill pill-bad', i18n.drvErr));
+              }
+              tr.appendChild(stTd);
+              tr.appendChild(el('td', 'mono', String(r.exit_code != null ? r.exit_code : 0)));
+              rTbody.appendChild(tr);
+            });
+            rTable.appendChild(rTbody);
+            rWrap.appendChild(rTable);
+            driversPanel.appendChild(rWrap);
+          }
+          if (drvLog) {
+            var pre = el('pre', 'install-report-log', drvLog);
+            pre.setAttribute('data-drivers-log-pre', '');
+            pre.hidden = !hasRunErr;
+            driversPanel.appendChild(pre);
+          }
+          driversPanel.appendChild(el('div', 'install-report-section-gap'));
+        }
         if (!drivers || !drivers.length) {
           driversPanel.appendChild(el('p', 'muted', i18n.noDrivers));
           return;
@@ -237,7 +337,170 @@
         reportPanel.removeAttribute('aria-busy');
       }
 
-      function renderUbuntuSummary(hostname, serial) {
+      function buildHardwareDL(hw) {
+        var dl = el('dl', 'machine-hw-facts');
+        function addRow(label, buildDD, ddClass) {
+          dl.appendChild(el('dt', '', label));
+          var dd = el('dd', ddClass || '');
+          buildDD(dd);
+          dl.appendChild(dd);
+        }
+        function addSep(parent) {
+          var sep = el('span', 'hw-sep', '·');
+          sep.setAttribute('aria-hidden', 'true');
+          parent.appendChild(sep);
+        }
+        function statusSpan(text, state, extraClass) {
+          var stCls = 'hw-status';
+          if (extraClass) stCls += ' ' + extraClass;
+          var dotCls = 'dot ';
+          if (state === 'ok') { stCls += ' hw-status-ok'; dotCls += 'dot-ok'; }
+          else if (state === 'warn') { stCls += ' hw-status-warn'; dotCls += 'dot-accent'; }
+          else if (state === 'bad') { stCls += ' hw-status-bad'; dotCls += 'dot-error'; }
+          else { stCls += ' hw-status-muted'; dotCls += 'dot-muted'; }
+          var span = el('span', stCls);
+          var dot = el('span', dotCls);
+          dot.setAttribute('aria-hidden', 'true');
+          span.appendChild(dot);
+          span.appendChild(document.createTextNode(text));
+          return span;
+        }
+        if (hw.os_name || hw.os_build) {
+          addRow(i18n.os, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.os_name) row.appendChild(el('span', '', hw.os_name));
+            if (hw.os_name && hw.os_build) addSep(row);
+            if (hw.os_build) row.appendChild(el('span', 'hw-meta mono', hw.os_build));
+            dd.appendChild(row);
+          });
+        }
+        if (hw.bios_version || hw.bios_date) {
+          addRow(i18n.bios, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.bios_version) row.appendChild(el('span', 'mono', hw.bios_version));
+            if (hw.bios_version && hw.bios_date) addSep(row);
+            if (hw.bios_date) row.appendChild(el('span', 'hw-meta mono', hw.bios_date));
+            dd.appendChild(row);
+          });
+        }
+        if (hw.motherboard) {
+          addRow(i18n.motherboard, function(dd) { dd.textContent = hw.motherboard; });
+        }
+        if (hw.secure_boot_label || hw.tpm_label) {
+          addRow(i18n.security, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.secure_boot_label) {
+              row.appendChild(statusSpan(hw.secure_boot_label, hw.secure_boot_state));
+            }
+            if (hw.secure_boot_label && hw.tpm_label) addSep(row);
+            if (hw.tpm_label) {
+              row.appendChild(el('span', 'hw-meta', hw.tpm_label));
+            }
+            dd.appendChild(row);
+          });
+        }
+        addRow(i18n.cpu, function(dd) {
+          if (hw.cpu_model || hw.cpu_cores) {
+            var row = el('div', 'hw-row');
+            if (hw.cpu_model) row.appendChild(el('span', '', hw.cpu_model));
+            if (hw.cpu_model && hw.cpu_cores) addSep(row);
+            if (hw.cpu_cores) row.appendChild(el('span', 'hw-meta mono', hw.cpu_cores));
+            dd.appendChild(row);
+          } else {
+            dd.appendChild(el('span', 'muted', '—'));
+          }
+        });
+        addRow(i18n.ram, function(dd) {
+          var mods = Array.isArray(hw.ram_modules) ? hw.ram_modules : [];
+          if (hw.ram_total || hw.ram_type || mods.length) {
+            if (hw.ram_total || hw.ram_type) {
+              var row = el('div', 'hw-row');
+              if (hw.ram_total) row.appendChild(el('span', 'mono', hw.ram_total));
+              if (hw.ram_total && hw.ram_type) addSep(row);
+              if (hw.ram_type) row.appendChild(el('span', 'hw-meta', hw.ram_type));
+              dd.appendChild(row);
+            }
+            if (mods.length) {
+              var sub = el('div', 'hw-sub mono');
+              mods.forEach(function(m) { sub.appendChild(el('div', '', m)); });
+              dd.appendChild(sub);
+            }
+          } else {
+            dd.appendChild(el('span', 'muted', '—'));
+          }
+        });
+        addRow(i18n.disks, function(dd) {
+          var disks = Array.isArray(hw.disks) ? hw.disks : [];
+          if (disks.length) {
+            var list = el('div', 'hw-list');
+            disks.forEach(function(d) {
+              var item = el('div', 'hw-list-item');
+              var hasPrev = false;
+              if (d.model) { item.appendChild(el('span', '', d.model)); hasPrev = true; }
+              if (d.size) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta mono', d.size)); hasPrev = true; }
+              if (d.kind) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta', d.kind)); hasPrev = true; }
+              if (d.health) { if (hasPrev) addSep(item); item.appendChild(statusSpan(d.health, d.health_state)); }
+              list.appendChild(item);
+            });
+            dd.appendChild(list);
+          } else {
+            dd.appendChild(el('span', 'muted', '—'));
+          }
+        });
+        addRow(i18n.gpu, function(dd) {
+          var gpus = Array.isArray(hw.gpus) ? hw.gpus : [];
+          if (gpus.length) {
+            var list = el('div', 'hw-list');
+            gpus.forEach(function(g) {
+              var item = el('div', 'hw-list-item');
+              if (g.name) item.appendChild(el('span', '', g.name));
+              if (g.name && g.vram) addSep(item);
+              if (g.vram) item.appendChild(el('span', 'hw-meta mono', g.vram + ' VRAM'));
+              list.appendChild(item);
+            });
+            dd.appendChild(list);
+          } else {
+            dd.appendChild(el('span', 'muted', '—'));
+          }
+        });
+        if (hw.battery_pct || hw.battery_detail) {
+          addRow(i18n.battery, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.battery_pct) row.appendChild(statusSpan(hw.battery_pct, hw.battery_state, 'mono'));
+            if (hw.battery_pct && hw.battery_detail) addSep(row);
+            if (hw.battery_detail) row.appendChild(el('span', 'hw-meta mono', hw.battery_detail));
+            dd.appendChild(row);
+          });
+        }
+        var nics = Array.isArray(hw.nics) ? hw.nics : [];
+        if (nics.length) {
+          addRow(i18n.nics, function(dd) {
+            var list = el('div', 'hw-list');
+            nics.forEach(function(n) {
+              var item = el('div', 'hw-list-item');
+              var hasPrev = false;
+              if (n.description) { item.appendChild(el('span', '', n.description)); hasPrev = true; }
+              if (n.mac) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta mono', n.mac)); hasPrev = true; }
+              if (n.media_type) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta', n.media_type)); }
+              list.appendChild(item);
+            });
+            dd.appendChild(list);
+          });
+        }
+        return dl;
+      }
+
+      function renderHardware(hw) {
+        if (!hardwarePanel) return;
+        hardwarePanel.replaceChildren();
+        if (!hw) {
+          hardwarePanel.appendChild(el('p', 'muted', i18n.noHardware));
+          return;
+        }
+        hardwarePanel.appendChild(buildHardwareDL(hw));
+      }
+
+      function renderUbuntuSummary(hostname, serial, hw) {
         if (!ubuntuBox) return;
         var p = el('p', 'muted');
         p.appendChild(document.createTextNode(i18n.ubuntuSummary));
@@ -251,13 +514,22 @@
           p.appendChild(el('span', 'mono', serial));
           p.appendChild(document.createTextNode('.'));
         }
-        ubuntuBox.replaceChildren(p);
+        if (hw) {
+          var wrap = el('div', 'machine-hw-ubuntu');
+          wrap.appendChild(buildHardwareDL(hw));
+          ubuntuBox.replaceChildren(p, wrap);
+        } else {
+          ubuntuBox.replaceChildren(p);
+        }
       }
 
       function renderPayload(data) {
         var detail = data.detail || {};
         var problems = Array.isArray(detail.problem_devices) ? detail.problem_devices : [];
         var drivers = Array.isArray(detail.drivers) ? detail.drivers : [];
+        var osDriverRuns = Array.isArray(detail.os_driver_runs) ? detail.os_driver_runs : [];
+        var osDriversLog = detail.os_drivers_log || '';
+        var hasDriverRunErr = osDriverRuns.some(function(r) { return r && r.status !== 'ok'; });
         var logText = detail.setuperr_log || '';
         var hasSetupErr = Boolean(data.has_setup_err);
         var isUbuntuOnly = data.os_kind === 'ubuntu' && !problems.length && !drivers.length && !logText;
@@ -280,6 +552,10 @@
         if (driversCountEl) {
           driversCountEl.textContent = String(drivers.length);
         }
+        if (driversDotEl) {
+          driversDotEl.hidden = !osDriverRuns.length;
+          driversDotEl.className = 'dot ' + (hasDriverRunErr ? 'dot-error' : 'dot-ok');
+        }
         if (logDotEl) {
           logDotEl.className = 'dot ' + (hasSetupErr ? 'dot-error' : 'dot-ok');
         }
@@ -289,10 +565,11 @@
         if (windowsBox) windowsBox.hidden = isUbuntuOnly;
         if (ubuntuBox) ubuntuBox.hidden = !isUbuntuOnly;
         if (isUbuntuOnly) {
-          renderUbuntuSummary(data.hostname || '', data.serial || '');
+          renderUbuntuSummary(data.hostname || '', data.serial || '', data.hardware || null);
         } else {
           renderProblems(problems);
-          renderDrivers(drivers);
+          renderHardware(data.hardware || null);
+          renderDrivers(drivers, osDriverRuns, osDriversLog);
           renderLog(logText, hasSetupErr);
           switchReportTab(activeTab);
         }
@@ -326,7 +603,7 @@
           reportPanel.classList.add('is-loading');
           reportPanel.setAttribute('aria-busy', 'true');
         }, 120);
-        var url = '/events/machines/' + encodeURIComponent(mac) + '/install-reports/' + encodeURIComponent(key);
+        var url = '/events/machines/' + encodeURIComponent(machineId) + '/install-reports/' + encodeURIComponent(key);
         fetch(url, {
           headers: { 'Accept': 'application/json' },
           signal: fetchCtrl ? fetchCtrl.signal : undefined

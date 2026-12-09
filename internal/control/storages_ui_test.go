@@ -525,7 +525,10 @@ const document = {
     if (id === 'smb-retry-dialog') return retryDialogEl;
     return null;
   },
-  addEventListener: (type, fn) => { docListeners[type] = fn; },
+  addEventListener: (type, fn) => {
+    const prev = docListeners[type];
+    docListeners[type] = prev ? (ev) => { prev(ev); fn(ev); } : fn;
+  },
 };
 
 const sandbox = {

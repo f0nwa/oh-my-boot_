@@ -25,6 +25,7 @@ type Event struct {
 	Path       string    `json:"path"`
 	RemoteAddr string    `json:"remote_addr"`
 	MAC        string    `json:"mac,omitempty"`
+	MachineKey string    `json:"machine_key,omitempty"`
 	At         time.Time `json:"at"`
 	// Status, Bytes and Size describe how a file request ended: the HTTP
 	// status, the body bytes sent and the file's size. Zero in events
@@ -169,11 +170,11 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	choiceLimiter := newBootRateLimiter(30, time.Minute, 1024)
 	gateLimiter := newBootRateLimiter(60, time.Minute, 1024)
 	gateEventLimiter := newBootRateLimiter(12, time.Minute, 1024)
-	recordGateEvent := func(remoteAddr, path, mac string, at time.Time) {
+	recordGateEvent := func(remoteAddr, path, mac, machineKey string, at time.Time) {
 		if record == nil || !gateEventLimiter.allow(clientIPKey(remoteAddr)) {
 			return
 		}
-		record(Event{Kind: "local_boot", Path: path, RemoteAddr: remoteAddr, MAC: mac, At: at})
+		record(Event{Kind: "local_boot", Path: path, RemoteAddr: remoteAddr, MAC: mac, MachineKey: machineKey, At: at})
 	}
 	mux.HandleFunc("/boot/choice", func(w http.ResponseWriter, r *http.Request) {
 		if !publisher.Access().Allows(r.RemoteAddr) {
@@ -201,19 +202,21 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			return
 		}
 		mac, hasMAC := NormalizeMAC(query.Get("mac"))
-		if hasMAC {
+		machineKey := ComputeMachineKey(query.Get("uuid"), query.Get("serial"), mac)
+		if machineKey != "" {
 			if store := publisher.LocalBootStore(); store != nil {
 				if action, ok := publisher.AfterInstall().ServerMarksOnChoice(id); ok {
 					switch action {
 					case "set":
 						_ = store.SetLocalBootChoice(r.Context(), LocalBootMark{
+							MachineKey:     machineKey,
 							MAC:            mac,
 							InstallationID: id,
 							Source:         LocalBootSourceChoice,
 							SetAt:          time.Now().UTC(),
 						})
 					case "clear":
-						_ = store.DeleteLocalBootChoice(r.Context(), mac)
+						_ = store.DeleteLocalBootChoice(r.Context(), machineKey)
 					}
 				}
 			}
@@ -222,8 +225,9 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("#!ipxe\n"))
 		if record != nil {
-			record(Event{Kind: "choice", Path: "/boot/choice?id=" + strconv.FormatInt(id, 10), RemoteAddr: r.RemoteAddr, MAC: mac, At: time.Now().UTC()})
+			record(Event{Kind: "choice", Path: "/boot/choice?id=" + strconv.FormatInt(id, 10), RemoteAddr: r.RemoteAddr, MAC: mac, MachineKey: machineKey, At: time.Now().UTC()})
 		}
+		_ = hasMAC
 	})
 	mux.HandleFunc("/boot/gate", func(w http.ResponseWriter, r *http.Request) {
 		if !publisher.Access().Allows(r.RemoteAddr) {
@@ -243,19 +247,22 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		w.Header().Set("Cache-Control", "no-store")
 		query := r.URL.Query()
 		mac, hasMAC := NormalizeMAC(query.Get("mac"))
+		rawUUID := strings.TrimSpace(query.Get("uuid"))
+		rawSerial := strings.TrimSpace(query.Get("serial"))
+		machineKey := ComputeMachineKey(rawUUID, rawSerial, mac)
 		if query.Get("event") == "menu_key" {
 			_, _ = w.Write([]byte("#!ipxe\n"))
-			if hasMAC && r.Method == http.MethodGet {
-				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=menu_key&mac="+mac, mac, time.Now().UTC())
+			if (hasMAC || machineKey != "") && r.Method == http.MethodGet {
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=menu_key&mac="+mac, mac, machineKey, time.Now().UTC())
 			}
 			return
 		}
 		store := publisher.LocalBootStore()
-		if !hasMAC || store == nil {
+		if machineKey == "" || store == nil {
 			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
 			return
 		}
-		mark, found, err := store.GetLocalBootMark(r.Context(), mac)
+		mark, found, err := store.GetLocalBootMark(r.Context(), machineKey)
 		if err != nil || !found {
 			_, _ = w.Write([]byte("#!ipxe\nset omb_gate menu\n"))
 			return
@@ -264,7 +271,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		gate := publisher.AfterInstall().ResolveGate(mark, true, now)
 		if gate.Expired && r.Method == http.MethodGet {
 			if deleted, err := store.DeleteLocalBootChoiceIfUnchanged(r.Context(), mark); err == nil && deleted {
-				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=expired&mac="+mac, mac, now)
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=expired&mac="+mac, mac, machineKey, now)
 			}
 		}
 		if !gate.Active || gate.Mode == AfterInstallServerMenu {
@@ -275,7 +282,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		case AfterInstallServerDisk:
 			_, _ = w.Write([]byte("#!ipxe\necho Booting local disk...\nset omb_gate local\n"))
 			if r.Method == http.MethodGet {
-				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=disk&mac="+mac, mac, time.Now().UTC())
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=disk&mac="+mac, mac, machineKey, time.Now().UTC())
 			}
 		default:
 			var script strings.Builder
@@ -283,14 +290,21 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			script.WriteString(fmt.Sprintf("echo Booting local disk in %d s...\n", gate.PauseSeconds))
 			script.WriteString(fmt.Sprintf("prompt --key m --timeout %d Press M for menu && goto omb_want_menu || goto omb_want_local\n", gate.PauseSeconds*1000))
 			script.WriteString(":omb_want_menu\n")
-			script.WriteString("imgfetch --name omb-gate-key gate?event=menu_key&mac=" + mac + " && imgfree omb-gate-key || echo -n\n")
+			menuKeyURL := "gate?event=menu_key&mac=" + mac
+			if rawUUID != "" {
+				menuKeyURL += "&uuid=" + url.QueryEscape(rawUUID)
+			}
+			if rawSerial != "" {
+				menuKeyURL += "&serial=" + url.QueryEscape(rawSerial)
+			}
+			script.WriteString("imgfetch --name omb-gate-key " + menuKeyURL + " && imgfree omb-gate-key || echo -n\n")
 			script.WriteString("set omb_gate menu\n")
 			script.WriteString("exit 0\n")
 			script.WriteString(":omb_want_local\n")
 			script.WriteString("set omb_gate local\n")
 			_, _ = w.Write([]byte(script.String()))
 			if r.Method == http.MethodGet {
-				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=pause&mac="+mac, mac, time.Now().UTC())
+				recordGateEvent(r.RemoteAddr, "/boot/gate?mode=pause&mac="+mac, mac, machineKey, time.Now().UTC())
 			}
 		}
 	})
@@ -332,11 +346,13 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("#!ipxe\n"))
 		hq := helloQuery(r.URL.RawQuery)
+		helloMAC, _ := NormalizeMAC(hq.Get("mac"))
+		helloMK := ComputeMachineKey(hq.Get("uuid"), hq.Get("serial"), helloMAC)
 		if odm := publisher.OSDrivers(); odm != nil {
-			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"), hq.Get("version"), hq.Get("serial"))
+			odm.RecordHello(hq.Get("mac"), r.RemoteAddr, hq.Get("manufacturer"), hq.Get("product"), hq.Get("version"), hq.Get("serial"), hq.Get("uuid"))
 		}
 		if record != nil {
-			record(Event{Kind: "hello", Path: helloPath(hq), RemoteAddr: r.RemoteAddr, At: time.Now().UTC()})
+			record(Event{Kind: "hello", Path: helloPath(hq), RemoteAddr: r.RemoteAddr, MAC: helloMAC, MachineKey: helloMK, At: time.Now().UTC()})
 		}
 	})
 	mux.HandleFunc("/boot/os-drivers-answer.xml", func(w http.ResponseWriter, r *http.Request) {

@@ -768,6 +768,12 @@ func (c *BootClient) EventsPaged(ctx context.Context, limit int, beforeTime *tim
 	return c.EventsPagedQuery(ctx, limit, beforeTime, beforeID, mac, "")
 }
 func (c *BootClient) EventsPagedQuery(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac, q string) ([]boot.Event, error) {
+	return c.EventsPagedFilter(ctx, limit, beforeTime, beforeID, mac, "", q)
+}
+func (c *BootClient) EventsPagedByKey(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, machineKey string) ([]boot.Event, error) {
+	return c.EventsPagedFilter(ctx, limit, beforeTime, beforeID, "", machineKey, "")
+}
+func (c *BootClient) EventsPagedFilter(ctx context.Context, limit int, beforeTime *time.Time, beforeID int64, mac, machineKey, q string) ([]boot.Event, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("invalid event limit")
 	}
@@ -779,7 +785,9 @@ func (c *BootClient) EventsPagedQuery(ctx context.Context, limit int, beforeTime
 	if beforeID > 0 {
 		params.Set("before_id", strconv.FormatInt(beforeID, 10))
 	}
-	if mac != "" {
+	if machineKey != "" {
+		params.Set("machine_key", machineKey)
+	} else if mac != "" {
 		params.Set("mac", mac)
 	}
 	if q = strings.TrimSpace(q); q != "" {
@@ -965,27 +973,28 @@ func (c *BootClient) LocalBootMarks(ctx context.Context) ([]boot.LocalBootMark, 
 	return marks, err
 }
 
-// SetLocalBootMark manually marks a machine MAC to boot from local disk.
-func (c *BootClient) SetLocalBootMark(ctx context.Context, mac, setBy string) error {
+// SetLocalBootMark manually marks a machine (by machine_key) to boot from local disk.
+func (c *BootClient) SetLocalBootMark(ctx context.Context, machineKey, mac, setBy string) error {
 	body, err := json.Marshal(map[string]string{
+		"mac":    mac,
 		"source": boot.LocalBootSourceManual,
 		"set_by": setBy,
 	})
 	if err != nil {
 		return err
 	}
-	return localCall(ctx, c.http, http.MethodPut, "/after-install/marks/"+url.PathEscape(mac), body, nil)
+	return localCall(ctx, c.http, http.MethodPut, "/after-install/marks?key="+url.QueryEscape(machineKey), body, nil)
 }
 
-// ClearLocalBootMark removes a machine MAC's local-boot mark so it sees the menu again.
-func (c *BootClient) ClearLocalBootMark(ctx context.Context, mac string) error {
-	return localCall(ctx, c.http, http.MethodDelete, "/after-install/marks/"+url.PathEscape(mac), nil, nil)
+// ClearLocalBootMark removes a machine's local-boot mark so it sees the menu again.
+func (c *BootClient) ClearLocalBootMark(ctx context.Context, machineKey string) error {
+	return localCall(ctx, c.http, http.MethodDelete, "/after-install/marks?key="+url.QueryEscape(machineKey), nil, nil)
 }
 
 // LatestInstallReport fetches the latest structured installation report for a
-// machine MAC from omb-boot. Returns (nil, nil) when no report is stored yet.
-func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot.InstallReportRecord, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac), nil)
+// machine key from omb-boot. Returns (nil, nil) when no report is stored yet.
+func (c *BootClient) LatestInstallReport(ctx context.Context, machineKey string) (*boot.InstallReportRecord, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/latest?key="+url.QueryEscape(machineKey), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,9 +1018,9 @@ func (c *BootClient) LatestInstallReport(ctx context.Context, mac string) (*boot
 }
 
 // ListInstallReports fetches the saved installation report summaries (newest first)
-// for a machine MAC from omb-boot.
-func (c *BootClient) ListInstallReports(ctx context.Context, mac string) ([]boot.InstallReportSummary, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/"+url.PathEscape(mac)+"/list", nil)
+// for a machine key from omb-boot.
+func (c *BootClient) ListInstallReports(ctx context.Context, machineKey string) ([]boot.InstallReportSummary, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/list?key="+url.QueryEscape(machineKey), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1034,13 +1043,16 @@ func (c *BootClient) ListInstallReports(ctx context.Context, mac string) ([]boot
 	return list, nil
 }
 
-// InstallReportByID fetches one saved structured installation report by MAC and ID
+// InstallReportByID fetches one saved structured installation report by machine key and ID
 // from omb-boot. Returns (nil, nil) when not found.
-func (c *BootClient) InstallReportByID(ctx context.Context, mac string, id int64) (*boot.InstallReportRecord, error) {
+func (c *BootClient) InstallReportByID(ctx context.Context, machineKey string, id int64) (*boot.InstallReportRecord, error) {
 	if id <= 0 {
 		return nil, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://unix/install-reports/%s/%d", url.PathEscape(mac), id), nil)
+	q := url.Values{}
+	q.Set("key", machineKey)
+	q.Set("id", strconv.FormatInt(id, 10))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/install-reports/item?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1054,7 +1066,7 @@ func (c *BootClient) InstallReportByID(ctx context.Context, mac string, id int64
 	}
 	if res.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
-		return nil, fmt.Errorf("local API /install-reports/{id}: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("local API /install-reports/item: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	var rec boot.InstallReportRecord
 	if err := json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&rec); err != nil {

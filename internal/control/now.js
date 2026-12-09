@@ -110,7 +110,7 @@
       var ignore = dhcpBtn.dataset.ignored !== '0';
       var form = document.getElementById('dhcp-dlg-form');
       if (form) {
-        form.action = '/events/machines/' + encodeURIComponent(mac) + '/dhcp-ignore';
+        form.action = '/events/machines/by-mac/dhcp-ignore?mac=' + encodeURIComponent(mac);
         form.querySelector('[name="ignored"]').value = ignore ? '1' : '0';
       }
       var macEl = document.getElementById('dhcp-dlg-mac');

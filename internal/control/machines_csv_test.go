@@ -196,7 +196,7 @@ func TestMachineImportPreviewAndApply(t *testing.T) {
 	if res.Code != http.StatusSeeOther || !strings.HasPrefix(res.Header().Get("Location"), "/machines?message=") {
 		t.Fatalf("apply: %d %s", res.Code, res.Body)
 	}
-	if store.machines["3c:52:82:01:02:03"].Name != "hr-laptop" || store.machines["bc:24:11:aa:bb:01"].Name != "new-one" || !store.machines["bc:24:11:aa:bb:01"].Manual {
+	if store.machines["3c:52:82:01:02:03"].Name != "hr-laptop" || store.machines["mac:bc:24:11:aa:bb:01"].Name != "new-one" || !store.machines["mac:bc:24:11:aa:bb:01"].Manual {
 		t.Fatalf("book=%+v", store.machines)
 	}
 	if last := store.audits[len(store.audits)-1]; last != "machine.import ok added=1 changed=1" {

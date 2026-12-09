@@ -67,7 +67,7 @@ func TestEventsPageTabs(t *testing.T) {
 	body := renderPage("events", data)
 	for _, want := range []string{
 		"bc:24:11:04:2a:ed",
-		`href="/events/machines/bc:24:11:04:2a:ed"`,
+		`href="/events/machines/by-mac?mac=bc%3a24%3a11%3a04%3a2a%3aed"`,
 		"machine-name-accent",
 		`class="mono boots-count">5</td>`,
 		`class="mono muted">0</td>`,

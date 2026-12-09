@@ -707,8 +707,13 @@ func issueInstallReportToken(ctx context.Context, publisher *Publisher, explicit
 		ttl = time.Duration(SoftwareInstallTokenTTL) * time.Second
 	}
 	now := time.Now().UTC()
+	machineKey := ComputeMachineKey("", "", mac)
+	if id, ok := publisher.OSDrivers().ResolveIdentity(mac, remoteAddr); ok && id.MachineKey != "" {
+		machineKey = id.MachineKey
+	}
 	if err := store.CreateInstallReportToken(ctx, InstallReportToken{
 		TokenHash:      hash,
+		MachineKey:     machineKey,
 		MAC:            mac,
 		InstallationID: installationID,
 		OSKind:         osKind,
@@ -828,6 +833,7 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 			if req.hasDetail() || host != "" || serial != "" {
 				if dataStore, ok := store.(InstallReportDataStore); ok {
 					_ = dataStore.SaveInstallReport(r.Context(), InstallReportRecord{
+						MachineKey:     tok.MachineKey,
 						MAC:            tok.MAC,
 						InstallationID: tok.InstallationID,
 						OSKind:         tok.OSKind,
@@ -844,6 +850,7 @@ func handleInstallReport(publisher *Publisher, record func(Event)) http.HandlerF
 					Path:       installReportEventPath(tok.InstallationID, tok.OSKind, host, serial),
 					RemoteAddr: r.RemoteAddr,
 					MAC:        tok.MAC,
+					MachineKey: tok.MachineKey,
 					At:         now,
 					Status:     http.StatusOK,
 				})

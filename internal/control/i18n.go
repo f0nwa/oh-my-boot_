@@ -3767,4 +3767,12 @@ var englishMessages = map[string]string{
 	"Создать пакет и загрузить файлы":                      "Create package and upload files",
 	"Загрузить файлы":                                      "Upload files",
 	"Пакет создан и файлы загружены.":                      "Package created and files uploaded.",
+	"Этот MAC использовался на нескольких машинах":          "This MAC was used on multiple machines",
+	"общий MAC":                                             "shared MAC",
+	"MAC-адреса":                                            "MAC addresses",
+	"видели":                                                "seen",
+	"Настройка драйвера и игнорирование DHCP в dnsmasq применяются по MAC": "Driver override and DHCP ignore in dnsmasq apply by MAC",
+	"и затронут другие машины:":                             "and will affect other machines:",
+	"Неверный идентификатор машины":                         "Invalid machine ID",
+	"общий MAC у нескольких машин, укажите UUID":            "shared MAC across multiple machines, specify UUID",
 }

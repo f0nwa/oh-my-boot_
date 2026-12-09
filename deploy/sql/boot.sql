@@ -11,12 +11,16 @@ CREATE INDEX IF NOT EXISTS boot_events_occurred_at_idx ON boot_events (occurred_
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS mac TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS boot_events_mac_idx ON boot_events (mac, occurred_at DESC);
 
+ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS machine_key TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS boot_events_machine_key_idx ON boot_events (machine_key, occurred_at DESC);
+
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS status INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS bytes BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE boot_events ADD COLUMN IF NOT EXISTS size BIGINT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS machine_local_boot (
-    mac TEXT PRIMARY KEY CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
+    machine_key TEXT PRIMARY KEY CHECK (machine_key <> ''),
+    mac TEXT NOT NULL DEFAULT '' CHECK (mac = '' OR mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
     installation_id BIGINT NOT NULL DEFAULT 0,
     source TEXT NOT NULL CHECK (source IN ('choice', 'manual')),
     set_by TEXT NOT NULL DEFAULT '',
@@ -25,6 +29,7 @@ CREATE TABLE IF NOT EXISTS machine_local_boot (
 
 CREATE TABLE IF NOT EXISTS install_report_tokens (
     token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    machine_key TEXT NOT NULL DEFAULT '',
     mac TEXT NOT NULL CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
     installation_id BIGINT NOT NULL DEFAULT 0,
     os_kind TEXT NOT NULL CHECK (os_kind IN ('windows', 'ubuntu')),
@@ -37,6 +42,7 @@ CREATE INDEX IF NOT EXISTS install_report_tokens_expires_at_idx ON install_repor
 
 CREATE TABLE IF NOT EXISTS install_reports (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    machine_key TEXT NOT NULL DEFAULT '',
     mac TEXT NOT NULL CHECK (mac ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'),
     installation_id BIGINT NOT NULL DEFAULT 0,
     os_kind TEXT NOT NULL CHECK (os_kind IN ('windows', 'ubuntu')),
@@ -47,8 +53,10 @@ CREATE TABLE IF NOT EXISTS install_reports (
 );
 
 ALTER TABLE install_reports ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL DEFAULT '';
+ALTER TABLE install_reports ADD COLUMN IF NOT EXISTS machine_key TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS install_reports_mac_created_at_idx ON install_reports (mac, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS install_reports_machine_key_created_at_idx ON install_reports (machine_key, created_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,

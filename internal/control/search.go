@@ -166,23 +166,49 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 	}
 	names := s.menuNames(r.Context())
 	rows := machineRows(httpEvents, dhcp, names)
-	book := s.machineBook(r.Context(), rows, httpEvents)
+	allMachines, hasBook := s.machineBookList(r.Context(), rows, httpEvents)
 	rules := s.macRules(r.Context())
-	seen := map[string]bool{}
+	rowByMAC := make(map[string]machineRow, len(rows))
 	for _, row := range rows {
-		seen[row.MAC] = true
-		info, ok := book[row.MAC]
-		if !ok {
-			info = MachineInfo{MAC: row.MAC, Rule: rules.match(row.MAC)}
-		}
-		if searchMatch(query, row.MAC, row.IP, row.Firmware, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.BIOSVersion, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
-			add(machineSearchResult(row.MAC, row.IP, row.Choice, info))
+		rowByMAC[row.MAC] = row
+	}
+	seenMAC := map[string]bool{}
+	if hasBook {
+		for _, m := range allMachines {
+			seenMAC[m.MAC] = true
+			for _, mm := range m.MACs {
+				seenMAC[mm.MAC] = true
+			}
+			macs := make([]string, 0, len(m.MACs)+1)
+			if m.MAC != "" {
+				macs = append(macs, m.MAC)
+			}
+			for _, mm := range m.MACs {
+				if mm.MAC != "" && mm.MAC != m.MAC {
+					macs = append(macs, mm.MAC)
+				}
+			}
+			ip, choice := m.LastIP, ""
+			if m.SharedMACCount <= 1 {
+				if row, ok := rowByMAC[m.MAC]; ok {
+					if row.IP != "" {
+						ip = row.IP
+					}
+					choice = row.Choice
+				}
+			}
+			if matchQueryTokensWith(query, nil, macs, ip, m.Name, m.OSHostname, m.Maker(), m.Model(), m.Manufacturer, m.Product, m.Version, m.BIOSVersion, m.Serial, m.UUID, m.Firmware, m.NetworkDriver, m.Note, m.NICVendor(), m.RuleTitle(), m.HardwareSearchText()) {
+				add(machineSearchResult(m.MAC, ip, choice, m))
+			}
 		}
 	}
-	// Machines only the book still remembers.
-	for _, info := range book {
-		if !seen[info.MAC] && searchMatch(query, info.MAC, info.LastIP, info.Name, info.OSHostname, info.Maker(), info.Model(), info.Manufacturer, info.Product, info.Version, info.BIOSVersion, info.Serial, info.UUID, info.Firmware, info.NetworkDriver, info.Note, info.NICVendor(), info.RuleTitle(), info.HardwareSearchText()) {
-			add(machineSearchResult(info.MAC, info.LastIP, "", info))
+	for _, row := range rows {
+		if seenMAC[row.MAC] {
+			continue
+		}
+		info := MachineInfo{MAC: row.MAC, Rule: rules.match(row.MAC)}
+		if searchMatch(query, row.MAC, row.IP, row.Firmware, info.NICVendor(), info.RuleTitle()) {
+			add(machineSearchResult(row.MAC, row.IP, row.Choice, info))
 		}
 	}
 	for _, rule := range rules {
@@ -568,5 +594,9 @@ func machineSearchResult(mac, ip, choice string, info MachineInfo) searchResult 
 	if choice != "" {
 		parts = append(parts, choice)
 	}
-	return searchResult{Kind: "Машина", Title: title, Sub: strings.Join(parts, " · "), Href: "/events/machines/" + mac}
+	href := "/events/machines/by-mac?mac=" + url.QueryEscape(mac)
+	if info.ID > 0 {
+		href = fmt.Sprintf("/events/machines/%d", info.ID)
+	}
+	return searchResult{Kind: "Машина", Title: title, Sub: strings.Join(parts, " · "), Href: href}
 }

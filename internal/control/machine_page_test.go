@@ -68,8 +68,9 @@ func TestMachineSessionsSplitBootsAndNameOutcome(t *testing.T) {
 func TestMachinePageRendersTimelineAndSessions(t *testing.T) {
 	t0 := time.Date(2026, 10, 20, 22, 47, 0, 0, time.UTC)
 	data := samplePageData(langRU)
-	data.Info.Path = "/events/machines/52:54:00:b2:44:0d"
+	data.Info.Path = "/events/machines/5"
 	data.MACFilter = "52:54:00:b2:44:0d"
+	data.Machine = &machineCard{MachineInfo: MachineInfo{ID: 5, MachineKey: "mac:" + data.MACFilter, MAC: data.MACFilter}, Known: true}
 	data.Machines = []machineRow{{MAC: data.MACFilter, IP: "10.30.0.19", Firmware: "UEFI", Boots: 3}}
 	data.Sessions = []bootSession{
 		{Start: t0, End: t0, Outcome: "loader_failed", Steps: []machineStep{{At: t0, Stage: "TFTP", Text: "Загрузчик не отдан", Raw: "undionly.kpxe", Failed: true}}},
@@ -77,7 +78,7 @@ func TestMachinePageRendersTimelineAndSessions(t *testing.T) {
 	}
 	data.SessionIndex = 1
 	body := renderPage("machine", data)
-	for _, want := range []string{`class="outcome outcome-ok"`, "Получила файлы установки · Win11 VirtIO", `class="mono boots-count">3</strong>`, `href="/events/machines/52:54:00:b2:44:0d?boot=0"`, `?boot=1" class="active"`, `href="/events?tab=dhcp&mac=52%3a54%3a00%3ab2%3a44%3a0d"`} {
+	for _, want := range []string{`class="outcome outcome-ok"`, "Получила файлы установки · Win11 VirtIO", `class="mono boots-count">3</strong>`, `href="/events/machines/5?boot=0"`, `?boot=1" class="active"`, `href="/events?tab=dhcp&mac=52%3a54%3a00%3ab2%3a44%3a0d"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("machine page lacks %q: %s", want, body)
 		}
@@ -99,33 +100,33 @@ func TestMachinePageRendersTimelineAndSessions(t *testing.T) {
 
 func TestMachinePageRejectsBadMACAndLinksFromEvents(t *testing.T) {
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Role: "observer", Enabled: true}}}
-	req := httptest.NewRequest(http.MethodGet, "/events/machines/not-a-mac", nil)
+	req := httptest.NewRequest(http.MethodGet, "/events/machines/not-a-id", nil)
 	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
-		t.Fatalf("bad MAC status=%d", res.Code)
+		t.Fatalf("bad ID status=%d", res.Code)
 	}
-	if body := libraryGet(t, s, "/events/machines/52:54:00:B2:44:0D"); !strings.Contains(body, "52:54:00:b2:44:0d") || !strings.Contains(body, "Записей об этой машине пока нет.") {
+	if body := libraryGet(t, s, "/events/machines/by-mac?mac=52:54:00:B2:44:0D"); !strings.Contains(body, "52:54:00:b2:44:0d") || !strings.Contains(body, "Записей об этой машине пока нет.") {
 		t.Fatalf("empty machine page: %s", body)
 	}
 	data := samplePageData(langRU)
 	data.Tab = "machines"
 	data.Machines = []machineRow{{MAC: "bc:24:11:04:2a:ed", LastSeen: time.Now()}}
-	if body := renderPage("events", data); !strings.Contains(body, `href="/events/machines/bc:24:11:04:2a:ed"`) {
+	if body := renderPage("events", data); !strings.Contains(body, `href="/events/machines/by-mac?mac=bc%3a24%3a11%3a04%3a2a%3aed"`) {
 		t.Fatalf("events page does not link machines: %s", body)
 	}
 }
 
 func TestMachinePageTargetedBootEvents(t *testing.T) {
-	var requestedMAC string
+	var requestedKey string
 	var requestedLimit string
 	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/events" {
 			http.NotFound(w, r)
 			return
 		}
-		requestedMAC = r.URL.Query().Get("mac")
+		requestedKey = r.URL.Query().Get("machine_key")
 		requestedLimit = r.URL.Query().Get("limit")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("[]\n"))
@@ -137,9 +138,9 @@ func TestMachinePageTargetedBootEvents(t *testing.T) {
 	}
 
 	targetMAC := "52:54:00:b2:44:0d"
-	body := libraryGet(t, s, "/events/machines/"+targetMAC)
-	if requestedMAC != targetMAC {
-		t.Fatalf("expected Boot to be queried with mac=%q, got %q", targetMAC, requestedMAC)
+	body := libraryGet(t, s, "/events/machines/by-mac?mac="+targetMAC)
+	if requestedKey != "mac:"+targetMAC {
+		t.Fatalf("expected Boot to be queried with machine_key=%q, got %q", "mac:"+targetMAC, requestedKey)
 	}
 	if requestedLimit != "500" {
 		t.Fatalf("expected Boot to be queried with limit=500, got %q", requestedLimit)
@@ -243,12 +244,19 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	}
 
 	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
-	s := &Server{Boot: bootClient}
+	store := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "observer", Enabled: true}},
+		machines: map[string]MachineInfo{
+			"mac:" + mac: {ID: 10, MachineKey: "mac:" + mac, MAC: mac},
+		},
+	}
+	s := &Server{Store: store, Boot: bootClient}
 
 	// Render RU inline report panel.
 	data := samplePageData(langRU)
 	data.MACFilter = mac
-	rep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	data.Machine = &machineCard{MachineInfo: MachineInfo{ID: 10, MachineKey: "mac:" + mac, MAC: mac}, Known: true}
+	rep, err := bootClient.LatestInstallReport(t.Context(), "mac:"+mac)
 	if err != nil || rep == nil {
 		t.Fatalf("LatestInstallReport err=%v rep=%v", err, rep)
 	}
@@ -264,7 +272,7 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 		"PCI Encryption Controller",
 		"oem1.inf",
 		"2026-12-04 Error CBS",
-		`/events/machines/bc:24:11:52:02:37/install-report.json`,
+		`/events/machines/10/install-report.json`,
 	} {
 		if !strings.Contains(bodyRU, want) {
 			t.Fatalf("RU machine page missing %q", want)
@@ -283,6 +291,7 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 	// Render EN inline report panel.
 	dataEN := samplePageData(langEN)
 	dataEN.MACFilter = mac
+	dataEN.Machine = data.Machine
 	dataEN.MachineInstallReport = rep
 	bodyEN := renderPage("machine", dataEN)
 	for _, want := range []string{
@@ -299,8 +308,8 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 
 	// JSON download endpoint returns formatted attachment.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/events/machines/"+mac+"/install-report.json", nil)
-	req.SetPathValue("mac", mac)
+	req := httptest.NewRequest(http.MethodGet, "/events/machines/10/install-report.json", nil)
+	req.SetPathValue("id", "10")
 	s.machineInstallReportJSON(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install-report.json status = %d body=%q", rec.Code, rec.Body.String())
@@ -316,10 +325,10 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 		t.Fatalf("unexpected downloaded report: %+v", downloaded)
 	}
 
-	// Unknown MAC returns 404.
+	// Unknown machine ID returns 404.
 	rec404 := httptest.NewRecorder()
-	req404 := httptest.NewRequest(http.MethodGet, "/events/machines/aa:bb:cc:dd:ee:ff/install-report.json", nil)
-	req404.SetPathValue("mac", "aa:bb:cc:dd:ee:ff")
+	req404 := httptest.NewRequest(http.MethodGet, "/events/machines/999/install-report.json", nil)
+	req404.SetPathValue("id", "999")
 	s.machineInstallReportJSON(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("missing report status = %d, want 404", rec404.Code)
@@ -355,19 +364,27 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 	}
 
 	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
-	s := &Server{Boot: bootClient}
+	store := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "observer", Enabled: true}},
+		machines: map[string]MachineInfo{
+			"mac:" + mac:      {ID: 11, MachineKey: "mac:" + mac, MAC: mac},
+			"mac:" + otherMAC: {ID: 12, MachineKey: "mac:" + otherMAC, MAC: otherMAC},
+		},
+	}
+	s := &Server{Store: store, Boot: bootClient}
 
 	// Only reports (no boot sessions): reports split shown without redundant tab bar.
-	singleRep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	singleRep, err := bootClient.LatestInstallReport(t.Context(), "mac:"+mac)
 	if err != nil || singleRep == nil {
 		t.Fatalf("LatestInstallReport err=%v rep=%v", err, singleRep)
 	}
-	singleList, err := bootClient.ListInstallReports(t.Context(), mac)
+	singleList, err := bootClient.ListInstallReports(t.Context(), "mac:"+mac)
 	if err != nil || len(singleList) != 1 {
 		t.Fatalf("ListInstallReports single err=%v len=%d", err, len(singleList))
 	}
 	dataSingle := samplePageData(langRU)
 	dataSingle.MACFilter = mac
+	dataSingle.Machine = &machineCard{MachineInfo: MachineInfo{ID: 11, MachineKey: "mac:" + mac, MAC: mac}, Known: true}
 	dataSingle.MachineInstallReport = singleRep
 	dataSingle.MachineInstallReports = singleList
 	bodySingle := renderPage("machine", dataSingle)
@@ -395,11 +412,11 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	latest, err := bootClient.LatestInstallReport(t.Context(), mac)
+	latest, err := bootClient.LatestInstallReport(t.Context(), "mac:"+mac)
 	if err != nil || latest == nil {
 		t.Fatalf("LatestInstallReport(2) err=%v rep=%v", err, latest)
 	}
-	list, err := bootClient.ListInstallReports(t.Context(), mac)
+	list, err := bootClient.ListInstallReports(t.Context(), "mac:"+mac)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("ListInstallReports(2) err=%v len=%d", err, len(list))
 	}
@@ -414,6 +431,7 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 
 	dataRU := samplePageData(langRU)
 	dataRU.MACFilter = mac
+	dataRU.Machine = dataSingle.Machine
 	dataRU.Sessions = sampleSessions
 	dataRU.MachineInstallReport = latest
 	dataRU.MachineInstallReports = list
@@ -434,6 +452,7 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 
 	dataEN := samplePageData(langEN)
 	dataEN.MACFilter = mac
+	dataEN.Machine = dataSingle.Machine
 	dataEN.Sessions = sampleSessions
 	dataEN.MachineInstallReport = latest
 	dataEN.MachineInstallReports = list
@@ -450,12 +469,12 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 		}
 	}
 
-	// GET /events/machines/{mac}/install-reports/{id} returns older report.
+	// GET /events/machines/{id}/install-reports/{report_id} returns older report.
 	oldID := list[1].ID
 	recByID := httptest.NewRecorder()
-	reqByID := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-reports/%d", mac, oldID), nil)
-	reqByID.SetPathValue("mac", mac)
-	reqByID.SetPathValue("id", strconv.FormatInt(oldID, 10))
+	reqByID := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/11/install-reports/%d", oldID), nil)
+	reqByID.SetPathValue("id", "11")
+	reqByID.SetPathValue("report_id", strconv.FormatInt(oldID, 10))
 	s.machineInstallReportByID(recByID, reqByID)
 	if recByID.Code != http.StatusOK {
 		t.Fatalf("machineInstallReportByID status = %d body=%q", recByID.Code, recByID.Body.String())
@@ -467,25 +486,25 @@ func TestMachinePageInstallReportHistoryUIAndEndpoints(t *testing.T) {
 	if payload.ID != oldID || payload.Hostname != "DESKTOP-OLD" || payload.OSLabel != "Windows" || len(payload.Detail.ProblemDevices) != 1 {
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
-	wantDownloadURL := fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, oldID)
+	wantDownloadURL := fmt.Sprintf("/events/machines/11/install-report.json?id=%d", oldID)
 	if payload.DownloadURL != wantDownloadURL {
 		t.Fatalf("download_url = %q, want %q", payload.DownloadURL, wantDownloadURL)
 	}
 
-	// Wrong MAC for existing report ID must return 404.
+	// Wrong machine for existing report ID must return 404.
 	recWrongMAC := httptest.NewRecorder()
-	reqWrongMAC := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-reports/%d", otherMAC, oldID), nil)
-	reqWrongMAC.SetPathValue("mac", otherMAC)
-	reqWrongMAC.SetPathValue("id", strconv.FormatInt(oldID, 10))
+	reqWrongMAC := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/12/install-reports/%d", oldID), nil)
+	reqWrongMAC.SetPathValue("id", "12")
+	reqWrongMAC.SetPathValue("report_id", strconv.FormatInt(oldID, 10))
 	s.machineInstallReportByID(recWrongMAC, reqWrongMAC)
 	if recWrongMAC.Code != http.StatusNotFound {
-		t.Fatalf("wrong MAC status = %d, want 404", recWrongMAC.Code)
+		t.Fatalf("wrong machine status = %d, want 404", recWrongMAC.Code)
 	}
 
 	// Download JSON by ?id=N returns the selected historical report.
 	recDL := httptest.NewRecorder()
-	reqDL := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, oldID), nil)
-	reqDL.SetPathValue("mac", mac)
+	reqDL := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/11/install-report.json?id=%d", oldID), nil)
+	reqDL.SetPathValue("id", "11")
 	s.machineInstallReportJSON(recDL, reqDL)
 	if recDL.Code != http.StatusOK {
 		t.Fatalf("install-report.json?id status = %d body=%q", recDL.Code, recDL.Body.String())
@@ -531,14 +550,14 @@ func TestInstallReportBenignSetupErrNoiseIsClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
-	list, err := bootClient.ListInstallReports(t.Context(), mac)
+	list, err := bootClient.ListInstallReports(t.Context(), "mac:"+mac)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("ListInstallReports err=%v len=%d", err, len(list))
 	}
 	if list[0].HasSetupErr {
 		t.Fatalf("benign setuperr.log must have HasSetupErr=false: %+v", list[0])
 	}
-	rep, err := bootClient.LatestInstallReport(t.Context(), mac)
+	rep, err := bootClient.LatestInstallReport(t.Context(), "mac:"+mac)
 	if err != nil || rep == nil {
 		t.Fatalf("LatestInstallReport err=%v rep=%v", err, rep)
 	}
@@ -586,12 +605,12 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 	store := &bookStore{
 		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true}},
 		machines: map[string]MachineInfo{
-			mac: {MAC: mac, FirstSeen: t0, LastSeen: t0, Serial: "VM-LAB-002", OSHostname: "ubuntu-lab-02", OSHostnameOS: "ubuntu", OSHostnameAt: &t0},
+			"mac:" + mac: {ID: 15, MachineKey: "mac:" + mac, MAC: mac, FirstSeen: t0, LastSeen: t0, Serial: "VM-LAB-002", OSHostname: "ubuntu-lab-02", OSHostnameOS: "ubuntu", OSHostnameAt: &t0},
 		},
 	}
 	s := &Server{Store: store, Boot: bootClient}
 
-	body := libraryGet(t, s, "/events/machines/"+mac+"?tab=reports")
+	body := libraryGet(t, s, "/events/machines/15?tab=reports")
 	for _, want := range []string{
 		`<h1 class="mono-title">ubuntu-lab-02</h1>`,
 		`Имя хоста (ОС)`,
@@ -604,7 +623,7 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 		}
 	}
 
-	jsonBody := libraryGet(t, s, "/events/machines/"+mac+"/install-reports/1")
+	jsonBody := libraryGet(t, s, "/events/machines/15/install-reports/1")
 	if !strings.Contains(jsonBody, `"serial":"VM-LAB-002"`) || !strings.Contains(jsonBody, `"hostname":"ubuntu-lab-02"`) {
 		t.Fatalf("report by id json missing serial/hostname: %s", jsonBody)
 	}

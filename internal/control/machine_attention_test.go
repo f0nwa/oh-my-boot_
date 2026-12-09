@@ -44,6 +44,8 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 
 	t0 := time.Date(2026, 12, 8, 22, 15, 0, 0, time.UTC)
 	m := MachineInfo{
+		ID:                        7,
+		MachineKey:                "mac:bc:24:11:0a:91:c4",
 		MAC:                       "bc:24:11:0a:91:c4",
 		Hardware:                  cur,
 		HardwarePrev:              prev,
@@ -175,6 +177,8 @@ func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {
 	cur := sampleTestHardware()
 	cur.RAM.TotalBytes = 64 << 30
 	m := MachineInfo{
+		ID:                        7,
+		MachineKey:                "mac:bc:24:11:0a:91:c4",
 		MAC:                       "bc:24:11:0a:91:c4",
 		FirstSeen:                 t0,
 		LastSeen:                  t0,
@@ -203,7 +207,7 @@ func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`class="attn-banner"`,
-		`/events/machines/bc:24:11:0a:91:c4/attention/ack`,
+		`/events/machines/7/attention/ack`,
 		"Подтвердить",
 		"Изменение оборудования",
 		"Проблемные устройства PnP",

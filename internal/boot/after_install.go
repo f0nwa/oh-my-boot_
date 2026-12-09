@@ -53,9 +53,10 @@ type AfterInstallPolicy struct {
 	Installations          map[int64]AfterInstallInstallationPolicy `json:"installations,omitempty"`
 }
 
-// LocalBootMark records that a machine MAC should boot from local disk on PXE.
+// LocalBootMark records that a machine (by MachineKey) should boot from local disk on PXE.
 type LocalBootMark struct {
-	MAC            string    `json:"mac"`
+	MachineKey     string    `json:"machine_key"`
+	MAC            string    `json:"mac,omitempty"`
 	InstallationID int64     `json:"installation_id"`
 	Source         string    `json:"source"`
 	SetBy          string    `json:"set_by,omitempty"`
@@ -74,14 +75,14 @@ type EffectiveGate struct {
 	Reason            string    `json:"reason,omitempty"`
 }
 
-// LocalBootStore persists per-MAC local-boot marks owned by omb-boot.
+// LocalBootStore persists per-machine local-boot marks owned by omb-boot.
 type LocalBootStore interface {
-	GetLocalBootMark(ctx context.Context, mac string) (LocalBootMark, bool, error)
+	GetLocalBootMark(ctx context.Context, key string) (LocalBootMark, bool, error)
 	ListLocalBootMarks(ctx context.Context) ([]LocalBootMark, error)
 	SetLocalBootMark(ctx context.Context, mark LocalBootMark) error
 	SetLocalBootChoice(ctx context.Context, mark LocalBootMark) error
-	DeleteLocalBootMark(ctx context.Context, mac string) error
-	DeleteLocalBootChoice(ctx context.Context, mac string) error
+	DeleteLocalBootMark(ctx context.Context, key string) error
+	DeleteLocalBootChoice(ctx context.Context, key string) error
 	DeleteLocalBootChoiceIfUnchanged(ctx context.Context, mark LocalBootMark) (bool, error)
 }
 
@@ -399,8 +400,28 @@ func NewMemoryLocalBootStore() *MemoryLocalBootStore {
 	return &MemoryLocalBootStore{marks: make(map[string]LocalBootMark)}
 }
 
-func (s *MemoryLocalBootStore) GetLocalBootMark(_ context.Context, mac string) (LocalBootMark, bool, error) {
-	norm, ok := NormalizeMAC(mac)
+func normalizeLocalBootMarkKey(mark *LocalBootMark) (string, error) {
+	if mark.MAC != "" {
+		if normMAC, ok := NormalizeMAC(mark.MAC); ok {
+			mark.MAC = normMAC
+		} else {
+			return "", fmt.Errorf("invalid MAC %q", mark.MAC)
+		}
+	}
+	rawKey := mark.MachineKey
+	if rawKey == "" {
+		rawKey = mark.MAC
+	}
+	key, ok := NormalizeMachineKey(rawKey)
+	if !ok {
+		return "", fmt.Errorf("invalid machine key %q", rawKey)
+	}
+	mark.MachineKey = key
+	return key, nil
+}
+
+func (s *MemoryLocalBootStore) GetLocalBootMark(_ context.Context, key string) (LocalBootMark, bool, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
 		return LocalBootMark{}, false, nil
 	}
@@ -417,51 +438,49 @@ func (s *MemoryLocalBootStore) ListLocalBootMarks(_ context.Context) ([]LocalBoo
 	for _, m := range s.marks {
 		out = append(out, m)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
+	sort.Slice(out, func(i, j int) bool { return out[i].MachineKey < out[j].MachineKey })
 	return out, nil
 }
 
 func (s *MemoryLocalBootStore) SetLocalBootMark(_ context.Context, mark LocalBootMark) error {
-	norm, ok := NormalizeMAC(mark.MAC)
-	if !ok {
-		return fmt.Errorf("invalid MAC %q", mark.MAC)
+	key, err := normalizeLocalBootMarkKey(&mark)
+	if err != nil {
+		return err
 	}
 	if mark.Source != LocalBootSourceChoice && mark.Source != LocalBootSourceManual {
 		return fmt.Errorf("invalid mark source %q", mark.Source)
 	}
-	mark.MAC = norm
 	if mark.SetAt.IsZero() {
 		mark.SetAt = time.Now().UTC()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.marks[norm] = mark
+	s.marks[key] = mark
 	return nil
 }
 
 func (s *MemoryLocalBootStore) SetLocalBootChoice(_ context.Context, mark LocalBootMark) error {
-	norm, ok := NormalizeMAC(mark.MAC)
-	if !ok {
-		return fmt.Errorf("invalid MAC %q", mark.MAC)
+	key, err := normalizeLocalBootMarkKey(&mark)
+	if err != nil {
+		return err
 	}
-	mark.MAC = norm
 	mark.Source = LocalBootSourceChoice
 	if mark.SetAt.IsZero() {
 		mark.SetAt = time.Now().UTC()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current, found := s.marks[norm]; found && current.Source == LocalBootSourceManual {
+	if current, found := s.marks[key]; found && current.Source == LocalBootSourceManual {
 		return nil
 	}
-	s.marks[norm] = mark
+	s.marks[key] = mark
 	return nil
 }
 
-func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string) error {
-	norm, ok := NormalizeMAC(mac)
+func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, key string) error {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
-		return fmt.Errorf("invalid MAC %q", mac)
+		return fmt.Errorf("invalid machine key %q", key)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -469,10 +488,10 @@ func (s *MemoryLocalBootStore) DeleteLocalBootMark(_ context.Context, mac string
 	return nil
 }
 
-func (s *MemoryLocalBootStore) DeleteLocalBootChoice(_ context.Context, mac string) error {
-	norm, ok := NormalizeMAC(mac)
+func (s *MemoryLocalBootStore) DeleteLocalBootChoice(_ context.Context, key string) error {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
-		return fmt.Errorf("invalid MAC %q", mac)
+		return fmt.Errorf("invalid machine key %q", key)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -484,12 +503,16 @@ func (s *MemoryLocalBootStore) DeleteLocalBootChoice(_ context.Context, mac stri
 
 // DeleteLocalBootChoiceIfUnchanged leaves a concurrently replaced mark intact.
 func (s *MemoryLocalBootStore) DeleteLocalBootChoiceIfUnchanged(_ context.Context, mark LocalBootMark) (bool, error) {
+	key, err := normalizeLocalBootMarkKey(&mark)
+	if err != nil {
+		return false, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, found := s.marks[mark.MAC]
+	current, found := s.marks[key]
 	if !found || current.Source != LocalBootSourceChoice || current.InstallationID != mark.InstallationID || !current.SetAt.Equal(mark.SetAt) {
 		return false, nil
 	}
-	delete(s.marks, mark.MAC)
+	delete(s.marks, key)
 	return true, nil
 }

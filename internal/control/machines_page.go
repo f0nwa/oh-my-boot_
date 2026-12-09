@@ -29,7 +29,8 @@ type machineList struct {
 	CanEdit, CanDelete bool
 	CSRF               string
 	// Duplicate is a MAC that «Добавить MAC» found already in the list.
-	Duplicate string
+	Duplicate   string
+	DuplicateID int64
 	// Rules are the MAC prefix rules with how many machines fit each;
 	// RuleFilter is the rule the table is narrowed to.
 	Rules      []MacRule
@@ -178,7 +179,16 @@ func (r machineListRow) matches(query string) bool {
 	if r.DHCPIgnored {
 		fields = append(fields, "Игнорируется в DHCP", translate(langEN, "Игнорируется в DHCP"))
 	}
-	return matchQueryTokensWith(query, nil, []string{r.MAC}, fields...)
+	macs := make([]string, 0, len(r.MACs)+1)
+	if r.MAC != "" {
+		macs = append(macs, r.MAC)
+	}
+	for _, mm := range r.MACs {
+		if mm.MAC != "" && mm.MAC != r.MAC {
+			macs = append(macs, mm.MAC)
+		}
+	}
+	return matchQueryTokensWith(query, nil, macs, fields...)
 }
 
 func normalizeMachineBootFilter(raw string) string {
@@ -218,6 +228,7 @@ func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRul
 		list.Sort = "last"
 	}
 	attachRules(book, rules)
+	annotateSharedMACs(book)
 	list.Rules = append([]MacRule(nil), rules...)
 	for i := range list.Rules {
 		for _, info := range book {
@@ -233,7 +244,7 @@ func buildMachineListFull(book []MachineInfo, query, sortBy string, rules macRul
 	for _, info := range book {
 		diskBoot := false
 		if list.LocalBootKnown {
-			mark, hasMark := marks[strings.ToLower(info.MAC)]
+			mark, hasMark := marks[info.EffectiveKey()]
 			diskBoot = policy.ResolveGate(mark, hasMark, now).Active
 			if diskBoot {
 				list.DiskBootCount++
@@ -438,6 +449,8 @@ func (s *Server) machinesData(r *http.Request) pageData {
 			for _, m := range machines {
 				if m.MAC == mac {
 					data.MachineList.Duplicate = mac
+					data.MachineList.DuplicateID = m.ID
+					break
 				}
 			}
 		}
@@ -523,15 +536,15 @@ func (s *Server) machineAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.add", "ok", mac)
-	http.Redirect(w, r, machinesReturn(r, "Машина добавлена", mac), http.StatusSeeOther)
+	http.Redirect(w, r, machinesReturn(r, "Машина добавлена", ""), http.StatusSeeOther)
 }
 
 // machineTableEdit saves a row edited in the table and returns to it.
 func (s *Server) machineTableEdit(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
 	edit, valid := parseMachineEdit(r)
@@ -539,30 +552,33 @@ func (s *Server) machineTableEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Слишком длинный текст или недопустимые символы", http.StatusBadRequest)
 		return
 	}
-	if err := book.EditMachine(r.Context(), mac, edit); err != nil {
+	if err := book.EditMachine(r.Context(), id, edit); err != nil {
 		http.Error(w, "Не удалось сохранить машину", http.StatusServiceUnavailable)
 		return
 	}
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", mac)
-	http.Redirect(w, r, machinesReturn(r, "Машина сохранена", mac), http.StatusSeeOther)
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", strconv.FormatInt(id, 10))
+	http.Redirect(w, r, machinesReturn(r, "Машина сохранена", strconv.FormatInt(id, 10)), http.StatusSeeOther)
 }
 
 // machineTableDelete removes a machine from the list and returns to the table.
 func (s *Server) machineTableDelete(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
-	if !macAddress.MatchString(mac) || !ok {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	if err != nil || id <= 0 || !ok {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
-	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), mac) })
+	machine, _, _ := s.findMachineByID(r.Context(), id)
+	saved, err := s.mutateBootDrivers(r.Context(), func() error { return book.DeleteMachine(r.Context(), id) })
 	result, message := driverMutationResult(saved, err, "Машина удалена из списка")
-	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, mac)
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.delete", result, strconv.FormatInt(id, 10))
 	if !saved {
 		http.Error(w, "Не удалось удалить машину", http.StatusServiceUnavailable)
 		return
 	}
-	s.bookCache.forget(mac)
+	if machine.ID > 0 {
+		s.bookCache.forget(machine.EffectiveKey())
+	}
 	http.Redirect(w, r, machinesReturn(r, message, ""), http.StatusSeeOther)
 }
 

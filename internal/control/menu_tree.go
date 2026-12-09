@@ -95,10 +95,10 @@ var menuTheme = menuLookMarker + menuLook + "\n" +
 // empty answer. A failure only skips the report.
 const menuHello = "imgfetch --name omb-hello hello?manufacturer=${manufacturer:uristring}&product=${product:uristring}&version=${smbios/1.6.0:uristring}&bios=${smbios/0.5.0:uristring}&serial=${serial:uristring}&uuid=${uuid}&platform=${platform}&mac=${netX/mac} && imgfree omb-hello || echo -n\n"
 
-// menuGate checks with Boot whether this MAC is marked for local-disk boot.
+// menuGate checks with Boot whether this machine is marked for local-disk boot.
 // Any failure keeps omb_gate=menu so the normal menu is shown.
 const menuGate = "set omb_gate menu\n" +
-	"chain --autofree gate?mac=${netX/mac}&platform=${platform} || echo -n\n" +
+	"chain --autofree gate?mac=${netX/mac}&uuid=${uuid}&serial=${serial:uristring}&platform=${platform} || echo -n\n" +
 	"iseq ${omb_gate} local && goto local || echo -n\n"
 
 func menuPadSettings() string {
@@ -460,7 +460,7 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 	installationID := int64(0)
 	if raw, ok := strings.CutPrefix(profile.id, "install_"); ok {
 		// A failed telemetry request must never prevent boot file downloads.
-		choiceReport = "imgfetch --name omb-choice " + base + "/boot/choice?id=" + raw + "&mac=${netX/mac} && imgfree omb-choice || echo -n\n"
+		choiceReport = "imgfetch --name omb-choice " + base + "/boot/choice?id=" + raw + "&mac=${netX/mac}&uuid=${uuid}&serial=${serial:uristring} && imgfree omb-choice || echo -n\n"
 		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
 			installationID = id
 		}

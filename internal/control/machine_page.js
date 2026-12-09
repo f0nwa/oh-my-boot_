@@ -91,7 +91,7 @@
 
     var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
     if (historyItems.length > 1) {
-      var mac = reportPanel.getAttribute('data-mac') || '';
+      var machineId = reportPanel.getAttribute('data-machine-id') || '';
       var currentId = reportPanel.getAttribute('data-current-report-id') || '';
       var headingEl = reportPanel.querySelector('[data-report-heading]');
       var metaEl = reportPanel.querySelector('[data-report-meta]');
@@ -488,7 +488,7 @@
           reportPanel.classList.add('is-loading');
           reportPanel.setAttribute('aria-busy', 'true');
         }, 120);
-        var url = '/events/machines/' + encodeURIComponent(mac) + '/install-reports/' + encodeURIComponent(key);
+        var url = '/events/machines/' + encodeURIComponent(machineId) + '/install-reports/' + encodeURIComponent(key);
         fetch(url, {
           headers: { 'Accept': 'application/json' },
           signal: fetchCtrl ? fetchCtrl.signal : undefined

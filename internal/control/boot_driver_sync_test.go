@@ -171,7 +171,7 @@ func TestNetworkDriverHTTP(t *testing.T) {
 	mac := "bc:24:11:04:2a:ed"
 	calls := 0
 	s := &Server{Store: book, BootDrivers: driverSyncFunc(func(context.Context, []network.BootDriverRule) error { calls++; return nil })}
-	path := "/events/machines/" + mac + "/network-driver"
+	path := "/events/machines/10/network-driver"
 	res := menuPost(t, s, path, url.Values{"network_driver": {"snp"}})
 	if res.Code != 303 || book.machines[mac].NetworkDriver != "snp" || calls != 1 {
 		t.Fatalf("save=%d machine=%+v calls=%d %s", res.Code, book.machines[mac], calls, res.Body.String())
@@ -201,7 +201,7 @@ func TestNetworkDriverHTTP(t *testing.T) {
 }
 
 func TestBootDriverDeletionSnapshots(t *testing.T) {
-	for _, path := range []string{"/events/machines/bc:24:11:04:2a:ed/delete", "/machines/bc:24:11:04:2a:ed/delete", "/machine-rules/1/delete"} {
+	for _, path := range []string{"/events/machines/10/delete", "/machines/10/delete", "/machine-rules/1/delete"} {
 		t.Run(path, func(t *testing.T) {
 			book := &driverBook{rulesBook: newRulesBook("admin")}
 			mac := "bc:24:11:04:2a:ed"

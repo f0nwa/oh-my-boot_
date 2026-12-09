@@ -60,7 +60,7 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 					}
 				}))
 				s := &Server{Store: book, Agent: client}
-				body := libraryGet(t, s, "/events/machines/"+mac)
+				body := libraryGet(t, s, "/events/machines/10")
 				selected := ""
 				if source == "machine" || source == "machine_over_prefix" {
 					selected = "snp"
@@ -104,12 +104,12 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 						t.Fatalf("machine_over_prefix missing override details")
 					}
 				}
-				editRE := regexp.MustCompile(`(?s)<form[^>]*action="/events/machines/` + mac + `/edit"[^>]*>(.*?)</form>`)
+				editRE := regexp.MustCompile(`(?s)<form[^>]*action="/events/machines/10/edit"[^>]*>(.*?)</form>`)
 				if m := editRE.FindStringSubmatch(body); len(m) != 2 || strings.Contains(m[1], "network_driver") {
 					t.Fatal("ordinary edit contains driver")
 				}
 				book.user.Role = "observer"
-				body = libraryGet(t, s, "/events/machines/"+mac)
+				body = libraryGet(t, s, "/events/machines/10")
 				if strings.Contains(body, `name="network_driver"`) || !strings.Contains(body, wantDriver) {
 					t.Fatal("observer driver display/controls")
 				}

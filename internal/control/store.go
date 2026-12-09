@@ -833,18 +833,23 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 	return newToken, nil
 }
 
-// Machines returns the book of machines, most recently seen first.
+// Machines returns the book of machines, most recently seen first, enriched
+// with all known MACs (machine_macs) and L2 dnsmasq overrides (mac_overrides).
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,bios_version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at,hardware_prev_json,hardware_prev_at,hardware_diff_json,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,last_report_software_failed_count,last_report_software_failed_preview,attention_ack_report_id,attention_ack_at,attention_ack_by,name,manufacturer_override,product_override,note,manual,network_driver,dhcp_ignored FROM machines ORDER BY last_seen DESC`)
+	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.machine_key,m.mac,m.first_seen,m.last_seen,m.last_ip,m.firmware,m.manufacturer,m.product,m.version,m.bios_version,m.serial,m.uuid,m.detected_at,m.os_hostname,m.os_hostname_os,m.os_hostname_at,m.hardware_json,m.hardware_os,m.hardware_at,m.hardware_prev_json,m.hardware_prev_at,m.hardware_diff_json,m.last_report_id,m.last_report_os,m.last_report_at,m.last_report_problem_count,m.last_report_problem_preview,m.last_report_setup_err_count,m.last_report_setup_err_preview,m.last_report_software_failed_count,m.last_report_software_failed_preview,m.attention_ack_report_id,m.attention_ack_at,m.attention_ack_by,m.name,m.manufacturer_override,m.product_override,m.note,m.manual,COALESCE(o.network_driver,''),COALESCE(o.dhcp_ignored,false)
+		FROM machines m
+		LEFT JOIN mac_overrides o ON o.mac = m.mac
+		ORDER BY m.last_seen DESC, m.id DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []MachineInfo
+	idxByID := map[int64]int{}
 	for rows.Next() {
 		var m MachineInfo
 		var rawHW, rawHWPrev, rawHWDiff []byte
-		if err := rows.Scan(&m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.LastReportSoftwareFailedCount, &m.LastReportSoftwareFailedPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		if err := rows.Scan(&m.ID, &m.MachineKey, &m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.LastReportSoftwareFailedCount, &m.LastReportSoftwareFailedPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		if len(rawHW) > 0 {
@@ -865,9 +870,34 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 				m.HardwareDiff = diff
 			}
 		}
+		idxByID[m.ID] = len(out)
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	macRows, err := s.Pool.Query(ctx, `SELECT machine_id, mac, first_seen, last_seen FROM machine_macs ORDER BY last_seen DESC, mac ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer macRows.Close()
+	for macRows.Next() {
+		var mid int64
+		var mm MachineMAC
+		if err := macRows.Scan(&mid, &mm.MAC, &mm.FirstSeen, &mm.LastSeen); err != nil {
+			return nil, err
+		}
+		if idx, ok := idxByID[mid]; ok {
+			out[idx].MACs = append(out[idx].MACs, mm)
+		}
+	}
+	if err := macRows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // SyncMachineReports updates per-machine latest installation report summaries
@@ -886,18 +916,49 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 		if sum.ReportID <= 0 || !macAddress.MatchString(sum.MAC) {
 			continue
 		}
+		mk := sum.MachineKey
+		if mk == "" {
+			mk = "mac:" + sum.MAC
+		}
 		var (
+			machineID   int64
 			curReportID int64
 			curHWBytes  []byte
 			curHWAt     *time.Time
 			found       bool
 		)
-		err := tx.QueryRow(ctx, `SELECT last_report_id, hardware_json, hardware_at FROM machines WHERE mac=$1 FOR UPDATE`, sum.MAC).
-			Scan(&curReportID, &curHWBytes, &curHWAt)
+		err := tx.QueryRow(ctx, `SELECT id, last_report_id, hardware_json, hardware_at FROM machines WHERE machine_key=$1 FOR UPDATE`, mk).
+			Scan(&machineID, &curReportID, &curHWBytes, &curHWAt)
 		if err == nil {
 			found = true
 		} else if err != pgx.ErrNoRows {
 			return err
+		}
+		if !found && !boot.IsHardwareMachineKey(mk) {
+			// Legacy mac: report for a machine that was already promoted to a hardware key:
+			// attach only if exactly one machine owns this MAC.
+			rows, qErr := tx.Query(ctx, `SELECT m.id, m.last_report_id, m.hardware_json, m.hardware_at
+				FROM machines m
+				JOIN machine_macs mm ON mm.machine_id = m.id
+				WHERE mm.mac = $1
+				FOR UPDATE OF m`, sum.MAC)
+			if qErr != nil {
+				return qErr
+			}
+			var count int
+			for rows.Next() {
+				count++
+				if count == 1 {
+					if scanErr := rows.Scan(&machineID, &curReportID, &curHWBytes, &curHWAt); scanErr != nil {
+						rows.Close()
+						return scanErr
+					}
+				}
+			}
+			rows.Close()
+			if count == 1 {
+				found = true
+			}
 		}
 		if found && sum.ReportID <= curReportID {
 			continue
@@ -929,13 +990,24 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 		}
 		swFailPreview := strings.Join(sum.SoftwareFailedNames, "; ")
 		if !found {
-			_, err = tx.Exec(ctx,
-				`INSERT INTO machines (mac,first_seen,last_seen,bios_version,hardware_json,hardware_os,hardware_at,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,last_report_software_failed_count,last_report_software_failed_preview)
-				 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-				sum.MAC, sum.CreatedAt, biosVer, newHWJSON, sum.OSKind, sum.CreatedAt, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, sum.SoftwareFailedCount, swFailPreview,
-			)
+			var newID int64
+			err = tx.QueryRow(ctx,
+				`INSERT INTO machines (machine_key,mac,first_seen,last_seen,bios_version,hardware_json,hardware_os,hardware_at,last_report_id,last_report_os,last_report_at,last_report_problem_count,last_report_problem_preview,last_report_setup_err_count,last_report_setup_err_preview,last_report_software_failed_count,last_report_software_failed_preview)
+				 VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+				 RETURNING id`,
+				mk, sum.MAC, sum.CreatedAt, biosVer, newHWJSON, sum.OSKind, sum.CreatedAt, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, sum.SoftwareFailedCount, swFailPreview,
+			).Scan(&newID)
 			if err != nil {
 				return err
+			}
+			if sum.MAC != "" {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO machine_macs (machine_id, mac, first_seen, last_seen) VALUES ($1,$2,$3,$3)
+					 ON CONFLICT (machine_id, mac) DO UPDATE SET first_seen=LEAST(machine_macs.first_seen,EXCLUDED.first_seen), last_seen=GREATEST(machine_macs.last_seen,EXCLUDED.last_seen)`,
+					newID, sum.MAC, sum.CreatedAt,
+				); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -957,8 +1029,8 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 			   bios_version=CASE WHEN $13 <> '' THEN $13 ELSE bios_version END,
 			   last_report_software_failed_count=$14,
 			   last_report_software_failed_preview=$15
-			 WHERE mac=$1`,
-			sum.MAC, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, newHWJSON, prevHWJSON, prevHWAt, diffJSON, biosVer, sum.SoftwareFailedCount, swFailPreview,
+			 WHERE id=$1`,
+			machineID, sum.ReportID, sum.OSKind, sum.CreatedAt, sum.ProblemCount, probPreview, sum.SetupErrCount, sum.SetupErrPreview, newHWJSON, prevHWJSON, prevHWAt, diffJSON, biosVer, sum.SoftwareFailedCount, swFailPreview,
 		)
 		if err != nil {
 			return err
@@ -989,19 +1061,56 @@ func (s Store) SaveMachineAttentionPolicy(ctx context.Context, p MachineAttentio
 	return err
 }
 
-func (s Store) AckMachineAttention(ctx context.Context, mac string, reportID int64, actor string) error {
+func (s Store) AckMachineAttention(ctx context.Context, id int64, reportID int64, actor string) error {
 	_, err := s.Pool.Exec(ctx,
-		`UPDATE machines SET attention_ack_report_id=GREATEST(attention_ack_report_id, $2), attention_ack_at=now(), attention_ack_by=$3 WHERE mac=$1`,
-		mac, reportID, actor,
+		`UPDATE machines SET attention_ack_report_id=GREATEST(attention_ack_report_id, $2), attention_ack_at=now(), attention_ack_by=$3 WHERE id=$1`,
+		id, reportID, actor,
 	)
 	return err
 }
 
 // SeeMachines adds machines to the book and moves their last-seen data on.
-// SMBIOS details change only with a newer hello report; times never go back.
+// Hardware keys (uuid:/serial:) automatically promote an existing provisional
+// mac:<mac> entry without creating duplicates, while DHCP-only events on a
+// shared MAC never overwrite another physical machine.
 func (s Store) SeeMachines(ctx context.Context, seen []MachineSeen) error {
-	batch := &pgx.Batch{}
+	if len(seen) == 0 {
+		return nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	const updateByIDSQL = `UPDATE machines SET
+		machine_key=$2,
+		mac=CASE WHEN $3<>'' AND $4>=machines.last_seen THEN $3 WHEN machines.mac='' THEN $3 ELSE machines.mac END,
+		manual=false,
+		first_seen=LEAST(machines.first_seen,$4),
+		last_seen=GREATEST(machines.last_seen,$4),
+		last_ip=CASE WHEN $4>=machines.last_seen AND $5<>'' THEN $5 ELSE machines.last_ip END,
+		firmware=CASE WHEN $4>=machines.last_seen AND $6<>'' THEN $6 ELSE machines.firmware END,
+		manufacturer=CASE WHEN $12>COALESCE(machines.detected_at,'-infinity') THEN $7 ELSE machines.manufacturer END,
+		product=CASE WHEN $12>COALESCE(machines.detected_at,'-infinity') THEN $8 ELSE machines.product END,
+		version=CASE WHEN $12>COALESCE(machines.detected_at,'-infinity') THEN $9 ELSE machines.version END,
+		bios_version=CASE WHEN $10<>'' AND $12>=COALESCE(machines.detected_at,'-infinity') THEN $10 ELSE machines.bios_version END,
+		serial=CASE WHEN $12>COALESCE(machines.detected_at,'-infinity') AND $11<>'' THEN $11 WHEN machines.serial='' AND $11<>'' THEN $11 ELSE machines.serial END,
+		uuid=CASE WHEN $12>COALESCE(machines.detected_at,'-infinity') THEN $13 ELSE machines.uuid END,
+		detected_at=GREATEST(machines.detected_at,$12),
+		os_hostname=CASE WHEN $14<>'' AND $16>=COALESCE(machines.os_hostname_at,'-infinity') THEN $14 ELSE machines.os_hostname END,
+		os_hostname_os=CASE WHEN $14<>'' AND $16>=COALESCE(machines.os_hostname_at,'-infinity') THEN $15 ELSE machines.os_hostname_os END,
+		os_hostname_at=CASE WHEN $14<>'' THEN GREATEST(machines.os_hostname_at,$16) ELSE machines.os_hostname_at END,
+		hardware_json=CASE WHEN $17::jsonb IS NOT NULL AND $19>=COALESCE(machines.hardware_at,'-infinity') THEN $17::jsonb ELSE machines.hardware_json END,
+		hardware_os=CASE WHEN $17::jsonb IS NOT NULL AND $19>=COALESCE(machines.hardware_at,'-infinity') THEN $18 ELSE machines.hardware_os END,
+		hardware_at=CASE WHEN $17::jsonb IS NOT NULL THEN GREATEST(machines.hardware_at,$19) ELSE machines.hardware_at END
+	WHERE id=$1`
+
 	for _, m := range seen {
+		mk := m.effectiveKey()
+		if mk == "" {
+			continue
+		}
 		var detected *time.Time
 		if !m.DetectedAt.IsZero() {
 			at := m.DetectedAt
@@ -1023,60 +1132,137 @@ func (s Store) SeeMachines(ctx context.Context, seen []MachineSeen) error {
 				}
 			}
 		}
-		batch.Queue(`INSERT INTO machines (mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,bios_version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-ON CONFLICT (mac) DO UPDATE SET
- manual=false,
- first_seen=LEAST(machines.first_seen,EXCLUDED.first_seen),
- last_seen=GREATEST(machines.last_seen,EXCLUDED.last_seen),
- last_ip=CASE WHEN EXCLUDED.last_seen>=machines.last_seen AND EXCLUDED.last_ip<>'' THEN EXCLUDED.last_ip ELSE machines.last_ip END,
- firmware=CASE WHEN EXCLUDED.last_seen>=machines.last_seen AND EXCLUDED.firmware<>'' THEN EXCLUDED.firmware ELSE machines.firmware END,
- manufacturer=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.manufacturer ELSE machines.manufacturer END,
- product=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.product ELSE machines.product END,
- version=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.version ELSE machines.version END,
- bios_version=CASE WHEN EXCLUDED.bios_version<>'' AND EXCLUDED.detected_at>=COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.bios_version ELSE machines.bios_version END,
- serial=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') AND EXCLUDED.serial<>'' THEN EXCLUDED.serial WHEN machines.serial='' AND EXCLUDED.serial<>'' THEN EXCLUDED.serial ELSE machines.serial END,
- uuid=CASE WHEN EXCLUDED.detected_at>COALESCE(machines.detected_at,'-infinity') THEN EXCLUDED.uuid ELSE machines.uuid END,
- detected_at=GREATEST(machines.detected_at,EXCLUDED.detected_at),
- os_hostname=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname ELSE machines.os_hostname END,
- os_hostname_os=CASE WHEN EXCLUDED.os_hostname<>'' AND EXCLUDED.os_hostname_at>=COALESCE(machines.os_hostname_at,'-infinity') THEN EXCLUDED.os_hostname_os ELSE machines.os_hostname_os END,
- os_hostname_at=CASE WHEN EXCLUDED.os_hostname<>'' THEN GREATEST(machines.os_hostname_at,EXCLUDED.os_hostname_at) ELSE machines.os_hostname_at END,
- hardware_json=CASE WHEN EXCLUDED.hardware_json IS NOT NULL AND EXCLUDED.hardware_at>=COALESCE(machines.hardware_at,'-infinity') THEN EXCLUDED.hardware_json ELSE machines.hardware_json END,
- hardware_os=CASE WHEN EXCLUDED.hardware_json IS NOT NULL AND EXCLUDED.hardware_at>=COALESCE(machines.hardware_at,'-infinity') THEN EXCLUDED.hardware_os ELSE machines.hardware_os END,
- hardware_at=CASE WHEN EXCLUDED.hardware_json IS NOT NULL THEN GREATEST(machines.hardware_at,EXCLUDED.hardware_at) ELSE machines.hardware_at END`,
-			m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.BIOSVersion, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt, hwJSON, m.HardwareOS, hwAt)
-	}
-	results := s.Pool.SendBatch(ctx, batch)
-	defer results.Close()
-	for range seen {
-		if _, err := results.Exec(); err != nil {
-			return err
+
+		var targetID int64
+		var targetKey string
+		if boot.IsHardwareMachineKey(mk) {
+			err := tx.QueryRow(ctx, `SELECT id, machine_key FROM machines WHERE machine_key=$1 FOR UPDATE`, mk).Scan(&targetID, &targetKey)
+			if err == pgx.ErrNoRows && m.MAC != "" {
+				// Promote a provisional mac:<mac> record (from DHCP/manual/CSV) into this hardware key.
+				err = tx.QueryRow(ctx, `SELECT id, machine_key FROM machines WHERE machine_key=$1 FOR UPDATE`, "mac:"+m.MAC).Scan(&targetID, &targetKey)
+			}
+			if err != nil && err != pgx.ErrNoRows {
+				return err
+			}
+			targetKey = mk
+		} else {
+			// DHCP/TFTP-only observation (mac:<mac>):
+			// if 1 machine owns this MAC, update it; if 2+ share this MAC, skip to avoid collision;
+			// if 0 own it, create a provisional mac:<mac> entry.
+			rows, err := tx.Query(ctx, `SELECT m.id, m.machine_key
+				FROM machines m
+				JOIN machine_macs mm ON mm.machine_id = m.id
+				WHERE mm.mac = $1
+				FOR UPDATE OF m`, m.MAC)
+			if err != nil {
+				return err
+			}
+			var matches []struct {
+				id  int64
+				key string
+			}
+			for rows.Next() {
+				var id int64
+				var key string
+				if err := rows.Scan(&id, &key); err != nil {
+					rows.Close()
+					return err
+				}
+				matches = append(matches, struct {
+					id  int64
+					key string
+				}{id: id, key: key})
+			}
+			rows.Close()
+			if len(matches) > 1 {
+				continue
+			}
+			if len(matches) == 1 {
+				targetID = matches[0].id
+				targetKey = matches[0].key
+			} else {
+				err := tx.QueryRow(ctx, `SELECT id, machine_key FROM machines WHERE machine_key=$1 FOR UPDATE`, mk).Scan(&targetID, &targetKey)
+				if err != nil && err != pgx.ErrNoRows {
+					return err
+				}
+				if targetID == 0 {
+					targetKey = mk
+				}
+			}
 		}
+
+		if targetID > 0 {
+			if _, err := tx.Exec(ctx, updateByIDSQL,
+				targetID, targetKey, m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.BIOSVersion, m.Serial, detected, m.UUID, m.OSHostname, m.OSHostnameOS, osHostAt, hwJSON, m.HardwareOS, hwAt,
+			); err != nil {
+				return err
+			}
+		} else {
+			if err := tx.QueryRow(ctx,
+				`INSERT INTO machines (machine_key,mac,first_seen,last_seen,last_ip,firmware,manufacturer,product,version,bios_version,serial,uuid,detected_at,os_hostname,os_hostname_os,os_hostname_at,hardware_json,hardware_os,hardware_at)
+				 VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+				 RETURNING id`,
+				targetKey, m.MAC, m.At, m.IP, m.Firmware, m.Manufacturer, m.Product, m.Version, m.BIOSVersion, m.Serial, m.UUID, detected, m.OSHostname, m.OSHostnameOS, osHostAt, hwJSON, m.HardwareOS, hwAt,
+			).Scan(&targetID); err != nil {
+				return err
+			}
+		}
+		if m.MAC != "" {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO machine_macs (machine_id, mac, first_seen, last_seen) VALUES ($1,$2,$3,$3)
+				 ON CONFLICT (machine_id, mac) DO UPDATE SET
+				   first_seen=LEAST(machine_macs.first_seen,EXCLUDED.first_seen),
+				   last_seen=GREATEST(machine_macs.last_seen,EXCLUDED.last_seen)`,
+				targetID, m.MAC, m.At,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// EditMachine stores a machine's name, note and maker or model override by ID.
+func (s Store) EditMachine(ctx context.Context, id int64, edit MachineEdit) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE machines SET name=$2,note=$3,manufacturer_override=$4,product_override=$5,updated_at=now() WHERE id=$1`,
+		id, edit.Name, edit.Note, edit.Manufacturer, edit.Product)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
 	}
 	return nil
 }
 
-// EditMachine stores a machine's name, note and maker or model override; a
-// machine not yet in the book is added.
-func (s Store) EditMachine(ctx context.Context, mac string, edit MachineEdit) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO machines (mac,first_seen,last_seen,name,note,manufacturer_override,product_override,updated_at)
-VALUES ($1,now(),now(),$2,$3,$4,$5,now())
-ON CONFLICT (mac) DO UPDATE SET name=$2,note=$3,manufacturer_override=$4,product_override=$5,updated_at=now()`,
-		mac, edit.Name, edit.Note, edit.Manufacturer, edit.Product)
-	return err
-}
-
 // AddMachine adds a machine a person typed in by MAC. It is marked manual
-// until it boots; an existing MAC is left alone.
+// until it boots; returns false when the MAC already belongs to an existing machine.
 func (s Store) AddMachine(ctx context.Context, mac string, edit MachineEdit) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO machines (mac,first_seen,last_seen,name,note,manufacturer_override,product_override,manual,updated_at)
-VALUES ($1,now(),now(),$2,$3,$4,$5,true,now())
-ON CONFLICT (mac) DO NOTHING`,
-		mac, edit.Name, edit.Note, edit.Manufacturer, edit.Product)
+	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	defer tx.Rollback(ctx)
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM machine_macs WHERE mac=$1) OR EXISTS(SELECT 1 FROM machines WHERE machine_key=$2)`, mac, "mac:"+mac).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		return false, nil
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO machines (machine_key,mac,first_seen,last_seen,name,note,manufacturer_override,product_override,manual,updated_at)
+VALUES ($1,$2,now(),now(),$3,$4,$5,$6,true,now()) RETURNING id`,
+		"mac:"+mac, mac, edit.Name, edit.Note, edit.Manufacturer, edit.Product).Scan(&id); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO machine_macs (machine_id, mac, first_seen, last_seen) VALUES ($1,$2,now(),now()) ON CONFLICT DO NOTHING`, id, mac); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ApplyMachineImport adds and changes machines from a loaded file in one
@@ -1090,13 +1276,31 @@ func (s Store) ApplyMachineImport(ctx context.Context, items []machineImportChan
 	for _, it := range items {
 		e := it.Edit
 		if it.Add {
-			_, err = tx.Exec(ctx, `INSERT INTO machines (mac,first_seen,last_seen,name,note,manufacturer_override,product_override,manual,updated_at)
-VALUES ($1,now(),now(),$2,$3,$4,$5,true,now()) ON CONFLICT (mac) DO NOTHING`, it.MAC, e.Name, e.Note, e.Manufacturer, e.Product)
+			mk := boot.ComputeMachineKey(it.UUID, "", it.MAC)
+			if mk == "" {
+				mk = "mac:" + it.MAC
+			}
+			var id int64
+			err = tx.QueryRow(ctx, `INSERT INTO machines (machine_key,mac,uuid,first_seen,last_seen,name,note,manufacturer_override,product_override,manual,updated_at)
+VALUES ($1,$2,$3,now(),now(),$4,$5,$6,$7,true,now()) ON CONFLICT (machine_key) DO NOTHING RETURNING id`,
+				mk, it.MAC, it.UUID, e.Name, e.Note, e.Manufacturer, e.Product).Scan(&id)
+			if err == pgx.ErrNoRows {
+				err = nil
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if it.MAC != "" {
+				if _, err := tx.Exec(ctx, `INSERT INTO machine_macs (machine_id, mac, first_seen, last_seen) VALUES ($1,$2,now(),now()) ON CONFLICT DO NOTHING`, id, it.MAC); err != nil {
+					return err
+				}
+			}
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE machines SET name=$2,note=$3,manufacturer_override=$4,product_override=$5,updated_at=now() WHERE mac=$1`, it.MAC, e.Name, e.Note, e.Manufacturer, e.Product)
-		}
-		if err != nil {
-			return err
+			_, err = tx.Exec(ctx, `UPDATE machines SET name=$2,note=$3,manufacturer_override=$4,product_override=$5,updated_at=now() WHERE id=$1`, it.MachineID, e.Name, e.Note, e.Manufacturer, e.Product)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit(ctx)
@@ -1239,36 +1443,47 @@ func (s Store) DeleteMacRule(ctx context.Context, id int64) error {
 	return err
 }
 
-// DeleteMachine removes a machine from the book; if it boots again it comes
-// back without its name.
-func (s Store) DeleteMachine(ctx context.Context, mac string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM machines WHERE mac=$1`, mac)
+// DeleteMachine removes a machine from the book by ID; if it boots again it
+// comes back without its name.
+func (s Store) DeleteMachine(ctx context.Context, id int64) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM machines WHERE id=$1`, id)
 	return err
 }
 
 func (s Store) SetMachineNetworkDriver(ctx context.Context, mac, driver string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE machines SET network_driver=$2,updated_at=now() WHERE mac=$1`, mac, driver)
-	if err != nil {
-		return err
+	if driver == "" {
+		_, err := s.Pool.Exec(ctx, `UPDATE mac_overrides SET network_driver='', updated_at=now() WHERE mac=$1`, mac)
+		if err != nil {
+			return err
+		}
+		_, _ = s.Pool.Exec(ctx, `DELETE FROM mac_overrides WHERE mac=$1 AND network_driver='' AND NOT dhcp_ignored`, mac)
+		return nil
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("machine not found")
-	}
-	return nil
+	_, err := s.Pool.Exec(ctx, `INSERT INTO mac_overrides (mac, network_driver, updated_at)
+VALUES ($1, $2, now())
+ON CONFLICT (mac) DO UPDATE SET network_driver=$2, updated_at=now()`, mac, driver)
+	return err
 }
 
 // SetMachineDHCPIgnored records whether dnsmasq should ignore DHCP requests from mac.
-// A machine not yet in the book is inserted automatically.
 func (s Store) SetMachineDHCPIgnored(ctx context.Context, mac string, ignored bool) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO machines (mac,first_seen,last_seen,dhcp_ignored,updated_at)
-VALUES ($1,now(),now(),$2,now())
-ON CONFLICT (mac) DO UPDATE SET dhcp_ignored=$2,updated_at=now()`, mac, ignored)
+	if !ignored {
+		_, err := s.Pool.Exec(ctx, `UPDATE mac_overrides SET dhcp_ignored=false, updated_at=now() WHERE mac=$1`, mac)
+		if err != nil {
+			return err
+		}
+		_, _ = s.Pool.Exec(ctx, `DELETE FROM mac_overrides WHERE mac=$1 AND network_driver='' AND NOT dhcp_ignored`, mac)
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO mac_overrides (mac, dhcp_ignored, updated_at)
+VALUES ($1, true, now())
+ON CONFLICT (mac) DO UPDATE SET dhcp_ignored=true, updated_at=now()`, mac)
 	return err
 }
 
 // BootDriverRules reads one consistent snapshot of all explicit selections.
 func (s Store) BootDriverRules(ctx context.Context) ([]network.BootDriverRule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END FROM machines WHERE dhcp_ignored OR network_driver<>'' UNION ALL SELECT p.prefix, r.network_driver FROM mac_prefix_rule_prefixes p JOIN mac_prefix_rules r ON r.id = p.rule_id WHERE r.network_driver<>''`)
+	rows, err := s.Pool.Query(ctx, `SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END FROM mac_overrides WHERE dhcp_ignored OR network_driver<>'' UNION ALL SELECT p.prefix, r.network_driver FROM mac_prefix_rule_prefixes p JOIN mac_prefix_rules r ON r.id = p.rule_id WHERE r.network_driver<>''`)
 	if err != nil {
 		return nil, err
 	}

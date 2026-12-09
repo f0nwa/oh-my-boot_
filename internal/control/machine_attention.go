@@ -98,7 +98,7 @@ type MachineAttentionStore interface {
 	SyncMachineReports(ctx context.Context, summaries []boot.InstallReportMachineSummary) error
 	MachineAttentionPolicy(ctx context.Context) (MachineAttentionPolicy, error)
 	SaveMachineAttentionPolicy(ctx context.Context, p MachineAttentionPolicy) error
-	AckMachineAttention(ctx context.Context, mac string, reportID int64, actor string) error
+	AckMachineAttention(ctx context.Context, id int64, reportID int64, actor string) error
 }
 
 func canonicalCPUKey(cpu *boot.InstallReportCPU) string {
@@ -288,35 +288,25 @@ func (s *Server) machineAttentionPolicy(ctx context.Context) MachineAttentionPol
 }
 
 func (s *Server) machineAttentionAck(w http.ResponseWriter, r *http.Request) {
-	mac := strings.ToLower(r.PathValue("mac"))
-	if !macAddress.MatchString(mac) {
-		http.Error(w, "Неверный MAC-адрес", http.StatusBadRequest)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
 	info := requestInfo(r)
+	ret := fmt.Sprintf("/events/machines/%d", id)
 	store, ok := s.Store.(MachineAttentionStore)
 	if !ok {
-		http.Redirect(w, r, "/events/machines/"+mac, http.StatusSeeOther)
+		http.Redirect(w, r, ret, http.StatusSeeOther)
 		return
 	}
-	var reportID int64
-	if book, ok := s.Store.(MachineBook); ok {
-		if machines, err := book.Machines(r.Context()); err == nil {
-			for _, m := range machines {
-				if m.MAC == mac {
-					reportID = m.LastReportID
-					break
-				}
-			}
-		}
-	}
-	if reportID > 0 {
-		if err := store.AckMachineAttention(r.Context(), mac, reportID, info.User.Username); err == nil {
-			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.attention.ack", "ok", fmt.Sprintf("mac=%s report_id=%d", mac, reportID))
+	machine, _, found := s.findMachineByID(r.Context(), id)
+	if found && machine.LastReportID > 0 {
+		if err := store.AckMachineAttention(r.Context(), id, machine.LastReportID, info.User.Username); err == nil {
+			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.attention.ack", "ok", fmt.Sprintf("id=%d mac=%s report_id=%d", id, machine.MAC, machine.LastReportID))
 			s.RefreshNavBadges(r.Context())
 		}
 	}
-	ret := "/events/machines/" + mac
 	if raw := strings.TrimSpace(r.FormValue("return_to")); strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		ret = raw
 	}

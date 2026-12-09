@@ -160,12 +160,13 @@ func (h *InstallReportHardware) IsEmpty() bool {
 	return !hasBIOS && !hasBoard && !hasOS && !hasSec && !hasCPU && !hasRAM && !hasBat && len(h.Disks) == 0 && len(h.GPUs) == 0 && len(h.NICs) == 0
 }
 
-// InstallReportHardwareSnapshot is the latest hardware snapshot for a MAC.
+// InstallReportHardwareSnapshot is the latest hardware snapshot for a machine.
 type InstallReportHardwareSnapshot struct {
-	MAC       string                `json:"mac"`
-	OSKind    string                `json:"os_kind"`
-	CreatedAt time.Time             `json:"created_at"`
-	Hardware  InstallReportHardware `json:"hardware"`
+	MachineKey string                `json:"machine_key"`
+	MAC        string                `json:"mac"`
+	OSKind     string                `json:"os_kind"`
+	CreatedAt  time.Time             `json:"created_at"`
+	Hardware   InstallReportHardware `json:"hardware"`
 }
 
 // InstallReportSoftwareResult describes the outcome of one post-install software package.
@@ -238,9 +239,10 @@ func (d InstallReportDetail) HasSignificantSetupErr() bool {
 	return HasSignificantSetupErr(d.SetupErrLog)
 }
 
-// InstallReportRecord is a persisted installation report for a machine MAC.
+// InstallReportRecord is a persisted installation report for a machine.
 type InstallReportRecord struct {
 	ID             int64               `json:"id"`
+	MachineKey     string              `json:"machine_key"`
 	MAC            string              `json:"mac"`
 	InstallationID int64               `json:"installation_id,omitempty"`
 	OSKind         string              `json:"os_kind"`
@@ -254,6 +256,7 @@ type InstallReportRecord struct {
 // installation reports without transferring full driver/log payloads.
 type InstallReportSummary struct {
 	ID             int64     `json:"id"`
+	MachineKey     string    `json:"machine_key"`
 	MAC            string    `json:"mac"`
 	InstallationID int64     `json:"installation_id,omitempty"`
 	OSKind         string    `json:"os_kind"`
@@ -271,17 +274,18 @@ type InstallReportHelloSerialLookup interface {
 	LookupRecentHelloSerial(ctx context.Context, mac string) (string, bool, error)
 }
 
-// InstallReportMachineSummary is a per-MAC summary of the latest saved
+// InstallReportMachineSummary is a per-machine summary of the latest saved
 // installation report used by omb-control to track hardware changes and
 // attention markers without transferring full driver/log payloads.
 type InstallReportMachineSummary struct {
-	MAC             string                 `json:"mac"`
-	ReportID        int64                  `json:"report_id"`
-	OSKind          string                 `json:"os_kind"`
-	CreatedAt       time.Time              `json:"created_at"`
-	Hardware        *InstallReportHardware `json:"hardware,omitempty"`
-	ProblemCount    int                    `json:"problem_count"`
-	ProblemPreview  []string               `json:"problem_preview,omitempty"`
+	MachineKey          string                 `json:"machine_key"`
+	MAC                 string                 `json:"mac"`
+	ReportID            int64                  `json:"report_id"`
+	OSKind              string                 `json:"os_kind"`
+	CreatedAt           time.Time              `json:"created_at"`
+	Hardware            *InstallReportHardware `json:"hardware,omitempty"`
+	ProblemCount        int                    `json:"problem_count"`
+	ProblemPreview      []string               `json:"problem_preview,omitempty"`
 	SetupErrCount       int                    `json:"setup_err_count"`
 	SetupErrPreview     string                 `json:"setup_err_preview,omitempty"`
 	SoftwareFailedCount int                    `json:"software_failed_count,omitempty"`
@@ -289,7 +293,12 @@ type InstallReportMachineSummary struct {
 }
 
 func buildMachineReportSummary(rec InstallReportRecord) InstallReportMachineSummary {
+	mk := rec.MachineKey
+	if mk == "" && rec.MAC != "" {
+		mk = "mac:" + rec.MAC
+	}
 	s := InstallReportMachineSummary{
+		MachineKey:   mk,
 		MAC:          rec.MAC,
 		ReportID:     rec.ID,
 		OSKind:       rec.OSKind,
@@ -349,6 +358,7 @@ type InstallReportDataStore interface {
 // when serving a Windows answer XML or Ubuntu autoinstall user-data.
 type InstallReportToken struct {
 	TokenHash      string
+	MachineKey     string
 	MAC            string
 	InstallationID int64
 	OSKind         string
@@ -417,6 +427,13 @@ func validateInstallReportToken(tok InstallReportToken) (InstallReportToken, err
 		return InstallReportToken{}, fmt.Errorf("invalid MAC %q", tok.MAC)
 	}
 	tok.MAC = mac
+	if tok.MachineKey == "" {
+		tok.MachineKey = "mac:" + mac
+	} else if mk, ok := NormalizeMachineKey(tok.MachineKey); ok {
+		tok.MachineKey = mk
+	} else {
+		return InstallReportToken{}, fmt.Errorf("invalid machine key %q", tok.MachineKey)
+	}
 	if tok.OSKind != InstallReportOSWindows && tok.OSKind != InstallReportOSUbuntu {
 		return InstallReportToken{}, fmt.Errorf("invalid OS kind %q", tok.OSKind)
 	}
@@ -539,9 +556,9 @@ func (s PostgresStore) CreateInstallReportToken(ctx context.Context, tok Install
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_, err = s.Pool.Exec(ctx,
-		`INSERT INTO install_report_tokens (token_hash, mac, installation_id, os_kind, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		clean.TokenHash, clean.MAC, clean.InstallationID, clean.OSKind, clean.CreatedAt, clean.ExpiresAt,
+		`INSERT INTO install_report_tokens (token_hash, machine_key, mac, installation_id, os_kind, created_at, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		clean.TokenHash, clean.MachineKey, clean.MAC, clean.InstallationID, clean.OSKind, clean.CreatedAt, clean.ExpiresAt,
 	)
 	if err != nil {
 		return err
@@ -567,11 +584,11 @@ func (s PostgresStore) PeekInstallReportToken(ctx context.Context, tokenHash str
 	defer cancel()
 	var tok InstallReportToken
 	err := s.Pool.QueryRow(ctx,
-		`SELECT token_hash, mac, installation_id, os_kind, created_at, expires_at
+		`SELECT token_hash, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, created_at, expires_at
 		 FROM install_report_tokens
 		 WHERE token_hash = $1 AND expires_at > $2 AND used_at IS NULL`,
 		hash, now.UTC(),
-	).Scan(&tok.TokenHash, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt)
+	).Scan(&tok.TokenHash, &tok.MachineKey, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportToken{}, false, nil
 	}
@@ -597,9 +614,9 @@ func (s PostgresStore) ConsumeInstallReportToken(ctx context.Context, tokenHash 
 		`UPDATE install_report_tokens
 		 SET used_at = $2
 		 WHERE token_hash = $1 AND expires_at > $2 AND used_at IS NULL
-		 RETURNING token_hash, mac, installation_id, os_kind, created_at, expires_at, used_at`,
+		 RETURNING token_hash, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, created_at, expires_at, used_at`,
 		hash, now.UTC(),
-	).Scan(&tok.TokenHash, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt, &usedAt)
+	).Scan(&tok.TokenHash, &tok.MachineKey, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt, &usedAt)
 	if err == nil {
 		tok.UsedAt = &usedAt
 		return tok, InstallReportConsumed, nil
@@ -609,11 +626,11 @@ func (s PostgresStore) ConsumeInstallReportToken(ctx context.Context, tokenHash 
 	}
 	var existingUsed *time.Time
 	err = s.Pool.QueryRow(ctx,
-		`SELECT token_hash, mac, installation_id, os_kind, created_at, expires_at, used_at
+		`SELECT token_hash, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, created_at, expires_at, used_at
 		 FROM install_report_tokens
 		 WHERE token_hash = $1 AND expires_at > $2`,
 		hash, now.UTC(),
-	).Scan(&tok.TokenHash, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt, &existingUsed)
+	).Scan(&tok.TokenHash, &tok.MachineKey, &tok.MAC, &tok.InstallationID, &tok.OSKind, &tok.CreatedAt, &tok.ExpiresAt, &existingUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportToken{}, InstallReportNotFound, nil
 	}
@@ -705,6 +722,13 @@ func validateInstallReportRecord(rec InstallReportRecord) (InstallReportRecord, 
 		return InstallReportRecord{}, fmt.Errorf("invalid MAC %q", rec.MAC)
 	}
 	rec.MAC = mac
+	if rec.MachineKey == "" {
+		rec.MachineKey = "mac:" + mac
+	} else if mk, ok := NormalizeMachineKey(rec.MachineKey); ok {
+		rec.MachineKey = mk
+	} else {
+		return InstallReportRecord{}, fmt.Errorf("invalid machine key %q", rec.MachineKey)
+	}
 	if rec.OSKind != InstallReportOSWindows && rec.OSKind != InstallReportOSUbuntu {
 		return InstallReportRecord{}, fmt.Errorf("invalid OS kind %q", rec.OSKind)
 	}
@@ -728,16 +752,16 @@ func (m *MemoryInstallReportTokenStore) SaveInstallReport(_ context.Context, rec
 	}
 	m.nextReportID++
 	clean.ID = m.nextReportID
-	list := append(m.reports[clean.MAC], clean)
+	list := append(m.reports[clean.MachineKey], clean)
 	if len(list) > maxInstallReportsPerMAC {
 		list = list[len(list)-maxInstallReportsPerMAC:]
 	}
-	m.reports[clean.MAC] = list
+	m.reports[clean.MachineKey] = list
 	return nil
 }
 
-func (m *MemoryInstallReportTokenStore) LatestInstallReport(_ context.Context, mac string) (InstallReportRecord, bool, error) {
-	norm, ok := NormalizeMAC(mac)
+func (m *MemoryInstallReportTokenStore) LatestInstallReport(_ context.Context, key string) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
 		return InstallReportRecord{}, false, nil
 	}
@@ -750,8 +774,8 @@ func (m *MemoryInstallReportTokenStore) LatestInstallReport(_ context.Context, m
 	return list[len(list)-1], true, nil
 }
 
-func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, mac string, limit int) ([]InstallReportSummary, error) {
-	norm, ok := NormalizeMAC(mac)
+func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, key string, limit int) ([]InstallReportSummary, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
 		return nil, nil
 	}
@@ -770,6 +794,7 @@ func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, ma
 		rec := list[i]
 		out = append(out, InstallReportSummary{
 			ID:             rec.ID,
+			MachineKey:     rec.MachineKey,
 			MAC:            rec.MAC,
 			InstallationID: rec.InstallationID,
 			OSKind:         rec.OSKind,
@@ -784,8 +809,8 @@ func (m *MemoryInstallReportTokenStore) ListInstallReports(_ context.Context, ma
 	return out, nil
 }
 
-func (m *MemoryInstallReportTokenStore) GetInstallReport(_ context.Context, mac string, id int64) (InstallReportRecord, bool, error) {
-	norm, ok := NormalizeMAC(mac)
+func (m *MemoryInstallReportTokenStore) GetInstallReport(_ context.Context, key string, id int64) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok || id <= 0 {
 		return InstallReportRecord{}, false, nil
 	}
@@ -808,10 +833,11 @@ func (m *MemoryInstallReportTokenStore) LatestHardware(_ context.Context) ([]Ins
 			rec := list[i]
 			if !rec.Detail.Hardware.IsEmpty() {
 				out = append(out, InstallReportHardwareSnapshot{
-					MAC:       rec.MAC,
-					OSKind:    rec.OSKind,
-					CreatedAt: rec.CreatedAt,
-					Hardware:  *rec.Detail.Hardware,
+					MachineKey: rec.MachineKey,
+					MAC:        rec.MAC,
+					OSKind:     rec.OSKind,
+					CreatedAt:  rec.CreatedAt,
+					Hardware:   *rec.Detail.Hardware,
 				})
 				break
 			}
@@ -845,29 +871,29 @@ func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportR
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	_, err = s.Pool.Exec(ctx,
-		`INSERT INTO install_reports (mac, installation_id, os_kind, hostname, serial, created_at, report_json)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		clean.MAC, clean.InstallationID, clean.OSKind, clean.Hostname, clean.Serial, clean.CreatedAt, payload,
+		`INSERT INTO install_reports (machine_key, mac, installation_id, os_kind, hostname, serial, created_at, report_json)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		clean.MachineKey, clean.MAC, clean.InstallationID, clean.OSKind, clean.Hostname, clean.Serial, clean.CreatedAt, payload,
 	)
 	if err != nil {
 		return err
 	}
 	_, _ = s.Pool.Exec(ctx,
 		`DELETE FROM install_reports
-		 WHERE mac = $1
+		 WHERE machine_key = $1
 		   AND id NOT IN (
 		       SELECT id FROM install_reports
-		       WHERE mac = $1
+		       WHERE machine_key = $1
 		       ORDER BY created_at DESC, id DESC
 		       LIMIT $2
 		   )`,
-		clean.MAC, maxInstallReportsPerMAC,
+		clean.MachineKey, maxInstallReportsPerMAC,
 	)
 	return nil
 }
 
-func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (InstallReportRecord, bool, error) {
-	norm, ok := NormalizeMAC(mac)
+func (s PostgresStore) LatestInstallReport(ctx context.Context, key string) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
 		return InstallReportRecord{}, false, nil
 	}
@@ -876,13 +902,13 @@ func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (Ins
 	var rec InstallReportRecord
 	var rawJSON []byte
 	err := s.Pool.QueryRow(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at, report_json
+		`SELECT id, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, hostname, serial, created_at, report_json
 		 FROM install_reports
-		 WHERE mac = $1
+		 WHERE machine_key = $1
 		 ORDER BY created_at DESC, id DESC
 		 LIMIT 1`,
 		norm,
-	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
+	).Scan(&rec.ID, &rec.MachineKey, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportRecord{}, false, nil
 	}
@@ -895,8 +921,8 @@ func (s PostgresStore) LatestInstallReport(ctx context.Context, mac string) (Ins
 	return rec, true, nil
 }
 
-func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit int) ([]InstallReportSummary, error) {
-	norm, ok := NormalizeMAC(mac)
+func (s PostgresStore) ListInstallReports(ctx context.Context, key string, limit int) ([]InstallReportSummary, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok {
 		return nil, nil
 	}
@@ -906,14 +932,14 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	rows, err := s.Pool.Query(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at,
+		`SELECT id, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, hostname, serial, created_at,
 		        CASE WHEN jsonb_typeof(report_json->'drivers') = 'array'
 		             THEN jsonb_array_length(report_json->'drivers') ELSE 0 END,
 		        CASE WHEN jsonb_typeof(report_json->'problem_devices') = 'array'
 		             THEN jsonb_array_length(report_json->'problem_devices') ELSE 0 END,
 		        COALESCE(report_json->>'setuperr_log', '')
 		   FROM install_reports
-		  WHERE mac = $1
+		  WHERE machine_key = $1
 		  ORDER BY created_at DESC, id DESC
 		  LIMIT $2`,
 		norm, limit,
@@ -927,7 +953,7 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 		var item InstallReportSummary
 		var setupErrLog string
 		if err := rows.Scan(
-			&item.ID, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.Serial, &item.CreatedAt,
+			&item.ID, &item.MachineKey, &item.MAC, &item.InstallationID, &item.OSKind, &item.Hostname, &item.Serial, &item.CreatedAt,
 			&item.DriversCount, &item.ProblemCount, &setupErrLog,
 		); err != nil {
 			return nil, err
@@ -941,8 +967,8 @@ func (s PostgresStore) ListInstallReports(ctx context.Context, mac string, limit
 	return out, nil
 }
 
-func (s PostgresStore) GetInstallReport(ctx context.Context, mac string, id int64) (InstallReportRecord, bool, error) {
-	norm, ok := NormalizeMAC(mac)
+func (s PostgresStore) GetInstallReport(ctx context.Context, key string, id int64) (InstallReportRecord, bool, error) {
+	norm, ok := NormalizeMachineKey(key)
 	if !ok || id <= 0 {
 		return InstallReportRecord{}, false, nil
 	}
@@ -951,11 +977,11 @@ func (s PostgresStore) GetInstallReport(ctx context.Context, mac string, id int6
 	var rec InstallReportRecord
 	var rawJSON []byte
 	err := s.Pool.QueryRow(ctx,
-		`SELECT id, mac, installation_id, os_kind, hostname, serial, created_at, report_json
+		`SELECT id, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, installation_id, os_kind, hostname, serial, created_at, report_json
 		   FROM install_reports
-		  WHERE mac = $1 AND id = $2`,
+		  WHERE machine_key = $1 AND id = $2`,
 		norm, id,
-	).Scan(&rec.ID, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
+	).Scan(&rec.ID, &rec.MachineKey, &rec.MAC, &rec.InstallationID, &rec.OSKind, &rec.Hostname, &rec.Serial, &rec.CreatedAt, &rawJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InstallReportRecord{}, false, nil
 	}
@@ -972,11 +998,11 @@ func (s PostgresStore) LatestHardware(ctx context.Context) ([]InstallReportHardw
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := s.Pool.Query(ctx,
-		`SELECT DISTINCT ON (mac) mac, os_kind, created_at, report_json->'hardware'
+		`SELECT DISTINCT ON (machine_key) CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, os_kind, created_at, report_json->'hardware'
 		   FROM install_reports
 		  WHERE report_json ? 'hardware'
 		    AND jsonb_typeof(report_json->'hardware') = 'object'
-		  ORDER BY mac, created_at DESC, id DESC`,
+		  ORDER BY machine_key, created_at DESC, id DESC`,
 	)
 	if err != nil {
 		return nil, err
@@ -986,7 +1012,7 @@ func (s PostgresStore) LatestHardware(ctx context.Context) ([]InstallReportHardw
 	for rows.Next() {
 		var snap InstallReportHardwareSnapshot
 		var rawHW []byte
-		if err := rows.Scan(&snap.MAC, &snap.OSKind, &snap.CreatedAt, &rawHW); err != nil {
+		if err := rows.Scan(&snap.MachineKey, &snap.MAC, &snap.OSKind, &snap.CreatedAt, &rawHW); err != nil {
 			return nil, err
 		}
 		if len(rawHW) == 0 {
@@ -1010,9 +1036,9 @@ func (s PostgresStore) LatestReportSummaries(ctx context.Context) ([]InstallRepo
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := s.Pool.Query(ctx,
-		`SELECT DISTINCT ON (mac) id, mac, os_kind, created_at, report_json
+		`SELECT DISTINCT ON (machine_key) id, CASE WHEN machine_key <> '' THEN machine_key ELSE 'mac:' || mac END, mac, os_kind, created_at, report_json
 		   FROM install_reports
-		  ORDER BY mac, created_at DESC, id DESC`,
+		  ORDER BY machine_key, created_at DESC, id DESC`,
 	)
 	if err != nil {
 		return nil, err
@@ -1022,7 +1048,7 @@ func (s PostgresStore) LatestReportSummaries(ctx context.Context) ([]InstallRepo
 	for rows.Next() {
 		var rec InstallReportRecord
 		var rawJSON []byte
-		if err := rows.Scan(&rec.ID, &rec.MAC, &rec.OSKind, &rec.CreatedAt, &rawJSON); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.MachineKey, &rec.MAC, &rec.OSKind, &rec.CreatedAt, &rawJSON); err != nil {
 			return nil, err
 		}
 		if len(rawJSON) > 0 {

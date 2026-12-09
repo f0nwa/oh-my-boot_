@@ -11,24 +11,32 @@ import (
 
 func machinesFixture() *bookStore {
 	t0 := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
-	return &bookStore{authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "observer", Enabled: true}}, machines: map[string]MachineInfo{
-		"bc:24:11:52:02:37": {MAC: "bc:24:11:52:02:37", FirstSeen: t0, LastSeen: t0.Add(72 * time.Hour), LastIP: "10.30.0.17", Firmware: "UEFI",
-			Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN-VM17", Name: "test-vm-17", Note: "стенд для проверки установки Windows 11 с драйверами и ответами"},
-		"00:1b:21:aa:bb:cc": {MAC: "00:1b:21:aa:bb:cc", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(2 * time.Hour), LastIP: "10.30.0.40", Firmware: "BIOS"},
-		"3c:52:82:01:02:03": {MAC: "3c:52:82:01:02:03", FirstSeen: t0.Add(30 * time.Minute), LastSeen: t0.Add(24 * time.Hour), LastIP: "10.30.0.33", Firmware: "UEFI",
-			Manufacturer: "HP", Product: "EliteBook 840 G8", Serial: "5CG1234XYZ"},
-	}}
+	return &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "observer", Enabled: true}},
+		nextID:        3,
+		machines: map[string]MachineInfo{
+			"bc:24:11:52:02:37": {ID: 1, MachineKey: "mac:bc:24:11:52:02:37", MAC: "bc:24:11:52:02:37", FirstSeen: t0, LastSeen: t0.Add(72 * time.Hour), LastIP: "10.30.0.17", Firmware: "UEFI",
+				Manufacturer: "QEMU", Product: "Standard PC (Q35 + ICH9, 2009)", Serial: "SN-VM17", Name: "test-vm-17", Note: "стенд для проверки установки Windows 11 с драйверами и ответами"},
+			"00:1b:21:aa:bb:cc": {ID: 2, MachineKey: "mac:00:1b:21:aa:bb:cc", MAC: "00:1b:21:aa:bb:cc", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(2 * time.Hour), LastIP: "10.30.0.40", Firmware: "BIOS"},
+			"3c:52:82:01:02:03": {ID: 3, MachineKey: "mac:3c:52:82:01:02:03", MAC: "3c:52:82:01:02:03", FirstSeen: t0.Add(30 * time.Minute), LastSeen: t0.Add(24 * time.Hour), LastIP: "10.30.0.33", Firmware: "UEFI",
+				Manufacturer: "HP", Product: "EliteBook 840 G8", Serial: "5CG1234XYZ"},
+		},
+	}
 }
 
 // rowOrder returns the MACs in the order the page lists them.
 func rowOrder(page string, macs ...string) []string {
+	body := page
+	if i := strings.Index(body, "<tbody>"); i >= 0 {
+		body = body[i:]
+	}
 	type pos struct {
 		mac string
 		at  int
 	}
 	var found []pos
 	for _, mac := range macs {
-		if i := strings.Index(page, `href="/events/machines/`+mac+`"`); i >= 0 {
+		if i := strings.Index(body, mac); i >= 0 {
 			found = append(found, pos{mac, i})
 		}
 	}

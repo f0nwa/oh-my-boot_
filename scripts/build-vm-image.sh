@@ -338,8 +338,9 @@ rm -f "$MNT_DIR/zero.fill"
 sync
 
 for sub in run sys proc dev/pts dev; do
-    umount "$MNT_DIR/$sub"
+    umount -R "$MNT_DIR/$sub" 2>/dev/null || umount -l "$MNT_DIR/$sub"
 done
+sync
 umount "$MNT_DIR"
 losetup -d "$LOOP_DEV"
 LOOP_DEV=''

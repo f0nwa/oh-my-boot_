@@ -629,13 +629,26 @@ button[disabled]{opacity:.45;cursor:default}
 .machine-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;margin:0}
 .machine-facts dt{color:var(--muted)}.machine-facts dd{margin:0;overflow-wrap:anywhere}.machine-facts .pre{white-space:pre-wrap}
 .machine-hw-section{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.machine-hw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.machine-hw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .machine-hw-title{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .machine-hw-ubuntu{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.hw-dimm-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.hw-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.hw-list{display:flex;flex-direction:column;gap:4px}
-.hw-list-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.machine-hw-facts{display:grid;grid-template-columns:150px minmax(0,1fr);margin:0}
+.machine-hw-facts dt,.machine-hw-facts dd{margin:0;padding:7px 0;border-bottom:1px solid var(--line);line-height:1.45}
+.machine-hw-facts dt{color:var(--muted);padding-right:16px}
+.machine-hw-facts dd{color:var(--text);min-width:0;overflow-wrap:anywhere}
+.machine-hw-facts dt:first-of-type,.machine-hw-facts dd:first-of-type{padding-top:0}
+.machine-hw-facts dt:last-of-type,.machine-hw-facts dd:last-of-type{border-bottom:0;padding-bottom:0}
+.hw-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.hw-meta{color:var(--text-2);font-size:12.5px}
+.hw-sep{color:var(--faint);user-select:none}
+.hw-sub{margin-top:3px;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.hw-list{display:flex;flex-direction:column;gap:5px}
+.hw-list-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px}
+.hw-status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px}
+.hw-status-ok{color:var(--ok)}
+.hw-status-warn{color:var(--accent-ink)}
+.hw-status-bad{color:var(--bad)}
+.hw-status-muted{color:var(--text-2)}
 .machine-table .col-status{width:24px;min-width:24px;max-width:24px;text-align:center;padding-left:8px;padding-right:0;vertical-align:middle}
 .machine-attn-dot{display:block;width:8px;height:8px;margin:0 auto;vertical-align:middle;cursor:help}
 .attn-banner{background:var(--draft-bg);border:1px solid var(--draft-line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
@@ -663,7 +676,7 @@ button[disabled]{opacity:.45;cursor:default}
 .net-attn-num:disabled{opacity:.45;cursor:not-allowed}
 .net-attn-actions{margin-top:4px}
 .machine-edit form{display:grid;gap:6px;max-width:520px;margin-top:10px}.machine-edit button{justify-self:start;margin-top:8px}
-@media (max-width:760px){.machine-facts,.machine-driver-row{grid-template-columns:1fr}}
+@media (max-width:760px){.machine-facts,.machine-hw-facts,.machine-driver-row{grid-template-columns:1fr}.machine-hw-facts dt{border-bottom:0;padding-bottom:2px}.machine-hw-facts dd{padding-top:0}}
 table th a, .machine-table th a{color:inherit;text-decoration:none;white-space:nowrap}table th a:hover,table th a.sorted,.machine-table th a:hover,.machine-table th a.sorted{color:var(--text)}
 .machine-counts{margin:0}
 .toolbar .machine-search{position:relative;display:inline-flex;align-items:center}

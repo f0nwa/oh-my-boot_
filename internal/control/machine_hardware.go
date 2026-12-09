@@ -270,8 +270,10 @@ type machineHardwareNICView struct {
 }
 
 type machineHardwareView struct {
-	OS              string                    `json:"os,omitempty"`
-	BIOS            string                    `json:"bios,omitempty"`
+	OSName          string                    `json:"os_name,omitempty"`
+	OSBuild         string                    `json:"os_build,omitempty"`
+	BIOSVersion     string                    `json:"bios_version,omitempty"`
+	BIOSDate        string                    `json:"bios_date,omitempty"`
 	Motherboard     string                    `json:"motherboard,omitempty"`
 	SecureBootLabel string                    `json:"secure_boot_label,omitempty"`
 	SecureBootState string                    `json:"secure_boot_state,omitempty"` // "ok", "warn", "muted"
@@ -283,7 +285,8 @@ type machineHardwareView struct {
 	RAMModules      []string                  `json:"ram_modules,omitempty"`
 	Disks           []machineHardwareDiskView `json:"disks,omitempty"`
 	GPUs            []machineHardwareGPUView  `json:"gpus,omitempty"`
-	BatteryLabel    string                    `json:"battery_label,omitempty"`
+	BatteryPct      string                    `json:"battery_pct,omitempty"`
+	BatteryDetail   string                    `json:"battery_detail,omitempty"`
 	BatteryState    string                    `json:"battery_state,omitempty"` // "ok", "warn", "bad"
 	NICs            []machineHardwareNICView  `json:"nics,omitempty"`
 }
@@ -301,24 +304,12 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string, batteryThres
 		if hw.OS.Version != "" && !strings.Contains(hw.OS.Name, hw.OS.Version) {
 			parts = append(parts, hw.OS.Version)
 		}
-		osStr := strings.Join(parts, " ")
-		if hw.OS.Build != "" {
-			if osStr != "" {
-				osStr += " · " + hw.OS.Build
-			} else {
-				osStr = hw.OS.Build
-			}
-		}
-		v.OS = osStr
+		v.OSName = strings.Join(parts, " ")
+		v.OSBuild = hw.OS.Build
 	}
 	if hw.BIOS != nil {
-		if hw.BIOS.Version != "" && hw.BIOS.Date != "" {
-			v.BIOS = hw.BIOS.Version + " · " + hw.BIOS.Date
-		} else if hw.BIOS.Version != "" {
-			v.BIOS = hw.BIOS.Version
-		} else {
-			v.BIOS = hw.BIOS.Date
-		}
+		v.BIOSVersion = hw.BIOS.Version
+		v.BIOSDate = hw.BIOS.Date
 	}
 	if hw.Motherboard != nil {
 		if hw.Motherboard.Manufacturer != "" && hw.Motherboard.Product != "" {
@@ -332,10 +323,10 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string, batteryThres
 	if hw.Security != nil {
 		switch hw.Security.SecureBoot {
 		case "enabled":
-			v.SecureBootLabel = "Secure Boot: " + translate(lang, "включён")
+			v.SecureBootLabel = "Secure Boot " + translate(lang, "включён")
 			v.SecureBootState = "ok"
 		case "disabled":
-			v.SecureBootLabel = "Secure Boot: " + translate(lang, "выключен")
+			v.SecureBootLabel = "Secure Boot " + translate(lang, "выключен")
 			v.SecureBootState = "warn"
 		case "unsupported":
 			v.SecureBootLabel = "Secure Boot: Legacy BIOS"
@@ -392,18 +383,18 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string, batteryThres
 		})
 	}
 	if hw.Battery != nil && (hw.Battery.HealthPct > 0 || hw.Battery.DesignMWh > 0) {
-		var parts []string
 		if hw.Battery.HealthPct > 0 {
-			parts = append(parts, fmt.Sprintf("%d%%", hw.Battery.HealthPct))
+			v.BatteryPct = fmt.Sprintf("%d%%", hw.Battery.HealthPct)
 		}
+		var details []string
 		if hw.Battery.FullMWh > 0 && hw.Battery.DesignMWh > 0 {
 			whUnit := translate(lang, "Вт·ч")
-			parts = append(parts, fmt.Sprintf("%.1f / %.1f %s", float64(hw.Battery.FullMWh)/1000.0, float64(hw.Battery.DesignMWh)/1000.0, whUnit))
+			details = append(details, fmt.Sprintf("%.1f / %.1f %s", float64(hw.Battery.FullMWh)/1000.0, float64(hw.Battery.DesignMWh)/1000.0, whUnit))
 		}
 		if hw.Battery.CycleCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", hw.Battery.CycleCount, translate(lang, "цикл.")))
+			details = append(details, fmt.Sprintf("%d %s", hw.Battery.CycleCount, translate(lang, "цикл.")))
 		}
-		v.BatteryLabel = strings.Join(parts, " · ")
+		v.BatteryDetail = strings.Join(details, " · ")
 		threshold := DefaultBatteryWearThresholdPct
 		if len(batteryThreshold) > 0 && batteryThreshold[0] > 0 {
 			threshold = NormalizeBatteryWearThreshold(batteryThreshold[0])

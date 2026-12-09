@@ -187,6 +187,7 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`class="machine-hw-section"`,
+		`class="machine-hw-facts"`,
 		`data-report-tab="hardware"`,
 		`data-report-panel="hardware"`,
 		"Intel Core i7-12700",
@@ -198,12 +199,15 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 		"NVMe SSD",
 		"NVIDIA RTX A2000 12GB",
 		"12 ГБ VRAM",
-		"Windows 11 Pro 24H2 · 26100.2894",
-		"N3XET55W (1.30) · 2026-08-15",
+		"Windows 11 Pro 24H2",
+		"26100.2894",
+		"N3XET55W (1.30)",
+		"2026-08-15",
 		"LENOVO 21HM002CRT",
-		"Secure Boot: включён",
+		"Secure Boot включён",
 		"TPM 2.0 (готов)",
-		"84% · 48.2 / 57.0 Вт·ч · 112 цикл.",
+		"84%",
+		"48.2 / 57.0 Вт·ч · 112 цикл.",
 		"Intel Wi-Fi 6E AX211",
 		"aa:bb:cc:dd:ee:ff",
 	} {
@@ -220,8 +224,8 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 	for _, want := range []string{
 		"Hardware", "CPU", "Memory (RAM)", "Storage", "Graphics",
 		"12C / 20T", "32 GB", "12 GB VRAM",
-		"Motherboard", "Security", "Secure Boot: enabled", "TPM 2.0 (ready)",
-		"Battery", "84% · 48.2 / 57.0 Wh · 112 cycles", "Network adapters",
+		"Motherboard", "Security", "Secure Boot enabled", "TPM 2.0 (ready)",
+		"Battery", "84%", "48.2 / 57.0 Wh · 112 cycles", "Network adapters",
 	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("machine page EN missing %q", want)

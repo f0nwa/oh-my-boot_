@@ -338,47 +338,74 @@
       }
 
       function buildHardwareDL(hw) {
-        var dl = el('dl', 'machine-facts machine-hw-facts');
+        var dl = el('dl', 'machine-hw-facts');
         function addRow(label, buildDD, ddClass) {
           dl.appendChild(el('dt', '', label));
           var dd = el('dd', ddClass || '');
           buildDD(dd);
           dl.appendChild(dd);
         }
-        function stateChipClass(base, state) {
-          if (state === 'ok') return base + ' chip-ok';
-          if (state === 'warn') return base + ' chip-accent';
-          if (state === 'bad') return base + ' chip-bad';
-          return base;
+        function addSep(parent) {
+          var sep = el('span', 'hw-sep', '·');
+          sep.setAttribute('aria-hidden', 'true');
+          parent.appendChild(sep);
         }
-        if (hw.os) {
-          addRow(i18n.os, function(dd) { dd.textContent = hw.os; });
+        function statusSpan(text, state, extraClass) {
+          var stCls = 'hw-status';
+          if (extraClass) stCls += ' ' + extraClass;
+          var dotCls = 'dot ';
+          if (state === 'ok') { stCls += ' hw-status-ok'; dotCls += 'dot-ok'; }
+          else if (state === 'warn') { stCls += ' hw-status-warn'; dotCls += 'dot-accent'; }
+          else if (state === 'bad') { stCls += ' hw-status-bad'; dotCls += 'dot-error'; }
+          else { stCls += ' hw-status-muted'; dotCls += 'dot-muted'; }
+          var span = el('span', stCls);
+          var dot = el('span', dotCls);
+          dot.setAttribute('aria-hidden', 'true');
+          span.appendChild(dot);
+          span.appendChild(document.createTextNode(text));
+          return span;
         }
-        if (hw.bios) {
-          addRow(i18n.bios, function(dd) { dd.textContent = hw.bios; }, 'mono');
+        if (hw.os_name || hw.os_build) {
+          addRow(i18n.os, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.os_name) row.appendChild(el('span', '', hw.os_name));
+            if (hw.os_name && hw.os_build) addSep(row);
+            if (hw.os_build) row.appendChild(el('span', 'hw-meta mono', hw.os_build));
+            dd.appendChild(row);
+          });
+        }
+        if (hw.bios_version || hw.bios_date) {
+          addRow(i18n.bios, function(dd) {
+            var row = el('div', 'hw-row');
+            if (hw.bios_version) row.appendChild(el('span', 'mono', hw.bios_version));
+            if (hw.bios_version && hw.bios_date) addSep(row);
+            if (hw.bios_date) row.appendChild(el('span', 'hw-meta mono', hw.bios_date));
+            dd.appendChild(row);
+          });
         }
         if (hw.motherboard) {
           addRow(i18n.motherboard, function(dd) { dd.textContent = hw.motherboard; });
         }
         if (hw.secure_boot_label || hw.tpm_label) {
           addRow(i18n.security, function(dd) {
-            var chips = el('div', 'hw-chips');
+            var row = el('div', 'hw-row');
             if (hw.secure_boot_label) {
-              chips.appendChild(el('span', stateChipClass('chip', hw.secure_boot_state), hw.secure_boot_label));
+              row.appendChild(statusSpan(hw.secure_boot_label, hw.secure_boot_state));
             }
+            if (hw.secure_boot_label && hw.tpm_label) addSep(row);
             if (hw.tpm_label) {
-              chips.appendChild(el('span', 'chip', hw.tpm_label));
+              row.appendChild(el('span', 'hw-meta', hw.tpm_label));
             }
-            dd.appendChild(chips);
+            dd.appendChild(row);
           });
         }
         addRow(i18n.cpu, function(dd) {
           if (hw.cpu_model || hw.cpu_cores) {
-            if (hw.cpu_model) dd.appendChild(document.createTextNode(hw.cpu_model));
-            if (hw.cpu_cores) {
-              if (hw.cpu_model) dd.appendChild(document.createTextNode(' '));
-              dd.appendChild(el('span', 'chip mono', hw.cpu_cores));
-            }
+            var row = el('div', 'hw-row');
+            if (hw.cpu_model) row.appendChild(el('span', '', hw.cpu_model));
+            if (hw.cpu_model && hw.cpu_cores) addSep(row);
+            if (hw.cpu_cores) row.appendChild(el('span', 'hw-meta mono', hw.cpu_cores));
+            dd.appendChild(row);
           } else {
             dd.appendChild(el('span', 'muted', '—'));
           }
@@ -386,14 +413,17 @@
         addRow(i18n.ram, function(dd) {
           var mods = Array.isArray(hw.ram_modules) ? hw.ram_modules : [];
           if (hw.ram_total || hw.ram_type || mods.length) {
-            var line = el('div', 'hw-dimm-line');
-            if (hw.ram_total) line.appendChild(el('strong', 'mono', hw.ram_total));
-            if (hw.ram_type) line.appendChild(el('span', 'chip', hw.ram_type));
-            dd.appendChild(line);
+            if (hw.ram_total || hw.ram_type) {
+              var row = el('div', 'hw-row');
+              if (hw.ram_total) row.appendChild(el('span', 'mono', hw.ram_total));
+              if (hw.ram_total && hw.ram_type) addSep(row);
+              if (hw.ram_type) row.appendChild(el('span', 'hw-meta', hw.ram_type));
+              dd.appendChild(row);
+            }
             if (mods.length) {
-              var chips = el('div', 'hw-chips');
-              mods.forEach(function(m) { chips.appendChild(el('span', 'chip mono', m)); });
-              dd.appendChild(chips);
+              var sub = el('div', 'hw-sub mono');
+              mods.forEach(function(m) { sub.appendChild(el('div', '', m)); });
+              dd.appendChild(sub);
             }
           } else {
             dd.appendChild(el('span', 'muted', '—'));
@@ -405,10 +435,11 @@
             var list = el('div', 'hw-list');
             disks.forEach(function(d) {
               var item = el('div', 'hw-list-item');
-              if (d.model) item.appendChild(el('span', '', d.model));
-              if (d.size) item.appendChild(el('span', 'chip mono', d.size));
-              if (d.kind) item.appendChild(el('span', 'chip', d.kind));
-              if (d.health) item.appendChild(el('span', stateChipClass('chip', d.health_state), d.health));
+              var hasPrev = false;
+              if (d.model) { item.appendChild(el('span', '', d.model)); hasPrev = true; }
+              if (d.size) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta mono', d.size)); hasPrev = true; }
+              if (d.kind) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta', d.kind)); hasPrev = true; }
+              if (d.health) { if (hasPrev) addSep(item); item.appendChild(statusSpan(d.health, d.health_state)); }
               list.appendChild(item);
             });
             dd.appendChild(list);
@@ -423,7 +454,8 @@
             gpus.forEach(function(g) {
               var item = el('div', 'hw-list-item');
               if (g.name) item.appendChild(el('span', '', g.name));
-              if (g.vram) item.appendChild(el('span', 'chip mono', g.vram + ' VRAM'));
+              if (g.name && g.vram) addSep(item);
+              if (g.vram) item.appendChild(el('span', 'hw-meta mono', g.vram + ' VRAM'));
               list.appendChild(item);
             });
             dd.appendChild(list);
@@ -431,9 +463,13 @@
             dd.appendChild(el('span', 'muted', '—'));
           }
         });
-        if (hw.battery_label) {
+        if (hw.battery_pct || hw.battery_detail) {
           addRow(i18n.battery, function(dd) {
-            dd.appendChild(el('span', stateChipClass('chip mono', hw.battery_state), hw.battery_label));
+            var row = el('div', 'hw-row');
+            if (hw.battery_pct) row.appendChild(statusSpan(hw.battery_pct, hw.battery_state, 'mono'));
+            if (hw.battery_pct && hw.battery_detail) addSep(row);
+            if (hw.battery_detail) row.appendChild(el('span', 'hw-meta mono', hw.battery_detail));
+            dd.appendChild(row);
           });
         }
         var nics = Array.isArray(hw.nics) ? hw.nics : [];
@@ -442,9 +478,10 @@
             var list = el('div', 'hw-list');
             nics.forEach(function(n) {
               var item = el('div', 'hw-list-item');
-              if (n.description) item.appendChild(el('span', '', n.description));
-              if (n.mac) item.appendChild(el('span', 'chip mono', n.mac));
-              if (n.media_type) item.appendChild(el('span', 'chip', n.media_type));
+              var hasPrev = false;
+              if (n.description) { item.appendChild(el('span', '', n.description)); hasPrev = true; }
+              if (n.mac) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta mono', n.mac)); hasPrev = true; }
+              if (n.media_type) { if (hasPrev) addSep(item); item.appendChild(el('span', 'hw-meta', n.media_type)); }
               list.appendChild(item);
             });
             dd.appendChild(list);

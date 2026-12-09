@@ -137,7 +137,7 @@ chroot "$MNT_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pipefail
     apt-get update
     apt-get install -y --no-install-recommends qemu-guest-agent /tmp/omb.deb
     rm -f /tmp/omb.deb
-    KVER="$(dpkg-query -W -f="${Package}\n" "linux-image-[0-9]*" 2>/dev/null | sed "s/^linux-image-//" | sort -V | tail -n1)"
+    KVER="$(dpkg-query -W -f="\${Package}\n" "linux-image-[0-9]*" 2>/dev/null | sed "s/^linux-image-//" | sort -V | tail -n1)"
     if [[ -n "$KVER" ]] && apt-cache show "linux-modules-extra-${KVER}" >/dev/null 2>&1; then
         apt-get install -y --no-install-recommends "linux-modules-extra-${KVER}"
     fi

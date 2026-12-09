@@ -504,6 +504,73 @@ func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (s *Server) osDriverPackRenameItem(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable"))
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректный идентификатор пакета", "Invalid pack identifier"))
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, tr("Пакет драйверов ОС не найден", "OS driver pack not found"))
+		return
+	}
+	oldName := strings.TrimSpace(r.FormValue("old_name"))
+	newName := strings.TrimSpace(r.FormValue("new_name"))
+	if oldName == "" {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Не указана исходная папка", "Source folder is required"))
+		return
+	}
+	if !agent.ValidOSDriverSlug(newName) {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Допустимы только латиница, цифры, «.», «_» и «-» (не начинать с точки)", "Only ASCII letters, digits, '.', '_' and '-' are allowed (cannot start with a dot)"))
+		return
+	}
+	scan, err := api.RenameOSDriverEntry(r.Context(), pack.Slug, oldName, newName)
+	if err != nil {
+		var statusErr *osDriverHTTPStatusError
+		if errors.As(err, &statusErr) {
+			switch statusErr.status {
+			case http.StatusConflict:
+				writeOSDriverImportError(w, http.StatusConflict, tr("Папка с таким именем уже существует в пакете", "A folder with this name already exists in the pack"))
+				return
+			case http.StatusNotFound:
+				writeOSDriverImportError(w, http.StatusNotFound, tr("Папка не найдена", "Folder not found"))
+				return
+			}
+		}
+		writeOSDriverImportError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated, err := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, scan)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.rename_item", "ok", fmt.Sprintf("id=%d slug=%s from=%s to=%s", pack.ID, pack.Slug, oldName, newName))
+	s.InvalidateResourceAuthorsCache()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"pack":     updated,
+		"contents": contents,
+	})
+}
+
 func (s *Server) osDriverPackDelete(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	api := s.osDriverAPI()

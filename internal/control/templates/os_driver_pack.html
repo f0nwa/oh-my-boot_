@@ -56,9 +56,13 @@
   data-pack-id="{{.OSDriverPack.ID}}"
   data-pack-slug="{{.OSDriverPack.Slug}}"
   data-can-export="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
+  data-can-rename="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
   data-can-delete="{{if eq .Info.User.Role "admin"}}1{{else}}0{{end}}"
   data-csrf="{{.Info.CSRF}}"
   data-txt-download="{{t "Скачать ZIP"}}"
+  data-txt-rename="{{t "Переименовать…"}}"
+  data-txt-entry-actions="{{t "Действия с элементом"}}"
+  data-txt-nonascii-badge="{{t "Не-ASCII имя"}}"
   data-txt-loading="{{t "Загрузка состава пакета..."}}"
   data-txt-error="{{t "Не удалось загрузить состав пакета"}}"
   data-txt-retry="{{t "Повторить"}}"
@@ -134,6 +138,27 @@
 <div id="os-add-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-add-bar" class="os-progress-bar"></div></div><p id="os-add-status" class="hint" role="status"></p></div>
 <p id="os-add-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-add-submit">{{t "Загрузить в пакет"}}</button></div>
+</form>
+</dialog>
+
+<dialog id="os-driver-rename-dialog" class="user-dialog os-rename-dialog" aria-labelledby="os-driver-rename-title">
+<div class="user-dialog-head"><h2 id="os-driver-rename-title">{{t "Переименовать папку"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<form id="os-driver-rename-form"
+  data-pack-id="{{.OSDriverPack.ID}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
+  data-csrf="{{.Info.CSRF}}"
+  data-txt-submit="{{t "Переименовать"}}"
+  data-txt-saving="{{t "Сохранение..."}}"
+  data-err-empty="{{t "Укажите новое имя папки"}}"
+  data-err-same="{{t "Имя папки не изменилось"}}"
+  data-err-chars="{{t "Допустимы только латиница, цифры, «.», «_» и «-» (не начинать с точки)"}}"
+  data-err-net="{{t "Ошибка сети при переименовании"}}">
+<label for="os-driver-rename-input" class="os-field-label">{{t "Новое имя папки"}}</label>
+<input id="os-driver-rename-input" class="mono" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="WLAN">
+<p class="hint">{{t "Только латиница, цифры, точка, дефис и подчёркивание (A-Z a-z 0-9 . _ -)."}}</p>
+<div id="os-driver-rename-preview" class="os-rename-preview mono"></div>
+<p id="os-driver-rename-error" class="notice error mt-8" role="alert" hidden></p>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-rename-submit">{{t "Переименовать"}}</button></div>
 </form>
 </dialog>
 {{end}}

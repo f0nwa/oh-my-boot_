@@ -741,6 +741,7 @@
     var packID = contentsRoot.dataset.packId;
     var packSlug = contentsRoot.dataset.packSlug || '';
     var canExport = contentsRoot.dataset.canExport === '1';
+    var canRename = contentsRoot.dataset.canRename === '1';
     var canDelete = contentsRoot.dataset.canDelete === '1';
     var csrfToken = contentsRoot.dataset.csrf || '';
     var packDownloadBtn = document.getElementById('os-pack-download-btn');
@@ -841,7 +842,16 @@
         main.className = 'os-contents-item-main';
         var nm = document.createElement('span');
         nm.className = 'os-contents-item-name';
-        nm.textContent = entry.kind === 'dir' ? entry.name + '/' : entry.name;
+        if ((entry.non_ascii_count || 0) > 0) {
+          var warnDot = document.createElement('span');
+          warnDot.className = 'dot dot-accent os-contents-item-dot';
+          warnDot.title = contentsRoot.dataset.txtNonasciiBadge || 'Non-ASCII';
+          nm.appendChild(warnDot);
+        }
+        var nmText = document.createElement('span');
+        nmText.className = 'os-contents-item-label';
+        nmText.textContent = entry.kind === 'dir' ? entry.name + '/' : entry.name;
+        nm.appendChild(nmText);
         var sub = document.createElement('span');
         sub.className = 'os-contents-item-sub';
         sub.textContent = entry.kind === 'dir'
@@ -884,31 +894,70 @@
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
 
+      var showRename = canRename && cur.kind === 'dir';
       var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
-      if (showExport || canDelete) {
+      if (showRename || showExport || canDelete) {
         var hActs = document.createElement('div');
         hActs.className = 'os-pack-actions';
+        var menuID = 'os-entry-menu';
+        var menuBtn = document.createElement('button');
+        menuBtn.type = 'button';
+        menuBtn.className = 'btn row-menu-btn';
+        menuBtn.setAttribute('data-row-menu', '');
+        menuBtn.setAttribute('popovertarget', menuID);
+        menuBtn.setAttribute('aria-haspopup', 'menu');
+        menuBtn.setAttribute('aria-expanded', 'false');
+        var actLbl = contentsRoot.dataset.txtEntryActions || 'Actions';
+        menuBtn.setAttribute('aria-label', actLbl);
+        menuBtn.title = actLbl;
+        menuBtn.innerHTML = '<svg class="row-menu-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>';
+        hActs.appendChild(menuBtn);
+
+        var pop = document.createElement('div');
+        pop.id = menuID;
+        pop.className = 'row-menu-popover';
+        pop.setAttribute('popover', '');
+
+        if (showRename) {
+          var renItem = document.createElement('button');
+          renItem.type = 'button';
+          renItem.className = 'row-menu-item';
+          renItem.setAttribute('data-close-popover', '');
+          renItem.textContent = contentsRoot.dataset.txtRename || 'Rename…';
+          renItem.addEventListener('click', function () {
+            openRenameDialog(cur.name);
+          });
+          pop.appendChild(renItem);
+        }
         if (showExport) {
           var dlLink = document.createElement('a');
-          dlLink.className = 'btn btn-sm';
+          dlLink.className = 'row-menu-item';
+          dlLink.setAttribute('data-close-popover', '');
           dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
           dlLink.setAttribute('download', '');
           dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
-          hActs.appendChild(dlLink);
+          pop.appendChild(dlLink);
         }
         if (canDelete) {
-          var delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-sm btn-danger-outline';
-          delBtn.textContent = cur.kind === 'dir'
+          if (showRename || showExport) {
+            var sep = document.createElement('hr');
+            sep.className = 'row-menu-sep';
+            pop.appendChild(sep);
+          }
+          var delItem = document.createElement('button');
+          delItem.type = 'button';
+          delItem.className = 'row-menu-item row-menu-danger';
+          delItem.setAttribute('data-close-popover', '');
+          delItem.textContent = cur.kind === 'dir'
             ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
             : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
-          delBtn.addEventListener('click', function () {
+          delItem.addEventListener('click', function () {
             confirmDeleteEntry = cur.name;
             renderContents();
           });
-          hActs.appendChild(delBtn);
+          pop.appendChild(delItem);
         }
+        hActs.appendChild(pop);
         head.appendChild(hActs);
       }
       detailEl.appendChild(head);
@@ -1067,6 +1116,147 @@
     }
 
     loadContents();
+
+    // Rename subfolder dialog (#os-driver-rename-dialog).
+    var renameDialog = document.getElementById('os-driver-rename-dialog');
+    var renameForm = document.getElementById('os-driver-rename-form');
+    var renameInput = document.getElementById('os-driver-rename-input');
+    var renamePreview = document.getElementById('os-driver-rename-preview');
+    var renameErrBox = document.getElementById('os-driver-rename-error');
+    var renameSubmitBtn = document.getElementById('os-driver-rename-submit');
+    var renameSourceName = '';
+    var renamingEntry = false;
+
+    function suggestSafeFolderName(name) {
+      if (!/[^\x00-\x7F]/.test(name) && /^[A-Za-z0-9._-]+$/.test(name) && name.charAt(0) !== '.') {
+        return name;
+      }
+      var map = {
+        'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ё':'e','ж':'zh','з':'z','и':'i','й':'y',
+        'к':'k','л':'l','м':'m','н':'n','о':'o','п':'p','р':'r','с':'s','т':'t','у':'u','ф':'f',
+        'х':'h','ц':'ts','ч':'ch','ш':'sh','щ':'sch','ъ':'','ы':'y','ь':'','э':'e','ю':'yu','я':'ya'
+      };
+      var out = '';
+      for (var i = 0; i < name.length; i++) {
+        var ch = name.charAt(i);
+        var low = ch.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(map, low)) {
+          out += map[low];
+        } else if (/[A-Za-z0-9._-]/.test(ch)) {
+          out += ch;
+        } else if (/[\s/\\]+/.test(ch)) {
+          out += '-';
+        }
+      }
+      out = out.replace(/-+/g, '-').replace(/^[.\-]+|[.\-]+$/g, '');
+      if (out.length > 120) out = out.slice(0, 120);
+      return out || 'drivers';
+    }
+
+    function updateRenamePreview() {
+      if (!renamePreview || !renameInput) return;
+      var val = renameInput.value.trim();
+      renamePreview.textContent = '';
+      renamePreview.appendChild(document.createTextNode('Y:\\os-drivers\\' + packSlug + '\\'));
+      var strong = document.createElement('strong');
+      strong.textContent = val || '…';
+      renamePreview.appendChild(strong);
+    }
+
+    function openRenameDialog(entryName) {
+      if (!renameDialog || !renameInput) return;
+      renameSourceName = entryName;
+      renamingEntry = false;
+      if (renameErrBox) { renameErrBox.hidden = true; renameErrBox.textContent = ''; }
+      if (renameSubmitBtn) {
+        renameSubmitBtn.disabled = false;
+        renameSubmitBtn.textContent = (renameForm && renameForm.dataset.txtSubmit) || 'Rename';
+      }
+      renameInput.value = suggestSafeFolderName(entryName);
+      updateRenamePreview();
+      renameDialog.showModal();
+      renameInput.focus();
+      renameInput.select();
+    }
+
+    if (renameInput) {
+      renameInput.addEventListener('input', function () {
+        if (renameErrBox) { renameErrBox.hidden = true; renameErrBox.textContent = ''; }
+        updateRenamePreview();
+      });
+    }
+
+    if (renameForm) {
+      renameForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        if (renamingEntry) return;
+        var nextName = renameInput ? renameInput.value.trim() : '';
+        function showRenameErr(msg) {
+          if (renameErrBox) { renameErrBox.textContent = msg; renameErrBox.hidden = false; }
+        }
+        if (!nextName) {
+          showRenameErr(renameForm.dataset.errEmpty || 'Enter a new folder name');
+          return;
+        }
+        if (nextName === renameSourceName) {
+          showRenameErr(renameForm.dataset.errSame || 'Folder name did not change');
+          return;
+        }
+        if (nextName.charAt(0) === '.' || !/^[A-Za-z0-9._-]{1,120}$/.test(nextName)) {
+          showRenameErr(renameForm.dataset.errChars || 'Invalid folder name');
+          return;
+        }
+        renamingEntry = true;
+        if (renameSubmitBtn) {
+          renameSubmitBtn.disabled = true;
+          renameSubmitBtn.textContent = renameForm.dataset.txtSaving || 'Saving...';
+        }
+        if (renameErrBox) { renameErrBox.hidden = true; renameErrBox.textContent = ''; }
+
+        var body = new URLSearchParams();
+        body.set('csrf', renameForm.dataset.csrf || csrfToken);
+        body.set('old_name', renameSourceName);
+        body.set('new_name', nextName);
+
+        fetch('/drivers/os/' + encodeURIComponent(renameForm.dataset.packId || packID) + '/items/rename', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: body.toString()
+        })
+          .then(function (resp) {
+            return resp.json().then(function (data) {
+              if (!resp.ok || !data || !data.ok) {
+                throw new Error((data && data.error) || ('HTTP ' + resp.status));
+              }
+              return data;
+            });
+          })
+          .then(function (data) {
+            renamingEntry = false;
+            if (renameSubmitBtn) {
+              renameSubmitBtn.disabled = false;
+              renameSubmitBtn.textContent = renameForm.dataset.txtSubmit || 'Rename';
+            }
+            selectedEntryName = nextName;
+            confirmDeleteEntry = null;
+            if (data.contents) {
+              contentsState = data.contents;
+              renderContents();
+            } else {
+              loadContents();
+            }
+            if (renameDialog && renameDialog.open) renameDialog.close();
+          })
+          .catch(function (err) {
+            renamingEntry = false;
+            if (renameSubmitBtn) {
+              renameSubmitBtn.disabled = false;
+              renameSubmitBtn.textContent = renameForm.dataset.txtSubmit || 'Rename';
+            }
+            showRenameErr(err.message || (renameForm.dataset.errNet || 'Network error'));
+          });
+      });
+    }
 
     // Add drivers into existing pack dialog (supports multi-ZIP or folder).
     var addDialog = document.getElementById('os-driver-add-dialog');

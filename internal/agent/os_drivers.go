@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -250,21 +251,23 @@ type OSDriverINFFile struct {
 
 // OSDriverPackEntry describes one top-level subfolder or file inside /var/lib/omb/os-drivers/<slug>.
 type OSDriverPackEntry struct {
-	Name      string            `json:"name"`
-	Kind      string            `json:"kind"` // "dir" or "file"
-	INFCount  int               `json:"inf_count"`
-	FileCount int               `json:"file_count"`
-	SizeBytes int64             `json:"size_bytes"`
-	INFs      []OSDriverINFFile `json:"infs,omitempty"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"` // "dir" or "file"
+	INFCount      int               `json:"inf_count"`
+	FileCount     int               `json:"file_count"`
+	SizeBytes     int64             `json:"size_bytes"`
+	NonASCIICount int               `json:"non_ascii_count,omitempty"`
+	INFs          []OSDriverINFFile `json:"infs,omitempty"`
 }
 
 // OSDriverPackContents describes the top-level structure and INF inventory of one OS driver pack.
 type OSDriverPackContents struct {
-	Slug      string              `json:"slug"`
-	INFCount  int                 `json:"inf_count"`
-	FileCount int                 `json:"file_count"`
-	SizeBytes int64               `json:"size_bytes"`
-	Entries   []OSDriverPackEntry `json:"entries"`
+	Slug          string              `json:"slug"`
+	INFCount      int                 `json:"inf_count"`
+	FileCount     int                 `json:"file_count"`
+	SizeBytes     int64               `json:"size_bytes"`
+	NonASCIICount int                 `json:"non_ascii_count,omitempty"`
+	Entries       []OSDriverPackEntry `json:"entries"`
 }
 
 // OSDriverManager manages /var/lib/omb/os-drivers and its read-only WinPE bind-mount.
@@ -701,6 +704,9 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 				}
 				entry.FileCount++
 				entry.SizeBytes += fi.Size()
+				if hasNonASCII(relSlash) {
+					entry.NonASCIICount++
+				}
 				if strings.HasSuffix(strings.ToLower(d.Name()), ".inf") {
 					entry.INFCount++
 					entry.INFs = append(entry.INFs, OSDriverINFFile{
@@ -719,6 +725,7 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			res.INFCount += entry.INFCount
 			res.FileCount += entry.FileCount
 			res.SizeBytes += entry.SizeBytes
+			res.NonASCIICount += entry.NonASCIICount
 			res.Entries = append(res.Entries, entry)
 			continue
 		}
@@ -731,6 +738,9 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			FileCount: 1,
 			SizeBytes: li.Size(),
 		}
+		if hasNonASCII(name) {
+			entry.NonASCIICount = 1
+		}
 		if strings.HasSuffix(strings.ToLower(name), ".inf") {
 			entry.INFCount = 1
 			entry.INFs = []OSDriverINFFile{{Path: name, SizeBytes: li.Size()}}
@@ -738,6 +748,7 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 		res.INFCount += entry.INFCount
 		res.FileCount += entry.FileCount
 		res.SizeBytes += entry.SizeBytes
+		res.NonASCIICount += entry.NonASCIICount
 		res.Entries = append(res.Entries, entry)
 	}
 
@@ -999,7 +1010,7 @@ func extractOSDriverZIP(ctx context.Context, zipPath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return ErrOSDriverUnsafeArchive
 		}
-		rel, err := sanitizeOSDriverRelPath(f.Name)
+		rel, err := sanitizeOSDriverRelPath(decodeZIPFileName(f))
 		if err != nil {
 			return err
 		}
@@ -1024,7 +1035,7 @@ func extractOSDriverZIP(ctx context.Context, zipPath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return ErrOSDriverUnsafeArchive
 		}
-		rel, err := sanitizeOSDriverRelPath(f.Name)
+		rel, err := sanitizeOSDriverRelPath(decodeZIPFileName(f))
 		if err != nil {
 			return err
 		}
@@ -1159,4 +1170,54 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+// cp866High maps byte values 0x80..0xFF from DOS/Windows OEM code page 866 to Unicode.
+var cp866High = [128]rune{
+	0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, // 80..87 А..З
+	0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F, // 88..8F И..П
+	0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, // 90..97 Р..Ч
+	0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F, // 98..9F Ш..Я
+	0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, // A0..A7 а..з
+	0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F, // A8..AF и..п
+	0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, // B0..B7
+	0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510, // B8..BF
+	0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, // C0..C7
+	0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567, // C8..CF
+	0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, // D0..D7
+	0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580, // D8..DF
+	0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, // E0..E7 р..ч
+	0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F, // E8..EF ш..я
+	0x0401, 0x0451, 0x0404, 0x0454, 0x0407, 0x0457, 0x040E, 0x045E, // F0..F7 Ё ё Є є Ї ї Ў ў
+	0x00B0, 0x2219, 0x00B7, 0x221A, 0x2116, 0x00A4, 0x25A0, 0x00A0, // F8..FF ° ∙ · √ № ¤ ■ NBSP
+}
+
+// decodeZIPFileName converts legacy Windows CP866 ZIP entry names (NonUTF8 flag
+// with invalid UTF-8 byte sequences) into valid UTF-8 so extracted driver folders
+// remain readable over Linux/Samba.
+func decodeZIPFileName(f *zip.File) string {
+	name := f.Name
+	if !f.NonUTF8 || !hasNonASCII(name) || utf8.ValidString(name) {
+		return name
+	}
+	var b strings.Builder
+	b.Grow(len(name) * 2)
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x80 {
+			b.WriteByte(c)
+		} else {
+			b.WriteRune(cp866High[c-0x80])
+		}
+	}
+	return b.String()
 }

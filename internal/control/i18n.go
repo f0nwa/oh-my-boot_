@@ -3168,6 +3168,8 @@ var englishMessages = map[string]string{
 	"Удаление...": "Deleting...",
 	"INF-файл": "INF file",
 	"В этой папке нет .inf-файлов": "No .inf files in this folder",
+	"Обнаружены не-ASCII пути (например, кириллица):": "Non-ASCII paths detected (e.g. Cyrillic):",
+	"В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей.": "In English WinPE, DISM may skip such files. Consider renaming subfolders to ASCII.",
 	"Укажите имя подпапки": "Enter a subfolder name",
 	"Некорректное имя подпапки (допустимы латинские буквы, цифры, «-», «_», «.»)": "Invalid subfolder name (Latin letters, digits, “-”, “_”, “.” allowed)",
 	"Не указаны элементы для удаления": "No items specified for deletion",

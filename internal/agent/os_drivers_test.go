@@ -357,3 +357,72 @@ func TestOSDriverManagerExport(t *testing.T) {
 		t.Fatalf("expected ErrOSDriverExportEmpty, got %v", err)
 	}
 }
+
+func TestOSDriverManagerCP866ZIPAndNonASCIIInspect(t *testing.T) {
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	// Build a ZIP with a legacy Windows CP866 non-UTF8 entry name: "Сеть/wifi.inf"
+	// CP866: С=0x91, е=0xA5, т=0xE2, ь=0xEC
+	cp866Name := string([]byte{0x91, 0xA5, 0xE2, 0xEC}) + "/wifi.inf"
+	zipPath := filepath.Join(t.TempDir(), "cp866.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.CreateHeader(&zip.FileHeader{
+		Name:    cp866Name,
+		Method:  zip.Store,
+		NonUTF8: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("[Version]\n"))
+	w2, err := zw.Create("ASCII/lan.inf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte("[Version]\n"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	scan, err := mgr.ImportZIP(ctx, "Lenovo_E14", zipPath)
+	if err != nil {
+		t.Fatalf("ImportZIP CP866 failed: %v", err)
+	}
+	if scan.INFCount != 2 {
+		t.Fatalf("expected 2 INFs, got %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Lenovo_E14", "Сеть", "wifi.inf")); err != nil {
+		t.Fatalf("expected CP866 path decoded to UTF-8 Сеть/wifi.inf: %v", err)
+	}
+
+	contents, err := mgr.InspectPack(ctx, "Lenovo_E14")
+	if err != nil {
+		t.Fatalf("InspectPack failed: %v", err)
+	}
+	if contents.NonASCIICount != 1 {
+		t.Fatalf("expected NonASCIICount=1, got %+v", contents)
+	}
+	foundCyrillic := false
+	for _, e := range contents.Entries {
+		if e.Name == "Сеть" {
+			foundCyrillic = true
+			if e.NonASCIICount != 1 {
+				t.Fatalf("expected entry Сеть NonASCIICount=1, got %+v", e)
+			}
+		} else if e.Name == "ASCII" && e.NonASCIICount != 0 {
+			t.Fatalf("expected entry ASCII NonASCIICount=0, got %+v", e)
+		}
+	}
+	if !foundCyrillic {
+		t.Fatalf("expected Сеть entry in %+v", contents.Entries)
+	}
+}

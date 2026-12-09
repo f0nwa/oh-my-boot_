@@ -744,6 +744,7 @@
     var canDelete = contentsRoot.dataset.canDelete === '1';
     var csrfToken = contentsRoot.dataset.csrf || '';
     var packDownloadBtn = document.getElementById('os-pack-download-btn');
+    var nonASCIIWarnEl = document.getElementById('os-contents-nonascii-warn');
     var statusEl = document.getElementById('os-contents-status');
     var splitEl = document.getElementById('os-contents-split');
     var listEl = document.getElementById('os-contents-list');
@@ -768,6 +769,16 @@
     function updateHeaderSummary(data) {
       if (!data) return;
       if (packDownloadBtn) packDownloadBtn.hidden = !(data.file_count > 0);
+      if (nonASCIIWarnEl) {
+        var nonASCII = data.non_ascii_count || 0;
+        if (nonASCII > 0) {
+          nonASCIIWarnEl.hidden = false;
+          nonASCIIWarnEl.textContent = (contentsRoot.dataset.txtNonascii || 'Non-ASCII paths detected:') + ' ' + nonASCII + '. ' + (contentsRoot.dataset.txtNonasciiHint || '');
+        } else {
+          nonASCIIWarnEl.hidden = true;
+          nonASCIIWarnEl.textContent = '';
+        }
+      }
       if (infBadgeEl) infBadgeEl.textContent = (data.inf_count || 0) + ' INF';
       if (summaryEl) {
         var dirCount = (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;

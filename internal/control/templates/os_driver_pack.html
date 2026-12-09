@@ -76,7 +76,9 @@
   data-txt-deleting="{{t "Удаление..."}}"
   data-txt-inf-col="{{t "INF-файл"}}"
   data-txt-size-col="{{t "Размер"}}"
-  data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}">
+  data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}"
+  data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
+  data-txt-nonascii-hint="{{t "В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей."}}">
 <div class="os-contents-head">
 <h2>{{t "Состав и файлы"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}} INF</span></h2>
 <div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.INFCount}} INF · {{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
@@ -84,6 +86,7 @@
 <div class="toolbar">
 <form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Поиск по папке или INF"}}" autocomplete="off"></form>
 </div>
+<div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>
 <div id="os-contents-split" class="os-contents-split" hidden>
 <div class="os-contents-list" id="os-contents-list"></div>

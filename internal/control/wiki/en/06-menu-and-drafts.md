@@ -32,10 +32,15 @@ Under [Library → Boot entries](/installations), open the row’s `☰` menu an
 
 Click “Create and prepare” to save the copy in the library, or “Create, prepare and add to menu” to add it to the draft as well. Publish the draft after preparation to make the new entry available to network clients.
 
+## Boot entry revision history
+
+Every save under [Library → Boot entries](/installations) records a revision with author, timestamp, and changed settings (image, WIM components, installation script, WinPE/OS drivers, software packages). The boot entries table shows **Created** and **Changed** columns; clicking the editor’s name (for `operator` and `admin`) jumps directly to the revision history card in the boot entry editor.
+
 ## Organizing the menu on `/menu`
 
-- **Item order:** drag and drop rows or use the move buttons. The table order matches the iPXE screen order exactly.
-- **Menu folders:** group boots into folders (such as `Windows`, `Linux`, `Service`) to keep the root screen uncluttered.
+- **Item order:** drag and drop rows between entries, into a folder, or onto the root `⌂ Main menu` node, or use the move buttons. The tree order matches the iPXE screen order exactly.
+- **Menu folders:** group boots into folders (such as `Windows`, `Linux`, `Service`) to keep the root screen uncluttered. Breadcrumbs and `↑ Up one level` appear above the preview screen.
+- **Batch removal:** click “Select” at the bottom of the tree, check the items or folders to remove, and click “Remove from menu (N)” — all selected entries are removed from the draft in one step (library boot entries themselves are kept).
 - **Item titles:** iPXE text mode only renders ASCII cleanly, so menu item titles use Latin characters.
 - **Default item and timeout:** by default, after the timeout expires (for example, 10 s), the machine falls back to the local disk (`Boot local disk`). This protects workstations from accidental reinstallation on reboot.
 - **iPXE preview:** the `/menu` page renders an exact preview of the screen operators will see on client machines.
@@ -60,6 +65,8 @@ To avoid this delay:
 Click “Version history” on [Menu](/menu) to open a modal list of all past publications with author, timestamp, and SHA-256 checksum.
 
 Click “Restore” for an available version, confirm, and check the result in “Operations.” OMB verifies the selected version’s dependencies in the background. If the checks pass, the restored version replaces the active menu and any unpublished draft. If a check fails, clients continue to receive the current menu.
+
+An administrator can also click **“Clear history…”** in the version history dialog header: after password (or OIDC confirmation phrase) verification, older snapshots are removed and the currently active version is kept as the sole `v1` snapshot.
 
 > [!IMPORTANT]
 > Rolling back a menu version requires its images, prepared files, and accessible storage. If a dependency is unavailable, check the storage and restore the required files.

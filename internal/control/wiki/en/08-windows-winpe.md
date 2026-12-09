@@ -17,6 +17,8 @@ Under [Library → Images](/images), three tabs are available:
 - **boot.wim** — standalone WinPE boot images (`boot.wim`), such as a newer WinPE or a custom ADK image. During inspection, OMB reads its version/build, boot index, and checks whether `sources\setup.exe` is present inside the image.
 - **install.wim** — standalone `install.wim` or `install.esd` installation images (for example, customized corporate images with slipstreamed updates and applications).
 
+All three tabs offer a quick `↻ Check` button for uninspected files and display **SHA-256** and **Added** columns (timestamp, upload method, and author).
+
 ## How profile preparation works
 
 1. Upload or connect a Windows ISO (or standalone `boot.wim` / `install.wim` files) on local, SMB, or NFS storage and inspect them on the matching tab under [Library → Images](/images).
@@ -50,7 +52,7 @@ After selecting a Windows entry in the iPXE menu, the client:
 2. Starts WinPE and executes `omb-setup.cmd`.
 3. Initializes networking (`wpeinit`) and retries mapping `\\<OMB-IP>\ombwinpe\<token>` to drive `I:` using the read-only `omb-iso` account.
 4. Exits the wait loop immediately as soon as the network is up and the share connects, without waiting for the full timeout.
-5. If an answer file is attached, copies it to `X:\autounattend.xml` (running `pe.cmd` first when auto-partitioning is enabled), then launches `I:\setup.exe`.
+5. If an answer file is attached, copies it to `X:\autounattend.xml` (running `pe.cmd` first when auto-partitioning is enabled; when OS driver packs match, `X:\omb-drv.cmd` also runs `dism.exe /Add-Driver` and writes `C:\Windows\Panther\omb-drivers.log`), then launches `I:\setup.exe` or reboots into the installed Windows. On first boot, `OMBReport` runs and installs any attached [software packages](/wiki/post-scripts-and-software).
 
 ## Network wait and Setup exit settings
 

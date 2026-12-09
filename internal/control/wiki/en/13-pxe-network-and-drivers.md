@@ -47,15 +47,24 @@ If the first request fails, iPXE falls back to DHCP (`autoboot`). If the menu is
 
 **How to check.** Boot a machine over PXE and open [Activity](/). **iPXE reused firmware network settings** means the client requested `autoexec.ipxe`. The next menu step confirms that the menu opened. If it did not open, check the message on the client and the menu URL under **Access & endpoints**.
 
+## “After installation” tab (`/network#tab-after`) and machine monitoring
+
+The **After installation** tab controls post-install boot behavior and the **“Needs attention”** policy:
+
+- **Reinstall protection:** pause before local disk boot and automatic return-to-menu window (`5–1440` min, default `60` min; manual local-boot marks on a machine card do not expire).
+- **UEFI boot order:** “Set disk first in UEFI boot order” moves the installed OS disk ahead of PXE after setup.
+- **Automatic post-install report (`OMBReport`):** enabled by default; required for hardware inventory, the **Processor** column on `/machines`, attention checks, and [Software & files](/wiki/post-scripts-and-software) delivery.
+- **Machine monitoring policy (“Needs attention”):** independent toggles for hardware drift (“before → after”), problem PnP devices and `setuperr.log` errors, software deployment errors, disk health (S.M.A.R.T.), Secure Boot disabled, and **battery wear** with a configurable threshold (`10–95%`, default `80%`). Saving the policy takes effect immediately without restarting `dnsmasq`.
+
 ## Network ports and firewall
 
 On a clean Ubuntu Server installation, UFW is disabled by default so ports open automatically when OMB services start. If UFW or an external firewall is active, allow the ports below (you can check UFW status with `sudo omb status`):
 
 | Segment | Port | Protocol | Purpose | Requirement |
 | --- | --- | --- | --- | --- |
-| **Management** | `8443` | TCP | HTTPS web control panel (`omb-control`) | Required |
-| **Management** | `2022` | TCP | Built-in SFTP server for ISO uploads | Optional |
-| **Management** | `445` | TCP | Samba `[iso]` share for ISO uploads | Optional |
+| **Management** | `443` *(default; configurable, e.g. `8443`)* | TCP | HTTPS web control panel (`omb-control`) | Required |
+| **Management** | `2022` | TCP | Built-in SFTP server for ISO and OS driver uploads | Optional |
+| **Management** | `445` | TCP | Samba `[iso]`, `[os-drivers]`, `[software]` shares | Optional |
 | **PXE** | `67` | UDP | DHCP (`omb-dnsmasq`) | Required for PXE |
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Required for Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — stage-1 iPXE / shim bootloaders | Required for PXE |

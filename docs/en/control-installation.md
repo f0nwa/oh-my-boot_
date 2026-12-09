@@ -81,7 +81,7 @@ Create `/etc/omb/control.env` on the first installation. The initial check prote
   set -eu
   test ! -e /etc/omb/control.env
   cat > /etc/omb/control.env <<'ENV'
-OMB_CONTROL_LISTEN=192.0.2.10:8443
+OMB_CONTROL_LISTEN=192.0.2.10:443
 OMB_CONTROL_INTERFACES=ens19
 OMB_CONTROL_DATABASE_URL="host=/var/run/postgresql dbname=omb_control user=omb-control"
 OMB_CONTROL_BOOT_BASE_URL=http://10.30.0.10:8080
@@ -223,7 +223,7 @@ For package upgrades, see the [OMB update guide](offline-release.md).
 
 System → Storages shows storage state and errors. Images checks reachability in the background; an error does not erase the previous catalog. Publication rejects an installation with an unavailable source.
 
-Agent recovers its SMB and NFS mounts before Windows ISO profiles. On System → Storages, Connection recovery beside the **Connect storage ▾** menu button opens a dialog with settings and the last check. Administrators can enable recovery, set a 1–60 minute interval and run a check manually. Save becomes available only after settings change; restoring the original values disables it again. Closing the dialog discards unsaved changes. Operators and observers can view the status without editing it. The file storage account (SMB) or `omb-images` user permissions (NFS) determine whether writes are allowed.
+Agent recovers its SMB and NFS mounts before Windows ISO profiles. On System → Storages, **Background tasks** beside the **Connect storage ▾** menu button opens a dialog with settings for connection recovery, automatic ISO rescan, and SHA-256 indexing. Administrators can enable recovery, set a 1–60 minute interval and run a check manually. Save becomes available only after settings change; restoring the original values disables it again. Closing the dialog discards unsaved changes. Operators and observers can view the status without editing it. The file storage account (SMB) or `omb-images` user permissions (NFS) determine whether writes are allowed.
 
 ### Disconnecting and removing storage
 
@@ -239,7 +239,7 @@ OMB allows uploading and downloading ISO images directly to and from local stora
 
 ### Protocols and Architecture
 
-- **SMB:** network share `[iso]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombwinpe]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access to `[iso]` uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
+- **SMB:** network shares `[iso]`, `[os-drivers]`, and `[software]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombwinpe]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
 - **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The sandbox is strictly confined to `/var/lib/omb/images/iso`. Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
 
 ### Access Permissions and Passwords
@@ -271,7 +271,7 @@ Agent auto-detects the host NTP backend (`chrony` via `/etc/chrony/sources.d/omb
 
 ### Changing the HTTPS port
 
-- **From the web panel (admin):** open **System → Services → Web panel (HTTPS) → Change…**, choose `443`, `8443`, or a free port `1024–65535` (excluding `8080`, `445`, `2022`, `5432`), and click **Apply and restart**. `omb-agent` verifies the port is free, updates `/etc/omb/control.env`, restarts `omb-control.service`, and probes `/login` for 15 s; on failure, it automatically restores the previous port. The change is logged as `system.web_port`.
+- **From the web panel (admin):** open **System → Overview** → **Services** card → **Web panel (HTTPS) → Change…**, choose `443`, `8443`, or a free port `1024–65535` (excluding `8080`, `445`, `2022`, `5432`), and click **Apply and restart**. `omb-agent` verifies the port is free, updates `/etc/omb/control.env`, restarts `omb-control.service`, and probes `/login` for 15 s; on failure, it automatically restores the previous port. The change is logged as `system.web_port`.
 - **Via configuration file:** edit `OMB_CONTROL_LISTEN=<IP>:<PORT>` in `/etc/omb/control.env`, allow the TCP port in your firewall if enabled, and run `sudo systemctl restart omb-control.service`. Update scripts and the `omb` CLI read the active port from `OMB_CONTROL_LISTEN` automatically.
 - If Keycloak (OIDC) is enabled, update the OMB public HTTPS URL under **System → Integrations** and the `/auth/oidc/callback` Redirect URI in Keycloak.
 
@@ -289,7 +289,7 @@ Run as root:
 systemctl status omb-control.service omb-boot.service omb-agent.service omb-images.service omb-dnsmasq.service
 journalctl -u omb-control.service -u omb-boot.service -u omb-agent.service -n 100 --no-pager
 runuser -u omb-control -- psql -XAt --dbname=omb_control -c 'SELECT 1'
-curl --fail --cacert /var/lib/omb/control/control.crt https://192.0.2.10:8443/login
+curl --fail --cacert /var/lib/omb/control/control.crt https://192.0.2.10/login
 curl --fail http://10.30.0.10:8080/boot/menu.ipxe
 ~~~
 
@@ -299,11 +299,15 @@ Before an update, preserve configuration, TLS material, binaries, units and the 
 
 Package rollback and backup restoration are described in the [offline release guide](offline-release.md).
 
-## Verification limits
+## Additional Web Panel Sections & Tools
 
-The server passed file/database restoration, WinPE rebuild, TFTP, SMB/NAS and reboot checks. The user confirmed UEFI Secure Boot loading with XML and drivers. The full client regression pass is deferred until the main development work is finished; see the project documentation.
+Detailed step-by-step guides for every section are built into the web panel (**Wiki**, `/wiki`) and stored in `internal/control/wiki/en/`:
 
-Past deployment dates, previous rollback commands and rollout checksums are in the repository commit history.
+- **Post-scripts (`/scripts`) and Software repository (`/software`):** shared reusable script library with controlled updates across linked answer files, plus centralized post-install software/file deployment (`copy`/`install`/`copy_and_install`, `system` and `user` contexts via Active Setup / XDG autostart, `[software]` share). See [18-post-scripts-and-software.md](../../internal/control/wiki/en/18-post-scripts-and-software.md).
+- **Hardware inventory, `machine_key`, and “Needs attention”:** machines are identified by `SMBIOS UUID → serial → MAC` (`+N MAC`, shared MAC, `/events/machines/{id}`); extended `OMBReport` collects CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, motherboard, OS, Secure Boot/TPM, battery, and NICs; `/machines` shows the **Processor** column and attention status dots; monitoring rules and battery wear threshold (`10–95%`, default `80%`) live under `/network#tab-after`. See [07-monitoring-and-events.md](../../internal/control/wiki/en/07-monitoring-and-events.md).
+- **Secure Boot certificates (`/certificates`):** generating/importing a custom OMB Secure Boot certificate, multi-signing `shimx64.efi`/`ipxe.efi`/`snponly.efi` alongside Microsoft CA 2011/2023, and downloading `omb-secureboot-kit.zip`. See [docs/en/secure-boot.md](secure-boot.md).
+- **Operations Center, `/menu` batch removal, and boot entry revision history:** unified **Operations** header popover, “Select” mode for batch draft removal, clearing menu version history to `v1`, and per-entry revision history under `/installations`. See [06-menu-and-drafts.md](../../internal/control/wiki/en/06-menu-and-drafts.md).
+- **Administrator confirmation for sensitive actions:** high-impact operations (`/certificates`, clearing menu/log history, integrations, storage deletion, maintenance mode, data relocation) require password or OIDC confirmation. See [15-users-auth-2fa.md](../../internal/control/wiki/en/15-users-auth-2fa.md).
 
 ## Local disk fallback on UEFI
 
@@ -329,8 +333,4 @@ chown omb-control:omb-control /etc/omb/secrets.key
 chmod 600 /etc/omb/secrets.key
 ```
 
-Local sign-in and the last active local administrator always remain available even when AD or Keycloak is unreachable.
-
-On an existing server, stop Control and back up the `omb_control` database, the previous binary, and the integrations key. If the external authentication migration (folded into `deploy/sql/control.sql`) has not been applied, apply it first. Then run the OIDC logout hash migration (folded into `deploy/sql/control.sql`) as the database owner with `psql -v ON_ERROR_STOP=1`, and start the new Control.
-
-The migration preserves existing hashes and expiration times. It hashes any identifiers stored in their original form. Unexpected table layouts cause the migration to stop. To roll back, stop Control and restore the previous binary together with its schema and data. Fresh installations use the correct schema from `deploy/sql/control.sql`.
+Local sign-in and the last active local administrator always remain available even when AD or Keycloak is unreachable. Package upgrades via `.deb` apply all required SQL migrations automatically via `schema_migrations` ([offline release guide](offline-release.md)).

@@ -60,10 +60,12 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
 
 1. Open [Library → Drivers](/drivers?tab=os) → **OS Drivers (by model)** tab.
 2. Upload driver packs (up to 4 GB each via the Web UI) in any way:
-   - via the Web UI (**Upload OS drivers** — ZIP archive or folder);
+   - via the Web UI (**Upload OS drivers** — one or multiple ZIP archives or a folder; you can create an empty pack or upload additional archives into an existing pack, each ZIP extracts into its own subfolder; a built-in CP866 decoder handles Windows ZIP archives created without the UTF-8 flag);
    - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storages) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
-3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
-4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file).
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested). Click a pack name (or its `☰` menu) to open `/drivers/os/{id}`, which combines **Models & properties** (with live match counts) and **Contents & files** (uploading/deleting subfolders, non-ASCII path warnings, and ZIP export of a subfolder, a single pack, selected packs, or all packs).
+4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and:
+   - in standard `setup.exe` mode, injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file);
+   - in `X:\pe.cmd` auto-partitioning mode (which runs `dism /Apply-Image` bypassing `offlineServicing`), automatically generates `X:\omb-drv.cmd`, runs `dism.exe /Add-Driver /Image:<L>:\ /Driver:"Y:\os-drivers\<slug>" /Recurse`, logs to `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the machine’s **Boot history**. On first boot, `OMBReport` collects `omb-drivers.log`, displaying a DISM attempts table and toggleable log on the **Installed OEM drivers** tab under **Report history**.
 
 ### Folder Rules and Rescan Discovery
 

@@ -16,7 +16,7 @@ The old `/images/ubuntu-desktop.iso` and `/assets/ubuntu/` URLs remain only for 
 
 ## Installations and Autoinstall
 
-Create an Ubuntu installation. Boot is manual without an answer file. For automation, create or select an immutable file under **Library → Answer files → Ubuntu Autoinstall**. The constructor supports interactive storage, installer-selected disk erasure with a data-loss warning, or erasure of only the disk with an exact serial number. Add the installation to the menu draft and publish it.
+Create an Ubuntu boot entry under **Library → Boots**. Boot is manual without an answer file. For automation, create or upload `user-data` under **Library → Installation scripts** (`/answers`; reusable scripts from **Library → Post-scripts** `/scripts` and packages from **Library → Software & files** `/software` are supported). The editor supports interactive storage, installer-selected disk erasure with a data-loss warning, or erasure of only the disk with an exact serial number. Add the boot entry to the menu draft and publish it.
 
 Check delivery of the matching NoCloud `user-data` and `meta-data` pair and installer behavior on a disposable VM disk. Successful file delivery does not confirm OS installation completion. See the [Control guide](control-installation.md#ubuntu-autoinstall) for data access and constructor behavior.
 
@@ -24,6 +24,4 @@ Check delivery of the matching NoCloud `user-data` and `meta-data` pair and inst
 
 `casper` downloads the ISO into memory. A VM with 16 GiB RAM was used for the previously tested ISO of about 6.5 GB; with 4 GiB the download failed with `No space left on device`. Check memory needs separately for other ISOs.
 
-Before the technical transition, the user confirmed the Ubuntu desktop in SeaBIOS and OVMF with Secure Boot on and off. A full repeat run with the current build, including Autoinstall, is deferred until the main development work is complete.
-
-If boot fails, check client memory, ISO availability, matching kernel and initrd, Boot logs and storage state. **Menu → Versions** can restore an available previous menu version. For package rollback, see the [offline release guide](offline-release.md).
+Ubuntu Desktop network boot (including Autoinstall and `OMBReport` first-boot reporting with hardware inventory) is verified in Legacy BIOS and UEFI (with and without Secure Boot). If boot fails, check client memory, ISO availability, matching kernel and initrd, Boot logs and storage state. **Menu → Version history** can restore an available previous menu version. For package rollback, see the [offline release guide](offline-release.md).

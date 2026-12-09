@@ -18,13 +18,14 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | `/usr/share/omb/` | Шаблоны `windows-profiles/` и метаданные выпуска `release.json` | Пакет `omb` (`.deb`) |
 | `/etc/omb/` | Конфигурации служб (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), ключ шифрования `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, учётные данные `smb/` и `nfs/`, шаблон `windows-profiles/omb-setup.cmd.in` | Администратор / `omb-agent` |
 | `/var/lib/omb/` | Единый проходной корень данных OMB (`root:root 0755`) | Пакет `omb` (`.deb`) |
-| `/var/lib/omb/agent/` | Состояние сети, драйверы WinPE (`drivers/`), кэш флешек UEFI CA (`uefica-usb/`) (`root:omb-control 0750`) | `omb-agent` |
+| `/var/lib/omb/agent/` | Состояние сети, драйверы WinPE (`drivers/`), сертификаты Secure Boot (`secure-boot/`) (`root:omb-control 0750`) | `omb-agent` |
 | `/var/lib/omb/control/` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`, `omb-control:omb-control 0700`) | Администратор |
 | `/var/lib/omb/boot/` | Опубликованное `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json` (`omb-boot:omb-control 0750`) | `omb-boot` |
 | `/var/lib/omb/dhcp/hosts` | Индивидуальные правила драйверов UEFI по MAC/OUI и `<mac>,ignore` (`root:omb-control 0755`) | `omb-agent` |
 | `/var/lib/omb/images/iso/` | Локальное хранилище образов ISO — корень шары SMB `[iso]` и SFTP `/iso` (`root:omb-images 2770`) | `omb-images`, `omb-control`, `smbd` |
 | `/var/lib/omb/os-drivers/` | Драйверы целевой ОС Windows по моделям (`_common`, `<slug>`) — корень шары SMB `[os-drivers]` и SFTP `/os-drivers` (`root:omb-images 2775`) | `omb-agent`, `omb-control`, `smbd` |
-| `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL` (`root:root 0755`) | `offline-deploy.sh` |
+| `/var/lib/omb/software/` | Репозиторий ПО и файлов для пост-установки (`<slug>/`) — корень шары SMB `[software]` (`root:omb-images 2775`) | `omb-agent`, `omb-control`, `smbd` |
+| `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` (`root:root 0755`) | `offline-deploy.sh` |
 | `/var/lib/omb/ubuntu-registry/` | Реестр проверенных источников Ubuntu (`root:root 0755`) | `omb-agent` |
 | `/var/lib/omb/update/` | Рабочий каталог службы веб-обновления `omb-update` (`root:root 0700`) | `omb-update` |
 | `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов (`root:root 0755`): `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/` | `omb-agent`, `omb-boot` |
@@ -40,12 +41,12 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 
 | Порт и протокол | Служба | Кому нужен доступ |
 | --- | --- | --- |
-| TCP `443` / `8443` (настраивается) | `omb-control` | Сеть управления — веб-интерфейс администраторов и операторов (HTTPS); меняется в **Система → Службы** или в `/etc/omb/control.env` |
+| TCP `443` / `8443` (настраивается) | `omb-control` | Сеть управления — веб-интерфейс администраторов и операторов (HTTPS); меняется на странице **Система → Обзор** (карточка «Службы») или в `/etc/omb/control.env` |
 | TCP `8080` | `omb-boot` | Загрузочная PXE-сеть — выдача `menu.ipxe`, ассетов, `boot.wim`, ISO Ubuntu и Autoinstall |
 | UDP `67` | `omb-dnsmasq` | Загрузочная PXE-сеть — DHCP-сервер (в режиме Full DHCP) |
 | UDP `4011` | `omb-dnsmasq` | Загрузочная PXE-сеть — Proxy DHCP |
 | UDP `69` | `omb-dnsmasq` | Загрузочная PXE-сеть — TFTP (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) |
-| TCP `445` | `smbd` | Загрузочная PXE-сеть для RO-шары `[ombwinpe]` (ограничено `hosts allow`) и сеть управления для шары `[iso]` (если включена) |
+| TCP `445` | `smbd` | Загрузочная PXE-сеть для RO-шары `[ombwinpe]` (ограничено `hosts allow`) и сеть управления для шар `[iso]`, `[os-drivers]`, `[software]` (если включены) |
 | TCP `2022` (настраивается) | `omb-control` | Сеть управления — встроенный SFTPv3-сервер для загрузки ISO (если включён) |
 
 ## Ограничения `omb-agent.service`
@@ -54,7 +55,7 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 
 ## Вынос данных на другой диск и локальные папки
 
-Если системный диск ограничен, тяжёлые каталоги OMB (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) можно разместить на отдельном смонтированном диске (например, `/data/omb`) через управляемые bind-mount юниты systemd:
+Если системный диск ограничен, тяжёлые каталоги OMB (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) можно разместить на отдельном смонтированном диске (например, `/data/omb`) через управляемые bind-mount юниты systemd:
 
 - **При первичной установке:** мастер `omb-setup` автоматически предлагает обнаруженный дополнительный раздел (или флаг `--data-dir /data/omb`).
 - **На уже установленном сервере или OVA/QCOW2:** выполните `sudo omb relocate-data /data/omb`. Команда проверяет свободное место, останавливает службы, копирует данные с проверкой целостности, включает bind-mount юниты с `RequiresMountsFor=` и при сбое откатывает изменения. Старые файлы сохраняются до `sudo omb relocate-data --cleanup-old`; состояние показывает `omb relocate-data --status`.
@@ -65,5 +66,5 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 Основной `/etc/samba/smb.conf` генерируется `omb-agent`. Чтобы добавить собственные шары Samba, которые не затираются при обновлениях и смене настроек сети:
 
 - Создайте файл `*.conf` в `/etc/samba/omb-custom.d/` (например, `10-win.conf`) и примените его командой `sudo omb samba-reload`.
-- Секции `[global]`, `[ombwinpe]`, `[iso]` и вложенные директивы `include` в пользовательских файлах запрещены — служебная PXE-шара `[ombwinpe]` всегда остаётся изолированной в PXE-подсети.
+- Секции `[global]`, `[ombwinpe]`, `[ombisos]`, `[iso]`, `[os-drivers]`, `[software]` и вложенные директивы `include` в пользовательских файлах запрещены — служебная PXE-шара `[ombwinpe]` всегда остаётся изолированной в PXE-подсети.
 - При наличии пользовательских файлов `omb-agent` автоматически добавляет IP управления в `interfaces` Samba, проверяет каждый файл через `testparm -s` и пропускает файлы с ошибками без остановки `smbd`.

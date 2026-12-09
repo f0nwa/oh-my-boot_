@@ -15,7 +15,7 @@
 | Что | Откуда при обычной установке | Чем заменяется |
 | --- | --- | --- |
 | Пакеты Ubuntu | `apt` из репозиториев Ubuntu | `.deb` из комплекта, локальный репозиторий |
-| Go 1.26 и Go-модули (`pgx`, `golang.org/x/...`) | go.dev и proxy.golang.org при `go build` | Готовые статические бинарные файлы (`CGO_ENABLED=0`), Go на сервере не нужен |
+| Go 1.27.2 и Go-модули (`pgx`, `golang.org/x/...`) | go.dev и proxy.golang.org при `go build` | Готовые статические бинарные файлы (`CGO_ENABLED=0`), Go на сервере не нужен |
 | iPXE v2.0.0 и shim 16.1 с подписями 2011/2023 | GitHub через `scripts/fetch-ipxe.sh` | Архив и shim из комплекта, тот же скрипт с адресами `file://` |
 | wimboot 2.9.0 | GitHub | Файл из комплекта |
 | Драйверы virtio-win (только для ВМ) | Зеркало Fedora | ZIP из комплекта, импорт через страницу «Драйверы» |
@@ -25,7 +25,7 @@
 ## Что нужно
 
 - **Сервер:** Ubuntu Server 26.04.1 LTS x86_64, на ней проверены остальные руководства. Пакеты в комплекте подходят только для того же выпуска Ubuntu и той же архитектуры. Для другого выпуска соберите комплект заново.
-- **Машина для сборки:** доступ в интернет, Go 1.26 или новее, Docker (на Apple Silicon контейнер запускается с `--platform linux/amd64`), `git`, `curl`. Подойдёт и macOS.
+- **Машина для сборки:** доступ в интернет, Go 1.27.2 или новее, Docker (на Apple Silicon контейнер запускается с `--platform linux/amd64`), `git`, `curl`. Подойдёт и macOS.
 - **Носитель или канал** для переноса комплекта; его размер — порядка сотен мегабайт без драйверов.
 
 ## 1. Собрать комплект
@@ -35,7 +35,7 @@
 ```text
 omb-offline/
   COMMIT                    коммит, из которого собраны файлы
-  bin/                      восемь бинарных файлов Linux x86_64
+  bin/                      одиннадцать бинарных файлов Linux x86_64
   debs/                     .deb со всеми зависимостями и индекс Packages.gz
   assets/                   ipxeboot.tar.gz, ipxe-shimx64.efi, wimboot, expected.sha256
   omb-src.tar.gz   deploy/, scripts/ и docs/ того же коммита
@@ -55,7 +55,7 @@ go test ./... && go vet ./...
 KIT=$HOME/omb-offline
 mkdir -p "$KIT/bin"
 git rev-parse HEAD > "$KIT/COMMIT"
-for c in omb-boot omb-agent omb-agentctl omb-control omb-controlctl \
+for c in omb omb-setup omb-update omb-boot omb-agent omb-agentctl omb-control omb-controlctl \
          omb-images omb-imagesctl omb-winiso-prepare; do
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$KIT/bin/$c" ./cmd/$c
 done
@@ -63,7 +63,7 @@ done
 
 С `CGO_ENABLED=0` файлы статические и не зависят от библиотек сервера.
 
-Если правила требуют собирать на изолированной стороне, положите в комплект Go `go1.26.x.linux-amd64.tar.gz` с [go.dev/dl](https://go.dev/dl/) и копию исходников с модулями. Модули добавляются командой `go mod vendor` в отдельной копии репозитория; каталог `vendor/` в репозиторий не коммитится. На сервере собирайте с `GOFLAGS=-mod=vendor GOTOOLCHAIN=local`, иначе Go попытается скачать модули или другую версию компилятора.
+Если правила требуют собирать на изолированной стороне, положите в комплект Go `go1.27.2.linux-amd64.tar.gz` с [go.dev/dl](https://go.dev/dl/) и копию исходников с модулями. Модули добавляются командой `go mod vendor` в отдельной копии репозитория; каталог `vendor/` в репозиторий не коммитится. На сервере собирайте с `GOFLAGS=-mod=vendor GOTOOLCHAIN=local`, иначе Go попытается скачать модули или другую версию компилятора.
 
 ### 1.2 Пакеты Ubuntu
 

@@ -15,7 +15,7 @@ It covers only the replacements for steps that download something. Service confi
 | What | Where it comes from normally | Replaced by |
 | --- | --- | --- |
 | Ubuntu packages | `apt` from the Ubuntu archive | `.deb` files from the kit, as a local repository |
-| Go 1.26 and Go modules (`pgx`, `golang.org/x/...`) | go.dev and proxy.golang.org during `go build` | Prebuilt static binaries (`CGO_ENABLED=0`); no Go needed on the server |
+| Go 1.27.2 and Go modules (`pgx`, `golang.org/x/...`) | go.dev and proxy.golang.org during `go build` | Prebuilt static binaries (`CGO_ENABLED=0`); no Go needed on the server |
 | iPXE v2.0.0 and the 2011/2023 dual-signed shim 16.1 | GitHub via `scripts/fetch-ipxe.sh` | Archive and shim from the kit, same script with `file://` URLs |
 | wimboot 2.9.0 | GitHub | File from the kit |
 | virtio-win drivers (VMs only) | Fedora mirror | ZIP from the kit, imported on the **Drivers** page |
@@ -25,7 +25,7 @@ The admin interface loads nothing from outside: styles, scripts and fonts are em
 ## Requirements
 
 - **Server:** Ubuntu Server 26.04.1 LTS x86_64, the release the other guides were tested on. The packages in the kit fit only the same Ubuntu release and architecture; for another release, build the kit again.
-- **Build machine:** internet access, Go 1.26 or newer, Docker (on Apple Silicon the container runs with `--platform linux/amd64`), `git`, `curl`. macOS works.
+- **Build machine:** internet access, Go 1.27.2 or newer, Docker (on Apple Silicon the container runs with `--platform linux/amd64`), `git`, `curl`. macOS works.
 - **A medium or channel** to move the kit; it is a few hundred megabytes without drivers.
 
 ## 1. Build the kit
@@ -35,7 +35,7 @@ The finished kit looks like this:
 ```text
 omb-offline/
   COMMIT                    the commit the files were built from
-  bin/                      eight Linux x86_64 binaries
+  bin/                      eleven Linux x86_64 binaries
   debs/                     .deb files with all dependencies and a Packages.gz index
   assets/                   ipxeboot.tar.gz, ipxe-shimx64.efi, wimboot, expected.sha256
   omb-src.tar.gz   deploy/, scripts/ and docs/ of the same commit
@@ -55,7 +55,7 @@ go test ./... && go vet ./...
 KIT=$HOME/omb-offline
 mkdir -p "$KIT/bin"
 git rev-parse HEAD > "$KIT/COMMIT"
-for c in omb-boot omb-agent omb-agentctl omb-control omb-controlctl \
+for c in omb omb-setup omb-update omb-boot omb-agent omb-agentctl omb-control omb-controlctl \
          omb-images omb-imagesctl omb-winiso-prepare; do
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$KIT/bin/$c" ./cmd/$c
 done
@@ -63,7 +63,7 @@ done
 
 With `CGO_ENABLED=0` the binaries are static and do not depend on the server's libraries.
 
-If policy requires building on the isolated side, add Go `go1.26.x.linux-amd64.tar.gz` from [go.dev/dl](https://go.dev/dl/) and a copy of the sources with modules to the kit. Add the modules with `go mod vendor` in a separate copy of the repository; `vendor/` is not committed. On the server, build with `GOFLAGS=-mod=vendor GOTOOLCHAIN=local`, otherwise Go will try to download the modules or another compiler version.
+If policy requires building on the isolated side, add Go `go1.27.2.linux-amd64.tar.gz` from [go.dev/dl](https://go.dev/dl/) and a copy of the sources with modules to the kit. Add the modules with `go mod vendor` in a separate copy of the repository; `vendor/` is not committed. On the server, build with `GOFLAGS=-mod=vendor GOTOOLCHAIN=local`, otherwise Go will try to download the modules or another compiler version.
 
 ### 1.2 Ubuntu packages
 

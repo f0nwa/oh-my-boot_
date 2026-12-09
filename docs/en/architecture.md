@@ -79,15 +79,15 @@ The host also runs system `postgresql` and `smbd`. Stopping `omb-control` does n
 
 All services connect locally via Unix socket peer authentication with no passwords in `.env` files:
 
-- **`omb_control`** (role `omb-control`) — accounts, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, audit log, `system_events`, `machines` (including SMBIOS `version`) and MAC-prefix rules (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), `installations`, menu draft and versions, Windows/Ubuntu profiles, standalone WIMs (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), answer files and check history, WinPE driver packages and configs, OS driver packs (`os_driver_packs`), `maintenance_locks`, ISO migrations, and file server settings.
+- **`omb_control`** (role `omb-control`) — accounts, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, audit log, `system_events`, `machines` (`machine_macs`, `mac_overrides`, attention policy, SMBIOS `version`, cached hardware) and MAC-prefix rules (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), `installations` and `installation_revisions`, menu draft and versions, Windows/Ubuntu profiles, standalone WIMs (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), answer files and check history, post-scripts library (`post_scripts`), software repository (`software_packages`), WinPE driver packages and configs, OS driver packs (`os_driver_packs`), Secure Boot certificates (`secure_boot_certs`), `maintenance_locks`, ISO migrations, and file server settings.
 - **`omb_images`** (role `omb-images`) — connected storages (`storages`: `local`, `local_dir`, `smb`, `nfs`), discovered image catalog (`images`), and background task schedules (`catalog_settings`).
-- **`omb_boot`** (role `omb-boot`) — HTTP request and boot event journal (`boot_events`), local-disk boot marks (`machine_local_boot`), single-use report tokens (`install_report_tokens`), and structured first-boot installation reports (`install_reports`: problem PnP devices, OEM drivers, `setuperr.log` tail).
+- **`omb_boot`** (role `omb-boot`) — HTTP request and boot event journal (`boot_events` keyed by hardware `machine_key`), local-disk boot marks (`machine_local_boot`), single-use report tokens (`install_report_tokens`), and structured first-boot installation reports (`install_reports`: hardware inventory, problem PnP devices, OEM drivers, DISM log, software results, `setuperr.log` tail).
 
 Secrets (integration credentials, OIDC secrets, TOTP keys) are stored encrypted in `omb_control` (AES-256-GCM) using `/etc/omb/secrets.key`.
 
 ### Background Operations
 
-`omb-control` queues long-running operations (menu publication, network apply, storage connections, USB builds, driver imports, batch deletions) in named FIFO lanes. Tasks complete independently of the originating browser tab. `GET /api/operations` returns a unified snapshot of queues, image inspections, uploads, migrations, scans, SHA-256 indexing, and OMB updates. Operation history is kept in memory (30 minutes for completed tasks).
+`omb-control` queues long-running operations (menu publication, network apply, storage connections, driver imports, batch deletions) in named FIFO lanes. Tasks complete independently of the originating browser tab. `GET /api/operations` returns a unified snapshot of queues, image inspections, uploads, migrations, scans, SHA-256 indexing, and OMB updates. Operation history is kept in memory (30 minutes for completed tasks).
 
 ---
 
@@ -188,7 +188,7 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 
 | Path | Purpose |
 | --- | --- |
-| `/usr/local/bin/omb`, `omb-setup` | Main CLI (`status`, `update`, `rollback`, `relocate-data`, `samba-reload`, `uninstall`) and initial setup wizard. |
+| `/usr/local/bin/omb`, `omb-setup` | Main CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) and initial setup wizard. |
 | `/usr/local/bin/omb-{control,boot,images,agent,update}` | Static Go service binaries. |
 | `/usr/local/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Administration and profile preparation utilities. |
 | `/usr/lib/systemd/system/omb-*.service`, `omb-update.socket` | `systemd` units. |
@@ -203,13 +203,14 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 | `/etc/omb/secrets.key` | `omb-control:omb-control` `0600` | `omb-setup` | 32-byte AES-256-GCM key encrypting secrets in `omb_control`. |
 | `/etc/samba/omb-custom.d/` | `root:root` `0755` | Administrator | Custom Samba share snippets (`*.conf`), preserved across updates, applied via `sudo omb samba-reload`. |
 | `/var/lib/omb/` | `root:root` `0755` | `omb` package | Unified traversable root for all OMB state directories. |
-| `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Network state (`network.json`), WinPE driver packages (`drivers/`), UEFI CA USB cache (`uefica-usb/`). |
-| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`. |
+| `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Network state (`network.json`), WinPE driver packages (`drivers/`), Secure Boot certificates (`secure-boot/`). |
+| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`. |
 | `/var/lib/omb/control/` | `omb-control:omb-control` `0700` | Admin / `omb-setup` | Web UI TLS certificate and private key (`control.crt`, `control.key` `0600`). |
-| `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Installed release metadata (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`). |
+| `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Installed release metadata (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb`). |
 | `/var/lib/omb/dhcp/` | `root:omb-control` `0755` | `omb-agent`, `omb-dnsmasq` | `hosts` file (MAC/OUI UEFI drivers, `<mac>,ignore`) and DHCP leases. |
 | `/var/lib/omb/images/iso/` | `root:omb-images` `2770` | `omb-images`, `omb-control` (SFTP), `smbd` | Local ISO storage and root of local SMB `[iso]` / SFTP `/iso`. |
 | `/var/lib/omb/os-drivers/` | `root:omb-images` `2775` | `omb-agent`, `omb-control` (SFTP), `smbd` | Windows OS driver packs (`_common`, `<slug>`), root of SMB `[os-drivers]` and SFTP `/os-drivers`. |
+| `/var/lib/omb/software/` | `root:omb-images` `2775` | `omb-agent`, `omb-control`, `smbd` | Post-install software & files repository (`<slug>/`), root of SMB `[software]`. |
 | `/var/lib/omb/ubuntu-registry/` | `root:root` `0755` | `omb-agent` | Verified Ubuntu source registry. |
 | `/var/lib/omb/update/` | `root:root` `0700` | `omb-update` | Staging directory for web-triggered offline updates. |
 | `/var/lib/omb/windows-driver-configs/` | `root:omb-control` `0750` | `omb-agent` | Prepared `omb-setup.cmd` scripts and WinPE config manifests. |
@@ -232,7 +233,7 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 | TCP `2022` (configurable) | `omb-control` | Management | Built-in SFTPv3 server (`/iso` and `/os-drivers`, when enabled). |
 | TCP `8080` | `omb-boot` | PXE subnet | iPXE menu, WIMs, Ubuntu ISOs, Autoinstall, and `OMBReport` intake. |
 | UDP `67` / `4011` / `69` | `omb-dnsmasq` | PXE subnet | Full DHCP (`67`), Proxy DHCP (`4011`), TFTP (`69`). |
-| TCP `445` | `smbd` | PXE + Management | `[ombwinpe]` (RO, PXE subnet only), `[iso]` and `[os-drivers]` (management), custom `omb-custom.d/*.conf`. |
+| TCP `445` | `smbd` | PXE + Management | `[ombwinpe]` (RO, PXE subnet only), `[iso]`, `[os-drivers]`, and `[software]` (management), custom `omb-custom.d/*.conf`. |
 
 ---
 

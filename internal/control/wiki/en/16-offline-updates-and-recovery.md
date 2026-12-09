@@ -76,7 +76,17 @@ What `offline-deploy.sh update` does:
 
 ## Offline dashboard updates
 
-On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open **System → OMB release** and click **Upload update…**. Choose the `omb-update-*.tar.gz` archive for the server's Ubuntu version and click **Upload and verify**. **Install** appears after signature and compatibility checks. Installation continues if you close the tab. The release card shows progress and errors. If it reports **OMB recovery required**, run the `rollback` command above.
+On Ubuntu 24.04 or 26.04 amd64 with a trusted release key and the update service configured, administrators can open [System → Overview](/system) → **OMB release** card and click **Upload update…**. Choose the `omb-update-*.tar.gz` archive for the server's Ubuntu version and click **Upload and verify**. **Install** appears after signature and compatibility checks.
+
+During installation, the release card streams a **live output console** (`update.log`) with **Collapse log / Expand log** and **Copy log** buttons. Installation continues if you close the tab. If it reports **OMB recovery required**, run the `rollback` command above.
+
+## Changing the web panel HTTPS port
+
+By default, the web panel listens on port `443` (or `8443` if `443` was already in use during setup). You can change it from the **Services** card on [System → Overview](/system) (**Web panel (HTTPS)** row → “Change…”):
+
+1. `omb-agent` checks that the new port is free, updates `/etc/omb/control.env`, and restarts `omb-control`.
+2. The browser shows a waiting dialog with a 3-second countdown and a button to open the new address in a new tab.
+3. If the new port does not come up within 15 seconds, `omb-agent` automatically rolls back to the previous port.
 
 ## Console administration and online updates (`omb`)
 
@@ -118,6 +128,7 @@ System time and time zone are configured in the **“Server time”** card on [S
 - **Bad menu edit:** open [Menu](/menu) → “Version history” → “Rollback”.
 - **PXE network config error:** `omb-agent` validates `dnsmasq.conf` via `dnsmasq --test` and automatically rolls back on failure.
 - **Failure after a package update:** run `sudo bash scripts/offline-deploy.sh rollback MANAGEMENT_IP` — the script restores the previous `.deb`, channel, and consistent DB dumps from `/var/backups/omb/`.
+- **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.
 
 ## Clean uninstallation
 
@@ -132,4 +143,3 @@ sudo omb uninstall
 ```
 
 Any external `--data-dir`, local folders attached under `/storages`, and custom Samba configs in `/etc/samba/omb-custom.d/*.conf` are **preserved** (unmounted only, never deleted). Running `sudo apt purge omb` directly executes the same safe cleanup via `prerm`/`postrm`.
-- **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.

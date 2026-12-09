@@ -45,6 +45,13 @@ Configured by an administrator under [System → Integrations](/integrations). I
 - **Local SMB/SFTP for external users.** OMB checks the account with AD or Keycloak at every new SFTP sign-in. SFTP sign-in fails while the identity provider is unavailable. OMB revokes SMB/SFTP access when you disable the integration or when a check finds a disabled account or a lost role. The background check runs every 15 minutes. To restore revoked access, an administrator must grant access again and set a file-access password.
 - **Last local administrator protection:** password and 2FA policies apply to local accounts only, and the last active local `admin` cannot be deleted or disabled — emergency panel access remains available even during a directory outage.
 
+## Administrator confirmation for sensitive actions
+
+Irreversible or high-impact administrator operations (managing Secure Boot certificates on `/certificates`, clearing menu version history, changing AD/LDAP or Keycloak integrations, clearing logs, removing storages, enabling maintenance mode, relocating data to another disk) require explicit confirmation:
+
+- **Local and LDAP administrators** must enter their current password and check the confirmation box.
+- **OIDC (Keycloak) administrators** enter a confirmation value instead of a password (such as the first 8 SHA-256 characters of the certificate or the confirmation word shown in the dialog).
+
 ## Emergency CLI recovery (`omb` and `omb-controlctl`)
 
 If a password or 2FA device is lost, use the unified `omb` CLI on the server (defaults to `admin` when no username is given):

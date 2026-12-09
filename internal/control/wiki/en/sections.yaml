@@ -13,7 +13,7 @@
 - id: os-scenarios
   order: 40
   title: OS Deployment Scenarios
-  description: Windows 10 and 11 via WinPE, answer file editor, drivers, Strelec, and Ubuntu Desktop.
+  description: Windows 10 and 11 via WinPE, answer file editor, drivers, post-scripts, software & files, Strelec, and Ubuntu Desktop.
 - id: infra
   order: 50
   title: Secure Boot, Network & Storage

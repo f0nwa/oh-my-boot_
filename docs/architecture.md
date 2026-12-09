@@ -79,15 +79,15 @@ flowchart LR
 
 Подключение локальное по Unix-сокету (`peer`), без паролей в `.env`:
 
-- **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, аудит, системные события (`system_events`), машины (`machines`, включая SMBIOS `version`) и правила по префиксу MAC (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), загрузки (`installations`), черновик и версии меню, профили Windows/Ubuntu, standalone WIM (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), файлы ответов и история проверок, пакеты и конфигурации драйверов WinPE, пакеты драйверов ОС по модели (`os_driver_packs`), блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
+- **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, аудит, системные события (`system_events`), машины (`machines`, `machine_macs`, `mac_overrides`, политика внимания, SMBIOS `version` и кэш оборудования) и правила по префиксу MAC (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), загрузки (`installations`) и история их ревизий (`installation_revisions`), черновик и версии меню, профили Windows/Ubuntu, standalone WIM (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), файлы ответов и история проверок, библиотека пост-скриптов (`post_scripts`), репозиторий ПО (`software_packages`), пакеты и конфигурации драйверов WinPE, пакеты драйверов ОС по модели (`os_driver_packs`), сертификаты Secure Boot (`secure_boot_certs`), блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
 - **`omb_images`** (роль `omb-images`) — подключённые хранилища (`storages`: `local`, `local_dir`, `smb`, `nfs`), каталог образов (`images`) и расписание фоновых задач (`catalog_settings`).
-- **`omb_boot`** (роль `omb-boot`) — журнал HTTP-запросов и событий загрузки (`boot_events`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`) и структурированные отчёты о первом запуске ОС (`install_reports`: проблемные PnP-устройства, OEM-драйверы, хвост `setuperr.log`).
+- **`omb_boot`** (роль `omb-boot`) — журнал HTTP-запросов и событий загрузки (`boot_events` с аппаратным `machine_key`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`) и структурированные отчёты о первом запуске ОС (`install_reports`: оборудование, проблемные PnP-устройства, OEM-драйверы, лог DISM, результаты ПО, хвост `setuperr.log`).
 
 Секреты (пароли интеграций, секреты OIDC, ключи TOTP) хранятся в `omb_control` в зашифрованном виде (AES-256-GCM) с ключом `/etc/omb/secrets.key`.
 
 ### Фоновые операции
 
-`omb-control` ставит длительные операции (публикация меню, применение сети, подключение хранилищ, сборка USB, импорт драйверов, пакетное удаление) в именованные FIFO-очереди. После принятия задача выполняется независимо от открытой вкладки браузера. `GET /api/operations` отдаёт общий снимок всех очередей, проверок образов, загрузок, миграций, сканирования, индексации SHA-256 и обновления OMB. История центра операций хранится в памяти `omb-control` (30 минут для завершённых задач).
+`omb-control` ставит длительные операции (публикация меню, применение сети, подключение хранилищ, импорт драйверов, пакетное удаление) в именованные FIFO-очереди. После принятия задача выполняется независимо от открытой вкладки браузера. `GET /api/operations` отдаёт общий снимок всех очередей, проверок образов, загрузок, миграций, сканирования, индексации SHA-256 и обновления OMB. История центра операций хранится в памяти `omb-control` (30 минут для завершённых задач).
 
 ---
 
@@ -192,7 +192,7 @@ flowchart TD
 
 | Путь | Назначение |
 | --- | --- |
-| `/usr/local/bin/omb`, `omb-setup` | Основной CLI (`status`, `update`, `rollback`, `relocate-data`, `samba-reload`, `uninstall`) и мастер первичной настройки. |
+| `/usr/local/bin/omb`, `omb-setup` | Основной CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) и мастер первичной настройки. |
 | `/usr/local/bin/omb-{control,boot,images,agent,update}` | Статические Go-бинарники служб. |
 | `/usr/local/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Утилиты администрирования и подготовки профилей. |
 | `/usr/lib/systemd/system/omb-*.service`, `omb-update.socket` | Юниты `systemd`. |
@@ -207,13 +207,14 @@ flowchart TD
 | `/etc/omb/secrets.key` | `omb-control:omb-control` `0600` | `omb-setup` | 32-байтный ключ AES-256-GCM для шифрования секретов в `omb_control`. |
 | `/etc/samba/omb-custom.d/` | `root:root` `0755` | Администратор | Пользовательские конфиги шар Samba (`*.conf`), не затираются агентом, применяются через `sudo omb samba-reload`. |
 | `/var/lib/omb/` | `root:root` `0755` | Пакет `omb` | Единый проходной корень служебных данных OMB. |
-| `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Состояние сети (`network.json`), пакеты драйверов WinPE (`drivers/`), кэш флешек UEFI CA (`uefica-usb/`). |
-| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Опубликованное меню `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`. |
+| `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Состояние сети (`network.json`), пакеты драйверов WinPE (`drivers/`), сертификаты Secure Boot (`secure-boot/`). |
+| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Опубликованное меню `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`. |
 | `/var/lib/omb/control/` | `omb-control:omb-control` `0700` | Администратор / `omb-setup` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`). |
-| `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Метаданные установленного выпуска (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`). |
+| `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Метаданные установленного выпуска (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb`). |
 | `/var/lib/omb/dhcp/` | `root:omb-control` `0755` | `omb-agent`, `omb-dnsmasq` | Файл `hosts` (драйверы UEFI по MAC/OUI, `<mac>,ignore`) и база аренд DHCP. |
 | `/var/lib/omb/images/iso/` | `root:omb-images` `2770` | `omb-images`, `omb-control` (SFTP), `smbd` | Локальное хранилище ISO и корень локального файлового сервера `[iso]` / SFTP `/iso`. |
 | `/var/lib/omb/os-drivers/` | `root:omb-images` `2775` | `omb-agent`, `omb-control` (SFTP), `smbd` | Пакеты драйверов целевой ОС Windows (`_common`, `<slug>`), корень шары `[os-drivers]` и SFTP `/os-drivers`. |
+| `/var/lib/omb/software/` | `root:omb-images` `2775` | `omb-agent`, `omb-control`, `smbd` | Репозиторий ПО и файлов для пост-установки (`<slug>/`), корень шары `[software]`. |
 | `/var/lib/omb/ubuntu-registry/` | `root:root` `0755` | `omb-agent` | Реестр проверенных источников Ubuntu. |
 | `/var/lib/omb/update/` | `root:root` `0700` | `omb-update` | Рабочий каталог службы веб-обновления. |
 | `/var/lib/omb/windows-driver-configs/` | `root:omb-control` `0750` | `omb-agent` | Подготовленные `omb-setup.cmd` и манифесты WinPE-конфигураций. |
@@ -236,7 +237,7 @@ flowchart TD
 | TCP `2022` (настраивается) | `omb-control` | Управление | Встроенный SFTPv3-сервер (`/iso` и `/os-drivers`, если включён). |
 | TCP `8080` | `omb-boot` | PXE-сеть | Выдача меню iPXE, WIM, ISO Ubuntu, Autoinstall и приём `OMBReport`. |
 | UDP `67` / `4011` / `69` | `omb-dnsmasq` | PXE-сеть | Full DHCP (`67`), Proxy DHCP (`4011`), TFTP (`69`). |
-| TCP `445` | `smbd` | PXE + управление | `[ombwinpe]` (RO, строго PXE-подсеть), `[iso]` и `[os-drivers]` (управление), пользовательские `omb-custom.d/*.conf`. |
+| TCP `445` | `smbd` | PXE + управление | `[ombwinpe]` (RO, строго PXE-подсеть), `[iso]`, `[os-drivers]` и `[software]` (управление), пользовательские `omb-custom.d/*.conf`. |
 
 ---
 

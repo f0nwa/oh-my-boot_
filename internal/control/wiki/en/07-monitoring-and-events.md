@@ -25,14 +25,15 @@ On [Activity](/), find the machine and look for **✓ OS booted**. This appears 
 
 If confirmation is missing, verify that the installation used Windows XML or Ubuntu Autoinstall, that reporting is enabled under [System → Network](/network) → **After installation**, and that the installed OS can reach the OMB HTTP address. Reporting is enabled by default.
 
-## Machine inventory (`/machines` and `/events/machines/{mac}`)
+## Machine inventory (`/machines` and `/events/machines/{id}`)
 
-[Machines](/machines) stores known workstations (`machines` table) under [Machine list](/machines) and 3–5 byte MAC prefix rules (`mac_prefix_rules`) under [MAC prefix rules](/machine-rules).
+[Machines](/machines) stores known workstations (`machines` table) under [Machine list](/machines) and 3–5 byte MAC prefix rules (`mac_prefix_rules`, supporting multiple prefixes per rule) under [MAC prefix rules](/machine-rules).
 
-- Each machine can be given a readable name, a note, and an individual UEFI network driver (`ipxe.efi` or `snponly.efi`).
-- In the machine list, choose **Import CSV**, review the changes, and click **Apply**. The preview expires after 30 minutes. Upload the file again if it expires. You can also export the full list as CSV.
-- An individual machine card (`/events/machines/{mac}`) displays SMBIOS manufacturer/model, the effective driver rule, and a targeted history of its HTTP and DHCP events.
-- After the first Windows boot with automatic reporting (`OMBReport`) enabled, a **Latest OS installation report** card appears beneath the machine summary showing problem PnP devices, installed OEM drivers, and `setuperr.log` status. Detailed tabs (“Problem devices”, “Installed OEM drivers”, `setuperr.log`) open in a modal dialog with a JSON download button.
+- **Hardware identity (`machine_key`):** each machine is identified in priority order `SMBIOS UUID → SMBIOS serial → MAC`. When a laptop boots through different USB-Ethernet adapters or docks, all of its MAC addresses stay on a single card (`+N MAC`); when one adapter is shared across multiple machines, a **shared MAC** indicator and neighbor warnings appear on L2 settings (UEFI driver override and DHCP ignore).
+- **Machine list table (`/machines`):** displays the attention status dot column on the left, machine name/model, **Processor** (sortable column shown when `OMBReport` is active), last boot, and actions. Includes **Needs attention** (`?attn=1`) and **Local disk** filters, live search (covering all MACs, CPU, RAM, disks, GPU, BIOS, motherboard, and OS), and CSV import/export (import previews expire after 30 minutes and match by UUID; CSV exports include 4 read-only hardware columns).
+- **Machine card (`/events/machines/{id}`):** shows manufacturer, model, serial number, the **MAC addresses** section, the **Hardware** specification block (CPU, RAM with DDR type and DIMMs, disks with S.M.A.R.T. health, GPU with VRAM, BIOS, motherboard, OS edition/build, Secure Boot and TPM, battery wear, network adapters), the effective driver rule, and switchable **Boot history** (including live WinPE steps for each OS driver pack) and **Report history** tabs.
+- **Extended installation report (`OMBReport`):** after the first boot of Windows or Ubuntu with automatic reporting enabled, OMB stores a structured snapshot. Under **Report history**, switch between past installations and inspect **Hardware**, **Installed OEM drivers** (with status, DISM attempt table, and expandable `omb-drivers.log`), **Problem devices**, **Software & files**, and `setuperr.log`, or download the report as JSON.
+- **“Needs attention” marker:** if a new report detects hardware drift (“before → after”), problem PnP devices, `setuperr.log` errors, software deployment errors, S.M.A.R.T. warnings/failures, battery health below the configured threshold, or Secure Boot disabled, a badge appears on **Machines** in the top bar, a status dot appears in the table, and a banner with details and an **Acknowledge** button appears on the machine card. Configure enabled checks and the battery threshold (`10–95%`, default `80%`) under [System → Network](/network#tab-after).
 
 ## Logs (`/events`) — four tabs
 
@@ -47,13 +48,16 @@ Auto-cleanup retention and manual log clearing are grouped under “Log settings
 
 ## Background operations
 
-Open **Operations** in the top bar after publishing the menu, applying network settings, or preparing an image. History shows the completion date and time in the server's time zone alongside the duration. Older records without a completion timestamp omit it.
+The **Operations** button on the right side of the top bar is the unified tracker for all long-running and background tasks in OMB: menu publishing and rollback, network apply, WinPE and profile preparation, ISO/WIM inspection, background URL downloads, SHA-256 indexing, storage recovery and rescanning, ISO migration between storages, driver imports, batch deletions, and browser file uploads.
+
+- Running tasks appear at the top with live progress and cancellation where supported.
+- Completed tasks and errors remain in history with completion date/time in the server's time zone and duration; finished entries can be dismissed per browser.
 
 ## Navigation badges, live refresh, and `⌘K` search
 
 - **Problem badges:** the background `SystemEventMonitor` checks every 15 s for active system incidents, unavailable storages, and running migrations. A red or amber dot appears in the top bar, and a numeric pill appears on the relevant sub-tab.
 - **Background live refresh:** tables on `/images`, `/installations`, and `/storages` refresh seamlessly every 15 s without full page reloads (pausing when the tab is hidden, a dialog is open, or a search field has focus).
-- **Global search `⌘K` (or `Ctrl K`, or `/`).** Searches MAC addresses, machine names, boots, images, installation scripts, SHA-256 checksums, driver package names and descriptions, authors, users, panel sections, and Wiki articles.
+- **Global search `⌘K` (or `Ctrl K`, or `/`).** Searches all MAC addresses and machine hardware (CPU, RAM, disks, GPU, BIOS, motherboard, OS), machine names, MAC rules, boots, images, installation scripts, post-scripts, software & file packages, SHA-256 checksums, WinPE and OS driver packs, authors, users, panel sections, and Wiki articles.
 
 ## Audit log (`/audit`) and server resources (`/system`)
 

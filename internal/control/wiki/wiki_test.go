@@ -91,8 +91,8 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 			if len(cat.Sections) != 6 {
 				t.Errorf("got %d sections, want 6", len(cat.Sections))
 			}
-			if len(cat.Articles) != 17 {
-				t.Errorf("got %d articles, want 17", len(cat.Articles))
+			if len(cat.Articles) != 18 {
+				t.Errorf("got %d articles, want 18", len(cat.Articles))
 			}
 			for i, art := range cat.Articles {
 				if art.Title == "" || art.Summary == "" {

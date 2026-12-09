@@ -197,7 +197,7 @@ When launched interactively, `omb-setup` guides you through six steps:
 6. **Step 5 — Summary and confirmation:** displays the final settings and, once confirmed:
    - creates system accounts (`omb-boot`, `omb-control`, `omb-images`, `omb-iso`) and three PostgreSQL databases (`omb_boot`, `omb_images`, `omb_control`) with schemas and `schema_migrations`;
    - extracts pinned iPXE, `ipxe-shimx64.efi`, and `wimboot` boot assets into `/srv/omb/tftp`;
-   - generates `/etc/omb/secrets.key` and a self-signed TLS certificate for `https://<ip>:8443`;
+   - generates `/etc/omb/secrets.key` and a self-signed TLS certificate for the web panel (`https://<ip>` or the selected port);
    - starts `omb-boot`, `omb-agent`, `omb-images`, and `omb-control`;
    - when a PXE mode (`proxy` or `full`) is selected, applies `omb-dnsmasq` and **automatically configures and starts Samba (`smbd` and `/etc/samba/smb.conf`)** for Windows and Strelec installation shares.
 
@@ -233,7 +233,7 @@ Key non-interactive flags:
 
 ## First steps after installation
 
-1. **Sign in to the web panel:** open `https://<ip>:8443` and log in as `admin` with the password configured in `omb-setup`.
+1. **Sign in to the web panel:** open `https://<ip>` (or your chosen port, e.g. `:8443`) and log in as `admin` with the password configured in `omb-setup`.
 2. **Verify services and network:** open **System → Overview** to confirm all services are active and system time is accurate. If you deferred PXE setup, configure it in **System → Network** — saving PXE settings automatically applies `omb-dnsmasq` and synchronizes Samba (`smbd`).
 3. **Add an ISO image:** upload an ISO in **Library → ISO Images** (or mount an SMB/NFS storage in **System → Storages**) and run **Inspect ISO** from the row menu.
 4. **Create a boot entry and publish the menu:** open **Library → Boots** to create an entry from the inspected ISO, add it to the menu draft under **Menu**, and click **Publish menu**. PXE clients will then see the new boot item.
@@ -247,7 +247,11 @@ After installation, day-2 server administration is available through the unified
 - `sudo omb update` — run an online update from GitHub Releases with SHA-256 verification, PostgreSQL backup, and cumulative SQL migrations;
 - `sudo omb update --deb ./omb_<version>_amd64.deb` — update an existing server from a locally copied `.deb` file without internet access: automatically verifies `SHA256SUMS` in the same directory (or via `--checksums <path>`), backs up all 3 PostgreSQL databases and `/etc/omb`, installs the package, applies cumulative SQL migrations, runs `daemon-reload` and restarts services, updates `/var/lib/omb/deployment/`, and verifies HTTPS and `omb-boot` health;
 - `sudo omb reset-password [username]` — recover a forgotten password for `admin` (default) or any local account;
-- `sudo omb reset-2fa [username]` — reset 2FA and revoke trusted browsers for any local account.
+- `sudo omb reset-2fa [username]` — reset 2FA and revoke trusted browsers for any local account;
+- `sudo omb relocate-data [dir]` — relocate heavy OMB data (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) to another mounted disk (`--status` to inspect, `--cleanup-old` to remove the old backup);
+- `sudo omb samba-reload` — rebuild `/etc/samba/smb.conf` with custom files from `/etc/samba/omb-custom.d/*.conf` and reload `smbd`;
+- `sudo omb sb-sign <input.efi> [-o output.efi]` — sign an EFI file with OMB's active custom Secure Boot certificate;
+- `sudo omb uninstall [--dry-run]` — cleanly remove OMB (services, 3 DBs, system accounts, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, restore original `smb.conf`; external `--data-dir` and `omb-custom.d` are preserved; `sudo apt purge omb` performs the same cleanup).
 
 ## Further reading
 

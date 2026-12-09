@@ -13,7 +13,7 @@
 - id: os-scenarios
   order: 40
   title: Сценарии установки ОС
-  description: Windows 10 и 11 через WinPE, конструктор файлов ответов, драйверы, Strelec и Ubuntu Desktop.
+  description: Windows 10 и 11 через WinPE, конструктор файлов ответов, драйверы, пост-скрипты, ПО и файлы, Strelec и Ubuntu Desktop.
 - id: infra
   order: 50
   title: Secure Boot, сеть и хранилища

@@ -37,8 +37,10 @@ The editor is organized into **8 sections**:
 4. **Network and package mirrors:** local corporate `apt` mirror or **offline (no network)** installation mode.
 5. **Packages and updates:** up to 128 additional packages.
 6. **Application sets and environment.**
-7. **Custom post-install script** (`/bin/sh -eu`, up to 16 KiB).
+7. **Custom post-install script** (`/bin/sh -eu`, up to 16 KiB) — supports the fullscreen CodeMirror 6 editor and inserting/saving scripts via the shared [Post-scripts](/wiki/post-scripts-and-software) library.
 8. **YAML preview** and downloading `user-data` before saving to the library.
+
+You can also attach packages from the [Software & files repository](/wiki/post-scripts-and-software) to an Ubuntu boot entry — they are downloaded and executed on first boot alongside `OMBReport` (as `root` or on user login via XDG autostart).
 
 To edit a saved script, click its title in the library. **“Save”** updates the current script. **“Save as new”** creates a separate one. If the password field is empty, the editor reuses the existing password hash. Republish the draft menu to serve the updated script to clients.
 

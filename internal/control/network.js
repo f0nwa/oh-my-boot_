@@ -44,13 +44,17 @@
   var attnGroup = document.getElementById('net-attention-group');
   var attnEnabled = document.getElementById('net-attention-enabled');
   var attnItems = document.getElementById('net-attention-items');
+  var attnBattery = document.getElementById('net-attention-battery');
+  var attnBatteryThreshold = document.getElementById('net-attention-battery-threshold');
   function syncAttentionState() {
     var reportOn = !chkAIReport || chkAIReport.checked;
     if (attnGroup) attnGroup.classList.toggle('is-disabled', !reportOn);
     if (attnItems) attnItems.classList.toggle('is-disabled', !reportOn || (attnEnabled && !attnEnabled.checked));
+    if (attnBattery && attnBatteryThreshold) attnBatteryThreshold.disabled = !attnBattery.checked;
   }
   if (chkAIReport) chkAIReport.addEventListener('change', syncAttentionState);
   if (attnEnabled) attnEnabled.addEventListener('change', syncAttentionState);
+  if (attnBattery) attnBattery.addEventListener('change', syncAttentionState);
   syncAttentionState();
 
   var initialValues = {};

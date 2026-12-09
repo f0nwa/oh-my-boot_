@@ -969,20 +969,22 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 
 func (s Store) MachineAttentionPolicy(ctx context.Context) (MachineAttentionPolicy, error) {
 	p := DefaultMachineAttentionPolicy()
-	err := s.Pool.QueryRow(ctx, `SELECT enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot, check_software_errors FROM machine_attention_policy WHERE id=1`).
-		Scan(&p.Enabled, &p.CheckHardware, &p.CheckProblems, &p.CheckSetupErr, &p.CheckDiskHealth, &p.CheckBattery, &p.CheckSecureBoot, &p.CheckSoftwareErrors)
+	err := s.Pool.QueryRow(ctx, `SELECT enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, battery_wear_threshold_pct, check_secure_boot, check_software_errors FROM machine_attention_policy WHERE id=1`).
+		Scan(&p.Enabled, &p.CheckHardware, &p.CheckProblems, &p.CheckSetupErr, &p.CheckDiskHealth, &p.CheckBattery, &p.BatteryWearThresholdPct, &p.CheckSecureBoot, &p.CheckSoftwareErrors)
 	if err == pgx.ErrNoRows {
 		return DefaultMachineAttentionPolicy(), nil
 	}
+	p.BatteryWearThresholdPct = p.EffectiveBatteryWearThresholdPct()
 	return p, err
 }
 
 func (s Store) SaveMachineAttentionPolicy(ctx context.Context, p MachineAttentionPolicy) error {
+	threshold := p.EffectiveBatteryWearThresholdPct()
 	_, err := s.Pool.Exec(ctx,
-		`INSERT INTO machine_attention_policy (id, enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, check_secure_boot, check_software_errors, updated_at)
-		 VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now())
-		 ON CONFLICT (id) DO UPDATE SET enabled=$1, check_hardware=$2, check_problems=$3, check_setup_err=$4, check_disk_health=$5, check_battery=$6, check_secure_boot=$7, check_software_errors=$8, updated_at=now()`,
-		p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.CheckSecureBoot, p.CheckSoftwareErrors,
+		`INSERT INTO machine_attention_policy (id, enabled, check_hardware, check_problems, check_setup_err, check_disk_health, check_battery, battery_wear_threshold_pct, check_secure_boot, check_software_errors, updated_at)
+		 VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+		 ON CONFLICT (id) DO UPDATE SET enabled=$1, check_hardware=$2, check_problems=$3, check_setup_err=$4, check_disk_health=$5, check_battery=$6, battery_wear_threshold_pct=$7, check_secure_boot=$8, check_software_errors=$9, updated_at=now()`,
+		p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, threshold, p.CheckSecureBoot, p.CheckSoftwareErrors,
 	)
 	return err
 }

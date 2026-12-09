@@ -164,6 +164,7 @@ ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_disk_health 
 ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_battery BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_secure_boot BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS check_software_errors BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE machine_attention_policy ADD COLUMN IF NOT EXISTS battery_wear_threshold_pct INT NOT NULL DEFAULT 60 CHECK (battery_wear_threshold_pct >= 10 AND battery_wear_threshold_pct <= 95);
 CREATE TABLE IF NOT EXISTS mac_prefix_rules (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title TEXT NOT NULL CHECK (title <> ''),

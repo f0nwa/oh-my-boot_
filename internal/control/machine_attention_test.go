@@ -116,6 +116,46 @@ func TestComputeHardwareDiffAndEvaluateAttention(t *testing.T) {
 	if !stWarn.Active || stWarn.HasDiskHealth || !stWarn.HasBatteryWear || !stWarn.HasSecureBootOff || stWarn.Severity != "warn" {
 		t.Fatalf("unexpected warn-only extended state: %+v", stWarn)
 	}
+
+	// Custom battery threshold: 48% does not trigger at 40% threshold, 75% triggers at 80% threshold.
+	if got := NormalizeBatteryWearThreshold(0); got != DefaultBatteryWearThresholdPct {
+		t.Fatalf("NormalizeBatteryWearThreshold(0) = %d, want %d", got, DefaultBatteryWearThresholdPct)
+	}
+	if got := NormalizeBatteryWearThreshold(5); got != MinBatteryWearThresholdPct {
+		t.Fatalf("NormalizeBatteryWearThreshold(5) = %d, want %d", got, MinBatteryWearThresholdPct)
+	}
+	if got := NormalizeBatteryWearThreshold(99); got != MaxBatteryWearThresholdPct {
+		t.Fatalf("NormalizeBatteryWearThreshold(99) = %d, want %d", got, MaxBatteryWearThresholdPct)
+	}
+	pLow := DefaultMachineAttentionPolicy()
+	pLow.BatteryWearThresholdPct = 40
+	stLow := EvaluateMachineAttention(mExt, pLow, langRU)
+	if stLow.HasBatteryWear {
+		t.Fatalf("48%% battery must not trigger at 40%% threshold: %+v", stLow)
+	}
+	hw75 := sampleTestHardware()
+	hw75.Battery.HealthPct = 75
+	m75 := MachineInfo{MAC: "bc:24:11:0a:91:c6", Hardware: hw75, LastReportID: 21, LastReportAt: &t0}
+	pHigh := DefaultMachineAttentionPolicy()
+	pHigh.BatteryWearThresholdPct = 80
+	stHigh := EvaluateMachineAttention(m75, pHigh, langRU)
+	if !stHigh.Active || !stHigh.HasBatteryWear || stHigh.BatteryHealthPct != 75 || stHigh.Severity != "warn" {
+		t.Fatalf("75%% battery must trigger at 80%% threshold: %+v", stHigh)
+	}
+	// buildHardwareView reflects custom battery threshold (80% -> ok >=80, warn 60..79, bad <60).
+	if v := buildHardwareView(hw75, langRU, 80); v == nil || v.BatteryState != "warn" {
+		t.Fatalf("75%% at 80%% threshold must be warn, got %+v", v)
+	}
+	hw55 := sampleTestHardware()
+	hw55.Battery.HealthPct = 55
+	if v := buildHardwareView(hw55, langRU, 80); v == nil || v.BatteryState != "bad" {
+		t.Fatalf("55%% at 80%% threshold must be bad, got %+v", v)
+	}
+	hw80 := sampleTestHardware()
+	hw80.Battery.HealthPct = 80
+	if v := buildHardwareView(hw80, langRU, 80); v == nil || v.BatteryState != "ok" {
+		t.Fatalf("80%% at 80%% threshold must be ok, got %+v", v)
+	}
 }
 
 func TestNavBadgeAndMachineCardAttentionRender(t *testing.T) {

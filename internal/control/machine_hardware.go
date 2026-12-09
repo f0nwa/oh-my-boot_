@@ -288,7 +288,7 @@ type machineHardwareView struct {
 	NICs            []machineHardwareNICView  `json:"nics,omitempty"`
 }
 
-func buildHardwareView(hw *boot.InstallReportHardware, lang string) *machineHardwareView {
+func buildHardwareView(hw *boot.InstallReportHardware, lang string, batteryThreshold ...int) *machineHardwareView {
 	if hw.IsEmpty() {
 		return nil
 	}
@@ -404,9 +404,14 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string) *machineHard
 			parts = append(parts, fmt.Sprintf("%d %s", hw.Battery.CycleCount, translate(lang, "цикл.")))
 		}
 		v.BatteryLabel = strings.Join(parts, " · ")
-		if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < 40 {
+		threshold := DefaultBatteryWearThresholdPct
+		if len(batteryThreshold) > 0 && batteryThreshold[0] > 0 {
+			threshold = NormalizeBatteryWearThreshold(batteryThreshold[0])
+		}
+		badThreshold := max(threshold-20, 0)
+		if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < badThreshold {
 			v.BatteryState = "bad"
-		} else if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < 60 {
+		} else if hw.Battery.HealthPct > 0 && hw.Battery.HealthPct < threshold {
 			v.BatteryState = "warn"
 		} else {
 			v.BatteryState = "ok"

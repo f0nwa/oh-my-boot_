@@ -6,35 +6,61 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"omb/internal/boot"
 )
 
+const (
+	DefaultBatteryWearThresholdPct = 60
+	MinBatteryWearThresholdPct     = 10
+	MaxBatteryWearThresholdPct     = 95
+)
+
+func NormalizeBatteryWearThreshold(v int) int {
+	if v <= 0 {
+		return DefaultBatteryWearThresholdPct
+	}
+	if v < MinBatteryWearThresholdPct {
+		return MinBatteryWearThresholdPct
+	}
+	if v > MaxBatteryWearThresholdPct {
+		return MaxBatteryWearThresholdPct
+	}
+	return v
+}
+
 // MachineAttentionPolicy controls which post-install report signals raise the
 // "Needs attention" marker on /machines, machine cards, and the top navigation.
 type MachineAttentionPolicy struct {
-	Enabled         bool
-	CheckHardware   bool
-	CheckProblems   bool
-	CheckSetupErr   bool
-	CheckDiskHealth     bool
-	CheckBattery        bool
-	CheckSecureBoot     bool
-	CheckSoftwareErrors bool
+	Enabled                 bool
+	CheckHardware           bool
+	CheckProblems           bool
+	CheckSetupErr           bool
+	CheckDiskHealth         bool
+	CheckBattery            bool
+	BatteryWearThresholdPct int
+	CheckSecureBoot         bool
+	CheckSoftwareErrors     bool
+}
+
+func (p MachineAttentionPolicy) EffectiveBatteryWearThresholdPct() int {
+	return NormalizeBatteryWearThreshold(p.BatteryWearThresholdPct)
 }
 
 func DefaultMachineAttentionPolicy() MachineAttentionPolicy {
 	return MachineAttentionPolicy{
-		Enabled:             true,
-		CheckHardware:       true,
-		CheckProblems:       true,
-		CheckSetupErr:       true,
-		CheckDiskHealth:     true,
-		CheckBattery:        true,
-		CheckSecureBoot:     true,
-		CheckSoftwareErrors: true,
+		Enabled:                 true,
+		CheckHardware:           true,
+		CheckProblems:           true,
+		CheckSetupErr:           true,
+		CheckDiskHealth:         true,
+		CheckBattery:            true,
+		BatteryWearThresholdPct: DefaultBatteryWearThresholdPct,
+		CheckSecureBoot:         true,
+		CheckSoftwareErrors:     true,
 	}
 }
 
@@ -191,7 +217,8 @@ func EvaluateMachineAttention(m MachineInfo, p MachineAttentionPolicy, lang stri
 	hasDisk := len(diskIssues) > 0
 	batPct := 0
 	hasBat := false
-	if p.CheckBattery && m.Hardware != nil && m.Hardware.Battery != nil && m.Hardware.Battery.HealthPct > 0 && m.Hardware.Battery.HealthPct < 60 {
+	batThreshold := p.EffectiveBatteryWearThresholdPct()
+	if p.CheckBattery && m.Hardware != nil && m.Hardware.Battery != nil && m.Hardware.Battery.HealthPct > 0 && m.Hardware.Battery.HealthPct < batThreshold {
 		hasBat = true
 		batPct = m.Hardware.Battery.HealthPct
 	}
@@ -303,22 +330,30 @@ func (s *Server) machineAttentionPolicySave(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, "/network#tab-after", http.StatusSeeOther)
 		return
 	}
+	cur := s.machineAttentionPolicy(r.Context())
+	batThreshold := cur.EffectiveBatteryWearThresholdPct()
+	if raw := strings.TrimSpace(r.FormValue("attention_battery_threshold")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			batThreshold = NormalizeBatteryWearThreshold(v)
+		}
+	}
 	p := MachineAttentionPolicy{
-		Enabled:         r.FormValue("attention_enabled") == "1",
-		CheckHardware:   r.FormValue("attention_check_hardware") == "1",
-		CheckProblems:   r.FormValue("attention_check_problems") == "1",
-		CheckSetupErr:   r.FormValue("attention_check_setup_err") == "1",
-		CheckDiskHealth:     r.FormValue("attention_check_disk_health") == "1",
-		CheckBattery:        r.FormValue("attention_check_battery") == "1",
-		CheckSecureBoot:     r.FormValue("attention_check_secure_boot") == "1",
-		CheckSoftwareErrors: r.FormValue("attention_check_software_errors") == "1",
+		Enabled:                 r.FormValue("attention_enabled") == "1",
+		CheckHardware:           r.FormValue("attention_check_hardware") == "1",
+		CheckProblems:           r.FormValue("attention_check_problems") == "1",
+		CheckSetupErr:           r.FormValue("attention_check_setup_err") == "1",
+		CheckDiskHealth:         r.FormValue("attention_check_disk_health") == "1",
+		CheckBattery:            r.FormValue("attention_check_battery") == "1",
+		BatteryWearThresholdPct: batThreshold,
+		CheckSecureBoot:         r.FormValue("attention_check_secure_boot") == "1",
+		CheckSoftwareErrors:     r.FormValue("attention_check_software_errors") == "1",
 	}
 	if err := store.SaveMachineAttentionPolicy(r.Context(), p); err != nil {
 		http.Error(w, "Не удалось сохранить настройки контроля машин.", http.StatusInternalServerError)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "machine.attention_policy.update", "ok",
-		fmt.Sprintf("enabled=%t hardware=%t problems=%t setup_err=%t disk_health=%t battery=%t secure_boot=%t", p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.CheckSecureBoot))
+		fmt.Sprintf("enabled=%t hardware=%t problems=%t setup_err=%t disk_health=%t battery=%t battery_threshold=%d secure_boot=%t software_errors=%t", p.Enabled, p.CheckHardware, p.CheckProblems, p.CheckSetupErr, p.CheckDiskHealth, p.CheckBattery, p.BatteryWearThresholdPct, p.CheckSecureBoot, p.CheckSoftwareErrors))
 	s.RefreshNavBadges(r.Context())
 	http.Redirect(w, r, "/network?message="+url.QueryEscape("Настройки контроля машин сохранены.")+"#tab-after", http.StatusSeeOther)
 }

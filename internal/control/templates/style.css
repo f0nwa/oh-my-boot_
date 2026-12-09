@@ -658,6 +658,9 @@ button[disabled]{opacity:.45;cursor:default}
 .attn-err-preview{margin:4px 0 0;padding:6px 8px;border-radius:4px;background:var(--bad-bg);border:1px solid var(--bad-line);color:var(--bad-text);font-family:var(--mono);font-size:11.5px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
 .net-attn-sub{margin:10px 0 0 22px;padding-left:14px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:8px}
 .net-attn-sub.is-disabled{opacity:.45;pointer-events:none}
+.net-attn-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.net-attn-num{width:58px;min-height:24px;height:24px;padding:0 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums;text-align:right}
+.net-attn-num:disabled{opacity:.45;cursor:not-allowed}
 .net-attn-actions{margin-top:4px}
 .machine-edit form{display:grid;gap:6px;max-width:520px;margin-top:10px}.machine-edit button{justify-self:start;margin-top:8px}
 @media (max-width:760px){.machine-facts,.machine-driver-row{grid-template-columns:1fr}}

@@ -761,9 +761,11 @@ func (s *Server) machinePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	attnPolicy := s.machineAttentionPolicy(r.Context())
+	data.AttentionPolicy = attnPolicy
 	if data.Machine != nil {
 		lang := normalizeLanguage(data.Info.User.Language)
-		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, s.machineAttentionPolicy(r.Context()), lang)
+		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, attnPolicy, lang)
 	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
@@ -929,7 +931,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		CreatedAtDisplay: rep.CreatedAt.Local().Format("02.01.2006 15:04:05"),
 		DownloadURL:      fmt.Sprintf("/events/machines/%s/install-report.json?id=%d", mac, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
-		Hardware:         buildHardwareView(rep.Detail.Hardware, lang),
+		Hardware:         buildHardwareView(rep.Detail.Hardware, lang, s.machineAttentionPolicy(r.Context()).EffectiveBatteryWearThresholdPct()),
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

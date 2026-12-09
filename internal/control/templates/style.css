@@ -711,6 +711,8 @@ a.machine-name-accent:hover{text-decoration:underline}
 td .mono.muted{color:var(--muted)}
 .machine-table td.rule-prefix{color:var(--accent-ink);font-weight:500}
 .machine-table td.rule-title{font-weight:500}
+.machine-table .rule-title-btn{display:inline;min-height:0;padding:0;margin:0;border:0;border-radius:2px;background:transparent;color:var(--text);font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:none}
+.machine-table .rule-title-btn:hover{background:transparent;color:var(--text);text-decoration:underline;text-underline-offset:2px}
 .machine-table a.rule-count{color:var(--accent-ink);font-weight:600;text-decoration:none}
 .machine-table a.rule-count:hover{text-decoration:underline}
 .btn-icon{width:14px;height:14px;flex:none;opacity:.75}

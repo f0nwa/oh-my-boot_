@@ -7,7 +7,7 @@
   {{if $p.CanEdit}}
   <div class="page-head-actions">
     <label class="btn ce-file-btn"><input type="file" class="sr-only" accept=".ps1,.cmd,.bat,.reg,.vbs,.sh,.txt" id="ps-upload-new">{{t "Загрузить файл"}}</label>
-    <button type="button" class="btn btn-primary" data-ps-new>+ {{t "Новый пост-скрипт"}}</button>
+    <button type="button" class="btn btn-primary" data-ps-new>{{t "Новый пост-скрипт"}}</button>
   </div>
   {{end}}
 </div>
@@ -82,11 +82,11 @@
               data-ps-type="{{.ScriptType}}"
               data-ps-phase="{{.Phase}}"
               data-ps-readonly="{{if $p.CanEdit}}0{{else}}1{{end}}">{{if $p.CanEdit}}{{t "Редактор"}}{{else}}{{t "Просмотр"}}{{end}}</button>
-            <button type="button" class="btn btn-sm row-menu-trigger" popovertarget="ps-menu-{{.ID}}" aria-label="{{t "Действия"}}">☰</button>
+            <button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="ps-menu-{{.ID}}" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
             <div id="ps-menu-{{.ID}}" class="row-menu-popover" popover>
-              <button type="button" class="row-menu-item" data-ps-download="{{.ID}}" data-ps-name="{{.Name}}" data-ps-type="{{.ScriptType}}">{{t "Скачать"}}</button>
+              <button type="button" class="row-menu-item" data-close-popover data-ps-download="{{.ID}}" data-ps-name="{{.Name}}" data-ps-type="{{.ScriptType}}">{{t "Скачать"}}</button>
               {{if $p.CanDelete}}
-              <button type="button" class="row-menu-item row-menu-danger" data-open-dialog="ps-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>
+              <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-open-dialog="ps-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>
               {{end}}
             </div>
           </div>

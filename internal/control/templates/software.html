@@ -11,7 +11,7 @@
       <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
       <button type="submit" class="btn">↻ {{t "Синхронизировать с диском"}}</button>
     </form>
-    <a class="btn btn-primary" href="/software/new">+ {{t "Создать пакет"}}</a>
+    <a class="btn btn-primary" href="/software/new">{{t "Создать пакет"}}</a>
     {{end}}
   </div>
 </div>
@@ -94,12 +94,12 @@
           </td>
           <td class="col-right">
             <div class="row-actions-group">
-              <button type="button" class="btn btn-sm row-menu-trigger" popovertarget="sw-menu-{{.ID}}" aria-label="{{t "Действия"}}">☰</button>
+              <button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="sw-menu-{{.ID}}" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
               <div id="sw-menu-{{.ID}}" class="row-menu-popover" popover>
                 <a class="row-menu-item" href="/software/{{.ID}}" data-close-popover>{{t "Открыть пакет"}}</a>
                 {{if gt .FileCount 0}}<a class="row-menu-item" href="/software/{{.ID}}/export" data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}
                 {{if .CanDelete}}
-                <button type="submit" form="sw-del-{{.ID}}" class="row-menu-item row-menu-danger" data-close-popover>{{t "Удалить"}}</button>
+                <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-sw-pkg-delete="{{.ID}}" data-sw-pkg-name="{{.Name}}">{{t "Удалить"}}</button>
                 {{end}}
               </div>
             </div>
@@ -110,11 +110,23 @@
     </table>
   </div>
 </form>
-{{range $p.Rows}}{{if .CanDelete}}
-<form id="sw-del-{{.ID}}" method="post" action="/software/{{.ID}}/delete" hidden>
-  <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
-</form>
-{{end}}{{end}}
+{{if $p.CanDelete}}
+<dialog id="software-delete-dialog" class="user-dialog" aria-labelledby="sw-pkg-del-title">
+  <div class="user-dialog-head">
+    <h2 id="sw-pkg-del-title">{{t "Удалить пакет"}}</h2>
+    <button type="button" class="btn btn-ghost" data-dialog-close aria-label="{{t "Закрыть"}}">✕</button>
+  </div>
+  <p><strong data-sw-pkg-del-name></strong></p>
+  <p class="hint">{{t "Пакет и все его файлы на диске будут удалены без возможности восстановления."}}</p>
+  <form method="post" action="" data-sw-pkg-del-form>
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-dialog-close autofocus>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger">{{t "Удалить пакет"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
 {{else}}
 <div class="card empty-state">
   <p>{{t "Пакеты ПО и файлов ещё не добавлены."}}</p>

@@ -34,19 +34,61 @@
     }
   }
 
-  // Delete confirmation dialog on /software/{id}
+  function bindDialogDismiss(dlg) {
+    if (!dlg) return;
+    dlg.querySelectorAll("[data-dialog-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { dlg.close(); });
+    });
+    var pressedOutside = false;
+    function isOutside(ev) {
+      var r = dlg.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    }
+    dlg.addEventListener("pointerdown", function (ev) {
+      pressedOutside = isOutside(ev);
+    });
+    dlg.addEventListener("pointerup", function (ev) {
+      if (pressedOutside && isOutside(ev)) dlg.close();
+      pressedOutside = false;
+    });
+  }
+
+  // Delete confirmation dialog on /software and /software/{id}
   var delDlg = document.getElementById("software-delete-dialog");
   if (delDlg) {
+    bindDialogDismiss(delDlg);
     document.querySelectorAll("[data-sw-delete-open]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (typeof delDlg.showModal === "function") delDlg.showModal();
       });
     });
-    delDlg.querySelectorAll("[data-dialog-close]").forEach(function (btn) {
-      btn.addEventListener("click", function () { delDlg.close(); });
+    var pkgDelName = delDlg.querySelector("[data-sw-pkg-del-name]");
+    var pkgDelForm = delDlg.querySelector("[data-sw-pkg-del-form]");
+    document.querySelectorAll("[data-sw-pkg-delete]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-sw-pkg-delete") || "";
+        if (!id) return;
+        if (pkgDelName) pkgDelName.textContent = btn.getAttribute("data-sw-pkg-name") || "";
+        if (pkgDelForm) pkgDelForm.setAttribute("action", "/software/" + encodeURIComponent(id) + "/delete");
+        if (typeof delDlg.showModal === "function") delDlg.showModal();
+      });
     });
-    delDlg.addEventListener("click", function (ev) {
-      if (ev.target === delDlg) delDlg.close();
+  }
+
+  // File delete confirmation dialog on /software/{id}
+  var fileDelDlg = document.getElementById("software-file-delete-dialog");
+  if (fileDelDlg) {
+    bindDialogDismiss(fileDelDlg);
+    var fileDelName = fileDelDlg.querySelector("[data-sw-file-del-name]");
+    var fileDelPath = fileDelDlg.querySelector("[data-sw-file-del-path]");
+    document.querySelectorAll("[data-sw-file-delete]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var path = btn.getAttribute("data-sw-file-delete") || "";
+        if (!path) return;
+        if (fileDelName) fileDelName.textContent = path;
+        if (fileDelPath) fileDelPath.value = path;
+        if (typeof fileDelDlg.showModal === "function") fileDelDlg.showModal();
+      });
     });
   }
 

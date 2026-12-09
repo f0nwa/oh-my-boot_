@@ -3185,6 +3185,7 @@ var englishMessages = map[string]string{
 	"Файл в корне пакета": "Root file in pack",
 	"Удалить папку": "Delete folder",
 	"Удалить файл": "Delete file",
+	"Файл будет удалён с диска без возможности восстановления.": "The file will be permanently deleted from disk.",
 	"Переименовать папку": "Rename folder",
 	"Переименовать": "Rename",
 	"Новое имя папки": "New folder name",

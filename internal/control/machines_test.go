@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -100,11 +101,12 @@ func TestWideTablesFitTheWindow(t *testing.T) {
 }
 
 func TestEveryTableScrollsInsideItsBox(t *testing.T) {
+	wrappedRe := regexp.MustCompile(`<div class="table-wrap"(?:\s+[^>]*)?><table`)
 	for _, name := range []string{"installations", "menu", "images", "answers", "drivers", "storages", "network", "network_preview", "users", "account", "audit", "events"} {
 		data := samplePageData(langRU)
 		data.ImageError, data.EventError, data.Tab = "", "", "requests"
 		body := renderPage(name, data)
-		if n, w := strings.Count(body, "<table"), strings.Count(body, `<div class="table-wrap"><table`); n != w {
+		if n, w := strings.Count(body, "<table"), len(wrappedRe.FindAllStringIndex(body, -1)); n != w {
 			t.Errorf("%s: %d tables, %d in a scroll box", name, n, w)
 		}
 	}

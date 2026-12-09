@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,5 +239,94 @@ func TestNetworkTabsAvoidScrollContainerAndResetTopMargin(t *testing.T) {
 	wantTab := ".net-tab{position:relative;padding:9px 14px;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;"
 	if !strings.Contains(css, wantTab) {
 		t.Fatalf("style.css missing %q (global button margin-top:12px must be reset on .net-tab)", wantTab)
+	}
+}
+
+func TestNetworkScriptIgnoresForeignFormInputsInDirtyCount(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	res := httptest.NewRecorder()
+	(&Server{}).Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/assets/network.js", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /assets/network.js status=%d", res.Code)
+	}
+	script := fmt.Sprintf(`
+const assert = require('assert');
+const vm = require('vm');
+const code = %q;
+
+const formListeners = {};
+const saveBtn = { disabled: false };
+const dirtyStatus = {
+  className: '',
+  textContent: '',
+  dataset: { txtChanged: 'Изменено параметров:', txtDefault: 'Изменений нет' },
+  replaceChildren(...nodes) { this.textContent = nodes.map(n => n.textContent || '').join(''); },
+};
+const selMode = { name: 'mode', value: 'full', form: null };
+const selDriver = { name: 'default_driver', value: 'ipxe', form: null };
+const inpServerIP = { name: 'server_ip', value: '10.30.0.10', form: null };
+const otherForm = { id: 'network-attention-form' };
+const foreignCheckbox = { name: 'check_hw_diff', type: 'checkbox', checked: true, form: otherForm };
+const foreignNumber = { name: 'battery_wear_threshold_pct', type: 'number', value: '80', form: otherForm };
+
+const form = {
+  querySelector(sel) {
+    if (sel === 'select[name="mode"]') return selMode;
+    if (sel === 'select[name="default_driver"]') return selDriver;
+    if (sel === 'input[name="server_ip"]') return inpServerIP;
+    if (sel === '.form-actions button') return saveBtn;
+    return null;
+  },
+  querySelectorAll(sel) {
+    if (sel === 'input:not([type="hidden"]), select, textarea') {
+      return [selMode, selDriver, inpServerIP, foreignCheckbox, foreignNumber];
+    }
+    return [];
+  },
+  addEventListener(type, fn) { formListeners[type] = fn; },
+};
+selMode.form = form;
+selDriver.form = form;
+inpServerIP.form = form;
+
+const card = { dataset: { txtSnpFile: 'snponly.efi', txtIpxeFile: 'ipxe.efi', txtSnpDriver: 'snp', txtIpxeDriver: 'ipxe' } };
+const dynFile = { textContent: '' };
+const dynDriver = { textContent: '' };
+
+const document = {
+  getElementById(id) {
+    if (id === 'network-edit-form') return form;
+    if (id === 'network-scenario-card') return card;
+    if (id === 'net-dirty-status') return dirtyStatus;
+    if (id === 'dyn-file') return dynFile;
+    if (id === 'dyn-driver') return dynDriver;
+    return null;
+  },
+  querySelectorAll() { return []; },
+  createElement() { return { className: '', textContent: '' }; },
+  createTextNode(t) { return { textContent: t }; },
+};
+
+vm.runInNewContext(code, { document, window: {} });
+
+assert.strictEqual(saveBtn.disabled, true, 'saveBtn must be disabled initially even with foreign form inputs inside DOM');
+assert.strictEqual(dirtyStatus.textContent, 'Изменений нет', 'dirtyStatus must not count foreign form inputs');
+
+inpServerIP.value = '10.30.0.11';
+formListeners['input']();
+assert.strictEqual(saveBtn.disabled, false, 'saveBtn must enable when an owned field changes');
+assert.strictEqual(dirtyStatus.textContent, 'Изменено параметров: 1', 'dirtyStatus must count only owned field change');
+
+console.log('NETWORK_DIRTY_OK');
+`, res.Body.String())
+
+	out, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node check failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "NETWORK_DIRTY_OK") {
+		t.Fatalf("missing marker: %s", string(out))
 	}
 }

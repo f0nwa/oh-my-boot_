@@ -672,8 +672,8 @@ button[disabled]{opacity:.45;cursor:default}
 .net-attn-sub{margin:10px 0 0 22px;padding-left:14px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:8px}
 .net-attn-sub.is-disabled{opacity:.45;pointer-events:none}
 .net-attn-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.net-attn-num{width:58px;min-height:24px;height:24px;padding:0 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums;text-align:right}
-.net-attn-num:disabled{opacity:.45;cursor:not-allowed}
+.net-attn-row input.net-attn-num{flex:none;width:58px;min-height:24px;height:24px;padding:0 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums;text-align:right}
+.net-attn-row input.net-attn-num:disabled{opacity:.45;cursor:not-allowed}
 .net-attn-actions{margin-top:4px}
 .machine-edit form{display:grid;gap:6px;max-width:520px;margin-top:10px}.machine-edit button{justify-self:start;margin-top:8px}
 @media (max-width:760px){.machine-facts,.machine-hw-facts,.machine-driver-row{grid-template-columns:1fr}.machine-hw-facts dt{border-bottom:0;padding-bottom:2px}.machine-hw-facts dd{padding-top:0}}
@@ -1440,7 +1440,7 @@ button.user-fs-chip-btn:hover{filter:brightness(1.08);border-color:var(--line-st
 .net-field{margin-bottom:14px}
 .net-field:last-child{margin-bottom:0}
 .net-field label{margin-top:0}
-.net-field input:not([type=checkbox]):not([type=radio]),.net-field select,.net-field textarea{max-width:none;width:100%}
+.net-field input:not([type=checkbox]):not([type=radio]):not(.net-attn-num),.net-field select,.net-field textarea{max-width:none;width:100%}
 .net-field .hint{margin:5px 0 0}
 .net-row-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
 .net-row-2:last-child{margin-bottom:0}

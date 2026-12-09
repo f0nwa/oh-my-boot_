@@ -59,10 +59,12 @@
 
   var initialValues = {};
   var fieldTab = {};
-  var trackedElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
-  for (var i = 0; i < trackedElements.length; i++) {
-    var el = trackedElements[i];
+  var rawElements = form.querySelectorAll('input:not([type="hidden"]), select, textarea');
+  var trackedElements = [];
+  for (var i = 0; i < rawElements.length; i++) {
+    var el = rawElements[i];
     if (!el.name || (el.form && el.form !== form)) continue;
+    trackedElements.push(el);
     var pane = el.closest ? el.closest('[data-net-pane]') : null;
     if (pane && pane.dataset.netPane) {
       fieldTab[el.name] = pane.dataset.netPane;

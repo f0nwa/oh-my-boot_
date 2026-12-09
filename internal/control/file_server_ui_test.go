@@ -270,7 +270,7 @@ func TestFileServerUI_Account(t *testing.T) {
 		if !strings.Contains(body, `action="/account/file-password"`) {
 			t.Fatalf("missing action='/account/file-password'")
 		}
-		if !strings.Contains(body, `href="/wiki/storages-and-file-server#lokalnyy-faylovyy-server-smb-iso-os-drivers-i-sftpv3"`) {
+		if !strings.Contains(body, `href="/wiki/storages-and-file-server#lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3"`) {
 			t.Fatalf("missing wiki connection link in account page")
 		}
 		if !strings.Contains(body, "Как подключиться: протоколы, каталоги и порты (Wiki)") {
@@ -294,7 +294,7 @@ func TestFileServerUI_Account(t *testing.T) {
 		render(rec, "account", data)
 		body := rec.Body.String()
 
-		if !strings.Contains(body, `href="/wiki/storages-and-file-server#local-file-server-smb-iso-os-drivers-and-sftpv3"`) {
+		if !strings.Contains(body, `href="/wiki/storages-and-file-server#local-file-server-smb-iso-os-drivers-software-and-sftpv3"`) {
 			t.Fatalf("missing EN wiki connection anchor in account page")
 		}
 		if !strings.Contains(body, "How to connect: protocols, directories, and ports (Wiki)") {
@@ -304,8 +304,8 @@ func TestFileServerUI_Account(t *testing.T) {
 			lang   string
 			anchor string
 		}{
-			{langRU, "lokalnyy-faylovyy-server-smb-iso-os-drivers-i-sftpv3"},
-			{langEN, "local-file-server-smb-iso-os-drivers-and-sftpv3"},
+			{langRU, "lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3"},
+			{langEN, "local-file-server-smb-iso-os-drivers-software-and-sftpv3"},
 		} {
 			cat, err := wiki.ForLanguage(tc.lang)
 			if err != nil {

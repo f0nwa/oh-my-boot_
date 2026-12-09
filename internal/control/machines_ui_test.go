@@ -79,6 +79,33 @@ func TestMachinesPageDialogsAndRoleRights(t *testing.T) {
 	if !strings.Contains(adminBody, `id="machine-delete-form"`) {
 		t.Errorf("admin must see machine delete form")
 	}
+
+	// 4. Row menu: every role sees sandwich menu with "Свойства машины"; edit button only inside menu for operator/admin
+	for _, want := range []string{
+		`class="secondary row-menu-btn" data-row-menu popovertarget="machine-menu-`,
+		`class="row-menu-popover"`,
+		`>Свойства машины</a>`,
+	} {
+		if !strings.Contains(obsBody, want) {
+			t.Errorf("observer /machines missing row menu element %q", want)
+		}
+		if !strings.Contains(opBody, want) {
+			t.Errorf("operator /machines missing row menu element %q", want)
+		}
+		if !strings.Contains(adminBody, want) {
+			t.Errorf("admin /machines missing row menu element %q", want)
+		}
+	}
+	if !strings.Contains(opBody, `class="row-menu-item" role="menuitem" data-close-popover data-machine-edit-btn`) {
+		t.Errorf("operator /machines must have Edit inside row-menu-popover with data-close-popover")
+	}
+
+	// 5. English translation for "Свойства машины"
+	store.user.Language = langEN
+	enBody := libraryGet(t, s, "/machines")
+	if !strings.Contains(enBody, `>Machine properties</a>`) {
+		t.Errorf("english /machines missing translated Machine properties menu item")
+	}
 }
 
 func TestMachinesImportPreviewErrorsHaveNoDetails(t *testing.T) {

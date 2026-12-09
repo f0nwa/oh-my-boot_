@@ -8,7 +8,7 @@
 <div class="actions">
 {{if ne .Info.User.Role "observer"}}<a id="os-pack-download-btn" class="btn" href="/drivers/os/{{.OSDriverPack.ID}}/export" download{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>{{end}}
 {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
-{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "+ Добавить драйверы"}}</button>{{end}}
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>{{end}}
 </div>
 </div>
 
@@ -66,7 +66,7 @@
   data-txt-loading="{{t "Загрузка состава пакета..."}}"
   data-txt-error="{{t "Не удалось загрузить состав пакета"}}"
   data-txt-retry="{{t "Повторить"}}"
-  data-txt-empty="{{t "В пакете пока нет файлов драйверов. Нажмите «+ Добавить драйверы» или скопируйте папки по SMB/SFTP."}}"
+  data-txt-empty="{{t "В пакете пока нет файлов драйверов. Нажмите «Добавить драйверы» или скопируйте папки по SMB/SFTP."}}"
   data-txt-nothing="{{t "Ничего не найдено."}}"
   data-txt-select="{{t "Выберите подпапку слева."}}"
   data-txt-folders="{{t "папок"}}"

@@ -138,6 +138,8 @@ h2{font-size:14px;font-weight:600;margin:0 0 10px}
 .page-head-title{display:flex;align-items:center;gap:10px}
 .page-head .lead{margin:0;color:var(--muted)}
 .page-head .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.page-head .actions form{margin:0;display:inline-flex}
+.page-head .actions .btn,.page-head .actions button{margin:0;min-height:32px;padding:0 12px}
 .page-head .inline-form{display:inline-flex;align-items:center;gap:8px;margin:0}
 .page-head .inline-form select{width:auto;min-width:140px;height:32px}
 section{margin:0 0 24px}
@@ -225,6 +227,7 @@ details>form,details>p{margin-left:0}
 
 /* Buttons: one inverse primary per page; amber only for publishing the menu */
 button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--line-strong);background:var(--panel);color:var(--text);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;margin-top:12px}
+label.btn{margin:0}
 button:hover,.btn:hover{background:var(--chip);color:var(--text)}
 .btn-primary{background:var(--text);color:var(--bg);border-color:var(--text)}
 .btn-primary:hover{background:var(--text-2);border-color:var(--text-2);color:var(--bg)}
@@ -1190,7 +1193,7 @@ tr.is-migrating td{background:var(--draft-bg)}
 .answer-check-dialog .user-dialog-actions{flex-wrap:wrap}
 
 .storage-page-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch;gap:8px;max-width:100%}
-.storage-page-actions>.btn,.storage-connect-wrap>.btn{min-width:0;min-height:36px;white-space:normal}
+.storage-page-actions>.btn,.storage-connect-wrap>.btn{min-width:0;min-height:32px;white-space:normal}
 .storage-connect-wrap{position:relative;display:flex}
 .storage-connect-wrap>.btn{width:100%}
 @media(max-width:600px){.storage-page-actions{grid-auto-flow:row;grid-template-columns:minmax(0,1fr);width:100%}}

@@ -3,8 +3,8 @@ slug: secure-boot
 section: infra
 order: 10
 title: Secure Boot, iPXE shim 16.1, and UEFI CA Keys
-summary: How network booting works with Secure Boot enabled, why Microsoft UEFI CA 2011/2023 is required, and how to configure trust via SCCM or a FAT32 USB stick with the OMB certificate.
-keywords: [secure boot, shim, uefi, ca 2011, ca 2023, sccm, usb, bitlocker, db]
+summary: How network booting works with Secure Boot enabled, why Microsoft UEFI CA 2011/2023 is required, and how to configure a custom OMB Secure Boot certificate.
+keywords: [secure boot, shim, uefi, ca 2011, ca 2023, usb, bitlocker, db]
 ---
 
 OMB boots UEFI machines over the network **without disabling Secure Boot**. It uses the official `iPXE shim 16.1`, dual-signed with both Microsoft third-party UEFI CA certificates.
@@ -30,22 +30,9 @@ Some corporate laptops (Secured-core PCs and newer Lenovo, Dell, and HP models) 
 
 OMB shows **Firmware rejected the loader** on [Activity](/) if the client downloaded `ipxe-shim.efi` or `snponly-shim.efi` and did not request the next EFI file within about 30 seconds. Check the client screen. `Access Denied` or `Security Violation` after the shim download points to a firmware signature check.
 
-## Method 1. Enabling the key in a domain (SCCM / PowerShell)
+## Custom OMB Secure Boot certificate and FAT32 USB stick
 
-For domain-joined Windows fleets, the repository provides `scripts/windows/Enable-MicrosoftUefiCA.ps1`:
-
-- supports corporate **Lenovo** (ThinkPad/ThinkCentre), **Dell** (2018+), and **HP** laptops via standard BIOS WMI interfaces;
-- checks whether Microsoft UEFI CA 2011 **or** 2023 is already present in `db`;
-- suspends **BitLocker** for one reboot before changing BIOS settings;
-- supports reading BIOS passwords from a CSV file keyed by `SerialNumber`;
-- provides `-CheckOnly` (audit only) and `-Report` (fleet summary) modes;
-- writes a detailed log to `C:\Windows\Temp\OMB-MicrosoftUefiCA.log`.
-
-Main exit codes: `0` (already enabled), `3010` (enabled, reboot required), `2` (unsupported model/WMI), `3` (missing or wrong BIOS password), `4` (failed to suspend BitLocker), `1` (general error).
-
-## Method 2. Custom OMB Secure Boot certificate and FAT32 USB stick
-
-If enabling the third-party **Microsoft UEFI CA** is not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
+If the third-party **Microsoft UEFI CA** is disabled or not permitted in your environment, open [System → Certificates](/certificates) and configure an internal signing certificate:
 
 1. Generate a self-signed RSA-3072 certificate, create a CSR for your corporate CA, or import an existing certificate and private key pair.
 2. OMB automatically appends a second signature (dual-sign) to its TFTP bootloaders (`shimx64.efi`, `ipxe.efi`, `snponly.efi`, `wimboot`, `ubuntu/bootx64.efi`) while preserving original Microsoft/iPXE signatures and backups.

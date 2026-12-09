@@ -93,7 +93,6 @@ These tools are used only on developer machines or in CI and are **not required*
 - **`.NET 8 SDK`** — regenerating `internal/unattend` golden fixtures via [`scripts/unattend-golden.sh`](../../scripts/unattend-golden.sh).
 - **`Docker` and `dpkg-dev`** — building and verifying air-gapped `.deb` bundles and local APT repositories for Ubuntu 24.04 and 26.04.
 - **`Node.js` and `esbuild 0.25.1`** — syntax checking client scripts (`node --check internal/control/*.js`), running browser UI scripts (`scripts/*.cjs`), and rebuilding the local CodeMirror 6 bundle ([`tools/code-editor-bundle/build.sh`](../../tools/code-editor-bundle/build.sh); not needed for `go build`).
-- **`PowerShell` / `Pester`** — testing [`Enable-MicrosoftUefiCA.ps1`](../../scripts/windows/Enable-MicrosoftUefiCA.ps1). [Test file](../../scripts/windows/Enable-MicrosoftUefiCA.Tests.ps1)
 
 ## 6. Dependency Update Policy
 

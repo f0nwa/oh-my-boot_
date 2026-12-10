@@ -271,6 +271,7 @@ func buildPECmdOSDriverSetupCommands(targets []OSDriverTarget, winDrive, reportH
 	normMAC, _ := NormalizeMAC(reportMAC)
 	lines := []string{
 		"@echo off",
+		`chcp 65001 >nul 2>&1`,
 		`if not exist "` + pantherDir + `" mkdir "` + pantherDir + `"`,
 	}
 	if host != "" {

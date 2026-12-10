@@ -33,7 +33,17 @@ $df = Join-Path $env:WINDIR 'Panther\omb-drivers.log'
 $dl = ''
 try {
   if (Test-Path $df) {
-    $rawD = Get-Content $df -Raw -EA 0
+    $b = [IO.File]::ReadAllBytes($df)
+    $rawD = ''
+    try {
+      $rawD = (New-Object Text.UTF8Encoding($false, $true)).GetString($b)
+    } catch {
+      $cp = 0
+      try { $cp = [int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -EA 0).OEMCP } catch {}
+      if ($cp -le 0) { $cp = [Globalization.CultureInfo]::InstalledUICulture.TextInfo.OEMCodePage }
+      try { $rawD = [Text.Encoding]::GetEncoding($cp).GetString($b) } catch { $rawD = [Text.Encoding]::Default.GetString($b) }
+    }
+    $rawD = $rawD.TrimStart([char]0xFEFF)
     if ($rawD -and $rawD.Length -gt 16384) { $rawD = $rawD.Substring($rawD.Length - 16384) }
     $dl = [string]$rawD
   }

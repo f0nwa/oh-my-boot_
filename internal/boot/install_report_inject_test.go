@@ -68,11 +68,19 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 		"Win32_VideoController",
 		"HardwareInformation.qwMemorySize",
 		`Panther\setuperr.log`,
+		`Panther\omb-drivers.log`,
+		`[IO.File]::ReadAllBytes($df)`,
+		`New-Object Text.UTF8Encoding($false, $true)`,
+		`OEMCP`,
+		`OEMCodePage`,
 		"[Text.Encoding]::UTF8.GetBytes",
 	} {
 		if !strings.Contains(WindowsInstallReportScript, want) {
 			t.Fatalf("WindowsInstallReportScript missing %q", want)
 		}
+	}
+	if strings.Contains(WindowsInstallReportScript, "Get-Content $df") {
+		t.Fatal("WindowsInstallReportScript must not read omb-drivers.log with ANSI-default Get-Content")
 	}
 	if strings.Contains(joined, "|%{") {
 		t.Fatalf("must not use ForEach-Object pipeline with break (skips cleanup):\n%s", joined)

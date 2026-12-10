@@ -208,7 +208,7 @@
     submitBtn.textContent = hasFiles
       ? (uploadForm.dataset.txtSubmitNewFiles || 'Create & upload')
       : (uploadForm.dataset.txtSubmitNew || 'Create pack');
-    submitBtn.disabled = false;
+    submitBtn.disabled = !(slugInput && slugInput.value.trim());
   }
 
   function setUploadTab(tab) {
@@ -284,13 +284,17 @@
   if (zipRadio) zipRadio.addEventListener('change', toggleUploadKind);
   if (folderRadio) folderRadio.addEventListener('change', toggleUploadKind);
   if (slugInput) {
-    slugInput.addEventListener('input', function () { slugManuallyEdited = slugInput.value.trim() !== ''; });
+    slugInput.addEventListener('input', function () {
+      slugManuallyEdited = slugInput.value.trim() !== '';
+      updateUploadSubmitState();
+    });
   }
   if (titleInput) {
     titleInput.addEventListener('input', function () {
       if (!slugManuallyEdited && slugInput) {
         slugInput.value = suggestSlugFromName(titleInput.value);
       }
+      updateUploadSubmitState();
     });
   }
   if (commonCheck) {
@@ -299,6 +303,7 @@
       if (commonCheck.checked && slugInput && !slugInput.value.trim()) {
         slugInput.value = '_common';
       }
+      updateUploadSubmitState();
     });
   }
 

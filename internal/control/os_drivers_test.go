@@ -329,8 +329,8 @@ func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {
 		Info:      requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
 		ActiveTab: "os",
 	})
-	if !strings.Contains(recEmpty.Body.String(), `id="os-driver-upload-submit">Создать пакет</button>`) {
-		t.Fatalf("expected #os-driver-upload-submit to be enabled when new pack tab is default")
+	if !strings.Contains(recEmpty.Body.String(), `id="os-driver-upload-submit" disabled>Создать пакет</button>`) {
+		t.Fatalf("expected #os-driver-upload-submit to be disabled when new pack slug is empty")
 	}
 
 	recPack := httptest.NewRecorder()
@@ -405,11 +405,15 @@ const exFolderInput = reg('os-existing-folder-files');
 reg('os-existing-zip-preview', { hidden: true });
 reg('os-existing-subdir-wrap');
 reg('os-existing-subdir');
+const newTitleInput = reg('os-driver-title');
+const newSlugInput = reg('os-driver-slug');
+const newCommonCheck = reg('os-driver-common');
+reg('os-driver-patterns-wrap');
 reg('os-driver-kind-zip', { checked: true });
 reg('os-driver-kind-folder', { checked: false });
 reg('os-driver-zip-wrap');
 reg('os-driver-folder-wrap', { hidden: true });
-reg('os-driver-zip-file');
+const newZipInput = reg('os-driver-zip-file');
 reg('os-driver-folder-files');
 reg('os-driver-zip-preview', { hidden: true });
 reg('os-driver-upload-progress', { hidden: true });
@@ -477,10 +481,38 @@ exFolderInput.files = [];
 exFolderInput.dispatch('change');
 assert.strictEqual(uploadSubmit.disabled, true, 'clearing folder must disable submit');
 
-// Switching to new pack tab enables button (files optional).
+// Switching to new pack tab keeps button disabled while slug is empty.
 tabNew.dispatch('click');
-assert.strictEqual(uploadSubmit.disabled, false, 'new pack tab must be enabled without files');
+assert.strictEqual(uploadSubmit.disabled, true, 'new pack tab must be disabled while slug is empty');
 assert.strictEqual(uploadSubmit.textContent, 'Создать пакет');
+
+// Typing title auto-fills slug and enables submit.
+newTitleInput.value = 'Dell Latitude 5440';
+newTitleInput.dispatch('input');
+assert.strictEqual(newSlugInput.value, 'Dell_Latitude_5440');
+assert.strictEqual(uploadSubmit.disabled, false, 'auto-filled slug from title must enable submit');
+
+// Clearing slug disables submit again.
+newSlugInput.value = '   ';
+newSlugInput.dispatch('input');
+assert.strictEqual(uploadSubmit.disabled, true, 'blank slug must disable submit');
+
+// Checking _common auto-fills _common slug and enables submit.
+newCommonCheck.checked = true;
+newCommonCheck.dispatch('change');
+assert.strictEqual(newSlugInput.value, '_common');
+assert.strictEqual(uploadSubmit.disabled, false, '_common checkbox must enable submit');
+
+// Selecting a ZIP on new tab with empty slug auto-fills slug, switches label and enables submit.
+newCommonCheck.checked = false;
+newSlugInput.value = '';
+newSlugInput.dispatch('input');
+assert.strictEqual(uploadSubmit.disabled, true);
+newZipInput.files = [{ name: 'ThinkPad_T14.zip' }];
+newZipInput.dispatch('change');
+assert.strictEqual(newSlugInput.value, 'ThinkPad_T14');
+assert.strictEqual(uploadSubmit.textContent, 'Создать и загрузить');
+assert.strictEqual(uploadSubmit.disabled, false, 'ZIP auto-filling slug must enable submit');
 
 // Switching back to existing tab (still in folder mode with 0 files) disables button.
 tabExisting.dispatch('click');

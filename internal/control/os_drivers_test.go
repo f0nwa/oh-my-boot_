@@ -366,9 +366,12 @@ function makeEl(id, extra) {
     files: [],
     dataset: {},
     style: {},
+    parentNode: null,
     classList: { toggle() {}, add() {}, remove() {} },
     setAttribute() {},
     appendChild() {},
+    moveBefore(node) { node.parentNode = this; },
+    insertBefore(node) { node.parentNode = this; },
     showModal() { this.open = true; },
     close() { this.open = false; },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
@@ -395,26 +398,23 @@ const tabExisting = makeEl('tab-existing', { dataset: { osUploadTab: 'existing' 
 const tabNew = makeEl('tab-new', { dataset: { osUploadTab: 'new' } });
 reg('os-upload-pane-existing');
 reg('os-upload-pane-new', { hidden: true });
-const existingPack = reg('os-existing-pack', { value: '1' });
-const exZipRadio = reg('os-existing-kind-zip', { checked: true });
-const exFolderRadio = reg('os-existing-kind-folder', { checked: false });
-reg('os-existing-zip-wrap');
-reg('os-existing-folder-wrap', { hidden: true });
-const exZipInput = reg('os-existing-zip-file');
-const exFolderInput = reg('os-existing-folder-files');
-reg('os-existing-zip-preview', { hidden: true });
+const existingSourceSlot = reg('os-existing-source-slot');
+const newSourceSlot = reg('os-new-source-slot');
+const uploadSourceBox = reg('os-upload-source-box', { parentNode: existingSourceSlot });
+const newFilesHint = reg('os-new-files-hint', { hidden: true });
+reg('os-existing-pack', { value: '1' });
 reg('os-existing-subdir-wrap');
-reg('os-existing-subdir');
+const existingSubdirInput = reg('os-existing-subdir');
 const newTitleInput = reg('os-driver-title');
 const newSlugInput = reg('os-driver-slug');
 const newCommonCheck = reg('os-driver-common');
 reg('os-driver-patterns-wrap');
-reg('os-driver-kind-zip', { checked: true });
-reg('os-driver-kind-folder', { checked: false });
+const zipRadio = reg('os-driver-kind-zip', { checked: true });
+const folderRadio = reg('os-driver-kind-folder', { checked: false });
 reg('os-driver-zip-wrap');
 reg('os-driver-folder-wrap', { hidden: true });
-const newZipInput = reg('os-driver-zip-file');
-reg('os-driver-folder-files');
+const zipInput = reg('os-driver-zip-file');
+const folderInput = reg('os-driver-folder-files');
 reg('os-driver-zip-preview', { hidden: true });
 reg('os-driver-upload-progress', { hidden: true });
 reg('os-driver-upload-error', { hidden: true });
@@ -459,65 +459,64 @@ vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
 // 1. Upload dialog: existing tab starts disabled, even after opening.
 openUploadBtn.dispatch('click');
 assert.strictEqual(uploadSubmit.disabled, true, 'existing tab must stay disabled without files');
+assert.strictEqual(uploadSourceBox.parentNode, existingSourceSlot);
+assert.strictEqual(newFilesHint.hidden, true);
 
-// Selecting a ZIP enables button.
-exZipInput.files = [{ name: 'virtio.zip' }];
-exZipInput.dispatch('change');
+// Selecting a ZIP on existing tab enables button and fills subdir + preserves file when switching to new tab.
+zipInput.files = [{ name: 'virtio.zip' }];
+zipInput.dispatch('change');
 assert.strictEqual(uploadSubmit.disabled, false, 'selecting ZIP must enable submit');
+assert.strictEqual(existingSubdirInput.value, 'virtio');
 
-// Switching to folder mode (no folder selected) disables button.
-exZipRadio.checked = false;
-exFolderRadio.checked = true;
-exFolderRadio.dispatch('change');
-assert.strictEqual(uploadSubmit.disabled, true, 'switching to empty folder input must disable submit');
-
-// Selecting folder enables button.
-exFolderInput.files = [{ name: 'net.inf', webkitRelativePath: 'WLAN/net.inf' }];
-exFolderInput.dispatch('change');
-assert.strictEqual(uploadSubmit.disabled, false, 'selecting folder must enable submit');
-
-// Clearing folder disables button.
-exFolderInput.files = [];
-exFolderInput.dispatch('change');
-assert.strictEqual(uploadSubmit.disabled, true, 'clearing folder must disable submit');
-
-// Switching to new pack tab keeps button disabled while slug is empty.
+// Operator realizes they wanted "New pack" and switches tab: chosen ZIP and auto-filled slug stay intact.
 tabNew.dispatch('click');
-assert.strictEqual(uploadSubmit.disabled, true, 'new pack tab must be disabled while slug is empty');
-assert.strictEqual(uploadSubmit.textContent, 'Создать пакет');
+assert.strictEqual(uploadSourceBox.parentNode, newSourceSlot, 'source box must move to new tab slot');
+assert.strictEqual(newFilesHint.hidden, false);
+assert.strictEqual(zipInput.files.length, 1, 'selected ZIP must be preserved across tabs');
+assert.strictEqual(newSlugInput.value, 'virtio', 'slug must be auto-filled from preserved ZIP');
+assert.strictEqual(uploadSubmit.textContent, 'Создать и загрузить');
+assert.strictEqual(uploadSubmit.disabled, false, 'new tab submit must stay enabled with preserved ZIP');
 
-// Typing title auto-fills slug and enables submit.
+// Switching to folder mode (no folder selected) keeps new tab enabled if slug is filled, switches label.
+zipRadio.checked = false;
+folderRadio.checked = true;
+folderRadio.dispatch('change');
+assert.strictEqual(uploadSubmit.textContent, 'Создать пакет');
+assert.strictEqual(uploadSubmit.disabled, false);
+
+// Clearing slug disables new tab submit; typing title re-enables it.
+newSlugInput.value = '   ';
+newSlugInput.dispatch('input');
+assert.strictEqual(uploadSubmit.disabled, true, 'blank slug must disable submit');
 newTitleInput.value = 'Dell Latitude 5440';
 newTitleInput.dispatch('input');
 assert.strictEqual(newSlugInput.value, 'Dell_Latitude_5440');
 assert.strictEqual(uploadSubmit.disabled, false, 'auto-filled slug from title must enable submit');
 
-// Clearing slug disables submit again.
-newSlugInput.value = '   ';
-newSlugInput.dispatch('input');
-assert.strictEqual(uploadSubmit.disabled, true, 'blank slug must disable submit');
-
 // Checking _common auto-fills _common slug and enables submit.
+newSlugInput.value = '';
+newSlugInput.dispatch('input');
 newCommonCheck.checked = true;
 newCommonCheck.dispatch('change');
 assert.strictEqual(newSlugInput.value, '_common');
 assert.strictEqual(uploadSubmit.disabled, false, '_common checkbox must enable submit');
 
-// Selecting a ZIP on new tab with empty slug auto-fills slug, switches label and enables submit.
-newCommonCheck.checked = false;
-newSlugInput.value = '';
-newSlugInput.dispatch('input');
-assert.strictEqual(uploadSubmit.disabled, true);
-newZipInput.files = [{ name: 'ThinkPad_T14.zip' }];
-newZipInput.dispatch('change');
-assert.strictEqual(newSlugInput.value, 'ThinkPad_T14');
-assert.strictEqual(uploadSubmit.textContent, 'Создать и загрузить');
-assert.strictEqual(uploadSubmit.disabled, false, 'ZIP auto-filling slug must enable submit');
-
-// Switching back to existing tab (still in folder mode with 0 files) disables button.
+// Selecting folder on new tab and switching back to existing tab preserves folder & enables submit.
+existingSubdirInput.value = '';
+folderInput.files = [{ name: 'net.inf', webkitRelativePath: 'WLAN/net.inf' }];
+folderInput.dispatch('change');
 tabExisting.dispatch('click');
-assert.strictEqual(uploadSubmit.disabled, true, 'returning to existing tab without files must disable submit');
+assert.strictEqual(uploadSourceBox.parentNode, existingSourceSlot, 'source box must move back to existing slot');
+assert.strictEqual(newFilesHint.hidden, true);
+assert.strictEqual(folderInput.files.length, 1, 'selected folder must be preserved back to existing tab');
+assert.strictEqual(existingSubdirInput.value, 'WLAN', 'subdir must be auto-filled from preserved folder');
 assert.strictEqual(uploadSubmit.textContent, 'Загрузить в пакет');
+assert.strictEqual(uploadSubmit.disabled, false, 'existing tab must be enabled with preserved folder');
+
+// Clearing folder disables existing tab submit.
+folderInput.files = [];
+folderInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, true, 'clearing folder must disable submit');
 
 // 2. Add dialog on pack page: starts disabled, enables after file selected, resets on reopen.
 openAddBtn.dispatch('click');

@@ -92,16 +92,19 @@
 {{range .OSDriverPacks}}<option value="{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}} (Y:\os-drivers\{{.Slug}})</option>{{end}}
 </select>
 </div>
-<div class="os-upload-source-box">
+<div id="os-existing-source-slot">
+<div id="os-upload-source-box" class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
-<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
-<label class="seg-opt"><input type="radio" name="existing_kind" id="os-existing-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
+<label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
 </div>
-<div id="os-existing-zip-wrap" class="os-upload-file-slot"><label for="os-existing-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-existing-zip-file" type="file" accept=".zip,application/zip" multiple></div>
-<div id="os-existing-folder-wrap" class="os-upload-file-slot" hidden><label for="os-existing-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-existing-folder-files" type="file" webkitdirectory multiple></div>
+<div id="os-driver-zip-wrap" class="os-upload-file-slot"><label for="os-driver-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip" multiple></div>
+<div id="os-driver-folder-wrap" class="os-upload-file-slot" hidden><label for="os-driver-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
 </div>
-<div id="os-existing-zip-preview" class="chips os-multi-preview" hidden></div>
+<p id="os-new-files-hint" class="hint" hidden>{{t "Файлы необязательны — если не выбирать, создастся пустой пакет."}}</p>
+<div id="os-driver-zip-preview" class="chips os-multi-preview" hidden></div>
+</div>
 </div>
 <div id="os-existing-subdir-wrap">
 <label for="os-existing-subdir" class="os-field-label">{{t "Имя подпапки"}}</label>
@@ -118,7 +121,8 @@
 <div><label for="os-driver-slug" class="os-field-label">{{t "Имя папки (slug)"}}</label><input id="os-driver-slug" class="mono" type="text" maxlength="120" placeholder="ThinkPad_T14_Gen4"><p class="hint">{{t "Латинские буквы, цифры, «_», «-», «.». Например: _common или Dell_Latitude_5440."}}</p></div>
 </div>
 <div class="mt-8"><label for="os-driver-desc" class="os-field-label">{{t "Описание"}} <span class="muted">({{t "необязательно"}})</span></label><input id="os-driver-desc" type="text" maxlength="500" placeholder="{{t "Чипсет, графика, Wi-Fi, звук"}}"></div>
-<div class="os-upload-source-box">
+<div id="os-new-source-slot">{{if not .OSDriverPacks}}
+<div id="os-upload-source-box" class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
 <label class="seg-opt"><input type="radio" name="upload_kind" id="os-driver-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
@@ -127,9 +131,9 @@
 <div id="os-driver-zip-wrap" class="os-upload-file-slot"><label for="os-driver-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-driver-zip-file" type="file" accept=".zip,application/zip" multiple></div>
 <div id="os-driver-folder-wrap" class="os-upload-file-slot" hidden><label for="os-driver-folder-files" class="sr-only">{{t "Папка драйверов"}}</label><input id="os-driver-folder-files" type="file" webkitdirectory multiple></div>
 </div>
-<p class="hint">{{t "Файлы необязательны — если не выбирать, создастся пустой пакет."}}</p>
+<p id="os-new-files-hint" class="hint">{{t "Файлы необязательны — если не выбирать, создастся пустой пакет."}}</p>
 <div id="os-driver-zip-preview" class="chips os-multi-preview" hidden></div>
-</div>
+</div>{{end}}</div>
 <hr class="os-dialog-sep">
 <label class="check-inline"><input type="checkbox" id="os-driver-common"> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
 <div id="os-driver-patterns-wrap" class="mt-8">

@@ -343,7 +343,7 @@ func (m *OSDriverManager) EnsureMount(ctx context.Context) error {
 	}
 	unitName := systemdMountUnitName(target)
 	unitPath := filepath.Join(m.unitDir(), unitName)
-	unitBody := fmt.Sprintf("[Unit]\nDescription=oh my boot_ OS drivers read-only bind-mount for WinPE\nAfter=local-fs.target\n\n[Mount]\nWhat=%s\nWhere=%s\nType=none\nOptions=bind,ro\n\n[Install]\nWantedBy=multi-user.target\n", root, target)
+	unitBody := fmt.Sprintf("[Unit]\nDescription=oh my boot_ OS drivers read-only bind-mount for WinPE\nAfter=local-fs.target\nRequiresMountsFor=%s\n\n[Mount]\nWhat=%s\nWhere=%s\nType=none\nOptions=bind,ro\n\n[Install]\nWantedBy=multi-user.target\n", root, root, target)
 
 	needReload := false
 	if existing, err := os.ReadFile(unitPath); err != nil || string(existing) != unitBody {
@@ -363,6 +363,16 @@ func (m *OSDriverManager) EnsureMount(ctx context.Context) error {
 	if _, err := m.runner().Run(ctx, "", "systemctl", "is-active", "--quiet", unitName); err != nil {
 		if out, err := m.runner().Run(ctx, "", "systemctl", "enable", "--now", unitName); err != nil {
 			return fmt.Errorf("start %s: %w (%s)", unitName, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	// Verify that an active bind-mount actually points to the current root inode
+	// (e.g. not a stale/unlinked directory left behind by relocate-data or directory replacement).
+	rootInfo, rootErr := os.Stat(root)
+	targetInfo, targetErr := os.Stat(target)
+	if rootErr == nil && targetErr == nil && !os.SameFile(rootInfo, targetInfo) {
+		if out, err := m.runner().Run(ctx, "", "systemctl", "restart", unitName); err != nil {
+			return fmt.Errorf("restart stale %s: %w (%s)", unitName, err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil

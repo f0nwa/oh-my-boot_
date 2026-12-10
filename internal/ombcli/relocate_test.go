@@ -51,6 +51,7 @@ func TestRelocateDataSuccessCopiesSwitchesAndRecordsBackup(t *testing.T) {
 	}
 
 	var out bytes.Buffer
+	var cmds [][]string
 	app := &App{
 		RootDir:  root,
 		StateDir: filepath.Join(root, "var/lib/omb/deployment"),
@@ -59,7 +60,8 @@ func TestRelocateDataSuccessCopiesSwitchesAndRecordsBackup(t *testing.T) {
 		ErrOut:   &out,
 		Euid:     func() int { return 0 },
 		Now:      func() time.Time { return time.Date(2026, 12, 3, 21, 0, 0, 0, time.UTC) },
-		Runner: relocateRunnerFunc(func(_ context.Context, _ setup.CmdSpec) ([]byte, error) {
+		Runner: relocateRunnerFunc(func(_ context.Context, spec setup.CmdSpec) ([]byte, error) {
+			cmds = append(cmds, append([]string{spec.Name}, spec.Args...))
 			return nil, nil
 		}),
 		ReadMounts: func() ([]localstorage.MountEntry, error) {
@@ -71,6 +73,20 @@ func TestRelocateDataSuccessCopiesSwitchesAndRecordsBackup(t *testing.T) {
 
 	if err := app.RelocateData(context.Background(), RelocateOptions{TargetDir: "/data/omb", Yes: true}); err != nil {
 		t.Fatalf("RelocateData failed: %v\noutput:\n%s", err, out.String())
+	}
+
+	osDrvMountUnit := localstorage.MountUnitName("/mnt/omb-iso/profiles/os-drivers")
+	stoppedOSDrv, startedOSDrv := false, false
+	for _, c := range cmds {
+		if len(c) == 3 && c[0] == "systemctl" && c[1] == "stop" && c[2] == osDrvMountUnit {
+			stoppedOSDrv = true
+		}
+		if len(c) == 3 && c[0] == "systemctl" && c[1] == "start" && c[2] == osDrvMountUnit {
+			startedOSDrv = true
+		}
+	}
+	if !stoppedOSDrv || !startedOSDrv {
+		t.Fatalf("expected relocate-data to stop and restart %s (stopped=%v started=%v)", osDrvMountUnit, stoppedOSDrv, startedOSDrv)
 	}
 
 	// Verify copied files exist in /data/omb

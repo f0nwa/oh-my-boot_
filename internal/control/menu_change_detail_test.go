@@ -45,6 +45,13 @@ func TestDraftBarOpensChangesInsteadOfReloadingMenu(t *testing.T) {
 	if !strings.Contains(res.Body.String(), `href="/menu#menu-changes"`) {
 		t.Fatal("draft bar does not link to the change list")
 	}
+	data.Info.Path = "/"
+	data.Now = &nowView{}
+	res = httptest.NewRecorder()
+	render(res, "now", data)
+	if body := res.Body.String(); !strings.Contains(body, `class="draftbar"`) || !strings.Contains(body, `href="/menu#menu-changes"`) {
+		t.Fatal("activity page draft bar missing or does not link to the change list")
+	}
 	data.Info.Path = "/menu"
 	res = httptest.NewRecorder()
 	render(res, "menu", data)
@@ -59,18 +66,27 @@ func TestEnglishMenuChangesTranslateValues(t *testing.T) {
 	active := MenuDraft{Label: "Diagnostics", LocalTimeout: 10}
 	draft := MenuDraft{Label: "Checks", NoDiagnostics: true, LocalTimeout: 20}
 	data.Changes = diffMenuDraft(active, draft)
+	data.Info.Draft = summarizeChanges(data.Changes)
 	data.Now = &nowView{}
-	for _, page := range []string{"menu", "now"} {
-		res := httptest.NewRecorder()
-		render(res, page, data)
-		body := res.Body.String()
-		for _, want := range []string{"Diagnostics item", "Shown", "Hidden", "Automatic boot timer", "10 s", "20 s"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s: English change list lacks %q", page, want)
-			}
+	res := httptest.NewRecorder()
+	render(res, "menu", data)
+	body := res.Body.String()
+	for _, want := range []string{"Diagnostics item", "Shown", "Hidden", "Automatic boot timer", "10 s", "20 s"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("menu: English change list lacks %q", want)
 		}
-		if found := cyrillic.FindString(body); found != "" {
-			t.Errorf("%s: English change list contains Russian text %q", page, found)
-		}
+	}
+	if found := cyrillic.FindString(body); found != "" {
+		t.Errorf("menu: English change list contains Russian text %q", found)
+	}
+	data.Info.Path = "/"
+	res = httptest.NewRecorder()
+	render(res, "now", data)
+	nowBody := res.Body.String()
+	if !strings.Contains(nowBody, `class="draftbar"`) || !strings.Contains(nowBody, "Menu draft") {
+		t.Errorf("now: English draftbar missing")
+	}
+	if found := cyrillic.FindString(nowBody); found != "" {
+		t.Errorf("now: English page contains Russian text %q", found)
 	}
 }

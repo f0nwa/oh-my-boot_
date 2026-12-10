@@ -111,9 +111,14 @@ func TestHomeIsNowAndInstallationsMoved(t *testing.T) {
 func TestNowPageHidesPublishForObservers(t *testing.T) {
 	data := samplePageData(langRU)
 	data.Info.Path = "/"
+	data.Info.Draft = draftSummary{Active: 2, Add: 1}
 	data.Now = &nowView{Machines: []nowMachine{{machineRow: machineRow{MAC: "bc:24:11:04:2a:ed", Stage: "loader_failed"}, Trail: machineTrail(machineRow{Stage: "loader_failed"}, true), Bad: true, When: "сейчас"}}}
-	if body := renderPage("now", data); !strings.Contains(body, `action="/menu/publish"`) || !strings.Contains(body, `class="trail trail-failed"`) || !strings.Contains(body, "Загрузчик не отдан по TFTP.") {
+	body := renderPage("now", data)
+	if !strings.Contains(body, `class="draftbar"`) || !strings.Contains(body, `action="/menu/publish"`) || !strings.Contains(body, `action="/menu/discard"`) || !strings.Contains(body, `class="trail trail-failed"`) || !strings.Contains(body, "Загрузчик не отдан по TFTP.") {
 		t.Fatalf("admin now page: %s", body)
+	}
+	if strings.Contains(body, `class="draft-card"`) || strings.Contains(body, `id="now-draft-region"`) {
+		t.Fatalf("now page still renders duplicate sidebar draft card: %s", body)
 	}
 	data.Info.User.Role = "observer"
 	if body := renderPage("now", data); strings.Contains(body, `action="/menu/publish"`) {

@@ -123,10 +123,11 @@ The folder selector appears only when storage has subfolders; otherwise uploads 
 
 ## Target Windows OS drivers (SMB, SFTP, and local copy)
 
-In addition to WinPE drivers (network and storage injected into `boot.wim`, uploaded via the Web UI only), OMB supports injecting target Windows OS drivers (chipset, graphics, Wi-Fi, audio, etc.) during `offlineServicing` matched by SMBIOS hardware model.
+In addition to WinPE drivers (network and storage injected into `boot.wim`, uploaded via the Web UI only), OMB supports injecting target Windows OS drivers (chipset, graphics, Wi-Fi, audio, etc.) by SMBIOS hardware model.
 
-Unpacked drivers (`.inf`, `.sys`, `.cat`, `.dll` — not `.zip`/`.exe`) can be added in three ways:
-- via **Library → Drivers → OS Drivers (by model)** (`/drivers?tab=os`);
+Unpack the drivers before copying them over SMB or SFTP or directly on the server.
+
+- via the Web UI in **Library → Drivers → OS drivers (by model)** (`/drivers?tab=os`) — upload a folder or a ZIP archive for OMB to extract.
 - over **SMB** (`\\omb.example.invalid\os-drivers`) or **SFTP** (`sftp://omb.example.invalid:2022/os-drivers`) after enabling the local file server on **System → Storages** (`/storages`);
 - locally on the server from an already mounted SMB share (`/mnt/omb-smb/<key>`):
 
@@ -156,7 +157,27 @@ os-drivers/
 - arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images); verify unpacked `.inf` count with `find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l`;
 - `_common` is automatically marked for all models;
 - after copying, click **Rescan** on `/drivers?tab=os` and open the pack page `/drivers/os/{id}` to refine SMBIOS model patterns (with live match counts) or manage **Contents & files** (uploading/deleting subfolders, built-in CP866 decoder for Windows ZIPs, non-ASCII path warning, and ZIP export). For same-series Intel/AMD variants such as Lenovo ThinkPad, match by the 4-character `Product` prefix from Machines, e.g., `21HD*` vs `21J3*`.
-- in `X:\pe.cmd` auto-partitioning mode (`dism /Apply-Image`), `omb-boot` automatically generates `X:\omb-drv.cmd`, installs matched packs via `dism.exe /Add-Driver`, logs to `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the machine’s **Boot history** (the log and DISM attempts table also appear in `OMBReport` **Report history**).
+
+In the Windows boot settings, **Auto by model** selects the enabled common packs and all enabled packs with matching SMBIOS patterns. With **Select manually**, the selected enabled packs apply to every machine that starts that installation.
+
+### How Windows drivers are installed
+
+iPXE sends SMBIOS data to `/boot/hello` and fetches `omb-answer.xml` over HTTP when the boot entry provides one. WinPE reads the driver files over SMB. On the server, `/var/lib/omb/os-drivers` is bind-mounted read-only at `/mnt/omb-iso/profiles/os-drivers`. The `omb-setup.cmd` script maps `\\<server>\ombwinpe` as `Y:` and reads the packs from `Y:\os-drivers\<pack>`.
+
+- **Standard Windows Setup.** When serving `omb-answer.xml`, `omb-boot` adds the paths under `offlineServicing → Microsoft-Windows-PnpCustomizationsNonWinPE → DriverPaths`. Setup reads the directories and their subdirectories and adds the INF packages to the target Windows Driver Store. For a standard boot with OS drivers enabled and no custom XML, OMB serves a minimal answer file from `/boot/os-drivers-answer.xml`. A boot with a separate WinPE driver configuration requires an attached answer file for OS drivers. When some pack subdirectories are disabled, Setup receives the enabled subdirectories. INF files in the pack root are skipped.
+- **Automatic partitioning with `X:\pe.cmd`.** The script applies the Windows image with `DISM /Apply-Image`. OMB amends the answer file so `pe.cmd` calls `X:\omb-drv.cmd` before `wpeutil.exe reboot`. For a whole pack, the helper runs this command.
+
+```bat
+dism.exe /Add-Driver /Image:W:\ /Driver:"Y:\os-drivers\<pack>" /Recurse
+```
+
+`W:` is the standard target Windows partition letter in WinPE. When some subdirectories are disabled, DISM gets each enabled subdirectory separately. Root-level INF files are processed in a separate call without `/Recurse`.
+
+### Where to check the result
+
+- **WinPE driver loading.** For Windows Setup, the startup script loads each selected INF from `X:\Windows\System32\omb-drivers\<pack SHA-256>\…` with `drvload` before `wpeinit`. This step logs to `X:\omb-driver.log`.
+- **Adding packages to the image.** During automatic partitioning, OMB captures the DISM output in `W:\Windows\Panther\omb-drivers.log`. After reboot, the file is available at `%WINDIR%\Panther\omb-drivers.log`. Status for a whole pack can appear in Boot history. The server rejects the `pack/subdirectory` label sent for an individual subdirectory, so check the DISM log for that result. When install reporting is enabled and `OMBReport` runs, the OEM driver list and the log tail appear in Report history.
+- **Driver selected for a device.** DISM exit code `0` confirms the package was added to the image. Windows Plug and Play selects an INF for the device when Windows starts. Check Device Manager and `%WINDIR%\INF\setupapi.dev.log` for that result. [Microsoft SetupAPI log documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/setupapi-device-installation-log-entries)
 
 ## Relocating OMB data to a separate disk
 

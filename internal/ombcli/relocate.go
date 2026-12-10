@@ -157,11 +157,17 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) (retErr er
 
 	wasDnsmasq := a.isServiceActive(ctx, "omb-dnsmasq.service")
 	wasSMBD := a.isServiceActive(ctx, "smbd.service")
+	osDriversMountUnit := localstorage.MountUnitName("/mnt/omb-iso/profiles/os-drivers")
+	wasOSDriversMount := a.isServiceActive(ctx, osDriversMountUnit)
 
-	// Stop services and active omb-winiso@ units.
+	// Stop services, active omb-winiso@ units, and the WinPE OS-drivers bind-mount
+	// (so /mnt/omb-iso/profiles/os-drivers does not stay pinned to the old inode).
 	stopServices := []string{"omb-control.service", "omb-boot.service", "omb-images.service", "omb-agent.service", "omb-dnsmasq.service", "smbd.service"}
 	for _, svc := range stopServices {
 		_, _ = a.run(ctx, "systemctl", "stop", svc)
+	}
+	if wasOSDriversMount {
+		_, _ = a.run(ctx, "systemctl", "stop", osDriversMountUnit)
 	}
 	if out, err := a.run(ctx, "systemctl", "list-units", "--type=service", "--state=active", "--no-legend", "--plain", "omb-winiso@*"); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -173,6 +179,9 @@ func (a *App) RelocateData(ctx context.Context, opts RelocateOptions) (retErr er
 	}
 
 	restartServices := func() {
+		if wasOSDriversMount {
+			_, _ = a.run(ctx, "systemctl", "start", osDriversMountUnit)
+		}
 		_, _ = a.run(ctx, "systemctl", "start", "omb-boot.service", "omb-agent.service", "omb-images.service", "omb-control.service")
 		if wasDnsmasq {
 			_, _ = a.run(ctx, "systemctl", "start", "omb-dnsmasq.service")

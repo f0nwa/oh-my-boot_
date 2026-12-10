@@ -124,9 +124,27 @@ func TestDesignSystemButtonsNoLeadingPlusAndUnifiedHeaderHeight(t *testing.T) {
 		".page-head-actions .btn{margin:0;min-height:32px;padding:0 12px}",
 		".page-head .actions .btn,.page-head .actions button{margin:0;min-height:32px;padding:0 12px}",
 		".storage-page-actions>.btn,.storage-connect-wrap>.btn{min-width:0;min-height:32px;white-space:normal}",
+		".omb-update-tab{position:relative;display:inline-flex;align-items:center;gap:6px;appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css missing unified header button rule %q", want)
+		}
+	}
+}
+
+func TestDesignSystemNoHTMLTemplateDataOnAttributes(t *testing.T) {
+	entries, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		t.Fatalf("glob templates: %v", err)
+	}
+	re := regexp.MustCompile(`\bdata-on[a-zA-Z0-9_-]*="[^"]*\{\{`)
+	for _, name := range entries {
+		b, err := templateFS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if m := re.FindString(string(b)); m != "" {
+			t.Errorf("%s uses %q — Go html/template strips 'data-' and treats 'on*' as JS event handlers, wrapping values in quotes", name, m)
 		}
 	}
 }

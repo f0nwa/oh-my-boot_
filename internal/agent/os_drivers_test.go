@@ -520,3 +520,73 @@ func TestOSDriverManagerRenamePackEntry(t *testing.T) {
 		t.Fatalf("expected os.ErrNotExist for missing folder, got %v", err)
 	}
 }
+
+type fakeOSDriverRunner struct {
+	calls [][]string
+	fn    func(name string, args ...string) ([]byte, error)
+}
+
+func (f *fakeOSDriverRunner) Run(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
+	cmd := append([]string{name}, args...)
+	f.calls = append(f.calls, cmd)
+	if f.fn != nil {
+		return f.fn(name, args...)
+	}
+	return nil, nil
+}
+
+func TestOSDriverManagerEnsureMountRequiresMountsForAndRestartsStaleBindMount(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "var-os-drivers")
+	target := filepath.Join(base, "mnt-os-drivers")
+	unitDir := filepath.Join(base, "systemd")
+
+	runner := &fakeOSDriverRunner{}
+	mgr := &OSDriverManager{
+		Root:        root,
+		MountTarget: target,
+		UnitDir:     unitDir,
+		Runner:      runner,
+	}
+
+	if err := mgr.EnsureMount(context.Background()); err != nil {
+		t.Fatalf("EnsureMount failed: %v", err)
+	}
+
+	unitName := systemdMountUnitName(target)
+	unitBytes, err := os.ReadFile(filepath.Join(unitDir, unitName))
+	if err != nil {
+		t.Fatalf("read unit file: %v", err)
+	}
+	unitText := string(unitBytes)
+	if !strings.Contains(unitText, "RequiresMountsFor="+root) {
+		t.Fatalf("expected RequiresMountsFor=%s in mount unit:\n%s", root, unitText)
+	}
+
+	restarted := false
+	for _, c := range runner.calls {
+		if len(c) == 3 && c[0] == "systemctl" && c[1] == "restart" && c[2] == unitName {
+			restarted = true
+		}
+	}
+	if !restarted {
+		t.Fatalf("expected systemctl restart %s when active mount target has different inode from root; calls=%v", unitName, runner.calls)
+	}
+
+	// When root and target point to the same inode, active unit must NOT be restarted.
+	runner.calls = nil
+	sameMgr := &OSDriverManager{
+		Root:        root,
+		MountTarget: root,
+		UnitDir:     unitDir,
+		Runner:      runner,
+	}
+	if err := sameMgr.EnsureMount(context.Background()); err != nil {
+		t.Fatalf("EnsureMount (same inode) failed: %v", err)
+	}
+	for _, c := range runner.calls {
+		if len(c) >= 2 && c[0] == "systemctl" && c[1] == "restart" {
+			t.Fatalf("did not expect systemctl restart when root and target share inode; calls=%v", runner.calls)
+		}
+	}
+}

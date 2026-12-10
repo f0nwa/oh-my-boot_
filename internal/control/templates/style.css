@@ -1734,18 +1734,22 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .ed-audit-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ed-draft-note{margin:10px 0 4px;padding:9px 11px;border-radius:8px;background:var(--draft-bg);border:1px solid var(--draft-line);color:var(--accent-ink);font-size:12px;line-height:1.45}
 
+.omb-update-dialog{width:min(600px,calc(100vw - 32px))}
 .omb-update-dialog:modal{overscroll-behavior:contain}
 .omb-update-dialog::backdrop{overflow:hidden;overscroll-behavior:contain}
 .omb-update-dialog.has-console{width:min(700px,calc(100vw - 32px));max-width:700px}
-.omb-update-dialog .user-dialog-actions{flex-wrap:wrap}
+.omb-update-dialog .user-dialog-actions{flex-wrap:nowrap}
+.omb-update-dialog .user-dialog-actions .btn{white-space:nowrap}
+@media (max-width:560px){.omb-update-dialog .user-dialog-actions{flex-wrap:wrap}}
 .omb-update-status{padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
 .omb-update-status[data-tone=ok]{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
 .omb-update-status[data-tone=error]{color:var(--bad-text);background:var(--bad-bg);border-color:var(--bad-line)}
 .omb-update-status[data-tone=accent]{color:var(--accent-ink);background:var(--draft-bg);border-color:var(--draft-line)}
 .omb-update-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 14px}
-.omb-update-tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;margin:0 0 -1px;font:inherit;font-size:13px;color:var(--text-2);cursor:pointer;min-height:0}
-.omb-update-tab:hover{color:var(--text);background:none}
-.omb-update-tab.is-active{border-bottom-color:var(--accent);color:var(--text);font-weight:500}
+.omb-update-tab{position:relative;display:inline-flex;align-items:center;gap:6px;appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:9px 12px;margin:0 0 -1px;font:inherit;font-size:13px;font-weight:400;color:var(--text-2);cursor:pointer;min-height:0;white-space:nowrap}
+.omb-update-tab:hover{color:var(--text);background:transparent}
+.omb-update-tab.is-active,.omb-update-tab[aria-selected="true"]{border-bottom-color:var(--accent);color:var(--text);font-weight:500}
+.omb-update-tab:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:4px}
 .omb-online-box{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:12px 14px;margin:0 0 12px}
 .omb-online-box-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .omb-online-box .hint{margin:6px 0 0}

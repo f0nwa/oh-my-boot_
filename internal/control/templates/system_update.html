@@ -32,19 +32,19 @@
   data-log-done="{{t "готово"}}"
   data-log-error="{{t "ошибка"}}"
   data-log-rolled-back="{{t "откат выполнен"}}"
-  data-online-checking="{{t "Проверяем наличие новых выпусков в репозитории…"}}"
-  data-online-up-to-date="{{t "Установлена актуальная версия."}}"
-  data-online-available="{{t "Доступно обновление"}}"
-  data-online-no-asset="{{t "Для этой версии Ubuntu в выпуске нет подписанного архива обновления."}}"
-  data-online-unreachable="{{t "Репозиторий недоступен. Для закрытого контура используйте вкладку «Из архива»."}}"
-  data-online-check-btn="{{t "Проверить обновления"}}"
-  data-online-recheck-btn="{{t "Проверить снова"}}"
-  data-online-checking-btn="{{t "Проверка…"}}"
-  data-online-archive-label="{{t "Архив"}}"
-  data-online-size-label="{{t "Размер"}}"
-  data-online-date-label="{{t "Опубликован"}}"
-  data-online-release-link="{{t "Описание выпуска на GitHub ↗"}}"
-  data-online-card-available="{{t "Доступна версия"}}">
+  data-upd-online-checking="{{t "Проверяем наличие новых выпусков в репозитории…"}}"
+  data-upd-online-up-to-date="{{t "Установлена актуальная версия."}}"
+  data-upd-online-available="{{t "Доступно обновление"}}"
+  data-upd-online-no-asset="{{t "Для этой версии Ubuntu в выпуске нет подписанного архива обновления."}}"
+  data-upd-online-unreachable="{{t "Репозиторий недоступен. Для закрытого контура используйте вкладку «Из архива»."}}"
+  data-upd-online-check-btn="{{t "Проверить обновления"}}"
+  data-upd-online-recheck-btn="{{t "Проверить снова"}}"
+  data-upd-online-checking-btn="{{t "Проверка…"}}"
+  data-upd-online-archive-label="{{t "Архив"}}"
+  data-upd-online-size-label="{{t "Размер"}}"
+  data-upd-online-date-label="{{t "Опубликован"}}"
+  data-upd-online-release-link="{{t "Описание выпуска на GitHub ↗"}}"
+  data-upd-online-card-available="{{t "Доступна версия"}}">
   <div class="user-dialog-head">
     <div>
       <h2 id="omb-update-title" tabindex="-1">{{t "Обновление OMB"}}</h2>
@@ -52,7 +52,7 @@
     </div>
     <form method="dialog"><button type="submit" class="btn">{{t "Закрыть"}}</button></form>
   </div>
-  <div class="omb-update-tabs" id="omb-update-tabs" role="tablist">
+  <div class="omb-update-tabs" id="omb-update-tabs" role="tablist" aria-labelledby="omb-update-title">
     <button type="button" class="omb-update-tab is-active" id="omb-update-tab-online" role="tab" aria-selected="true" data-update-tab="online">{{t "Онлайн"}}</button>
     <button type="button" class="omb-update-tab" id="omb-update-tab-archive" role="tab" aria-selected="false" data-update-tab="archive">{{t "Из архива"}}</button>
   </div>

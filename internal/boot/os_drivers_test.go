@@ -250,6 +250,10 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				t.Fatalf("%s expected X:\\omb-drv.cmd setup (%d) before X:\\pe.cmd exec (%d)", baseName, setupIdx, execIdx)
 			}
 			for _, want := range []string{
+				`>X:\omb-ping.vbs echo:On Error Resume Next`,
+				`WinHttp.WinHttpRequest.5.1`,
+				`MSXML2.ServerXMLHTTP`,
+				`cscript.exe //nologo //b X:\omb-ping.vbs`,
 				`call :add ^"Y:\os-drivers\_common^"`,
 				`call :add ^"Y:\os-drivers\Lenovo_E14_intel^"`,
 				`set ^"OMB_URL=http://198.51.100.10:8080/boot/os-drivers-report?mac=aa:bb:cc:dd:ee:ff^"`,
@@ -258,6 +262,9 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				if !strings.Contains(joined, want) {
 					t.Fatalf("%s missing %q in windowsPE paths", baseName, want)
 				}
+			}
+			if strings.Contains(joined, `curl.exe`) {
+				t.Fatalf("%s must not rely on curl.exe in WinPE", baseName)
 			}
 		})
 	}

@@ -258,7 +258,7 @@ func buildPECmdOSDriverSetupCommands(paths []string, winDrive, reportHost, repor
 		":add",
 		`if exist "%~1" goto :run`,
 		`echo [OMB] Missing folder: %~1 >>`+logPath,
-		`if defined OMB_URL curl.exe -fsS -m 5 "%OMB_URL%&pack=%~nx1&status=missing&code=2" >nul 2>&1`,
+		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%~nx1&status=missing&code=2" >nul 2>&1`,
 		"goto :eof",
 		":run",
 		`echo [OMB] Adding drivers: %~1`,
@@ -268,11 +268,28 @@ func buildPECmdOSDriverSetupCommands(paths []string, winDrive, reportHost, repor
 		`echo [OMB] Exit code: %OMB_RC% >>`+logPath,
 		`set "OMB_ST=ok"`,
 		`if not "%OMB_RC%"=="0" set "OMB_ST=error"`,
-		`if defined OMB_URL curl.exe -fsS -m 5 "%OMB_URL%&pack=%~nx1&status=%OMB_ST%&code=%OMB_RC%" >nul 2>&1`,
+		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%~nx1&status=%OMB_ST%&code=%OMB_RC%" >nul 2>&1`,
 		"goto :eof",
 	)
 
-	cmds := make([]string, 0, len(lines))
+	cmds := make([]string, 0, len(lines)+6)
+	if host != "" {
+		vbsLines := []string{
+			"On Error Resume Next",
+			`Set h=CreateObject("WinHttp.WinHttpRequest.5.1")`,
+			`If Not IsObject(h) Then Set h=CreateObject("MSXML2.ServerXMLHTTP")`,
+			"h.SetTimeouts 3000,3000,3000,5000",
+			`h.Open "GET",WScript.Arguments(0),False`,
+			"h.Send",
+		}
+		for i, line := range vbsLines {
+			redir := ">>"
+			if i == 0 {
+				redir = ">"
+			}
+			cmds = append(cmds, `cmd.exe /c `+redir+`X:\omb-ping.vbs echo:`+escapeCmdEchoLine(line))
+		}
+	}
 	for i, line := range lines {
 		redir := ">>"
 		if i == 0 {

@@ -373,6 +373,12 @@ type InstallReportDataStore interface {
 	LatestReportSummaries(ctx context.Context) ([]InstallReportMachineSummary, error)
 }
 
+// InstallReportPruner optionally removes older installation reports for a
+// machine while keeping the latest report intact.
+type InstallReportPruner interface {
+	PruneInstallReports(ctx context.Context, machineKey string) (deleted int64, keptID int64, err error)
+}
+
 // InstallReportToken tracks a single-use installation completion token issued
 // when serving a Windows answer XML or Ubuntu autoinstall user-data.
 type InstallReportToken struct {
@@ -878,6 +884,26 @@ func (m *MemoryInstallReportTokenStore) LatestReportSummaries(_ context.Context)
 	return out, nil
 }
 
+func (m *MemoryInstallReportTokenStore) PruneInstallReports(_ context.Context, key string) (int64, int64, error) {
+	norm, ok := NormalizeMachineKey(key)
+	if !ok {
+		return 0, 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.reports[norm]
+	if len(list) == 0 {
+		return 0, 0, nil
+	}
+	latest := list[len(list)-1]
+	if len(list) == 1 {
+		return 0, latest.ID, nil
+	}
+	deleted := int64(len(list) - 1)
+	m.reports[norm] = []InstallReportRecord{latest}
+	return deleted, latest.ID, nil
+}
+
 func (s PostgresStore) SaveInstallReport(ctx context.Context, rec InstallReportRecord) error {
 	clean, err := validateInstallReportRecord(rec)
 	if err != nil {
@@ -1079,4 +1105,33 @@ func (s PostgresStore) LatestReportSummaries(ctx context.Context) ([]InstallRepo
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s PostgresStore) PruneInstallReports(ctx context.Context, key string) (int64, int64, error) {
+	norm, ok := NormalizeMachineKey(key)
+	if !ok {
+		return 0, 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var deleted, keptID int64
+	err := s.Pool.QueryRow(ctx,
+		`WITH latest AS (
+		     SELECT id FROM install_reports
+		      WHERE machine_key = $1
+		      ORDER BY created_at DESC, id DESC
+		      LIMIT 1
+		 ), deleted AS (
+		     DELETE FROM install_reports
+		      WHERE machine_key = $1
+		        AND id NOT IN (SELECT id FROM latest)
+		      RETURNING id
+		 )
+		 SELECT (SELECT COUNT(*) FROM deleted), COALESCE((SELECT id FROM latest), 0)`,
+		norm,
+	).Scan(&deleted, &keptID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return deleted, keptID, nil
 }

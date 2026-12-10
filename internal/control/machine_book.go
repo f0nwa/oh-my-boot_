@@ -64,6 +64,7 @@ type MachineInfo struct {
 	AttentionAckReportID    int64
 	AttentionAckAt          *time.Time
 	AttentionAckBy          string
+	HistoryClearedAt        *time.Time
 	Name, Note              string
 	ManufacturerOverride  string
 	ProductOverride       string
@@ -152,6 +153,12 @@ func (s MachineSeen) effectiveKey() string {
 // MachineEdit is what a person may change about a machine.
 type MachineEdit struct {
 	Name, Note, Manufacturer, Product string
+}
+
+// MachineHistoryStore optionally records per-machine history clear boundaries
+// and clears stale hardware diff fields when older installation reports are pruned.
+type MachineHistoryStore interface {
+	ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports bool) (time.Time, error)
 }
 
 // MachineBook stores the book of machines. It is optional: a store without it

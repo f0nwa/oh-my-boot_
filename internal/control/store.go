@@ -836,7 +836,7 @@ func (s Store) ChangeOwnPassword(ctx context.Context, id int64, sessionToken, cu
 // Machines returns the book of machines, most recently seen first, enriched
 // with all known MACs (machine_macs) and L2 dnsmasq overrides (mac_overrides).
 func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.machine_key,m.mac,m.first_seen,m.last_seen,m.last_ip,m.firmware,m.manufacturer,m.product,m.version,m.bios_version,m.serial,m.uuid,m.detected_at,m.os_hostname,m.os_hostname_os,m.os_hostname_at,m.hardware_json,m.hardware_os,m.hardware_at,m.hardware_prev_json,m.hardware_prev_at,m.hardware_diff_json,m.last_report_id,m.last_report_os,m.last_report_at,m.last_report_problem_count,m.last_report_problem_preview,m.last_report_setup_err_count,m.last_report_setup_err_preview,m.last_report_software_failed_count,m.last_report_software_failed_preview,m.attention_ack_report_id,m.attention_ack_at,m.attention_ack_by,m.name,m.manufacturer_override,m.product_override,m.note,m.manual,COALESCE(o.network_driver,''),COALESCE(o.dhcp_ignored,false)
+	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.machine_key,m.mac,m.first_seen,m.last_seen,m.last_ip,m.firmware,m.manufacturer,m.product,m.version,m.bios_version,m.serial,m.uuid,m.detected_at,m.os_hostname,m.os_hostname_os,m.os_hostname_at,m.hardware_json,m.hardware_os,m.hardware_at,m.hardware_prev_json,m.hardware_prev_at,m.hardware_diff_json,m.last_report_id,m.last_report_os,m.last_report_at,m.last_report_problem_count,m.last_report_problem_preview,m.last_report_setup_err_count,m.last_report_setup_err_preview,m.last_report_software_failed_count,m.last_report_software_failed_preview,m.attention_ack_report_id,m.attention_ack_at,m.attention_ack_by,m.history_cleared_at,m.name,m.manufacturer_override,m.product_override,m.note,m.manual,COALESCE(o.network_driver,''),COALESCE(o.dhcp_ignored,false)
 		FROM machines m
 		LEFT JOIN mac_overrides o ON o.mac = m.mac
 		ORDER BY m.last_seen DESC, m.id DESC`)
@@ -849,7 +849,7 @@ func (s Store) Machines(ctx context.Context) ([]MachineInfo, error) {
 	for rows.Next() {
 		var m MachineInfo
 		var rawHW, rawHWPrev, rawHWDiff []byte
-		if err := rows.Scan(&m.ID, &m.MachineKey, &m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.LastReportSoftwareFailedCount, &m.LastReportSoftwareFailedPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
+		if err := rows.Scan(&m.ID, &m.MachineKey, &m.MAC, &m.FirstSeen, &m.LastSeen, &m.LastIP, &m.Firmware, &m.Manufacturer, &m.Product, &m.Version, &m.BIOSVersion, &m.Serial, &m.UUID, &m.DetectedAt, &m.OSHostname, &m.OSHostnameOS, &m.OSHostnameAt, &rawHW, &m.HardwareOS, &m.HardwareAt, &rawHWPrev, &m.HardwarePrevAt, &rawHWDiff, &m.LastReportID, &m.LastReportOS, &m.LastReportAt, &m.LastReportProblemCount, &m.LastReportProblemPreview, &m.LastReportSetupErrCount, &m.LastReportSetupErrPreview, &m.LastReportSoftwareFailedCount, &m.LastReportSoftwareFailedPreview, &m.AttentionAckReportID, &m.AttentionAckAt, &m.AttentionAckBy, &m.HistoryClearedAt, &m.Name, &m.ManufacturerOverride, &m.ProductOverride, &m.Note, &m.Manual, &m.NetworkDriver, &m.DHCPIgnored); err != nil {
 			return nil, err
 		}
 		if len(rawHW) > 0 {
@@ -1067,6 +1067,43 @@ func (s Store) AckMachineAttention(ctx context.Context, id int64, reportID int64
 		id, reportID, actor,
 	)
 	return err
+}
+
+func (s Store) ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports bool) (time.Time, error) {
+	switch {
+	case clearBoots && clearReports:
+		var clearedAt time.Time
+		err := s.Pool.QueryRow(ctx,
+			`UPDATE machines
+			    SET history_cleared_at=now(),
+			        hardware_prev_json=NULL,
+			        hardware_prev_at=NULL,
+			        hardware_diff_json=NULL
+			  WHERE id=$1
+			  RETURNING history_cleared_at`,
+			id,
+		).Scan(&clearedAt)
+		return clearedAt, err
+	case clearBoots:
+		var clearedAt time.Time
+		err := s.Pool.QueryRow(ctx,
+			`UPDATE machines SET history_cleared_at=now() WHERE id=$1 RETURNING history_cleared_at`,
+			id,
+		).Scan(&clearedAt)
+		return clearedAt, err
+	case clearReports:
+		_, err := s.Pool.Exec(ctx,
+			`UPDATE machines
+			    SET hardware_prev_json=NULL,
+			        hardware_prev_at=NULL,
+			        hardware_diff_json=NULL
+			  WHERE id=$1`,
+			id,
+		)
+		return time.Time{}, err
+	default:
+		return time.Time{}, nil
+	}
 }
 
 // SeeMachines adds machines to the book and moves their last-seen data on.

@@ -164,6 +164,7 @@ ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_by TEXT NOT NULL DEF
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS bios_version TEXT NOT NULL DEFAULT '';
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_count INT NOT NULL DEFAULT 0;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS history_cleared_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS machine_attention_policy (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),

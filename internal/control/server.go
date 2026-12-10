@@ -401,6 +401,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/machines/{id}/attention/ack", s.protect("images", s.machineAttentionAck))
 	mux.HandleFunc("POST /machines/attention-policy", s.protect("admin", s.machineAttentionPolicySave))
 	mux.HandleFunc("POST /events/machines/{id}/edit", s.protect("images", withPageErrors(s.machinePage, s.machineEdit)))
+	mux.HandleFunc("POST /events/machines/{id}/history/clear", s.protect("admin", withPageErrors(s.machinePage, s.machineHistoryClear)))
 	mux.HandleFunc("POST /events/machines/{id}/delete", s.protect("delete", withPageErrors(s.machinePage, s.machineDelete)))
 	mux.HandleFunc("POST /sessions/smb/disconnect", s.protect("images", withPageErrors(s.nowPage, s.disconnectSMBSession)))
 	mux.HandleFunc("POST /sessions/http/cancel", s.protect("images", withPageErrors(s.nowPage, s.cancelHTTPTransfer)))

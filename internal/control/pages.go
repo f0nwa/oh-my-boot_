@@ -319,6 +319,7 @@ type pageData struct {
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport  *boot.InstallReportRecord
 	MachineInstallReports []boot.InstallReportSummary
+	PrevInstallReportsCount int
 	AttentionPolicy       MachineAttentionPolicy
 	MachineTab            string
 	MachineList           *machineList

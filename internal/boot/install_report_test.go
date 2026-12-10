@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -507,5 +508,114 @@ func TestInstallReportHardwareAndScriptEndpoint(t *testing.T) {
 	ubuSnap := byMAC["bc:24:11:52:02:61"]
 	if ubuSnap.Hardware.RAM == nil || len(ubuSnap.Hardware.RAM.Modules) != 1 || len(ubuSnap.Hardware.Disks) != 1 || ubuSnap.Hardware.Disks[0].BusType != "VirtIO" {
 		t.Fatalf("unexpected ubuntu hardware: %+v", ubuSnap.Hardware)
+	}
+}
+
+type fakeMachineEventStore struct {
+	events []Event
+}
+
+func (f *fakeMachineEventStore) Recent(limit int) ([]Event, error) {
+	return f.events, nil
+}
+
+func (f *fakeMachineEventStore) RecentPaged(limit int, beforeTime *time.Time, beforeID int64, mac string) ([]Event, error) {
+	return f.events, nil
+}
+
+func (f *fakeMachineEventStore) DeleteMachineEvents(_ context.Context, machineKey, legacyMAC string) (int64, error) {
+	var kept []Event
+	var deleted int64
+	for _, e := range f.events {
+		match := e.MachineKey == machineKey || (legacyMAC != "" && e.MachineKey == "" && e.MAC == legacyMAC)
+		if match {
+			deleted++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	f.events = kept
+	return deleted, nil
+}
+
+func TestPruneInstallReportsAndClearMachineEventsAPI(t *testing.T) {
+	p, err := NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := NewMemoryInstallReportTokenStore()
+	p.SetInstallReportTokenStore(mem)
+
+	now := time.Now().UTC()
+	mk1 := "uuid:4c4c4544-0058-3410-8047-b3c04f523233"
+	mk2 := "uuid:7a8b9c0d-1234-5678-9abc-def012345678"
+	for i := 0; i < 3; i++ {
+		if err := mem.SaveInstallReport(context.Background(), InstallReportRecord{
+			MachineKey: mk1,
+			MAC:        "52:54:00:00:00:11",
+			OSKind:     InstallReportOSWindows,
+			Hostname:   "PC-01",
+			CreatedAt:  now.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mem.SaveInstallReport(context.Background(), InstallReportRecord{
+		MachineKey: mk2,
+		MAC:        "52:54:00:00:00:22",
+		OSKind:     InstallReportOSUbuntu,
+		Hostname:   "PC-02",
+		CreatedAt:  now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	evStore := &fakeMachineEventStore{
+		events: []Event{
+			{ID: 1, MachineKey: mk1, MAC: "52:54:00:00:00:11", Kind: "menu"},
+			{ID: 2, MachineKey: "", MAC: "52:54:00:00:00:11", Kind: "hello"},
+			{ID: 3, MachineKey: mk2, MAC: "52:54:00:00:00:22", Kind: "menu"},
+		},
+	}
+
+	h := ControlHandler(p, evStore, nil)
+
+	// 1. Prune previous reports for mk1: deletes 2, keeps latest (ID=3).
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/install-reports/prune", strings.NewReader(`{"machine_key":"`+mk1+`"}`)))
+	if res.Code != http.StatusOK {
+		t.Fatalf("POST /install-reports/prune status=%d body=%s", res.Code, res.Body.String())
+	}
+	var pruneResp struct {
+		Deleted int64 `json:"deleted"`
+		KeptID  int64 `json:"kept_id"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &pruneResp); err != nil {
+		t.Fatal(err)
+	}
+	if pruneResp.Deleted != 2 || pruneResp.KeptID != 3 {
+		t.Fatalf("unexpected pruneResp=%+v", pruneResp)
+	}
+	list1, _ := mem.ListInstallReports(context.Background(), mk1, 20)
+	list2, _ := mem.ListInstallReports(context.Background(), mk2, 20)
+	if len(list1) != 1 || list1[0].ID != 3 || len(list2) != 1 {
+		t.Fatalf("after prune list1=%+v list2=%+v", list1, list2)
+	}
+
+	// 2. Second prune keeps the last report and deletes 0.
+	res2 := httptest.NewRecorder()
+	h.ServeHTTP(res2, httptest.NewRequest(http.MethodPost, "/install-reports/prune", strings.NewReader(`{"machine_key":"`+mk1+`"}`)))
+	if res2.Code != http.StatusOK || !strings.Contains(res2.Body.String(), `"deleted":0`) {
+		t.Fatalf("second prune unexpected: status=%d body=%s", res2.Code, res2.Body.String())
+	}
+
+	// 3. Clear boot events for mk1 + legacy MAC: deletes 2, leaves mk2 intact.
+	resEv := httptest.NewRecorder()
+	h.ServeHTTP(resEv, httptest.NewRequest(http.MethodPost, "/events/clear-machine", strings.NewReader(`{"machine_key":"`+mk1+`","legacy_mac":"52:54:00:00:00:11"}`)))
+	if resEv.Code != http.StatusOK {
+		t.Fatalf("POST /events/clear-machine status=%d body=%s", resEv.Code, resEv.Body.String())
+	}
+	if !strings.Contains(resEv.Body.String(), `"deleted":2`) || len(evStore.events) != 1 || evStore.events[0].MachineKey != mk2 {
+		t.Fatalf("unexpected event clear: body=%s remaining=%+v", resEv.Body.String(), evStore.events)
 	}
 }

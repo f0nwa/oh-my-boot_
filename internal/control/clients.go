@@ -902,6 +902,46 @@ func (c *BootClient) ClearJournal(ctx context.Context) (int64, error) {
 	return v.Deleted, err
 }
 
+// ClearMachineEvents deletes boot_events belonging to a single machine key
+// (and optional legacyMAC with empty machine_key) and returns the number of
+// deleted rows.
+func (c *BootClient) ClearMachineEvents(ctx context.Context, machineKey, legacyMAC string) (int64, error) {
+	body, err := json.Marshal(struct {
+		MachineKey string `json:"machine_key"`
+		LegacyMAC  string `json:"legacy_mac,omitempty"`
+	}{
+		MachineKey: machineKey,
+		LegacyMAC:  legacyMAC,
+	})
+	if err != nil {
+		return 0, err
+	}
+	var v struct {
+		Deleted int64 `json:"deleted"`
+	}
+	err = localCall(ctx, c.http, http.MethodPost, "/events/clear-machine", body, &v)
+	return v.Deleted, err
+}
+
+// PruneInstallReports removes all previous installation reports for a machine
+// key while keeping the newest report intact.
+func (c *BootClient) PruneInstallReports(ctx context.Context, machineKey string) (int64, int64, error) {
+	body, err := json.Marshal(struct {
+		MachineKey string `json:"machine_key"`
+	}{
+		MachineKey: machineKey,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	var v struct {
+		Deleted int64 `json:"deleted"`
+		KeptID  int64 `json:"kept_id"`
+	}
+	err = localCall(ctx, c.http, http.MethodPost, "/install-reports/prune", body, &v)
+	return v.Deleted, v.KeptID, err
+}
+
 // ClearSMBSessions forgets finished WinPE share sessions.
 func (c *AgentClient) ClearSMBSessions(ctx context.Context) error {
 	return localCall(ctx, c.http, "POST", "/smb-sessions/clear", nil, nil)

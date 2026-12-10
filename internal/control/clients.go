@@ -1376,9 +1376,9 @@ func (c *AgentClient) CreateOSDriverPack(ctx context.Context, slug string) (agen
 }
 
 func (c *AgentClient) ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Hour}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://local/os-drivers/import?slug="+url.QueryEscape(slug), body)
 	if err != nil {
 		return agent.OSDriverPackScan{}, err
@@ -1412,9 +1412,9 @@ func (c *AgentClient) InspectOSDriverPack(ctx context.Context, slug string) (age
 }
 
 func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Hour}
 	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?subdir=" + url.QueryEscape(subdir)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {

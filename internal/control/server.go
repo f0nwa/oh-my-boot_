@@ -608,6 +608,22 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+const (
+	multipartUploadOverheadBytes int64 = 64 << 20
+	largeUploadDeadline                = 2 * time.Hour
+	driverArchiveUploadDeadline        = 15 * time.Minute
+
+	osDriverUploadTooLargeMsg = "Размер загрузки превышает лимит веб-интерфейса (4 ГБ). Скопируйте тяжёлые папки через SMB [os-drivers] или SFTP /os-drivers и нажмите «Пересканировать»."
+	softwareUploadTooLargeMsg = "Размер загрузки превышает лимит веб-интерфейса (16 ГБ). Скопируйте тяжёлые файлы через SMB [software] или SFTP /software и нажмите «Обновить с диска»."
+)
+
+func setUploadDeadlines(w http.ResponseWriter, d time.Duration) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(d)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
 func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("omb_session")
@@ -693,8 +709,20 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					return
 				}
 				headerCSRF = true
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
-				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxSoftwarePackageBytes+(16<<20))
+				softwareLimit := agent.MaxSoftwarePackageBytes + multipartUploadOverheadBytes
+				if r.ContentLength > softwareLimit {
+					msg := translate(normalizeLanguage(user.Language), softwareUploadTooLargeMsg)
+					if wantsJSON(r) {
+						w.Header().Set("Content-Type", "application/json; charset=utf-8")
+						w.WriteHeader(http.StatusRequestEntityTooLarge)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+					} else {
+						http.Error(w, msg, http.StatusRequestEntityTooLarge)
+					}
+					return
+				}
+				setUploadDeadlines(w, largeUploadDeadline)
+				r.Body = http.MaxBytesReader(w, r.Body, softwareLimit)
 			} else if r.Pattern == "POST /drivers/os/import" || r.Pattern == "POST /drivers/os/{id}/items/add" {
 				csrf := r.Header.Get("X-CSRF-Token")
 				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
@@ -702,8 +730,13 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					return
 				}
 				headerCSRF = true
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
-				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxOSDriverImportBytes+(16<<20))
+				osDriverLimit := agent.MaxOSDriverImportBytes + multipartUploadOverheadBytes
+				if r.ContentLength > osDriverLimit {
+					writeOSDriverImportError(w, http.StatusRequestEntityTooLarge, translate(normalizeLanguage(user.Language), osDriverUploadTooLargeMsg))
+					return
+				}
+				setUploadDeadlines(w, largeUploadDeadline)
+				r.Body = http.MaxBytesReader(w, r.Body, osDriverLimit)
 				var finish func(error)
 				r.Body, finish = s.ops().uploads.WrapReader("os-drivers", "Загрузка драйверов ОС", "", user.Username, r.Body, r.ContentLength, false)
 				defer finish(errDriverUpload)
@@ -716,7 +749,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 						return
 					}
 				}
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
+				setUploadDeadlines(w, driverArchiveUploadDeadline)
 				r.Body = http.MaxBytesReader(w, r.Body, drivers.MaxArchiveBytes+(1<<20))
 				var finish func(error)
 				r.Body, finish = s.ops().uploads.WrapReader("drivers", "Загрузка архива драйверов", "", user.Username, r.Body, r.ContentLength, false)

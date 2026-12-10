@@ -280,6 +280,11 @@ func (s *Server) osDriversImport(w http.ResponseWriter, r *http.Request) {
 		finish(err)
 	}
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeOSDriverImportError(w, http.StatusRequestEntityTooLarge, translate(normalizeLanguage(info.User.Language), osDriverUploadTooLargeMsg))
+			return
+		}
 		status := http.StatusBadRequest
 		var hse *osDriverHTTPStatusError
 		if errors.As(err, &hse) && hse.status >= 400 && hse.status < 600 {
@@ -513,6 +518,11 @@ func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
 		finish(err)
 	}
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeOSDriverImportError(w, http.StatusRequestEntityTooLarge, translate(normalizeLanguage(info.User.Language), osDriverUploadTooLargeMsg))
+			return
+		}
 		status := http.StatusBadRequest
 		var hse *osDriverHTTPStatusError
 		if errors.As(err, &hse) && hse.status >= 400 && hse.status < 600 {

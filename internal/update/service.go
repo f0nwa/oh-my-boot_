@@ -25,11 +25,19 @@ type Installer interface {
 type Service struct {
 	dir       string
 	installer Installer
+	online    OnlineConfig
 	log       *updateLog
 	mux       *http.ServeMux
 	mu        sync.Mutex
 	status    Status
 	closing   bool
+}
+
+// SetOnlineConfig overrides GitHub Releases lookup and download settings (primarily for wiring and tests).
+func (s *Service) SetOnlineConfig(cfg OnlineConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.online = cfg.withDefaults()
 }
 
 func NewService(dir string, installer Installer) (*Service, error) {
@@ -40,7 +48,7 @@ func NewService(dir string, installer Installer) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{dir: dir, installer: installer, log: newUpdateLog(dir), status: status, mux: http.NewServeMux()}
+	s := &Service{dir: dir, installer: installer, online: (OnlineConfig{}).withDefaults(), log: newUpdateLog(dir), status: status, mux: http.NewServeMux()}
 	switch status.State {
 	case "checking":
 		status.State, status.Reason = "rejected", "interrupted"
@@ -57,8 +65,9 @@ func NewService(dir string, installer Installer) (*Service, error) {
 		return nil, err
 	}
 	for _, entry := range entries {
-		matched, _ := filepath.Match("upload-*", entry.Name())
-		if matched || entry.Name() == "stage" && status.State != "ready" {
+		matchedUpload, _ := filepath.Match("upload-*", entry.Name())
+		matchedDownload, _ := filepath.Match("download-*", entry.Name())
+		if matchedUpload || matchedDownload || entry.Name() == "stage" && status.State != "ready" {
 			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
 				return nil, err
 			}
@@ -66,6 +75,8 @@ func NewService(dir string, installer Installer) (*Service, error) {
 	}
 	s.mux.HandleFunc("POST /upload", s.upload)
 	s.mux.HandleFunc("POST /install", s.install)
+	s.mux.HandleFunc("POST /check", s.checkOnline)
+	s.mux.HandleFunc("POST /fetch", s.fetchOnline)
 	s.mux.HandleFunc("GET /status", s.getStatus)
 	s.mux.HandleFunc("GET /log", s.getLog)
 	return s, nil
@@ -167,7 +178,7 @@ func (s *Service) checkPending(w http.ResponseWriter) bool {
 	return true
 }
 
-func (s *Service) beginUpload(w http.ResponseWriter) (Status, bool) {
+func (s *Service) beginChecking(w http.ResponseWriter, phase, logTitle string) (Status, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
@@ -181,17 +192,21 @@ func (s *Service) beginUpload(w http.ResponseWriter) (Status, bool) {
 	if !s.checkPending(w) {
 		return Status{}, false
 	}
-	next := Status{ID: rand.Text(), State: "checking"}
+	next := Status{ID: rand.Text(), State: "checking", Phase: phase}
 	if err := s.log.Reset(); err != nil {
 		log.Printf("reset update log: %v", err)
 	}
-	s.log.Append("phase", "Проверка архива обновления")
+	s.log.Append("phase", logTitle)
 	next.LogBytes = s.log.Size()
 	if err := s.save(next); err != nil {
 		respond(w, 500, Status{State: "failed", Reason: "service_error"})
 		return Status{}, false
 	}
 	return next, true
+}
+
+func (s *Service) beginUpload(w http.ResponseWriter) (Status, bool) {
+	return s.beginChecking(w, "", "Проверка архива обновления")
 }
 
 func (s *Service) upload(w http.ResponseWriter, r *http.Request) {

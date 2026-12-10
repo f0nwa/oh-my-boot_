@@ -37,6 +37,8 @@ var (
 	ErrInvalidOSDriverExport = errors.New("invalid OS driver export request")
 	ErrOSDriverExportMissing = errors.New("OS driver pack or entry not found")
 	ErrOSDriverExportEmpty   = errors.New("OS driver export contains no files")
+	ErrOSDriverEntryNotDir   = errors.New("OS driver entry is not a directory")
+	ErrOSDriverEntryExists   = errors.New("OS driver entry already exists")
 )
 
 const maxOSDriverExportItems = 256
@@ -236,11 +238,13 @@ func (e *PreparedOSDriverExport) Stream(ctx context.Context, dst io.Writer) erro
 
 // OSDriverPackScan describes one top-level folder under /var/lib/omb/os-drivers.
 type OSDriverPackScan struct {
-	Slug      string    `json:"slug"`
-	INFCount  int       `json:"inf_count"`
-	FileCount int       `json:"file_count"`
-	SizeBytes int64     `json:"size_bytes"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Slug       string    `json:"slug"`
+	INFCount   int       `json:"inf_count"`
+	FileCount  int       `json:"file_count"`
+	SizeBytes  int64     `json:"size_bytes"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	DirNames   []string  `json:"dir_names,omitempty"`
+	HasRootINF bool      `json:"has_root_inf,omitempty"`
 }
 
 // OSDriverINFFile describes one .inf file inside an OS driver pack entry.
@@ -466,6 +470,14 @@ func scanOSDriverDir(ctx context.Context, dir, slug string) (OSDriverPackScan, e
 			return nil
 		}
 		if d.IsDir() {
+			if p != dir {
+				if rel, relErr := filepath.Rel(dir, p); relErr == nil && !strings.Contains(rel, string(filepath.Separator)) {
+					if isIgnoredOSDriverEntry(d.Name()) {
+						return filepath.SkipDir
+					}
+					scan.DirNames = append(scan.DirNames, d.Name())
+				}
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -476,12 +488,20 @@ func scanOSDriverDir(ctx context.Context, dir, slug string) (OSDriverPackScan, e
 		scan.SizeBytes += info.Size()
 		if strings.EqualFold(filepath.Ext(d.Name()), ".inf") {
 			scan.INFCount++
+			if rel, relErr := filepath.Rel(dir, p); relErr == nil && !strings.Contains(rel, string(filepath.Separator)) {
+				scan.HasRootINF = true
+			}
 		}
 		if mt := info.ModTime().UTC(); mt.After(scan.UpdatedAt) {
 			scan.UpdatedAt = mt
 		}
 		return nil
 	})
+	if len(scan.DirNames) > 1 {
+		sort.Slice(scan.DirNames, func(i, j int) bool {
+			return strings.ToLower(scan.DirNames[i]) < strings.ToLower(scan.DirNames[j])
+		})
+	}
 	return scan, err
 }
 
@@ -884,6 +904,87 @@ func (m *OSDriverManager) DeletePackEntries(ctx context.Context, slug string, na
 		}
 		if err := os.RemoveAll(target); err != nil {
 			return OSDriverPackScan{}, err
+		}
+	}
+	return scanOSDriverDir(ctx, packDir, slug)
+}
+
+// RenamePackEntry renames a top-level subfolder inside /var/lib/omb/os-drivers/<slug>.
+// oldName may contain non-ASCII characters (for example, folders uploaded via SMB or ZIP),
+// while newName must satisfy ValidOSDriverSlug (strict ASCII [A-Za-z0-9._-]).
+func (m *OSDriverManager) RenamePackEntry(ctx context.Context, slug, oldName, newName string) (OSDriverPackScan, error) {
+	if err := ctx.Err(); err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	if !validOSDriverEntryName(oldName) {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+	if !ValidOSDriverSlug(newName) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	packDir := filepath.Join(m.root(), slug)
+	packInfo, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+
+	oldPath := filepath.Join(packDir, oldName)
+	oldInfo, err := os.Lstat(oldPath)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if oldInfo.Mode()&os.ModeSymlink != 0 {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+	if !oldInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverEntryNotDir
+	}
+	if oldName == newName {
+		return scanOSDriverDir(ctx, packDir, slug)
+	}
+
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	for _, de := range entries {
+		name := de.Name()
+		if name == oldName {
+			continue
+		}
+		if strings.EqualFold(name, newName) {
+			return OSDriverPackScan{}, ErrOSDriverEntryExists
+		}
+	}
+
+	newPath := filepath.Join(packDir, newName)
+	if strings.EqualFold(oldName, newName) {
+		tmpPath := filepath.Join(packDir, ".rename-"+randomHex(6))
+		if err := os.Rename(oldPath, tmpPath); err != nil {
+			return OSDriverPackScan{}, fmt.Errorf("stage folder rename: %w", err)
+		}
+		if err := os.Rename(tmpPath, newPath); err != nil {
+			_ = os.Rename(tmpPath, oldPath)
+			return OSDriverPackScan{}, fmt.Errorf("commit folder rename: %w", err)
+		}
+	} else {
+		if _, err := os.Lstat(newPath); err == nil {
+			return OSDriverPackScan{}, ErrOSDriverEntryExists
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return OSDriverPackScan{}, err
+		}
+		if err := os.Rename(oldPath, newPath); err != nil {
+			return OSDriverPackScan{}, fmt.Errorf("rename driver folder: %w", err)
 		}
 	}
 	return scanOSDriverDir(ctx, packDir, slug)

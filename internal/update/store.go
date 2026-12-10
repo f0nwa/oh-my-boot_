@@ -20,14 +20,32 @@ type Release struct {
 }
 
 type Status struct {
-	ID         string     `json:"id,omitempty"`
-	State      string     `json:"state"`
-	Phase      string     `json:"phase,omitempty"`
-	Reason     string     `json:"reason,omitempty"`
-	Detail     string     `json:"detail,omitempty"`
-	LogBytes   int64      `json:"log_bytes,omitempty"`
-	Release    Release    `json:"release"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	ID            string     `json:"id,omitempty"`
+	State         string     `json:"state"`
+	Phase         string     `json:"phase,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
+	Detail        string     `json:"detail,omitempty"`
+	LogBytes      int64      `json:"log_bytes,omitempty"`
+	DownloadDone  int64      `json:"download_done,omitempty"`
+	DownloadTotal int64      `json:"download_total,omitempty"`
+	Release       Release    `json:"release"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+}
+
+// OnlineCheckResult describes the outcome of checking GitHub Releases for an online update.
+type OnlineCheckResult struct {
+	State          string `json:"state"`
+	Repo           string `json:"repo,omitempty"`
+	Channel        string `json:"channel,omitempty"`
+	OSVersion      string `json:"os_version,omitempty"`
+	CurrentVersion string `json:"current_version,omitempty"`
+	TargetVersion  string `json:"target_version,omitempty"`
+	Tag            string `json:"tag,omitempty"`
+	ReleaseURL     string `json:"release_url,omitempty"`
+	PublishedAt    string `json:"published_at,omitempty"`
+	AssetName      string `json:"asset_name,omitempty"`
+	AssetSize      int64  `json:"asset_size,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 func loadStatus(dir string) (Status, error) {

@@ -31,7 +31,7 @@
   };
   const tr = (value) => document.documentElement.lang === 'en' ? english[value] || value : value;
   const storageKey = 'omb_ops_dismissed_v1';
-  const fragmentIDs = ['draftbar-region', 'now-draft-region', 'menu-changes-region', 'menu-version-info', 'menu-version-actions', 'menu-editor-region'];
+  const fragmentIDs = ['draftbar-region', 'menu-changes-region', 'menu-version-info', 'menu-version-actions', 'menu-editor-region'];
   const count = document.getElementById('ops-count');
   const triggerStatus = document.getElementById('ops-trigger-status');
   const summary = document.getElementById('ops-summary');

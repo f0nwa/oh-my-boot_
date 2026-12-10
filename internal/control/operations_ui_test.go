@@ -82,9 +82,12 @@ func TestOperationsHeaderRenderedWithMenuActions(t *testing.T) {
 	data.Info.Path = "/"
 	data.Now = &nowView{}
 	render(res, "now", data)
-	if !strings.Contains(res.Body.String(), `action="/menu/publish" data-ops-async-form="menu"`) ||
-		!strings.Contains(res.Body.String(), `class="draft-card is-publishing"`) {
-		t.Fatal("home draft publication state missing")
+	nowBody := res.Body.String()
+	if !strings.Contains(nowBody, `action="/menu/publish" data-ops-async-form="menu"`) ||
+		!strings.Contains(nowBody, `class="draftbar is-publishing"`) ||
+		strings.Contains(nowBody, `draft-card`) ||
+		strings.Contains(nowBody, `now-draft-region`) {
+		t.Fatal("home draftbar publication state missing or duplicate draft-card present")
 	}
 }
 

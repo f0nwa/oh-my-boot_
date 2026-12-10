@@ -49,6 +49,18 @@ func TestOSDriverManagerImportScanDelete(t *testing.T) {
 	if scan.Slug != "ThinkPad_T14" || scan.INFCount != 2 || scan.FileCount != 3 {
 		t.Fatalf("unexpected scan: %+v", scan)
 	}
+	if len(scan.DirNames) != 2 || scan.DirNames[0] != "Chipset" || scan.DirNames[1] != "WLAN" || scan.HasRootINF {
+		t.Fatalf("unexpected DirNames/HasRootINF: %+v", scan)
+	}
+	// Verify root INF detection.
+	if err := os.WriteFile(filepath.Join(root, "ThinkPad_T14", "root.inf"), []byte("[Version]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rescanned, err := mgr.Scan(context.Background())
+	if err != nil || len(rescanned) != 1 || !rescanned[0].HasRootINF {
+		t.Fatalf("expected HasRootINF=true after adding root.inf, got %+v (err=%v)", rescanned, err)
+	}
+	_ = os.Remove(filepath.Join(root, "ThinkPad_T14", "root.inf"))
 	// Verify single top-level folder was flattened.
 	if _, err := os.Stat(filepath.Join(root, "ThinkPad_T14", "Chipset", "chipset.inf")); err != nil {
 		t.Fatalf("expected flattened chipset.inf: %v", err)
@@ -424,5 +436,87 @@ func TestOSDriverManagerCP866ZIPAndNonASCIIInspect(t *testing.T) {
 	}
 	if !foundCyrillic {
 		t.Fatalf("expected Сеть entry in %+v", contents.Entries)
+	}
+}
+
+func TestOSDriverManagerRenamePackEntry(t *testing.T) {
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+	packDir := filepath.Join(root, "Latitude_5440")
+	if err := os.MkdirAll(filepath.Join(packDir, "Драйверы Wi-Fi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packDir, "Драйверы Wi-Fi", "wifi.inf"), []byte("[Version]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(packDir, "Chipset"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packDir, "Chipset", "chip.inf"), []byte("[Version]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packDir, "readme.txt"), []byte("info"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	// 1. Rename non-ASCII/space folder to clean ASCII.
+	scan, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "Драйверы Wi-Fi", "wlan")
+	if err != nil {
+		t.Fatalf("RenamePackEntry cyrillic->ascii failed: %v", err)
+	}
+	if scan.INFCount != 2 {
+		t.Fatalf("expected 2 INFs, got %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(packDir, "wlan", "wifi.inf")); err != nil {
+		t.Fatalf("expected renamed folder wlan/wifi.inf: %v", err)
+	}
+	contents, err := mgr.InspectPack(ctx, "Latitude_5440")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contents.NonASCIICount != 0 {
+		t.Fatalf("expected NonASCIICount=0 after rename, got %d", contents.NonASCIICount)
+	}
+
+	// 2. Case-only rename (wlan -> WLAN) must work on both case-sensitive and case-insensitive FS.
+	if _, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "wlan", "WLAN"); err != nil {
+		t.Fatalf("case-only rename failed: %v", err)
+	}
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundUpper := false
+	for _, de := range entries {
+		if de.Name() == "WLAN" {
+			foundUpper = true
+		}
+	}
+	if !foundUpper {
+		t.Fatalf("expected exact folder name WLAN after case-only rename")
+	}
+
+	// 3. Reject renaming a root file.
+	if _, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "readme.txt", "notes"); !errors.Is(err, ErrOSDriverEntryNotDir) {
+		t.Fatalf("expected ErrOSDriverEntryNotDir for file, got %v", err)
+	}
+
+	// 4. Reject collision (including case-insensitive collision).
+	if _, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "WLAN", "chipset"); !errors.Is(err, ErrOSDriverEntryExists) {
+		t.Fatalf("expected ErrOSDriverEntryExists for case-insensitive clash, got %v", err)
+	}
+
+	// 5. Reject non-ASCII / unsafe new names.
+	for _, bad := range []string{"Сеть", "with space", ".hidden", "../escape", ""} {
+		if _, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "WLAN", bad); !errors.Is(err, ErrInvalidOSDriverSlug) {
+			t.Fatalf("expected ErrInvalidOSDriverSlug for %q, got %v", bad, err)
+		}
+	}
+
+	// 6. Reject missing source folder.
+	if _, err := mgr.RenamePackEntry(ctx, "Latitude_5440", "Missing", "Other"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for missing folder, got %v", err)
 	}
 }

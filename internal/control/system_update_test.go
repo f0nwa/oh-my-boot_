@@ -60,7 +60,7 @@ func TestSystemUpdateRoutesAndDialog(t *testing.T) {
 	})}
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Username: "test", Role: "admin", Enabled: true, Language: langEN}}, updateClient: client}
 	page := libraryGet(t, s, "/system")
-	for _, marker := range []string{`id="omb-update-dialog"`, `id="omb-update-upload" disabled`, `id="omb-update-card-status" hidden`, `id="omb-update-console"`, `id="omb-update-log-toggle"`, `id="omb-update-log-copy"`, "Upload and verify", "Offline update", "Update console", "Collapse log", "Copy log"} {
+	for _, marker := range []string{`id="omb-update-dialog"`, `id="omb-update-tabs"`, `id="omb-update-check"`, `id="omb-update-upload" disabled`, `id="omb-update-card-status" hidden`, `id="omb-update-console"`, `id="omb-update-log-toggle"`, `id="omb-update-log-copy"`, "Upload and verify", "OMB update", "Check for updates", "From archive", "Update console", "Collapse log", "Copy log"} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("system page missing %s", marker)
 		}
@@ -107,5 +107,73 @@ func TestSystemUpdateLogEndpoint(t *testing.T) {
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != 200 || gotQuery != "offset=12" || !strings.Contains(w.Body.String(), `"next_offset":42`) {
 		t.Fatalf("unexpected response: code=%d query=%q body=%s", w.Code, gotQuery, w.Body.String())
+	}
+}
+
+func TestSystemUpdateOnlineCheckAndFetchEndpoints(t *testing.T) {
+	var calls []string
+	client := &http.Client{Transport: updateRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/check":
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(strings.NewReader(`{"state":"available","repo":"f0nwa/oh-my-boot_","tag":"v0.2.19","target_version":"0.2.19","asset_name":"omb-update-0.2.19-ubuntu24.04-amd64.tar.gz","asset_size":12345}`)),
+			}, nil
+		case "/fetch":
+			return &http.Response{
+				StatusCode: 202,
+				Body:       io.NopCloser(strings.NewReader(`{"id":"op2","state":"checking","phase":"downloading"}`)),
+			}, nil
+		default:
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"state":"idle"}`))}, nil
+		}
+	})}
+
+	// Non-admin or missing CSRF rejected.
+	for _, tc := range []struct {
+		role, csrf, path string
+		want             int
+	}{
+		{"operator", CSRFToken("test-token"), "/system/update/check", 403},
+		{"observer", CSRFToken("test-token"), "/system/update/fetch", 403},
+		{"admin", "", "/system/update/check", 403},
+		{"admin", "", "/system/update/fetch", 403},
+	} {
+		s := &Server{Store: authOnlyStore{user: User{ID: 1, Username: tc.role, Role: tc.role, Enabled: true}}, updateClient: client}
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(`{"tag":"v0.2.19"}`))
+		r.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+		r.Header.Set("X-CSRF-Token", tc.csrf)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s %s: got %d, want %d", tc.role, tc.path, w.Code, tc.want)
+		}
+	}
+
+	s := &Server{Store: authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Enabled: true}}, updateClient: client}
+
+	// Admin POST /system/update/check
+	rCheck := httptest.NewRequest("POST", "/system/update/check", nil)
+	rCheck.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	rCheck.Header.Set("X-CSRF-Token", CSRFToken("test-token"))
+	wCheck := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wCheck, rCheck)
+	if wCheck.Code != 200 || !strings.Contains(wCheck.Body.String(), `"tag":"v0.2.19"`) {
+		t.Fatalf("check response: %d %s", wCheck.Code, wCheck.Body.String())
+	}
+
+	// Admin POST /system/update/fetch
+	rFetch := httptest.NewRequest("POST", "/system/update/fetch", strings.NewReader(`{"tag":"v0.2.19"}`))
+	rFetch.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	rFetch.Header.Set("X-CSRF-Token", CSRFToken("test-token"))
+	rFetch.Header.Set("Content-Type", "application/json")
+	wFetch := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wFetch, rFetch)
+	if wFetch.Code != 202 || !strings.Contains(wFetch.Body.String(), `"phase":"downloading"`) {
+		t.Fatalf("fetch response: %d %s", wFetch.Code, wFetch.Body.String())
+	}
+	if !strings.Contains(strings.Join(calls, ","), "POST /check") || !strings.Contains(strings.Join(calls, ","), "POST /fetch") {
+		t.Fatalf("unexpected calls: %v", calls)
 	}
 }

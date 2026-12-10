@@ -21,6 +21,8 @@ import (
 const (
 	updateUploadRoute  = "POST /system/update/upload"
 	updateInstallRoute = "POST /system/update/install"
+	updateCheckRoute   = "POST /system/update/check"
+	updateFetchRoute   = "POST /system/update/fetch"
 	updateIDBodyLimit  = 1024
 )
 
@@ -183,6 +185,64 @@ func (s *Server) systemUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "update:install", "requested", updateAuditDetail(status))
 	status, code = s.callUpdate(ctx, http.MethodPost, "/install", "application/json", bytes.NewReader(payload), int64(len(payload)))
+	if code == http.StatusAccepted {
+		s.ops().NotifyExternal()
+	}
+	writeUpdateResponse(w, status, code)
+}
+
+func (s *Server) systemUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	unavailable := update.OnlineCheckResult{State: "unreachable", Error: "service_unavailable"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://omb-update/check", nil)
+	if err != nil {
+		writeOnlineCheckResponse(w, unavailable, http.StatusServiceUnavailable)
+		return
+	}
+	client := s.updateClient
+	if client == nil {
+		client = defaultUpdateClient
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		writeOnlineCheckResponse(w, unavailable, http.StatusServiceUnavailable)
+		return
+	}
+	defer res.Body.Close()
+	var out update.OnlineCheckResult
+	if err := json.NewDecoder(io.LimitReader(res.Body, 32<<10)).Decode(&out); err != nil || out.State == "" {
+		writeOnlineCheckResponse(w, unavailable, http.StatusServiceUnavailable)
+		return
+	}
+	detail := out.Repo
+	if out.Tag != "" {
+		detail = fmt.Sprintf("%s (%s)", out.Repo, out.Tag)
+	}
+	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "update:check", out.State, detail)
+	writeOnlineCheckResponse(w, out, res.StatusCode)
+}
+
+func writeOnlineCheckResponse(w http.ResponseWriter, result update.OnlineCheckResult, code int) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (s *Server) systemUpdateFetch(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	payload, err := io.ReadAll(r.Body)
+	var request struct {
+		Tag string `json:"tag"`
+	}
+	if err != nil || json.Unmarshal(payload, &request) != nil || strings.TrimSpace(request.Tag) == "" {
+		writeUpdateResponse(w, update.Status{State: "rejected", Reason: "invalid_request"}, http.StatusBadRequest)
+		return
+	}
+	_ = s.Store.Audit(ctx, requestInfo(r).User.ID, "update:fetch", "requested", strings.TrimSpace(request.Tag))
+	status, code := s.callUpdate(ctx, http.MethodPost, "/fetch", "application/json", bytes.NewReader(payload), int64(len(payload)))
 	if code == http.StatusAccepted {
 		s.ops().NotifyExternal()
 	}

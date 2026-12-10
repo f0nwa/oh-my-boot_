@@ -3,7 +3,7 @@ package control
 // English text of the answer file editor. It is kept apart from i18n.go
 // because the editor alone brings several hundred strings.
 var editorMessages = map[string]string{
-	"+ ещё строка":           "+ another row",
+	"Ещё строка":             "Add row",
 	"Правка файла ответов":   "Edit answer file",
 	"Редактор файла ответов": "Answer file editor",
 	"Собирает autounattend.xml. В меню ничего не попадает само: сохранённый файл выбирают в новой загрузке.": "Builds autounattend.xml. Nothing goes into the menu by itself: pick the saved file in a new installation.",

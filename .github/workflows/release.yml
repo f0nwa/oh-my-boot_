@@ -204,7 +204,7 @@ jobs:
           fi
           cp "$WORK_DIR/ubuntu24.04/apt-repo/$DEB" "$WORK_DIR/ubuntu24.04/SHA256SUMS" dist-release/
           if $SIGNED_ARCHIVES; then
-            (cd dist-release && sha256sum omb-install-*.tar.gz >> SHA256SUMS)
+            (cd dist-release && sha256sum omb-install-*.tar.gz omb-update-*.tar.gz >> SHA256SUMS)
           fi
           (cd dist-release && sha256sum -c SHA256SUMS)
           if $SIGNED_ARCHIVES; then

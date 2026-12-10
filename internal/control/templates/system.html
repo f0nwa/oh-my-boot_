@@ -11,7 +11,7 @@
     <dt>{{t "Репозиторий"}}</dt><dd class="mono"><a class="release-repo-link" href="{{.Info.Release.RepoURL}}" target="_blank" rel="noopener noreferrer">{{.Info.Release.SourceRepo}}</a></dd>
   </dl>
   <div class="release-links">
-    {{if .SystemUpdateEnabled}}<button type="button" class="btn btn-primary" id="omb-update-open">{{t "Загрузить обновление…"}}</button>{{end}}
+    {{if .SystemUpdateEnabled}}<button type="button" class="btn btn-primary" id="omb-update-open">{{t "Обновить…"}}</button>{{end}}
     <a class="btn" href="{{.Info.Release.ReleasesURL}}" target="_blank" rel="noopener noreferrer">{{t "Все выпуски"}}</a>
   </div>
   {{if .SystemUpdateEnabled}}<p class="hint release-update-status" id="omb-update-card-status" hidden></p>{{end}}

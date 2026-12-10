@@ -17,6 +17,7 @@ import (
 // autounattend.xml.
 const WindowsInstallReportScript = `param([string]$Url)
 $ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
 $u = @(Get-PnpDevice -PresentOnly -EA 0 | Where-Object { $_.Status -match 'Err|Unk' } | Select-Object -First 64 FriendlyName,Class,Status,InstanceId)
 $d = @(Get-CimInstance Win32_PnPSignedDriver -EA 0 | Where-Object { $_.InfName -like 'oem*.inf' } | Select-Object -First 200 InfName,DeviceName,DeviceClass,DriverProviderName,DriverVersion)
 $f = Join-Path $env:WINDIR 'Panther\setuperr.log'

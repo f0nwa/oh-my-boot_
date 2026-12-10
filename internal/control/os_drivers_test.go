@@ -3,10 +3,13 @@ package control
 import (
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"omb/internal/agent"
 )
 
 func TestWindowsManualInstallWithOSDriversUsesMinimalAnswerXML(t *testing.T) {
@@ -72,6 +75,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Title:      "Общие драйверы (_common)",
 			SourceKind: "fs",
 			IsCommon:   true,
+			Enabled:    true,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -81,6 +85,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Title:         "Dell Latitude 5440",
 			Description:   "Чипсет и сеть",
 			SourceKind:    "web",
+			Enabled:       true,
 			ModelPatterns: []string{"Latitude 5440", "0B8A*"},
 			INFCount:      34,
 			FileCount:     742,
@@ -93,6 +98,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Slug:       "HP_Unused",
 			Title:      "HP Unused",
 			SourceKind: "web",
+			Enabled:    true,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -202,6 +208,7 @@ func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
 		Title:         "Lenovo E14 intel",
 		Description:   "Чипсет и Wi-Fi",
 		SourceKind:    "fs",
+		Enabled:       true,
 		ModelPatterns: []string{"*Lenovo E14 intel*"},
 		INFCount:      88,
 		FileCount:     1918,
@@ -309,5 +316,346 @@ func TestResourceAuthorsTracksOSDriverPackEdits(t *testing.T) {
 	cloned := a.clone()
 	if got := cloned.OSDriverPackEdited[5]; got.Actor != "ivanov" || !got.At.Equal(t3) {
 		t.Fatalf("clone did not preserve OSDriverPackEdited: got %+v", got)
+	}
+}
+
+func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {
+	recWithPacks := httptest.NewRecorder()
+	render(recWithPacks, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{{ID: 1, Slug: "qemu", Title: "qemu", Enabled: true}},
+	})
+	if !strings.Contains(recWithPacks.Body.String(), `id="os-driver-upload-submit" disabled>Загрузить в пакет</button>`) {
+		t.Fatalf("expected #os-driver-upload-submit to be disabled when existing pack tab is active")
+	}
+
+	recEmpty := httptest.NewRecorder()
+	render(recEmpty, "drivers", pageData{
+		Info:      requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab: "os",
+	})
+	if !strings.Contains(recEmpty.Body.String(), `id="os-driver-upload-submit" disabled>Создать пакет</button>`) {
+		t.Fatalf("expected #os-driver-upload-submit to be disabled when new pack slug is empty")
+	}
+
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/1"},
+		OSDriverPack: OSDriverPack{ID: 1, Slug: "qemu", Title: "qemu", Enabled: true},
+	})
+	if !strings.Contains(recPack.Body.String(), `id="os-add-submit" disabled>Загрузить в пакет</button>`) {
+		t.Fatalf("expected #os-add-submit to be disabled initially")
+	}
+}
+
+func TestOSDriversScriptEnablesUploadSubmitOnlyAfterFileSelected(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(id, extra) {
+  const listeners = Object.create(null);
+  const el = Object.assign({
+    id,
+    hidden: false,
+    disabled: false,
+    checked: false,
+    value: '',
+    textContent: '',
+    innerHTML: '',
+    files: [],
+    dataset: {},
+    style: {},
+    parentNode: null,
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {},
+    appendChild() {},
+    moveBefore(node) { node.parentNode = this; },
+    insertBefore(node) { node.parentNode = this; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+  }, extra || {});
+  return el;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl(id, extra); byId[id] = e; return e; }
+
+// Upload dialog elements (/drivers?tab=os)
+const uploadDialog = reg('os-driver-upload-dialog');
+const openUploadBtn = reg('os-driver-open-upload');
+const uploadForm = reg('os-driver-upload-form', {
+  dataset: {
+    defaultTab: 'existing',
+    txtSubmitExisting: 'Загрузить в пакет',
+    txtSubmitNew: 'Создать пакет',
+    txtSubmitNewFiles: 'Создать и загрузить',
+  }
+});
+const tabExisting = makeEl('tab-existing', { dataset: { osUploadTab: 'existing' } });
+const tabNew = makeEl('tab-new', { dataset: { osUploadTab: 'new' } });
+reg('os-upload-pane-existing');
+reg('os-upload-pane-new', { hidden: true });
+const existingSourceSlot = reg('os-existing-source-slot');
+const newSourceSlot = reg('os-new-source-slot');
+const uploadSourceBox = reg('os-upload-source-box', { parentNode: existingSourceSlot });
+const newFilesHint = reg('os-new-files-hint', { hidden: true });
+reg('os-existing-pack', { value: '1' });
+reg('os-existing-subdir-wrap');
+const existingSubdirInput = reg('os-existing-subdir');
+const newTitleInput = reg('os-driver-title');
+const newSlugInput = reg('os-driver-slug');
+const newCommonCheck = reg('os-driver-common');
+reg('os-driver-patterns-wrap');
+const zipRadio = reg('os-driver-kind-zip', { checked: true });
+const folderRadio = reg('os-driver-kind-folder', { checked: false });
+reg('os-driver-zip-wrap');
+reg('os-driver-folder-wrap', { hidden: true });
+const zipInput = reg('os-driver-zip-file');
+const folderInput = reg('os-driver-folder-files');
+reg('os-driver-zip-preview', { hidden: true });
+reg('os-driver-upload-progress', { hidden: true });
+reg('os-driver-upload-error', { hidden: true });
+const uploadSubmit = reg('os-driver-upload-submit', { disabled: true });
+
+// Add dialog elements (/drivers/os/{id})
+reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: 'qemu' } });
+const addDialog = reg('os-driver-add-dialog');
+const openAddBtn = reg('os-pack-open-add');
+reg('os-driver-add-form', { dataset: { packId: '1' } });
+const addZipRadio = reg('os-add-kind-zip', { checked: true });
+const addFolderRadio = reg('os-add-kind-folder', { checked: false });
+reg('os-add-zip-wrap');
+reg('os-add-folder-wrap', { hidden: true });
+const addZipInput = reg('os-add-zip-file');
+const addFolderInput = reg('os-add-folder-files');
+reg('os-add-zip-preview', { hidden: true });
+reg('os-add-subdir-wrap');
+reg('os-add-subdir');
+reg('os-add-progress', { hidden: true });
+reg('os-add-error', { hidden: true });
+const addSubmit = reg('os-add-submit', { disabled: true });
+
+const sandbox = {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: (sel) => sel === '[data-os-upload-tab]' ? [tabExisting, tabNew] : [],
+    createElement: () => makeEl('el'),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener() {},
+  },
+  window: { location: { href: '' } },
+  fetch: () => new Promise(() => {}),
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
+
+// 1. Upload dialog: existing tab starts disabled, even after opening.
+openUploadBtn.dispatch('click');
+assert.strictEqual(uploadSubmit.disabled, true, 'existing tab must stay disabled without files');
+assert.strictEqual(uploadSourceBox.parentNode, existingSourceSlot);
+assert.strictEqual(newFilesHint.hidden, true);
+
+// Selecting a ZIP on existing tab enables button and fills subdir + preserves file when switching to new tab.
+zipInput.files = [{ name: 'virtio.zip' }];
+zipInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, false, 'selecting ZIP must enable submit');
+assert.strictEqual(existingSubdirInput.value, 'virtio');
+
+// Operator realizes they wanted "New pack" and switches tab: chosen ZIP and auto-filled slug stay intact.
+tabNew.dispatch('click');
+assert.strictEqual(uploadSourceBox.parentNode, newSourceSlot, 'source box must move to new tab slot');
+assert.strictEqual(newFilesHint.hidden, false);
+assert.strictEqual(zipInput.files.length, 1, 'selected ZIP must be preserved across tabs');
+assert.strictEqual(newSlugInput.value, 'virtio', 'slug must be auto-filled from preserved ZIP');
+assert.strictEqual(uploadSubmit.textContent, 'Создать и загрузить');
+assert.strictEqual(uploadSubmit.disabled, false, 'new tab submit must stay enabled with preserved ZIP');
+
+// Switching to folder mode (no folder selected) keeps new tab enabled if slug is filled, switches label.
+zipRadio.checked = false;
+folderRadio.checked = true;
+folderRadio.dispatch('change');
+assert.strictEqual(uploadSubmit.textContent, 'Создать пакет');
+assert.strictEqual(uploadSubmit.disabled, false);
+
+// Clearing slug disables new tab submit; typing title re-enables it.
+newSlugInput.value = '   ';
+newSlugInput.dispatch('input');
+assert.strictEqual(uploadSubmit.disabled, true, 'blank slug must disable submit');
+newTitleInput.value = 'Dell Latitude 5440';
+newTitleInput.dispatch('input');
+assert.strictEqual(newSlugInput.value, 'Dell_Latitude_5440');
+assert.strictEqual(uploadSubmit.disabled, false, 'auto-filled slug from title must enable submit');
+
+// Checking _common auto-fills _common slug and enables submit.
+newSlugInput.value = '';
+newSlugInput.dispatch('input');
+newCommonCheck.checked = true;
+newCommonCheck.dispatch('change');
+assert.strictEqual(newSlugInput.value, '_common');
+assert.strictEqual(uploadSubmit.disabled, false, '_common checkbox must enable submit');
+
+// Selecting folder on new tab and switching back to existing tab preserves folder & enables submit.
+existingSubdirInput.value = '';
+folderInput.files = [{ name: 'net.inf', webkitRelativePath: 'WLAN/net.inf' }];
+folderInput.dispatch('change');
+tabExisting.dispatch('click');
+assert.strictEqual(uploadSourceBox.parentNode, existingSourceSlot, 'source box must move back to existing slot');
+assert.strictEqual(newFilesHint.hidden, true);
+assert.strictEqual(folderInput.files.length, 1, 'selected folder must be preserved back to existing tab');
+assert.strictEqual(existingSubdirInput.value, 'WLAN', 'subdir must be auto-filled from preserved folder');
+assert.strictEqual(uploadSubmit.textContent, 'Загрузить в пакет');
+assert.strictEqual(uploadSubmit.disabled, false, 'existing tab must be enabled with preserved folder');
+
+// Clearing folder disables existing tab submit.
+folderInput.files = [];
+folderInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, true, 'clearing folder must disable submit');
+
+// 2. Add dialog on pack page: starts disabled, enables after file selected, resets on reopen.
+openAddBtn.dispatch('click');
+assert.strictEqual(addSubmit.disabled, true, 'add dialog must be disabled on open');
+
+addZipInput.files = [{ name: 'gpu.zip' }];
+addZipInput.dispatch('change');
+assert.strictEqual(addSubmit.disabled, false, 'selecting ZIP in add dialog must enable submit');
+
+addZipRadio.checked = false;
+addFolderRadio.checked = true;
+addFolderRadio.dispatch('change');
+assert.strictEqual(addSubmit.disabled, true, 'switching to empty folder in add dialog must disable submit');
+
+addFolderInput.files = [{ name: 'a.inf', webkitRelativePath: 'GPU/a.inf' }];
+addFolderInput.dispatch('change');
+assert.strictEqual(addSubmit.disabled, false, 'selecting folder in add dialog must enable submit');
+
+// Reopening add dialog clears inputs and disables submit.
+addZipInput.files = [];
+addFolderInput.files = [];
+openAddBtn.dispatch('click');
+assert.strictEqual(addSubmit.disabled, true, 'reopening add dialog must disable submit');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestOSDriverDisabledEntriesHelpers(t *testing.T) {
+	got := toggleDisabledEntry(nil, "WiFi", false)
+	if !isOSDriverEntryDisabled(got, "wifi") {
+		t.Fatalf("expected wifi to be disabled, got %v", got)
+	}
+	got = toggleDisabledEntry(got, "Video", false)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 disabled entries, got %v", got)
+	}
+	renamed, changed := renameDisabledEntry(got, "wifi", "WLAN")
+	if !changed || !isOSDriverEntryDisabled(renamed, "WLAN") || isOSDriverEntryDisabled(renamed, "WiFi") {
+		t.Fatalf("unexpected rename result: %v (changed=%v)", renamed, changed)
+	}
+	pruned, pChanged := pruneDisabledEntries(renamed, []string{"Chipset", "WLAN"})
+	if !pChanged || len(pruned) != 1 || pruned[0] != "WLAN" {
+		t.Fatalf("unexpected prune result: %v (changed=%v)", pruned, pChanged)
+	}
+	enabledBack := toggleDisabledEntry(pruned, "wlan", true)
+	if len(enabledBack) != 0 {
+		t.Fatalf("expected empty disabled entries after re-enable, got %v", enabledBack)
+	}
+}
+
+func TestDecorateOSDriverContentsAndToggleUI(t *testing.T) {
+	pack := OSDriverPack{
+		ID:              9,
+		Slug:            "t14",
+		Title:           "ThinkPad T14",
+		SourceKind:      "web",
+		Enabled:         false,
+		DisabledEntries: []string{"video"},
+		INFCount:        6,
+		FileCount:       20,
+		SizeBytes:       1024 * 1024,
+	}
+	raw := agent.OSDriverPackContents{
+		Slug:      "t14",
+		INFCount:  6,
+		FileCount: 20,
+		SizeBytes: 1024 * 1024,
+		Entries: []agent.OSDriverPackEntry{
+			{Name: "chipset", Kind: "dir", INFCount: 2, FileCount: 8},
+			{Name: "video", Kind: "dir", INFCount: 3, FileCount: 10},
+			{Name: "root.inf", Kind: "file", INFCount: 1, FileCount: 1},
+		},
+	}
+	dec := decorateOSDriverContents(pack, raw)
+	if dec.PackEnabled || dec.TotalDirs != 2 || dec.ActiveDirs != 1 {
+		t.Fatalf("unexpected decorated summary: %+v", dec)
+	}
+	if dec.Entries[0].Disabled || !dec.Entries[1].Disabled || dec.Entries[2].Disabled {
+		t.Fatalf("unexpected entry disabled flags: %+v", dec.Entries)
+	}
+
+	// Table view (Variant 1A): disabled row, chip, toggle item in menu, bulk Enable/Disable buttons.
+	recTable := httptest.NewRecorder()
+	render(recTable, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{pack},
+		OSDriverUsage: buildOSDriverPackUsage([]OSDriverPack{pack}, []Installation{{ID: 1, Title: "Win11", OSDriversMode: OSDriversModeAuto}}),
+	})
+	tableHTML := recTable.Body.String()
+	for _, want := range []string{
+		`class="is-disabled-row"`,
+		`Отключён`,
+		`1 откл.`,
+		`action="/drivers/os/9/toggle"`,
+		`Включить пакет`,
+		`id="os-driver-packs-enable-form"`,
+		`id="os-driver-packs-disable-form"`,
+	} {
+		if !strings.Contains(tableHTML, want) {
+			t.Fatalf("drivers table missing %q", want)
+		}
+	}
+
+	// Pack page (Variant 2A): header switch + disabled banner for operator, hidden switch for observer.
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 2, Username: "op", Role: "operator", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/9"},
+		OSDriverPack: pack,
+	})
+	packHTML := recPack.Body.String()
+	for _, want := range []string{
+		`id="os-pack-toggle-input"`,
+		`id="os-pack-disabled-banner"`,
+		`id="os-pack-reenable-btn"`,
+		`data-can-toggle="1"`,
+		`id="os-contents-active-badge"`,
+	} {
+		if !strings.Contains(packHTML, want) {
+			t.Fatalf("os_driver_pack page missing %q", want)
+		}
+	}
+
+	recObs := httptest.NewRecorder()
+	render(recObs, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 3, Username: "obs", Role: "observer", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/9"},
+		OSDriverPack: pack,
+	})
+	obsHTML := recObs.Body.String()
+	if strings.Contains(obsHTML, `id="os-pack-toggle-input"`) || !strings.Contains(obsHTML, `data-can-toggle="0"`) {
+		t.Fatalf("observer must not get interactive toggle controls on os_driver_pack")
 	}
 }

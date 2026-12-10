@@ -265,6 +265,25 @@
   const byID = (name) => document.getElementById("omb-update-" + name);
   const trigger = byID("open");
   const openLabel = trigger.textContent;
+  const tabsBar = byID("tabs");
+  const tabOnline = byID("tab-online");
+  const tabArchive = byID("tab-archive");
+  const onlinePane = byID("online-pane");
+  const onlineIdle = byID("online-idle");
+  const onlineRelease = byID("online-release");
+  const onlineVer = byID("online-ver");
+  const onlineMeta = byID("online-meta");
+  const onlineLink = byID("online-link");
+  const onlineMsg = byID("online-msg");
+  const onlineSigHint = byID("online-sig-hint");
+  const onlineShowLastBtn = byID("online-show-last");
+  const goArchiveBtn = byID("go-archive");
+  const checkBtn = byID("check");
+  const fetchBtn = byID("fetch");
+  const progressBox = byID("progress");
+  const progressLabel = byID("progress-label");
+  const progressMeta = byID("progress-meta");
+  const progressFill = byID("progress-fill");
   const form = byID("form");
   const file = byID("file");
   const upload = byID("upload");
@@ -281,6 +300,9 @@
   const showLastBtn = byID("show-last");
   const csrf = form.elements.csrf.value;
   let state = { state: "idle" };
+  let activeTab = "online";
+  let onlineChecking = false;
+  let onlineResult = null;
   let pending = false;
   let polling = false;
   let choosing = false;
@@ -295,17 +317,30 @@
   let showLastLog = false;
   let reconnectLine = null;
   let pollTimer = null;
-  const rejectionReasons = ["invalid_archive", "verification_failed", "too_large"];
+  const rejectionReasons = ["invalid_archive", "verification_failed", "download_failed", "too_large"];
   const maxArchiveBytes = 1024 ** 3;
 
   function label(key) {
     return dialog.getAttribute("data-" + key.replaceAll("_", "-"));
   }
 
+  function formatMiB(bytes) {
+    if (!bytes || bytes <= 0) return "";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  function formatISODate(raw) {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + "." + d.getFullYear();
+  }
+
   function changeMessage(out, reconnecting) {
     let text = label(out.state) || label("unavailable");
     if (out.state === "rejected" && rejectionReasons.includes(out.reason)) text = label(out.reason);
-    if (out.state === "installing" && out.phase) text = label(out.phase) || text;
+    if ((out.state === "installing" || out.state === "checking") && out.phase) text = label(out.phase) || text;
     if (reconnecting) text = label("reconnect");
     else if (out.detail && ["failed", "rolled_back", "rejected", "recovery_required"].includes(out.state)) {
       text = text + " " + out.detail;
@@ -471,6 +506,94 @@
     pollTimer = window.setTimeout(refresh, interval);
   }
 
+  function setTab(nextTab) {
+    activeTab = nextTab === "archive" ? "archive" : "online";
+    if (tabOnline) {
+      tabOnline.classList.toggle("is-active", activeTab === "online");
+      tabOnline.setAttribute("aria-selected", activeTab === "online" ? "true" : "false");
+    }
+    if (tabArchive) {
+      tabArchive.classList.toggle("is-active", activeTab === "archive");
+      tabArchive.setAttribute("aria-selected", activeTab === "archive" ? "true" : "false");
+    }
+  }
+
+  function renderOnlinePane(hiddenAll, hasLog, showConsole) {
+    if (!onlinePane) return;
+    onlinePane.hidden = hiddenAll || activeTab !== "online";
+    if (onlinePane.hidden) return;
+
+    const r = onlineResult;
+    const isAvailable = Boolean(r && r.state === "available");
+    const isUpToDate = Boolean(r && r.state === "up_to_date");
+    const isNoAsset = Boolean(r && r.state === "no_asset");
+    const isUnreachable = Boolean(r && r.state === "unreachable");
+
+    if (onlineIdle) onlineIdle.hidden = onlineChecking || isAvailable || isUpToDate || isNoAsset || isUnreachable;
+    if (onlineRelease) onlineRelease.hidden = !isAvailable || onlineChecking;
+    if (onlineSigHint) onlineSigHint.hidden = !isAvailable || onlineChecking;
+
+    if (isAvailable && onlineVer && onlineMeta && onlineLink) {
+      const curDisp = r.current_version ? displayVersion(r.current_version) : displayVersion(dialog.dataset.version || "");
+      const tgtDisp = r.tag || (r.target_version ? displayVersion(r.target_version) : "");
+      onlineVer.textContent = curDisp + " → " + tgtDisp;
+      const parts = [];
+      if (r.asset_name) parts.push((label("online-archive-label") || "Archive") + ": " + r.asset_name);
+      if (r.asset_size) parts.push((label("online-size-label") || "Size") + ": " + formatMiB(r.asset_size));
+      const dt = formatISODate(r.published_at);
+      if (dt) parts.push((label("online-date-label") || "Published") + ": " + dt);
+      onlineMeta.textContent = parts.join(" · ");
+      if (r.release_url) {
+        onlineLink.href = r.release_url;
+        onlineLink.hidden = false;
+      } else {
+        onlineLink.hidden = true;
+      }
+    }
+
+    if (onlineMsg) {
+      if (onlineChecking) {
+        onlineMsg.hidden = false;
+        onlineMsg.dataset.tone = "";
+        onlineMsg.textContent = label("online-checking") || "";
+      } else if (isUpToDate) {
+        onlineMsg.hidden = false;
+        onlineMsg.dataset.tone = "ok";
+        onlineMsg.textContent = (label("online-up-to-date") || "") + (r.current_version ? " (" + displayVersion(r.current_version) + ")" : "");
+      } else if (isNoAsset) {
+        onlineMsg.hidden = false;
+        onlineMsg.dataset.tone = "error";
+        onlineMsg.textContent = (label("online-no-asset") || "") + (r.os_version ? " (Ubuntu " + r.os_version + ")" : "");
+      } else if (isUnreachable) {
+        onlineMsg.hidden = false;
+        onlineMsg.dataset.tone = "error";
+        onlineMsg.textContent = label("online-unreachable") || "";
+      } else {
+        onlineMsg.hidden = true;
+        onlineMsg.textContent = "";
+      }
+    }
+
+    if (checkBtn) {
+      checkBtn.disabled = pending || onlineChecking;
+      checkBtn.className = isAvailable || isNoAsset || isUnreachable ? "btn" : "btn btn-primary";
+      checkBtn.textContent = onlineChecking
+        ? (label("online-checking-btn") || "…")
+        : (r ? (label("online-recheck-btn") || label("online-check-btn")) : label("online-check-btn"));
+    }
+    if (fetchBtn) {
+      fetchBtn.hidden = !isAvailable || onlineChecking;
+      fetchBtn.disabled = pending || onlineChecking;
+    }
+    if (goArchiveBtn) {
+      goArchiveBtn.hidden = onlineChecking || (!isNoAsset && !isUnreachable);
+      goArchiveBtn.className = isNoAsset || isUnreachable ? "btn btn-primary" : "btn";
+    }
+    if (onlineShowLastBtn) {
+      onlineShowLastBtn.hidden = onlineChecking || showConsole || !hasLog;
+    }
+  }
+
   function render(reconnecting = false) {
     const installing = state.state === "installing";
     const active = state.state === "checking" || installing;
@@ -484,9 +607,17 @@
     const autoConsole = active || ready || recover || completed ||
       ["rejected", "failed", "rolled_back"].includes(state.state);
     const showConsole = Boolean(consoleBox) && ((autoConsole && (active || hasLog)) || (showLastLog && hasLog));
+    const hideInputs = active || ready || recover || completed;
 
-    cardStatus.hidden = state.state === "idle" || state.state === "installed";
-    if (!cardStatus.hidden && cardStatus.textContent !== message) cardStatus.textContent = message;
+    const showAvailableCard = state.state === "idle" && onlineResult && onlineResult.state === "available" && onlineResult.tag;
+    cardStatus.hidden = !showAvailableCard && (state.state === "idle" || state.state === "installed");
+    if (!cardStatus.hidden) {
+      const cardText = showAvailableCard
+        ? (label("online-card-available") || "") + " " + onlineResult.tag
+        : message;
+      if (cardStatus.textContent !== cardText) cardStatus.textContent = cardText;
+    }
+
     if (status.textContent !== message) status.textContent = message;
     status.dataset.tone = ["installed", "ready"].includes(state.state) ? "ok"
       : ["rejected", "failed", "rolled_back", "recovery_required", "unavailable"].includes(state.state) ? "error"
@@ -494,12 +625,31 @@
     status.hidden = state.state === "idle" || state.state === "installed" && !completed ||
       choosing && state.state === "ready";
     trigger.textContent = active || ready || recover ? label("open-update") : openLabel;
-    form.hidden = active || ready || recover || completed;
+
+    if (tabsBar) tabsBar.hidden = hideInputs;
+    setTab(activeTab);
+    renderOnlinePane(hideInputs, hasLog, showConsole);
+
+    form.hidden = hideInputs || activeTab !== "archive";
     upload.disabled = pending || file.files.length === 0;
     confirm.hidden = !ready;
     install.disabled = pending || !ready;
     byID("background").hidden = !installing;
     byID("recovery").hidden = !recover;
+
+    if (progressBox && progressFill && progressLabel && progressMeta) {
+      const downloading = state.state === "checking" && state.phase === "downloading" && (state.download_total || 0) > 0;
+      progressBox.hidden = !downloading;
+      if (downloading) {
+        const done = state.download_done || 0;
+        const total = state.download_total || 1;
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        progressLabel.textContent = label("downloading") || "";
+        progressMeta.textContent = formatMiB(done) + " / " + formatMiB(total) + " · " + pct + "%";
+        progressFill.style.width = pct + "%";
+      }
+    }
+
     if (consoleBox) {
       consoleBox.hidden = !showConsole;
       dialog.classList.toggle("has-console", showConsole);
@@ -575,7 +725,7 @@
     const prior = state;
     generation++;
     pending = true;
-    if (path === "/system/update/upload") {
+    if (path === "/system/update/upload" || path === "/system/update/fetch") {
       resetLogView();
       logCollapsed = false;
       showLastLog = false;
@@ -594,7 +744,7 @@
       if (state.state === "unavailable" && prior.state === "ready") state = prior;
       render();
       if (dialog.open) fetchLog();
-      if (state.state === "installing") refresh();
+      if (state.state === "installing" || state.state === "checking") refresh();
       else schedulePoll();
     }
   }
@@ -653,6 +803,61 @@
       fetchLog();
     });
   }
+  if (onlineShowLastBtn) {
+    onlineShowLastBtn.addEventListener("click", () => {
+      showLastLog = true;
+      logCollapsed = false;
+      render();
+      fetchLog();
+    });
+  }
+  if (tabOnline) {
+    tabOnline.addEventListener("click", () => {
+      setTab("online");
+      render();
+    });
+  }
+  if (tabArchive) {
+    tabArchive.addEventListener("click", () => {
+      setTab("archive");
+      render();
+    });
+  }
+  if (goArchiveBtn) {
+    goArchiveBtn.addEventListener("click", () => {
+      setTab("archive");
+      render();
+      file.focus();
+    });
+  }
+  if (checkBtn) {
+    checkBtn.addEventListener("click", async () => {
+      if (onlineChecking || pending) return;
+      onlineChecking = true;
+      render();
+      try {
+        const res = await fetch("/system/update/check", {
+          method: "POST",
+          headers: { Accept: "application/json", "X-CSRF-Token": csrf },
+          redirect: "error"
+        });
+        const data = await res.json();
+        onlineResult = data && typeof data.state === "string" ? data : { state: "unreachable" };
+      } catch {
+        onlineResult = { state: "unreachable" };
+      } finally {
+        onlineChecking = false;
+        render();
+      }
+    });
+  }
+  if (fetchBtn) {
+    fetchBtn.addEventListener("click", () => {
+      if (!onlineResult || !onlineResult.tag || pending || onlineChecking) return;
+      submit("/system/update/fetch", JSON.stringify({ tag: onlineResult.tag }), "application/json", "checking");
+      byID("title").focus();
+    });
+  }
   file.addEventListener("change", () => {
     file.setCustomValidity("");
     render();
@@ -677,6 +882,7 @@
   });
   byID("replace").addEventListener("click", () => {
     choosing = true;
+    setTab("archive");
     form.reset();
     render();
     file.focus();

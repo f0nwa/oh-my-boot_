@@ -372,22 +372,24 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			}
 		}
 		rawMAC := r.URL.Query().Get("mac")
-		slugs := publisher.OSDrivers().ResolveForClient(instID, rawMAC, r.RemoteAddr)
+		targets := publisher.OSDrivers().ResolveTargetsForClient(instID, rawMAC, r.RemoteAddr)
+		labels := OSDriverTargetLabels(targets)
 		var body []byte
-		if len(slugs) > 0 {
-			body = injectWindowsOSDriverPaths(nil, WinPEOSDriverPaths(slugs))
-		} else {
+		if len(targets) > 0 {
+			body = injectWindowsOSDriverTargets(nil, targets)
+		}
+		if len(body) == 0 {
 			body = []byte("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<unattend xmlns=\"urn:schemas-microsoft-com:unattend\"/>\n")
 		}
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		sw := &statusWriter{ResponseWriter: w}
 		http.ServeContent(sw, r, "omb-answer.xml", time.Time{}, bytes.NewReader(body))
-		if record != nil && r.Method == http.MethodGet && len(slugs) > 0 {
+		if record != nil && r.Method == http.MethodGet && len(labels) > 0 {
 			normMAC, _ := NormalizeMAC(rawMAC)
 			record(Event{
 				Kind:       "os_drivers",
-				Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(slugs, ",")),
+				Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(labels, ",")),
 				RemoteAddr: r.RemoteAddr,
 				MAC:        normMAC,
 				At:         time.Now().UTC(),
@@ -665,9 +667,10 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 				if reportToken != "" {
 					body = injectWindowsInstallReport(body, r.Host, reportToken)
 				}
-				osDriverSlugs := publisher.OSDrivers().ResolveForClient(instID, r.URL.Query().Get("mac"), r.RemoteAddr)
-				if len(osDriverSlugs) > 0 {
-					body = injectWindowsOSDriverPathsWithReport(body, WinPEOSDriverPaths(osDriverSlugs), r.Host, r.URL.Query().Get("mac"))
+				osDriverTargets := publisher.OSDrivers().ResolveTargetsForClient(instID, r.URL.Query().Get("mac"), r.RemoteAddr)
+				osDriverLabels := OSDriverTargetLabels(osDriverTargets)
+				if len(osDriverTargets) > 0 {
+					body = injectWindowsOSDriverTargetsWithReport(body, osDriverTargets, r.Host, r.URL.Query().Get("mac"))
 				}
 				sw := &statusWriter{ResponseWriter: w}
 				http.ServeContent(sw, r, info.Name(), info.ModTime(), bytes.NewReader(body))
@@ -677,11 +680,11 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 						event.Size = int64(len(body))
 					}
 					record(event)
-					if r.Method == http.MethodGet && len(osDriverSlugs) > 0 {
+					if r.Method == http.MethodGet && len(osDriverLabels) > 0 {
 						normMAC, _ := NormalizeMAC(r.URL.Query().Get("mac"))
 						record(Event{
 							Kind:       "os_drivers",
-							Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(osDriverSlugs, ",")),
+							Path:       "/boot/os-drivers?packs=" + url.QueryEscape(strings.Join(osDriverLabels, ",")),
 							RemoteAddr: r.RemoteAddr,
 							MAC:        normMAC,
 							At:         time.Now().UTC(),

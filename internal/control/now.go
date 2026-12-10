@@ -299,9 +299,6 @@ func (s *Server) nowPage(w http.ResponseWriter, r *http.Request) {
 			view.Audit = events[:min(5, len(events))]
 		}
 	}
-	if draft, active, err := s.currentDraft(r.Context()); err == nil {
-		data.Changes = diffMenuDraft(active, draft)
-	}
 	data.Now = view
 	render(w, "now", data)
 }

@@ -141,6 +141,7 @@ type softwarePageData struct {
 	Query        string
 	CanEdit      bool
 	CanDelete    bool
+	HasDeletable bool
 	SMBShareHint string
 	TotalAll     int
 	TotalWindows int
@@ -150,15 +151,16 @@ type softwarePageData struct {
 }
 
 type softwareDetailPageData struct {
-	Pkg          SoftwarePackage
-	SizeLabel    string
-	OSLabel      string
-	ContextLabel string
-	ActionLabel  string
-	Usages       []softwareUsageRef
-	CanEdit      bool
-	CanDelete    bool
-	SMBShareHint string
+	Pkg           SoftwarePackage
+	SizeLabel     string
+	OSLabel       string
+	ContextLabel  string
+	ActionLabel   string
+	Usages        []softwareUsageRef
+	CanEdit       bool
+	CanDelete     bool
+	CanDeleteRole bool
+	SMBShareHint  string
 }
 
 type softwareNewPageData struct {
@@ -306,6 +308,10 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				u := usages[p.ID]
+				rowCanDelete := data.CanDelete && len(u) == 0
+				if rowCanDelete {
+					data.HasDeletable = true
+				}
 				data.Rows = append(data.Rows, softwareRow{
 					ID:            p.ID,
 					Slug:          p.Slug,
@@ -327,7 +333,7 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 					CreatedAt:     p.CreatedAt,
 					UpdatedBy:     p.UpdatedBy,
 					UpdatedAt:     p.UpdatedAt,
-					CanDelete:     data.CanDelete && len(u) == 0,
+					CanDelete:     rowCanDelete,
 				})
 			}
 		}
@@ -463,7 +469,22 @@ func (s *Server) softwareSyncDisk(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "software.sync", "ok", fmt.Sprintf("updated=%d discovered=%d", updated, discovered))
 	msg := fmt.Sprintf("Синхронизация завершена: обновлено пакетов %d, найдено новых каталогов %d.", updated, discovered)
-	http.Redirect(w, r, "/software?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	ret := strings.TrimSpace(r.FormValue("return_to"))
+	target := "/software"
+	if strings.HasPrefix(ret, "/software") && !strings.HasPrefix(ret, "//") {
+		if u, err := url.Parse(ret); err == nil && u.Scheme == "" && u.Host == "" {
+			q := u.Query()
+			q.Del("msg")
+			q.Del("err")
+			q.Set("msg", msg)
+			u.RawQuery = q.Encode()
+			target = u.String()
+		}
+	}
+	if target == "/software" {
+		target = "/software?msg=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Server) softwareDetailPage(w http.ResponseWriter, r *http.Request) {
@@ -484,21 +505,23 @@ func (s *Server) softwareDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usages := s.buildSoftwareUsages(r.Context())[pkg.ID]
-	canDel := Allowed(info.User.Role, "delete") && len(usages) == 0
+	canDelRole := Allowed(info.User.Role, "delete")
+	canDel := canDelRole && len(usages) == 0
 	pd := pageData{
 		Info:    info,
 		Message: strings.TrimSpace(r.URL.Query().Get("msg")),
 		Error:   strings.TrimSpace(r.URL.Query().Get("err")),
 		SoftwareDetail: &softwareDetailPageData{
-			Pkg:          pkg,
-			SizeLabel:    humanSize(info.User.Language, pkg.TotalBytes),
-			OSLabel:      softwareOSLabel(pkg.TargetOS),
-			ContextLabel: softwareContextLabel(pkg.ExecContext),
-			ActionLabel:  softwareActionLabel(pkg.ActionMode),
-			Usages:       usages,
-			CanEdit:      Allowed(info.User.Role, "menu"),
-			CanDelete:    canDel,
-			SMBShareHint: s.softwareSMBHint(r.Context(), r.Host, pkg.Slug),
+			Pkg:           pkg,
+			SizeLabel:     humanSize(info.User.Language, pkg.TotalBytes),
+			OSLabel:       softwareOSLabel(pkg.TargetOS),
+			ContextLabel:  softwareContextLabel(pkg.ExecContext),
+			ActionLabel:   softwareActionLabel(pkg.ActionMode),
+			Usages:        usages,
+			CanEdit:       Allowed(info.User.Role, "menu"),
+			CanDelete:     canDel,
+			CanDeleteRole: canDelRole,
+			SMBShareHint:  s.softwareSMBHint(r.Context(), r.Host, pkg.Slug),
 		},
 	}
 	render(w, "software_detail", pd)
@@ -740,5 +763,20 @@ func (s *Server) softwareDeleteBatch(w http.ResponseWriter, r *http.Request) {
 	if skipped > 0 {
 		msg += fmt.Sprintf(" Пропущено используемых: %d.", skipped)
 	}
-	http.Redirect(w, r, "/software?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	ret := strings.TrimSpace(r.FormValue("return_to"))
+	target := "/software"
+	if strings.HasPrefix(ret, "/software") && !strings.HasPrefix(ret, "//") {
+		if u, err := url.Parse(ret); err == nil && u.Scheme == "" && u.Host == "" {
+			q := u.Query()
+			q.Del("msg")
+			q.Del("err")
+			q.Set("msg", msg)
+			u.RawQuery = q.Encode()
+			target = u.String()
+		}
+	}
+	if target == "/software" {
+		target = "/software?msg=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }

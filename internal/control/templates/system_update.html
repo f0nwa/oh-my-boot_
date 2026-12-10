@@ -3,6 +3,8 @@
   data-version="{{.Info.Release.Version}}"
   data-idle="{{t "Из подписанного архива."}}"
   data-checking="{{t "Загружаем и проверяем архив…"}}"
+  data-downloading="{{t "Скачиваем архив обновления…"}}"
+  data-verifying="{{t "Проверяем подпись и совместимость архива…"}}"
   data-ready="{{t "Архив проверен. Можно начать установку."}}"
   data-installing="{{t "Выполняется обновление OMB…"}}"
   data-installed="{{t "Обновление установлено."}}"
@@ -12,6 +14,7 @@
   data-rejected="{{t "Архив отклонён."}}"
   data-invalid-archive="{{t "Выберите архив обновления в формате .tar.gz."}}"
   data-verification-failed="{{t "Не удалось подтвердить подпись или совместимость архива."}}"
+  data-download-failed="{{t "Не удалось скачать архив обновления из репозитория."}}"
   data-too-large="{{t "Архив превышает допустимый размер."}}"
   data-unavailable="{{t "Нет связи со службой обновления."}}"
   data-reconnect="{{t "Ждём восстановления связи с сервером…"}}"
@@ -28,15 +31,39 @@
   data-log-running="{{t "выполняется"}}"
   data-log-done="{{t "готово"}}"
   data-log-error="{{t "ошибка"}}"
-  data-log-rolled-back="{{t "откат выполнен"}}">
+  data-log-rolled-back="{{t "откат выполнен"}}"
+  data-online-checking="{{t "Проверяем наличие новых выпусков в репозитории…"}}"
+  data-online-up-to-date="{{t "Установлена актуальная версия."}}"
+  data-online-available="{{t "Доступно обновление"}}"
+  data-online-no-asset="{{t "Для этой версии Ubuntu в выпуске нет подписанного архива обновления."}}"
+  data-online-unreachable="{{t "Репозиторий недоступен. Для закрытого контура используйте вкладку «Из архива»."}}"
+  data-online-check-btn="{{t "Проверить обновления"}}"
+  data-online-recheck-btn="{{t "Проверить снова"}}"
+  data-online-checking-btn="{{t "Проверка…"}}"
+  data-online-archive-label="{{t "Архив"}}"
+  data-online-size-label="{{t "Размер"}}"
+  data-online-date-label="{{t "Опубликован"}}"
+  data-online-release-link="{{t "Описание выпуска на GitHub ↗"}}"
+  data-online-card-available="{{t "Доступна версия"}}">
   <div class="user-dialog-head">
     <div>
-      <h2 id="omb-update-title" tabindex="-1">{{t "Офлайн-обновление"}}</h2>
+      <h2 id="omb-update-title" tabindex="-1">{{t "Обновление OMB"}}</h2>
       <p class="hint">{{t "Версия"}} <span class="mono" id="omb-update-version">{{.Info.Release.DisplayVersion}}</span> · {{t .Info.Release.ChannelLabelKey}}</p>
     </div>
     <form method="dialog"><button type="submit" class="btn">{{t "Закрыть"}}</button></form>
   </div>
+  <div class="omb-update-tabs" id="omb-update-tabs" role="tablist">
+    <button type="button" class="omb-update-tab is-active" id="omb-update-tab-online" role="tab" aria-selected="true" data-update-tab="online">{{t "Онлайн"}}</button>
+    <button type="button" class="omb-update-tab" id="omb-update-tab-archive" role="tab" aria-selected="false" data-update-tab="archive">{{t "Из архива"}}</button>
+  </div>
   <p id="omb-update-status" class="omb-update-status" role="status" hidden></p>
+  <div id="omb-update-progress" class="omb-online-progress" hidden>
+    <div class="omb-online-progress-head">
+      <span id="omb-update-progress-label"></span>
+      <span class="mono muted" id="omb-update-progress-meta"></span>
+    </div>
+    <div class="omb-online-progress-track"><div class="omb-online-progress-fill" id="omb-update-progress-fill"></div></div>
+  </div>
   <section id="omb-update-console" class="omb-update-console" aria-label="{{t "Консоль обновления"}}" hidden>
     <div class="omb-update-console-head">
       <div class="omb-update-console-title">
@@ -51,10 +78,35 @@
     </div>
     <div id="omb-update-log" class="omb-update-log" role="log" aria-live="polite"></div>
   </section>
-  <form id="omb-update-form" method="post" action="/system/update/upload">
+  <div id="omb-update-online-pane">
+    <div class="omb-online-box" id="omb-update-online-idle">
+      <div class="omb-online-box-row">
+        <span>{{t "Источник"}}: <span class="mono">{{.Info.Release.SourceRepo}}</span></span>
+        <span class="pill">{{t .Info.Release.ChannelLabelKey}}</span>
+      </div>
+      <p class="hint">{{t "Сервер подключится к GitHub Releases только после нажатия кнопки. В закрытом контуре используйте вкладку «Из архива»."}}</p>
+    </div>
+    <div class="omb-online-release" id="omb-update-online-release" hidden>
+      <div class="omb-online-release-head">
+        <span class="mono omb-online-release-ver" id="omb-update-online-ver"></span>
+        <span class="pill pill-accent">{{t "Доступно обновление"}}</span>
+      </div>
+      <div class="omb-online-release-meta" id="omb-update-online-meta"></div>
+      <div><a class="release-repo-link" id="omb-update-online-link" href="#" target="_blank" rel="noopener noreferrer">{{t "Описание выпуска на GitHub ↗"}}</a></div>
+    </div>
+    <p id="omb-update-online-msg" class="omb-update-status" role="status" hidden></p>
+    <p id="omb-update-online-sig-hint" class="hint" hidden>{{t "Подпись SHA256SUMS.sig и контрольная сумма архива будут проверены ключом /etc/omb/release-public.pem до установки."}}</p>
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" id="omb-update-online-show-last" hidden>{{t "Журнал последнего обновления"}}</button>
+      <button type="button" class="btn" id="omb-update-go-archive" hidden>{{t "Перейти к обновлению из архива"}}</button>
+      <button type="button" class="btn btn-primary" id="omb-update-check">{{t "Проверить обновления"}}</button>
+      <button type="button" class="btn btn-primary" id="omb-update-fetch" hidden>{{t "Скачать и проверить"}}</button>
+    </div>
+  </div>
+  <form id="omb-update-form" method="post" action="/system/update/upload" hidden>
     <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
     <label for="omb-update-file">{{t "Архив обновления"}}</label>
-    <input type="file" id="omb-update-file" name="release" accept=".tar.gz" aria-describedby="omb-update-file-help" required autofocus>
+    <input type="file" id="omb-update-file" name="release" accept=".tar.gz" aria-describedby="omb-update-file-help" required>
     <p id="omb-update-file-help" class="hint">{{t "Выберите подписанный архив выпуска (.tar.gz)."}} {{t "Максимум 1 ГиБ."}}</p>
     <div class="user-dialog-actions">
       <button type="button" class="btn" id="omb-update-show-last" hidden>{{t "Журнал последнего обновления"}}</button>

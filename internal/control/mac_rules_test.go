@@ -178,7 +178,7 @@ func TestMacRulesOnTheMachinesPage(t *testing.T) {
 		t.Fatal("/machines must not embed the mac-rules section")
 	}
 	page := libraryGet(t, s, "/machine-rules")
-	for _, want := range []string{"Правила по префиксу MAC", "bc:24:11:52", "Тестовые ВМ 52", `href="/machines?rule=1"`, `action="/machine-rules"`, "Стенд Proxmox"} {
+	for _, want := range []string{"Правила по префиксу MAC", "bc:24:11:52", "Тестовые ВМ 52", `href="/machines?rule=1"`, `action="/machine-rules"`, "Стенд Proxmox", `class="rule-title-btn" data-rule-edit-btn data-id="1"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q", want)
 		}
@@ -239,10 +239,10 @@ func TestMacRulesOnTheMachinesPage(t *testing.T) {
 	if res := menuPost(t, s, "/machine-rules/delete-batch", url.Values{"item": {strconv.FormatInt(2, 10)}}); res.Code != http.StatusSeeOther || len(store.rules) != 1 {
 		t.Fatalf("batch delete: %d rules=%+v", res.Code, store.rules)
 	}
-	// Observers see the rules and search, but no edit/delete POST forms.
+	// Observers see the rules and search, but no edit/delete POST forms or clickable edit title.
 	store.user.Role = "observer"
 	page = libraryGet(t, s, "/machine-rules")
-	if !strings.Contains(page, "Стенд Proxmox") || strings.Contains(page, `method="post" action="/machine-rules`) {
+	if !strings.Contains(page, "Стенд Proxmox") || strings.Contains(page, `method="post" action="/machine-rules`) || strings.Contains(page, `class="rule-title-btn"`) || strings.Contains(page, `data-rule-edit-btn`) {
 		t.Fatal("observer view of rules")
 	}
 }

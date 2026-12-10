@@ -484,6 +484,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/system/update/log", s.protect("admin", s.systemUpdateLog))
 	mux.HandleFunc(updateUploadRoute, s.protect("admin", s.systemUpdateUpload))
 	mux.HandleFunc(updateInstallRoute, s.protect("admin", s.systemUpdateInstall))
+	mux.HandleFunc(updateCheckRoute, s.protect("admin", s.systemUpdateCheck))
+	mux.HandleFunc(updateFetchRoute, s.protect("admin", s.systemUpdateFetch))
 	mux.HandleFunc("POST /answers/{id}/inspect", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerInspect)))
 	mux.HandleFunc("GET /answers/editor", s.protect("view", s.answerEditorNew))
 	mux.HandleFunc("GET /answers/{id}/edit", s.protect("view", s.answerEditorEdit))
@@ -520,7 +522,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/os/scan", s.protect("images", s.osDriversScan))
 	mux.HandleFunc("POST /drivers/os/create", s.protect("images", s.osDriverPackCreate))
 	mux.HandleFunc("POST /drivers/os/import", s.protect("images", s.osDriversImport))
+	mux.HandleFunc("POST /drivers/os/toggle-batch", s.protect("images", s.osDriversToggleBatch))
+	mux.HandleFunc("POST /drivers/os/{id}/toggle", s.protect("images", s.osDriverPackToggle))
 	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
+	mux.HandleFunc("POST /drivers/os/{id}/items/toggle", s.protect("images", s.osDriverPackToggleItem))
+	mux.HandleFunc("POST /drivers/os/{id}/items/rename", s.protect("images", s.osDriverPackRenameItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))
 	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
 	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
@@ -634,8 +640,9 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 		}
 		if r.Method == http.MethodPost {
 			var err error
-			headerCSRF := r.Pattern == "POST /images/upload/{id}" || r.Pattern == updateUploadRoute || r.Pattern == updateInstallRoute
-			if r.Pattern == updateUploadRoute || r.Pattern == updateInstallRoute {
+			isUpdateRoute := r.Pattern == updateUploadRoute || r.Pattern == updateInstallRoute || r.Pattern == updateCheckRoute || r.Pattern == updateFetchRoute
+			headerCSRF := r.Pattern == "POST /images/upload/{id}" || isUpdateRoute
+			if isUpdateRoute {
 				var limit int64 = updateIDBodyLimit
 				if r.Pattern == updateUploadRoute {
 					limit = update.MaxArchiveBytes

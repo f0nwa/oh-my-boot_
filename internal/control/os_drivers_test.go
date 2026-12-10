@@ -3,6 +3,7 @@ package control
 import (
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -309,5 +310,208 @@ func TestResourceAuthorsTracksOSDriverPackEdits(t *testing.T) {
 	cloned := a.clone()
 	if got := cloned.OSDriverPackEdited[5]; got.Actor != "ivanov" || !got.At.Equal(t3) {
 		t.Fatalf("clone did not preserve OSDriverPackEdited: got %+v", got)
+	}
+}
+
+func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {
+	recWithPacks := httptest.NewRecorder()
+	render(recWithPacks, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{{ID: 1, Slug: "qemu", Title: "qemu"}},
+	})
+	if !strings.Contains(recWithPacks.Body.String(), `id="os-driver-upload-submit" disabled>Загрузить в пакет</button>`) {
+		t.Fatalf("expected #os-driver-upload-submit to be disabled when existing pack tab is active")
+	}
+
+	recEmpty := httptest.NewRecorder()
+	render(recEmpty, "drivers", pageData{
+		Info:      requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab: "os",
+	})
+	if !strings.Contains(recEmpty.Body.String(), `id="os-driver-upload-submit">Создать пакет</button>`) {
+		t.Fatalf("expected #os-driver-upload-submit to be enabled when new pack tab is default")
+	}
+
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/1"},
+		OSDriverPack: OSDriverPack{ID: 1, Slug: "qemu", Title: "qemu"},
+	})
+	if !strings.Contains(recPack.Body.String(), `id="os-add-submit" disabled>Загрузить в пакет</button>`) {
+		t.Fatalf("expected #os-add-submit to be disabled initially")
+	}
+}
+
+func TestOSDriversScriptEnablesUploadSubmitOnlyAfterFileSelected(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(id, extra) {
+  const listeners = Object.create(null);
+  const el = Object.assign({
+    id,
+    hidden: false,
+    disabled: false,
+    checked: false,
+    value: '',
+    textContent: '',
+    innerHTML: '',
+    files: [],
+    dataset: {},
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {},
+    appendChild() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+  }, extra || {});
+  return el;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl(id, extra); byId[id] = e; return e; }
+
+// Upload dialog elements (/drivers?tab=os)
+const uploadDialog = reg('os-driver-upload-dialog');
+const openUploadBtn = reg('os-driver-open-upload');
+const uploadForm = reg('os-driver-upload-form', {
+  dataset: {
+    defaultTab: 'existing',
+    txtSubmitExisting: 'Загрузить в пакет',
+    txtSubmitNew: 'Создать пакет',
+    txtSubmitNewFiles: 'Создать и загрузить',
+  }
+});
+const tabExisting = makeEl('tab-existing', { dataset: { osUploadTab: 'existing' } });
+const tabNew = makeEl('tab-new', { dataset: { osUploadTab: 'new' } });
+reg('os-upload-pane-existing');
+reg('os-upload-pane-new', { hidden: true });
+const existingPack = reg('os-existing-pack', { value: '1' });
+const exZipRadio = reg('os-existing-kind-zip', { checked: true });
+const exFolderRadio = reg('os-existing-kind-folder', { checked: false });
+reg('os-existing-zip-wrap');
+reg('os-existing-folder-wrap', { hidden: true });
+const exZipInput = reg('os-existing-zip-file');
+const exFolderInput = reg('os-existing-folder-files');
+reg('os-existing-zip-preview', { hidden: true });
+reg('os-existing-subdir-wrap');
+reg('os-existing-subdir');
+reg('os-driver-kind-zip', { checked: true });
+reg('os-driver-kind-folder', { checked: false });
+reg('os-driver-zip-wrap');
+reg('os-driver-folder-wrap', { hidden: true });
+reg('os-driver-zip-file');
+reg('os-driver-folder-files');
+reg('os-driver-zip-preview', { hidden: true });
+reg('os-driver-upload-progress', { hidden: true });
+reg('os-driver-upload-error', { hidden: true });
+const uploadSubmit = reg('os-driver-upload-submit', { disabled: true });
+
+// Add dialog elements (/drivers/os/{id})
+reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: 'qemu' } });
+const addDialog = reg('os-driver-add-dialog');
+const openAddBtn = reg('os-pack-open-add');
+reg('os-driver-add-form', { dataset: { packId: '1' } });
+const addZipRadio = reg('os-add-kind-zip', { checked: true });
+const addFolderRadio = reg('os-add-kind-folder', { checked: false });
+reg('os-add-zip-wrap');
+reg('os-add-folder-wrap', { hidden: true });
+const addZipInput = reg('os-add-zip-file');
+const addFolderInput = reg('os-add-folder-files');
+reg('os-add-zip-preview', { hidden: true });
+reg('os-add-subdir-wrap');
+reg('os-add-subdir');
+reg('os-add-progress', { hidden: true });
+reg('os-add-error', { hidden: true });
+const addSubmit = reg('os-add-submit', { disabled: true });
+
+const sandbox = {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: (sel) => sel === '[data-os-upload-tab]' ? [tabExisting, tabNew] : [],
+    createElement: () => makeEl('el'),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener() {},
+  },
+  window: { location: { href: '' } },
+  fetch: () => new Promise(() => {}),
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
+
+// 1. Upload dialog: existing tab starts disabled, even after opening.
+openUploadBtn.dispatch('click');
+assert.strictEqual(uploadSubmit.disabled, true, 'existing tab must stay disabled without files');
+
+// Selecting a ZIP enables button.
+exZipInput.files = [{ name: 'virtio.zip' }];
+exZipInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, false, 'selecting ZIP must enable submit');
+
+// Switching to folder mode (no folder selected) disables button.
+exZipRadio.checked = false;
+exFolderRadio.checked = true;
+exFolderRadio.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, true, 'switching to empty folder input must disable submit');
+
+// Selecting folder enables button.
+exFolderInput.files = [{ name: 'net.inf', webkitRelativePath: 'WLAN/net.inf' }];
+exFolderInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, false, 'selecting folder must enable submit');
+
+// Clearing folder disables button.
+exFolderInput.files = [];
+exFolderInput.dispatch('change');
+assert.strictEqual(uploadSubmit.disabled, true, 'clearing folder must disable submit');
+
+// Switching to new pack tab enables button (files optional).
+tabNew.dispatch('click');
+assert.strictEqual(uploadSubmit.disabled, false, 'new pack tab must be enabled without files');
+assert.strictEqual(uploadSubmit.textContent, 'Создать пакет');
+
+// Switching back to existing tab (still in folder mode with 0 files) disables button.
+tabExisting.dispatch('click');
+assert.strictEqual(uploadSubmit.disabled, true, 'returning to existing tab without files must disable submit');
+assert.strictEqual(uploadSubmit.textContent, 'Загрузить в пакет');
+
+// 2. Add dialog on pack page: starts disabled, enables after file selected, resets on reopen.
+openAddBtn.dispatch('click');
+assert.strictEqual(addSubmit.disabled, true, 'add dialog must be disabled on open');
+
+addZipInput.files = [{ name: 'gpu.zip' }];
+addZipInput.dispatch('change');
+assert.strictEqual(addSubmit.disabled, false, 'selecting ZIP in add dialog must enable submit');
+
+addZipRadio.checked = false;
+addFolderRadio.checked = true;
+addFolderRadio.dispatch('change');
+assert.strictEqual(addSubmit.disabled, true, 'switching to empty folder in add dialog must disable submit');
+
+addFolderInput.files = [{ name: 'a.inf', webkitRelativePath: 'GPU/a.inf' }];
+addFolderInput.dispatch('change');
+assert.strictEqual(addSubmit.disabled, false, 'selecting folder in add dialog must enable submit');
+
+// Reopening add dialog clears inputs and disables submit.
+addZipInput.files = [];
+addFolderInput.files = [];
+openAddBtn.dispatch('click');
+assert.strictEqual(addSubmit.disabled, true, 'reopening add dialog must disable submit');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }

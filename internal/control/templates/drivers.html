@@ -158,7 +158,7 @@
 
 <div id="os-driver-upload-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-driver-upload-bar" class="os-progress-bar"></div></div><p id="os-driver-upload-status" class="hint" role="status"></p></div>
 <p id="os-driver-upload-error" class="notice error" role="alert" hidden></p>
-<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit">{{if .OSDriverPacks}}{{t "Загрузить в пакет"}}{{else}}{{t "Создать пакет"}}{{end}}</button></div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-upload-submit"{{if .OSDriverPacks}} disabled{{end}}>{{if .OSDriverPacks}}{{t "Загрузить в пакет"}}{{else}}{{t "Создать пакет"}}{{end}}</button></div>
 </form>
 </dialog>
 {{if .KnownMachineModels}}

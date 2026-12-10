@@ -60,10 +60,13 @@ func TestSystemUpdateRoutesAndDialog(t *testing.T) {
 	})}
 	s := &Server{Store: authOnlyStore{user: User{ID: 1, Username: "test", Role: "admin", Enabled: true, Language: langEN}}, updateClient: client}
 	page := libraryGet(t, s, "/system")
-	for _, marker := range []string{`id="omb-update-dialog"`, `id="omb-update-tabs"`, `id="omb-update-check"`, `id="omb-update-upload" disabled`, `id="omb-update-card-status" hidden`, `id="omb-update-console"`, `id="omb-update-log-toggle"`, `id="omb-update-log-copy"`, "Upload and verify", "OMB update", "Check for updates", "From archive", "Update console", "Collapse log", "Copy log"} {
+	for _, marker := range []string{`id="omb-update-dialog"`, `id="omb-update-tabs"`, `id="omb-update-check"`, `id="omb-update-upload" disabled`, `id="omb-update-card-status" hidden`, `id="omb-update-console"`, `id="omb-update-log-toggle"`, `id="omb-update-log-copy"`, `data-upd-online-check-btn="Check for updates"`, "Upload and verify", "OMB update", "Check for updates", "From archive", "Update console", "Collapse log", "Copy log"} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("system page missing %s", marker)
 		}
+	}
+	if strings.Contains(page, `data-online-`) || strings.Contains(page, `data-upd-online-check-btn="&#34;`) {
+		t.Errorf("system page must not use data-on* attributes (html/template JS-escapes them with quotes)")
 	}
 	r := httptest.NewRequest("POST", "/system/update/upload", strings.NewReader("archive-data"))
 	r.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})

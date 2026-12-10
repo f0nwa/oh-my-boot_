@@ -538,10 +538,10 @@
       const tgtDisp = r.tag || (r.target_version ? displayVersion(r.target_version) : "");
       onlineVer.textContent = curDisp + " → " + tgtDisp;
       const parts = [];
-      if (r.asset_name) parts.push((label("online-archive-label") || "Archive") + ": " + r.asset_name);
-      if (r.asset_size) parts.push((label("online-size-label") || "Size") + ": " + formatMiB(r.asset_size));
+      if (r.asset_name) parts.push((label("upd-online-archive-label") || "Archive") + ": " + r.asset_name);
+      if (r.asset_size) parts.push((label("upd-online-size-label") || "Size") + ": " + formatMiB(r.asset_size));
       const dt = formatISODate(r.published_at);
-      if (dt) parts.push((label("online-date-label") || "Published") + ": " + dt);
+      if (dt) parts.push((label("upd-online-date-label") || "Published") + ": " + dt);
       onlineMeta.textContent = parts.join(" · ");
       if (r.release_url) {
         onlineLink.href = r.release_url;
@@ -555,19 +555,19 @@
       if (onlineChecking) {
         onlineMsg.hidden = false;
         onlineMsg.dataset.tone = "";
-        onlineMsg.textContent = label("online-checking") || "";
+        onlineMsg.textContent = label("upd-online-checking") || "";
       } else if (isUpToDate) {
         onlineMsg.hidden = false;
         onlineMsg.dataset.tone = "ok";
-        onlineMsg.textContent = (label("online-up-to-date") || "") + (r.current_version ? " (" + displayVersion(r.current_version) + ")" : "");
+        onlineMsg.textContent = (label("upd-online-up-to-date") || "") + (r.current_version ? " (" + displayVersion(r.current_version) + ")" : "");
       } else if (isNoAsset) {
         onlineMsg.hidden = false;
         onlineMsg.dataset.tone = "error";
-        onlineMsg.textContent = (label("online-no-asset") || "") + (r.os_version ? " (Ubuntu " + r.os_version + ")" : "");
+        onlineMsg.textContent = (label("upd-online-no-asset") || "") + (r.os_version ? " (Ubuntu " + r.os_version + ")" : "");
       } else if (isUnreachable) {
         onlineMsg.hidden = false;
         onlineMsg.dataset.tone = "error";
-        onlineMsg.textContent = label("online-unreachable") || "";
+        onlineMsg.textContent = label("upd-online-unreachable") || "";
       } else {
         onlineMsg.hidden = true;
         onlineMsg.textContent = "";
@@ -578,8 +578,8 @@
       checkBtn.disabled = pending || onlineChecking;
       checkBtn.className = isAvailable || isNoAsset || isUnreachable ? "btn" : "btn btn-primary";
       checkBtn.textContent = onlineChecking
-        ? (label("online-checking-btn") || "…")
-        : (r ? (label("online-recheck-btn") || label("online-check-btn")) : label("online-check-btn"));
+        ? (label("upd-online-checking-btn") || "…")
+        : (r ? (label("upd-online-recheck-btn") || label("upd-online-check-btn")) : label("upd-online-check-btn"));
     }
     if (fetchBtn) {
       fetchBtn.hidden = !isAvailable || onlineChecking;
@@ -590,7 +590,7 @@
       goArchiveBtn.className = isNoAsset || isUnreachable ? "btn btn-primary" : "btn";
     }
     if (onlineShowLastBtn) {
-      onlineShowLastBtn.hidden = onlineChecking || showConsole || !hasLog;
+      onlineShowLastBtn.hidden = onlineChecking || showConsole || !hasLog || isNoAsset || isUnreachable;
     }
   }
 
@@ -613,7 +613,7 @@
     cardStatus.hidden = !showAvailableCard && (state.state === "idle" || state.state === "installed");
     if (!cardStatus.hidden) {
       const cardText = showAvailableCard
-        ? (label("online-card-available") || "") + " " + onlineResult.tag
+        ? (label("upd-online-card-available") || "") + " " + onlineResult.tag
         : message;
       if (cardStatus.textContent !== cardText) cardStatus.textContent = cardText;
     }

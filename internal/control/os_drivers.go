@@ -86,6 +86,7 @@ func (s *Server) SyncOSDriversPolicy(ctx context.Context) error {
 	if osStore == nil {
 		return nil
 	}
+	api := s.osDriverAPI()
 	packs, err := osStore.ListOSDriverPacks(ctx)
 	if err != nil {
 		return fmt.Errorf("list OS driver packs: %w", err)
@@ -99,12 +100,40 @@ func (s *Server) SyncOSDriversPolicy(ctx context.Context) error {
 		Installations: make(map[int64]boot.OSDriversInstallationPolicy, len(installations)),
 	}
 	for _, p := range packs {
-		pol.Packs = append(pol.Packs, boot.OSDriverPackPolicy{
+		en := p.Enabled
+		pp := boot.OSDriverPackPolicy{
 			ID:            p.ID,
 			Slug:          p.Slug,
 			IsCommon:      p.IsCommon,
+			Enabled:       &en,
 			ModelPatterns: append([]string(nil), p.ModelPatterns...),
-		})
+		}
+		if en && len(p.DisabledEntries) > 0 && api != nil {
+			if contents, inspectErr := api.InspectOSDriverPack(ctx, p.Slug); inspectErr == nil {
+				var activeSubdirs []string
+				hasRootINF := false
+				hasDisabledDir := false
+				for _, e := range contents.Entries {
+					if e.Kind == "dir" {
+						if isOSDriverEntryDisabled(p.DisabledEntries, e.Name) {
+							hasDisabledDir = true
+						} else {
+							activeSubdirs = append(activeSubdirs, e.Name)
+						}
+					} else if e.Kind == "file" && e.INFCount > 0 {
+						hasRootINF = true
+					}
+				}
+				if hasDisabledDir {
+					pp.Partial = true
+					pp.Subdirs = activeSubdirs
+					pp.IncludeRoot = hasRootINF
+				}
+			} else {
+				log.Printf("oh my boot_: inspect OS driver pack %s for partial policy: %v", p.Slug, inspectErr)
+			}
+		}
+		pol.Packs = append(pol.Packs, pp)
 	}
 	for _, inst := range installations {
 		mode := inst.OSDriversMode
@@ -135,8 +164,14 @@ func (s *Server) scanOSDriverPacks(ctx context.Context, author string) (int, int
 	}
 	present := make([]string, 0, len(scanned))
 	for _, item := range scanned {
-		if _, err := osStore.UpsertScannedOSDriverPack(ctx, item, "fs", author); err != nil {
+		pack, err := osStore.UpsertScannedOSDriverPack(ctx, item, "fs", author)
+		if err != nil {
 			return 0, 0, err
+		}
+		if len(pack.DisabledEntries) > 0 {
+			if prunedEntries, changed := pruneDisabledEntries(pack.DisabledEntries, item.DirNames); changed {
+				_, _ = osStore.SetOSDriverPackDisabledEntries(ctx, pack.ID, prunedEntries)
+			}
 		}
 		present = append(present, item.Slug)
 	}
@@ -374,6 +409,55 @@ func (s *Server) osDriverPackPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type osDriverPackEntryView struct {
+	agent.OSDriverPackEntry
+	Disabled bool `json:"disabled,omitempty"`
+}
+
+type osDriverPackContentsResponse struct {
+	Slug          string                  `json:"slug"`
+	INFCount      int                     `json:"inf_count"`
+	FileCount     int                     `json:"file_count"`
+	SizeBytes     int64                   `json:"size_bytes"`
+	NonASCIICount int                     `json:"non_ascii_count,omitempty"`
+	PackEnabled   bool                    `json:"pack_enabled"`
+	ActiveDirs    int                     `json:"active_dirs"`
+	TotalDirs     int                     `json:"total_dirs"`
+	Entries       []osDriverPackEntryView `json:"entries"`
+}
+
+func decorateOSDriverContents(pack OSDriverPack, contents agent.OSDriverPackContents) osDriverPackContentsResponse {
+	entries := make([]osDriverPackEntryView, 0, len(contents.Entries))
+	totalDirs := 0
+	activeDirs := 0
+	for _, e := range contents.Entries {
+		disabled := false
+		if e.Kind == "dir" {
+			totalDirs++
+			if isOSDriverEntryDisabled(pack.DisabledEntries, e.Name) {
+				disabled = true
+			} else {
+				activeDirs++
+			}
+		}
+		entries = append(entries, osDriverPackEntryView{
+			OSDriverPackEntry: e,
+			Disabled:          disabled,
+		})
+	}
+	return osDriverPackContentsResponse{
+		Slug:          contents.Slug,
+		INFCount:      contents.INFCount,
+		FileCount:     contents.FileCount,
+		SizeBytes:     contents.SizeBytes,
+		NonASCIICount: contents.NonASCIICount,
+		PackEnabled:   pack.Enabled,
+		ActiveDirs:    activeDirs,
+		TotalDirs:     totalDirs,
+		Entries:       entries,
+	}
+}
+
 func (s *Server) osDriverPackContents(w http.ResponseWriter, r *http.Request) {
 	api := s.osDriverAPI()
 	osStore := s.osDriverStore()
@@ -397,7 +481,7 @@ func (s *Server) osDriverPackContents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(contents)
+	_ = json.NewEncoder(w).Encode(decorateOSDriverContents(pack, contents))
 }
 
 func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
@@ -443,13 +527,18 @@ func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	if len(updated.DisabledEntries) > 0 {
+		if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+			log.Printf("oh my boot_: sync OS drivers policy after add_items: %v", err)
+		}
+	}
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.add_items", "ok", fmt.Sprintf("id=%d slug=%s subdir=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, subdir, updated.INFCount, updated.FileCount, updated.SizeBytes))
 	s.InvalidateResourceAuthorsCache()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"pack":     updated,
-		"contents": contents,
+		"contents": decorateOSDriverContents(updated, contents),
 	})
 }
 
@@ -493,6 +582,16 @@ func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request)
 		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if len(updated.DisabledEntries) > 0 {
+		if prunedEntries, changed := pruneDisabledEntries(updated.DisabledEntries, scan.DirNames); changed {
+			if p2, pErr := osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, prunedEntries); pErr == nil {
+				updated = p2
+			}
+		}
+		if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+			log.Printf("oh my boot_: sync OS drivers policy after delete_items: %v", err)
+		}
+	}
 	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_items", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(names, ","), updated.INFCount, updated.FileCount, updated.SizeBytes))
 	s.InvalidateResourceAuthorsCache()
@@ -500,7 +599,7 @@ func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"pack":     updated,
-		"contents": contents,
+		"contents": decorateOSDriverContents(updated, contents),
 	})
 }
 
@@ -560,6 +659,16 @@ func (s *Server) osDriverPackRenameItem(w http.ResponseWriter, r *http.Request) 
 		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if len(updated.DisabledEntries) > 0 {
+		if renamed, changed := renameDisabledEntry(updated.DisabledEntries, oldName, newName); changed {
+			if p2, rErr := osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, renamed); rErr == nil {
+				updated = p2
+			}
+		}
+		if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+			log.Printf("oh my boot_: sync OS drivers policy after rename_item: %v", err)
+		}
+	}
 	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.rename_item", "ok", fmt.Sprintf("id=%d slug=%s from=%s to=%s", pack.ID, pack.Slug, oldName, newName))
 	s.InvalidateResourceAuthorsCache()
@@ -567,7 +676,234 @@ func (s *Server) osDriverPackRenameItem(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"pack":     updated,
-		"contents": contents,
+		"contents": decorateOSDriverContents(updated, contents),
+	})
+}
+
+func (s *Server) osDriverPackToggle(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
+	fail := func(status int, msg string) {
+		if wantJSON {
+			writeOSDriverImportError(w, status, msg)
+			return
+		}
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		fail(http.StatusServiceUnavailable, tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable"))
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(http.StatusBadRequest, tr("Некорректный идентификатор пакета", "Invalid pack identifier"))
+		return
+	}
+	rawEnabled := strings.TrimSpace(r.FormValue("enabled"))
+	var enabled bool
+	switch rawEnabled {
+	case "1", "true", "on":
+		enabled = true
+	case "0", "false", "off":
+		enabled = false
+	default:
+		fail(http.StatusBadRequest, tr("Некорректное состояние пакета", "Invalid pack state"))
+		return
+	}
+	pack, err := osStore.SetOSDriverPackEnabled(r.Context(), id, enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(http.StatusNotFound, tr("Пакет драйверов ОС не найден", "OS driver pack not found"))
+		return
+	}
+	if err != nil {
+		fail(http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+		log.Printf("oh my boot_: sync OS drivers policy after toggle pack: %v", err)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.toggle_pack", "ok", fmt.Sprintf("id=%d slug=%s enabled=%v", pack.ID, pack.Slug, pack.Enabled))
+	s.InvalidateResourceAuthorsCache()
+	if wantJSON {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"id":      pack.ID,
+			"enabled": pack.Enabled,
+		})
+		return
+	}
+	msg := tr("Пакет драйверов ОС включён", "OS driver pack enabled")
+	if !pack.Enabled {
+		msg = tr("Пакет драйверов ОС отключён", "OS driver pack disabled")
+	}
+	returnTo := safeOSDriversReturnTo(r.FormValue("return_to"), id)
+	sep := "?"
+	if strings.Contains(returnTo, "?") {
+		sep = "&"
+	}
+	http.Redirect(w, r, returnTo+sep+"message="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func safeOSDriversReturnTo(raw string, id int64) string {
+	ret := strings.TrimSpace(raw)
+	if ret == fmt.Sprintf("/drivers/os/%d", id) {
+		return ret
+	}
+	return "/drivers?tab=os"
+}
+
+func (s *Server) osDriversToggleBatch(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	osStore := s.osDriverStore()
+	if osStore == nil {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape(tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable")), http.StatusSeeOther)
+		return
+	}
+	rawEnabled := strings.TrimSpace(r.FormValue("enabled"))
+	var enabled bool
+	switch rawEnabled {
+	case "1", "true", "on":
+		enabled = true
+	case "0", "false", "off":
+		enabled = false
+	default:
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape(tr("Некорректное состояние пакета", "Invalid pack state")), http.StatusSeeOther)
+		return
+	}
+	var ids []int64
+	seen := make(map[int64]struct{})
+	for _, raw := range r.Form["item"] {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape(tr("Выберите хотя бы один пакет", "Select at least one pack")), http.StatusSeeOther)
+		return
+	}
+	updatedCount, err := osStore.SetOSDriverPacksEnabled(r.Context(), ids, enabled)
+	if err != nil {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+		log.Printf("oh my boot_: sync OS drivers policy after toggle batch: %v", err)
+	}
+	idStrs := make([]string, len(ids))
+	for i, id := range ids {
+		idStrs[i] = strconv.FormatInt(id, 10)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.toggle_batch", "ok", fmt.Sprintf("ids=%s enabled=%v count=%d", strings.Join(idStrs, ","), enabled, updatedCount))
+	s.InvalidateResourceAuthorsCache()
+	var msg string
+	if enabled {
+		msg = fmt.Sprintf(tr("Включено пакетов драйверов ОС: %d", "Enabled OS driver packs: %d"), updatedCount)
+	} else {
+		msg = fmt.Sprintf(tr("Отключено пакетов драйверов ОС: %d", "Disabled OS driver packs: %d"), updatedCount)
+	}
+	http.Redirect(w, r, "/drivers?tab=os&message="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) osDriverPackToggleItem(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable"))
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректный идентификатор пакета", "Invalid pack identifier"))
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, tr("Пакет драйверов ОС не найден", "OS driver pack not found"))
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`+"\x00") {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректное имя подпапки", "Invalid subfolder name"))
+		return
+	}
+	rawEnabled := strings.TrimSpace(r.FormValue("enabled"))
+	var enabled bool
+	switch rawEnabled {
+	case "1", "true", "on":
+		enabled = true
+	case "0", "false", "off":
+		enabled = false
+	default:
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректное состояние подпапки", "Invalid subfolder state"))
+		return
+	}
+	contents, err := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	canonicalName := ""
+	for _, e := range contents.Entries {
+		if e.Kind == "dir" && strings.EqualFold(e.Name, name) {
+			canonicalName = e.Name
+			break
+		}
+	}
+	if canonicalName == "" {
+		writeOSDriverImportError(w, http.StatusNotFound, tr("Подпапка не найдена в пакете", "Subfolder not found in pack"))
+		return
+	}
+	nextDisabled := toggleDisabledEntry(pack.DisabledEntries, canonicalName, enabled)
+	updated, err := osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, nextDisabled)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+		log.Printf("oh my boot_: sync OS drivers policy after toggle item: %v", err)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.toggle_item", "ok", fmt.Sprintf("id=%d slug=%s item=%s enabled=%v", pack.ID, pack.Slug, canonicalName, enabled))
+	s.InvalidateResourceAuthorsCache()
+	decorated := decorateOSDriverContents(updated, contents)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":               true,
+		"name":             canonicalName,
+		"enabled":          enabled,
+		"disabled_entries": updated.DisabledEntries,
+		"active_dirs":      decorated.ActiveDirs,
+		"total_dirs":       decorated.TotalDirs,
+		"contents":         decorated,
 	})
 }
 

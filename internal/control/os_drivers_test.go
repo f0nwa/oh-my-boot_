@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"omb/internal/agent"
 )
 
 func TestWindowsManualInstallWithOSDriversUsesMinimalAnswerXML(t *testing.T) {
@@ -73,6 +75,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Title:      "Общие драйверы (_common)",
 			SourceKind: "fs",
 			IsCommon:   true,
+			Enabled:    true,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -82,6 +85,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Title:         "Dell Latitude 5440",
 			Description:   "Чипсет и сеть",
 			SourceKind:    "web",
+			Enabled:       true,
 			ModelPatterns: []string{"Latitude 5440", "0B8A*"},
 			INFCount:      34,
 			FileCount:     742,
@@ -94,6 +98,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Slug:       "HP_Unused",
 			Title:      "HP Unused",
 			SourceKind: "web",
+			Enabled:    true,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -203,6 +208,7 @@ func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
 		Title:         "Lenovo E14 intel",
 		Description:   "Чипсет и Wi-Fi",
 		SourceKind:    "fs",
+		Enabled:       true,
 		ModelPatterns: []string{"*Lenovo E14 intel*"},
 		INFCount:      88,
 		FileCount:     1918,
@@ -318,7 +324,7 @@ func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {
 	render(recWithPacks, "drivers", pageData{
 		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
 		ActiveTab:     "os",
-		OSDriverPacks: []OSDriverPack{{ID: 1, Slug: "qemu", Title: "qemu"}},
+		OSDriverPacks: []OSDriverPack{{ID: 1, Slug: "qemu", Title: "qemu", Enabled: true}},
 	})
 	if !strings.Contains(recWithPacks.Body.String(), `id="os-driver-upload-submit" disabled>Загрузить в пакет</button>`) {
 		t.Fatalf("expected #os-driver-upload-submit to be disabled when existing pack tab is active")
@@ -336,7 +342,7 @@ func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {
 	recPack := httptest.NewRecorder()
 	render(recPack, "os_driver_pack", pageData{
 		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/1"},
-		OSDriverPack: OSDriverPack{ID: 1, Slug: "qemu", Title: "qemu"},
+		OSDriverPack: OSDriverPack{ID: 1, Slug: "qemu", Title: "qemu", Enabled: true},
 	})
 	if !strings.Contains(recPack.Body.String(), `id="os-add-submit" disabled>Загрузить в пакет</button>`) {
 		t.Fatalf("expected #os-add-submit to be disabled initially")
@@ -544,5 +550,112 @@ assert.strictEqual(addSubmit.disabled, true, 'reopening add dialog must disable 
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestOSDriverDisabledEntriesHelpers(t *testing.T) {
+	got := toggleDisabledEntry(nil, "WiFi", false)
+	if !isOSDriverEntryDisabled(got, "wifi") {
+		t.Fatalf("expected wifi to be disabled, got %v", got)
+	}
+	got = toggleDisabledEntry(got, "Video", false)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 disabled entries, got %v", got)
+	}
+	renamed, changed := renameDisabledEntry(got, "wifi", "WLAN")
+	if !changed || !isOSDriverEntryDisabled(renamed, "WLAN") || isOSDriverEntryDisabled(renamed, "WiFi") {
+		t.Fatalf("unexpected rename result: %v (changed=%v)", renamed, changed)
+	}
+	pruned, pChanged := pruneDisabledEntries(renamed, []string{"Chipset", "WLAN"})
+	if !pChanged || len(pruned) != 1 || pruned[0] != "WLAN" {
+		t.Fatalf("unexpected prune result: %v (changed=%v)", pruned, pChanged)
+	}
+	enabledBack := toggleDisabledEntry(pruned, "wlan", true)
+	if len(enabledBack) != 0 {
+		t.Fatalf("expected empty disabled entries after re-enable, got %v", enabledBack)
+	}
+}
+
+func TestDecorateOSDriverContentsAndToggleUI(t *testing.T) {
+	pack := OSDriverPack{
+		ID:              9,
+		Slug:            "t14",
+		Title:           "ThinkPad T14",
+		SourceKind:      "web",
+		Enabled:         false,
+		DisabledEntries: []string{"video"},
+		INFCount:        6,
+		FileCount:       20,
+		SizeBytes:       1024 * 1024,
+	}
+	raw := agent.OSDriverPackContents{
+		Slug:      "t14",
+		INFCount:  6,
+		FileCount: 20,
+		SizeBytes: 1024 * 1024,
+		Entries: []agent.OSDriverPackEntry{
+			{Name: "chipset", Kind: "dir", INFCount: 2, FileCount: 8},
+			{Name: "video", Kind: "dir", INFCount: 3, FileCount: 10},
+			{Name: "root.inf", Kind: "file", INFCount: 1, FileCount: 1},
+		},
+	}
+	dec := decorateOSDriverContents(pack, raw)
+	if dec.PackEnabled || dec.TotalDirs != 2 || dec.ActiveDirs != 1 {
+		t.Fatalf("unexpected decorated summary: %+v", dec)
+	}
+	if dec.Entries[0].Disabled || !dec.Entries[1].Disabled || dec.Entries[2].Disabled {
+		t.Fatalf("unexpected entry disabled flags: %+v", dec.Entries)
+	}
+
+	// Table view (Variant 1A): disabled row, chip, toggle item in menu, bulk Enable/Disable buttons.
+	recTable := httptest.NewRecorder()
+	render(recTable, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{pack},
+		OSDriverUsage: buildOSDriverPackUsage([]OSDriverPack{pack}, []Installation{{ID: 1, Title: "Win11", OSDriversMode: OSDriversModeAuto}}),
+	})
+	tableHTML := recTable.Body.String()
+	for _, want := range []string{
+		`class="is-disabled-row"`,
+		`Отключён`,
+		`1 откл.`,
+		`action="/drivers/os/9/toggle"`,
+		`Включить пакет`,
+		`id="os-driver-packs-enable-form"`,
+		`id="os-driver-packs-disable-form"`,
+	} {
+		if !strings.Contains(tableHTML, want) {
+			t.Fatalf("drivers table missing %q", want)
+		}
+	}
+
+	// Pack page (Variant 2A): header switch + disabled banner for operator, hidden switch for observer.
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 2, Username: "op", Role: "operator", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/9"},
+		OSDriverPack: pack,
+	})
+	packHTML := recPack.Body.String()
+	for _, want := range []string{
+		`id="os-pack-toggle-input"`,
+		`id="os-pack-disabled-banner"`,
+		`id="os-pack-reenable-btn"`,
+		`data-can-toggle="1"`,
+		`id="os-contents-active-badge"`,
+	} {
+		if !strings.Contains(packHTML, want) {
+			t.Fatalf("os_driver_pack page missing %q", want)
+		}
+	}
+
+	recObs := httptest.NewRecorder()
+	render(recObs, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 3, Username: "obs", Role: "observer", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/9"},
+		OSDriverPack: pack,
+	})
+	obsHTML := recObs.Body.String()
+	if strings.Contains(obsHTML, `id="os-pack-toggle-input"`) || !strings.Contains(obsHTML, `data-can-toggle="0"`) {
+		t.Fatalf("observer must not get interactive toggle controls on os_driver_pack")
 	}
 }

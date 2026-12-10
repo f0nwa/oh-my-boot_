@@ -45,13 +45,45 @@ func injectWindowsOSDriverPathsWithReport(rawXML []byte, paths []string, reportH
 	if len(paths) == 0 {
 		return rawXML
 	}
-	entriesXML := buildOSDriverPathEntriesXML(paths)
+	targets := make([]OSDriverTarget, 0, len(paths))
+	for _, p := range paths {
+		lbl := p
+		if idx := strings.LastIndexAny(p, `\/`); idx >= 0 && idx+1 < len(p) {
+			lbl = p[idx+1:]
+		}
+		targets = append(targets, OSDriverTarget{Path: p, Label: lbl, Recurse: true})
+	}
+	return injectWindowsOSDriverTargetsWithReport(rawXML, targets, reportHost, reportMAC)
+}
+
+func injectWindowsOSDriverTargets(rawXML []byte, targets []OSDriverTarget) []byte {
+	return injectWindowsOSDriverTargetsWithReport(rawXML, targets, "", "")
+}
+
+func injectWindowsOSDriverTargetsWithReport(rawXML []byte, targets []OSDriverTarget, reportHost, reportMAC string) []byte {
+	if len(targets) == 0 {
+		return rawXML
+	}
+	var recursivePaths []string
+	for _, t := range targets {
+		if t.Recurse && t.Path != "" {
+			recursivePaths = append(recursivePaths, t.Path)
+		}
+	}
 	if len(bytes.TrimSpace(rawXML)) == 0 {
+		if len(recursivePaths) == 0 {
+			return rawXML
+		}
+		entriesXML := buildOSDriverPathEntriesXML(recursivePaths)
 		return []byte(buildMinimalOSDriversUnattendXML(entriesXML))
 	}
 
-	out := injectOfflineServicingDriverPaths(rawXML, entriesXML)
-	out = injectPECmdOSDrivers(out, paths, reportHost, reportMAC)
+	out := rawXML
+	if len(recursivePaths) > 0 {
+		entriesXML := buildOSDriverPathEntriesXML(recursivePaths)
+		out = injectOfflineServicingDriverPaths(out, entriesXML)
+	}
+	out = injectPECmdOSDrivers(out, targets, reportHost, reportMAC)
 	return out
 }
 
@@ -102,8 +134,8 @@ func injectOfflineServicingDriverPaths(rawXML []byte, entriesXML string) []byte 
 // with an X:\omb-drv.cmd helper that runs dism.exe /Add-Driver for each matched OS driver path
 // right before wpeutil.exe reboot. Every generated <Path> stays well below Windows Setup's
 // 259-character MAX_PATH limit.
-func injectPECmdOSDrivers(rawXML []byte, paths []string, reportHost, reportMAC string) []byte {
-	if len(rawXML) == 0 || len(paths) == 0 {
+func injectPECmdOSDrivers(rawXML []byte, targets []OSDriverTarget, reportHost, reportMAC string) []byte {
+	if len(rawXML) == 0 || len(targets) == 0 {
 		return rawXML
 	}
 	xmlStr := string(rawXML)
@@ -155,7 +187,7 @@ func injectPECmdOSDrivers(rawXML []byte, paths []string, reportHost, reportMAC s
 		injectedReboot  bool
 		injectedExecDrv bool
 	)
-	drvSetupCmds := buildPECmdOSDriverSetupCommands(paths, winDrive, reportHost, reportMAC)
+	drvSetupCmds := buildPECmdOSDriverSetupCommands(targets, winDrive, reportHost, reportMAC)
 
 	for _, cmdXML := range cmdMatches {
 		pathMatch := reRunSyncPath.FindStringSubmatch(cmdXML)
@@ -232,7 +264,7 @@ func splitPERebootCommand(pathText string) []string {
 	return []string{callLine, pathText}
 }
 
-func buildPECmdOSDriverSetupCommands(paths []string, winDrive, reportHost, reportMAC string) []string {
+func buildPECmdOSDriverSetupCommands(targets []OSDriverTarget, winDrive, reportHost, reportMAC string) []string {
 	logPath := winDrive + `:\Windows\Panther\omb-drivers.log`
 	pantherDir := winDrive + `:\Windows\Panther`
 	host := sanitizeReportEndpointHost(reportHost)
@@ -250,25 +282,48 @@ func buildPECmdOSDriverSetupCommands(paths []string, winDrive, reportHost, repor
 		}
 		lines = append(lines, `set "OMB_URL=`+reportURL+`"`)
 	}
-	for _, p := range paths {
-		lines = append(lines, `call :add "`+p+`"`)
+	hasFlat := false
+	const osDriversPrefix = `Y:\os-drivers\`
+	lines = append(lines, `set "OMB_R=Y:\os-drivers"`)
+	for _, t := range targets {
+		rel := strings.TrimPrefix(t.Path, osDriversPrefix)
+		if t.Recurse {
+			lines = append(lines, `call :add "`+rel+`"`)
+		} else {
+			hasFlat = true
+			lines = append(lines, `call :add_flat "`+rel+`"`)
+		}
 	}
 	lines = append(lines,
 		"goto :eof",
 		":add",
-		`if exist "%~1" goto :run`,
-		`echo [OMB] Missing folder: %~1 >>`+logPath,
-		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%~nx1&status=missing&code=2" >nul 2>&1`,
+		`set "OMB_REC=/Recurse"`,
+		`goto :check`,
+	)
+	if hasFlat {
+		lines = append(lines,
+			":add_flat",
+			`set "OMB_REC="`,
+		)
+	}
+	lines = append(lines,
+		":check",
+		`set "OMB_P=%OMB_R%\%~1"`,
+		`set "OMB_L=%~1"`,
+		`set "OMB_L=%OMB_L:\=/%"`,
+		`if exist "%OMB_P%" goto :run`,
+		`echo [OMB] Missing folder: %OMB_P% >>`+logPath,
+		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%OMB_L%&status=missing&code=2" >nul 2>&1`,
 		"goto :eof",
 		":run",
-		`echo [OMB] Adding drivers: %~1`,
-		`echo [OMB] Adding drivers: %~1 >>`+logPath,
-		`dism.exe /Add-Driver /Image:`+winDrive+`:\ /Driver:"%~1" /Recurse >>`+logPath+` 2>&1`,
+		`echo [OMB] Adding drivers: %OMB_P%`,
+		`echo [OMB] Adding drivers: %OMB_P% >>`+logPath,
+		`dism.exe /Add-Driver /Image:`+winDrive+`:\ /Driver:"%OMB_P%" %OMB_REC% >>`+logPath+` 2>&1`,
 		`set "OMB_RC=%errorlevel%"`,
 		`echo [OMB] Exit code: %OMB_RC% >>`+logPath,
 		`set "OMB_ST=ok"`,
 		`if not "%OMB_RC%"=="0" set "OMB_ST=error"`,
-		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%~nx1&status=%OMB_ST%&code=%OMB_RC%" >nul 2>&1`,
+		`if defined OMB_URL cscript.exe //nologo //b X:\omb-ping.vbs "%OMB_URL%&pack=%OMB_L%&status=%OMB_ST%&code=%OMB_RC%" >nul 2>&1`,
 		"goto :eof",
 	)
 

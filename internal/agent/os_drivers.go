@@ -238,11 +238,13 @@ func (e *PreparedOSDriverExport) Stream(ctx context.Context, dst io.Writer) erro
 
 // OSDriverPackScan describes one top-level folder under /var/lib/omb/os-drivers.
 type OSDriverPackScan struct {
-	Slug      string    `json:"slug"`
-	INFCount  int       `json:"inf_count"`
-	FileCount int       `json:"file_count"`
-	SizeBytes int64     `json:"size_bytes"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Slug       string    `json:"slug"`
+	INFCount   int       `json:"inf_count"`
+	FileCount  int       `json:"file_count"`
+	SizeBytes  int64     `json:"size_bytes"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	DirNames   []string  `json:"dir_names,omitempty"`
+	HasRootINF bool      `json:"has_root_inf,omitempty"`
 }
 
 // OSDriverINFFile describes one .inf file inside an OS driver pack entry.
@@ -468,6 +470,14 @@ func scanOSDriverDir(ctx context.Context, dir, slug string) (OSDriverPackScan, e
 			return nil
 		}
 		if d.IsDir() {
+			if p != dir {
+				if rel, relErr := filepath.Rel(dir, p); relErr == nil && !strings.Contains(rel, string(filepath.Separator)) {
+					if isIgnoredOSDriverEntry(d.Name()) {
+						return filepath.SkipDir
+					}
+					scan.DirNames = append(scan.DirNames, d.Name())
+				}
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -478,12 +488,20 @@ func scanOSDriverDir(ctx context.Context, dir, slug string) (OSDriverPackScan, e
 		scan.SizeBytes += info.Size()
 		if strings.EqualFold(filepath.Ext(d.Name()), ".inf") {
 			scan.INFCount++
+			if rel, relErr := filepath.Rel(dir, p); relErr == nil && !strings.Contains(rel, string(filepath.Separator)) {
+				scan.HasRootINF = true
+			}
 		}
 		if mt := info.ModTime().UTC(); mt.After(scan.UpdatedAt) {
 			scan.UpdatedAt = mt
 		}
 		return nil
 	})
+	if len(scan.DirNames) > 1 {
+		sort.Slice(scan.DirNames, func(i, j int) bool {
+			return strings.ToLower(scan.DirNames[i]) < strings.ToLower(scan.DirNames[j])
+		})
+	}
 	return scan, err
 }
 

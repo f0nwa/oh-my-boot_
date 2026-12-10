@@ -49,6 +49,18 @@ func TestOSDriverManagerImportScanDelete(t *testing.T) {
 	if scan.Slug != "ThinkPad_T14" || scan.INFCount != 2 || scan.FileCount != 3 {
 		t.Fatalf("unexpected scan: %+v", scan)
 	}
+	if len(scan.DirNames) != 2 || scan.DirNames[0] != "Chipset" || scan.DirNames[1] != "WLAN" || scan.HasRootINF {
+		t.Fatalf("unexpected DirNames/HasRootINF: %+v", scan)
+	}
+	// Verify root INF detection.
+	if err := os.WriteFile(filepath.Join(root, "ThinkPad_T14", "root.inf"), []byte("[Version]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rescanned, err := mgr.Scan(context.Background())
+	if err != nil || len(rescanned) != 1 || !rescanned[0].HasRootINF {
+		t.Fatalf("expected HasRootINF=true after adding root.inf, got %+v (err=%v)", rescanned, err)
+	}
+	_ = os.Remove(filepath.Join(root, "ThinkPad_T14", "root.inf"))
 	// Verify single top-level folder was flattened.
 	if _, err := os.Stat(filepath.Join(root, "ThinkPad_T14", "Chipset", "chipset.inf")); err != nil {
 		t.Fatalf("expected flattened chipset.inf: %v", err)

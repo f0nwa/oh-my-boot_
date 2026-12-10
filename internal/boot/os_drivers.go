@@ -24,7 +24,37 @@ type OSDriverPackPolicy struct {
 	ID            int64    `json:"id"`
 	Slug          string   `json:"slug"`
 	IsCommon      bool     `json:"is_common"`
+	Enabled       *bool    `json:"enabled,omitempty"`
+	Partial       bool     `json:"partial,omitempty"`
+	Subdirs       []string `json:"subdirs,omitempty"`
+	IncludeRoot   bool     `json:"include_root,omitempty"`
 	ModelPatterns []string `json:"model_patterns,omitempty"`
+}
+
+// IsEnabled reports whether the pack is active (nil defaults to true for backwards compatibility).
+func (p OSDriverPackPolicy) IsEnabled() bool {
+	return p.Enabled == nil || *p.Enabled
+}
+
+// OSDriverTarget describes one concrete driver folder to install into Windows.
+type OSDriverTarget struct {
+	Path    string
+	Label   string
+	Recurse bool
+}
+
+// OSDriverTargetLabels returns the human-readable pack/subdir labels for logging.
+func OSDriverTargetLabels(targets []OSDriverTarget) []string {
+	if len(targets) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if t.Label != "" {
+			out = append(out, t.Label)
+		}
+	}
+	return out
 }
 
 // OSDriversInstallationPolicy describes per-installation OS driver selection.
@@ -218,6 +248,16 @@ func (m *OSDriversManager) ResolveForClient(instID int64, mac, remoteAddr string
 	return MatchOSDriverPacks(policy, instID, id.Manufacturer, id.Product, id.Version)
 }
 
+// ResolveTargetsForClient resolves matched OS driver targets (whole packs or enabled subdirs) for a booting client.
+func (m *OSDriversManager) ResolveTargetsForClient(instID int64, mac, remoteAddr string) []OSDriverTarget {
+	if m == nil || instID <= 0 {
+		return nil
+	}
+	id, _ := m.LookupHello(mac, remoteAddr)
+	policy := m.Current()
+	return MatchOSDriverTargets(policy, instID, id.Manufacturer, id.Product, id.Version)
+}
+
 func validateOSDriversPolicy(p OSDriversPolicy) (OSDriversPolicy, error) {
 	out := OSDriversPolicy{
 		Packs: make([]OSDriverPackPolicy, 0, len(p.Packs)),
@@ -247,10 +287,36 @@ func validateOSDriversPolicy(p OSDriversPolicy) (OSDriversPolicy, error) {
 				patterns = append(patterns, pat)
 			}
 		}
+		var enabledCopy *bool
+		if pack.Enabled != nil {
+			v := *pack.Enabled
+			enabledCopy = &v
+		}
+		var subdirs []string
+		if len(pack.Subdirs) > 0 {
+			seenSub := make(map[string]struct{}, len(pack.Subdirs))
+			subdirs = make([]string, 0, len(pack.Subdirs))
+			for _, sub := range pack.Subdirs {
+				sub = strings.TrimSpace(sub)
+				if !validOSDriverSubdirName(sub) {
+					continue
+				}
+				subKey := strings.ToLower(sub)
+				if _, dup := seenSub[subKey]; dup {
+					continue
+				}
+				seenSub[subKey] = struct{}{}
+				subdirs = append(subdirs, sub)
+			}
+		}
 		out.Packs = append(out.Packs, OSDriverPackPolicy{
 			ID:            pack.ID,
 			Slug:          pack.Slug,
 			IsCommon:      pack.IsCommon,
+			Enabled:       enabledCopy,
+			Partial:       pack.Partial,
+			Subdirs:       subdirs,
+			IncludeRoot:   pack.IncludeRoot,
 			ModelPatterns: patterns,
 		})
 	}
@@ -290,10 +356,19 @@ func cloneOSDriversPolicy(p OSDriversPolicy) OSDriversPolicy {
 	if len(p.Packs) > 0 {
 		cp.Packs = make([]OSDriverPackPolicy, len(p.Packs))
 		for i, pack := range p.Packs {
+			var enabledCopy *bool
+			if pack.Enabled != nil {
+				v := *pack.Enabled
+				enabledCopy = &v
+			}
 			cp.Packs[i] = OSDriverPackPolicy{
 				ID:            pack.ID,
 				Slug:          pack.Slug,
 				IsCommon:      pack.IsCommon,
+				Enabled:       enabledCopy,
+				Partial:       pack.Partial,
+				Subdirs:       append([]string(nil), pack.Subdirs...),
+				IncludeRoot:   pack.IncludeRoot,
 				ModelPatterns: append([]string(nil), pack.ModelPatterns...),
 			}
 		}
@@ -325,8 +400,71 @@ func validOSDriverSlug(slug string) bool {
 	return true
 }
 
+func validOSDriverSubdirName(name string) bool {
+	if name == "" || len(name) > 255 || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:"<>|*?`+"\x00") {
+		return false
+	}
+	return true
+}
+
 // MatchOSDriverPacks returns the ordered list of pack slugs that apply to instID and hardware model.
 func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, product string, version ...string) []string {
+	packs := matchOSDriverPackPolicies(policy, instID, manufacturer, product, version...)
+	if len(packs) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(packs))
+	for _, pack := range packs {
+		result = append(result, pack.Slug)
+	}
+	return result
+}
+
+// MatchOSDriverTargets returns the ordered list of concrete WinPE driver targets
+// (whole pack or enabled subdirectories) for instID and hardware model.
+func MatchOSDriverTargets(policy OSDriversPolicy, instID int64, manufacturer, product string, version ...string) []OSDriverTarget {
+	packs := matchOSDriverPackPolicies(policy, instID, manufacturer, product, version...)
+	if len(packs) == 0 {
+		return nil
+	}
+	out := make([]OSDriverTarget, 0, len(packs))
+	for _, pack := range packs {
+		if !pack.Partial {
+			out = append(out, OSDriverTarget{
+				Path:    `Y:\os-drivers\` + pack.Slug,
+				Label:   pack.Slug,
+				Recurse: true,
+			})
+			continue
+		}
+		if pack.IncludeRoot {
+			out = append(out, OSDriverTarget{
+				Path:    `Y:\os-drivers\` + pack.Slug,
+				Label:   pack.Slug,
+				Recurse: false,
+			})
+		}
+		for _, sub := range pack.Subdirs {
+			if !validOSDriverSubdirName(sub) {
+				continue
+			}
+			out = append(out, OSDriverTarget{
+				Path:    `Y:\os-drivers\` + pack.Slug + `\` + sub,
+				Label:   pack.Slug + "/" + sub,
+				Recurse: true,
+			})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func matchOSDriverPackPolicies(policy OSDriversPolicy, instID int64, manufacturer, product string, version ...string) []OSDriverPackPolicy {
 	inst, ok := policy.Installations[instID]
 	if !ok || inst.Mode == "" || inst.Mode == OSDriversModeOff {
 		return nil
@@ -338,29 +476,32 @@ func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, prod
 	}
 
 	seen := make(map[string]struct{})
-	var result []string
-	addSlug := func(slug string) {
-		if !validOSDriverSlug(slug) {
+	var result []OSDriverPackPolicy
+	addPack := func(pack OSDriverPackPolicy) {
+		if !pack.IsEnabled() || !validOSDriverSlug(pack.Slug) {
 			return
 		}
-		key := strings.ToLower(slug)
+		if pack.Partial && !pack.IncludeRoot && len(pack.Subdirs) == 0 {
+			return
+		}
+		key := strings.ToLower(pack.Slug)
 		if _, dup := seen[key]; dup {
 			return
 		}
 		seen[key] = struct{}{}
-		result = append(result, slug)
+		result = append(result, pack)
 	}
 
 	if inst.Mode == OSDriversModeManual {
 		// Emit _common packs first if selected, then remaining selected packs.
 		for _, pid := range inst.PackIDs {
 			if pack, exists := byID[pid]; exists && pack.IsCommon {
-				addSlug(pack.Slug)
+				addPack(pack)
 			}
 		}
 		for _, pid := range inst.PackIDs {
 			if pack, exists := byID[pid]; exists && !pack.IsCommon {
-				addSlug(pack.Slug)
+				addPack(pack)
 			}
 		}
 		return result
@@ -369,7 +510,7 @@ func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, prod
 	// Auto mode: always include _common packs first, then packs matching model patterns.
 	for _, pack := range policy.Packs {
 		if pack.IsCommon {
-			addSlug(pack.Slug)
+			addPack(pack)
 		}
 	}
 
@@ -386,7 +527,7 @@ func MatchOSDriverPacks(policy OSDriversPolicy, instID int64, manufacturer, prod
 			continue
 		}
 		if matchesAnyModelPattern(pack.ModelPatterns, candidates) {
-			addSlug(pack.Slug)
+			addPack(pack)
 		}
 	}
 	return result

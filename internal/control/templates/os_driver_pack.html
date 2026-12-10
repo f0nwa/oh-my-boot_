@@ -2,14 +2,19 @@
 <div class="os-pack-crumb"><a class="crumb-back" href="/drivers?tab=os">← {{t "Драйверы ОС (по моделям)"}}</a></div>
 <div class="page-head">
 <div>
-<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span></h1>
+<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span> <span class="chip" id="os-pack-disabled-chip"{{if .OSDriverPack.Enabled}} hidden{{end}}>{{t "Отключён"}}</span></h1>
 {{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
+{{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}"><input type="checkbox" id="os-pack-toggle-input"{{if .OSDriverPack.Enabled}} checked{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if .OSDriverPack.Enabled}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>{{end}}
 {{if ne .Info.User.Role "observer"}}<a id="os-pack-download-btn" class="btn" href="/drivers/os/{{.OSDriverPack.ID}}/export" download{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>{{end}}
 {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
 {{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>{{end}}
 </div>
+</div>
+<div id="os-pack-disabled-banner" class="notice os-pack-off-banner" role="status"{{if .OSDriverPack.Enabled}} hidden{{end}}>
+<span>{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}</span>
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm" id="os-pack-reenable-btn">{{t "Включить пакет"}}</button>{{end}}
 </div>
 
 <section class="card os-pack-props-card">
@@ -57,11 +62,19 @@
   data-pack-slug="{{.OSDriverPack.Slug}}"
   data-can-export="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
   data-can-rename="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
+  data-can-toggle="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
   data-can-delete="{{if eq .Info.User.Role "admin"}}1{{else}}0{{end}}"
   data-csrf="{{.Info.CSRF}}"
   data-txt-download="{{t "Скачать ZIP"}}"
   data-txt-rename="{{t "Переименовать…"}}"
   data-txt-entry-actions="{{t "Действия с элементом"}}"
+  data-txt-dir-enabled="{{t "Включена"}}"
+  data-txt-dir-disabled="{{t "Отключена"}}"
+  data-txt-dir-toggle-title="{{t "Включить или отключить подпапку"}}"
+  data-txt-dir-off-notice="{{t "Эта подпапка отключена и не будет устанавливаться через DISM."}}"
+  data-txt-dirs-active-fmt="{{t "вкл."}}"
+  data-txt-dirs-of="{{t "из"}}"
+  data-txt-toggle-err="{{t "Не удалось изменить состояние"}}"
   data-txt-nonascii-badge="{{t "Не-ASCII имя"}}"
   data-txt-loading="{{t "Загрузка состава пакета..."}}"
   data-txt-error="{{t "Не удалось загрузить состав пакета"}}"
@@ -84,7 +97,7 @@
   data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
   data-txt-nonascii-hint="{{t "В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей."}}">
 <div class="os-contents-head">
-<h2>{{t "Состав и файлы"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}} INF</span></h2>
+<h2>{{t "Состав и файлы"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}} INF</span> <span class="tab-count" id="os-contents-active-badge" hidden></span></h2>
 <div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.INFCount}} INF · {{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
 </div>
 <div class="toolbar">

@@ -3,6 +3,7 @@ package boot
 import (
 	"bytes"
 	"encoding/xml"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
@@ -146,7 +147,7 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 			}
 
 			// Idempotent on second pe.cmd injection pass.
-			if out2 := injectPECmdOSDrivers(out, paths, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff"); !bytes.Equal(out2, out) {
+			if out2 := injectPECmdOSDrivers(out, []OSDriverTarget{{Path: paths[0], Label: "_common", Recurse: true}}, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff"); !bytes.Equal(out2, out) {
 				t.Fatalf("injectPECmdOSDrivers is not idempotent on %s", baseName)
 			}
 
@@ -254,10 +255,11 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				`WinHttp.WinHttpRequest.5.1`,
 				`MSXML2.ServerXMLHTTP`,
 				`cscript.exe //nologo //b X:\omb-ping.vbs`,
-				`call :add ^"Y:\os-drivers\_common^"`,
-				`call :add ^"Y:\os-drivers\Lenovo_E14_intel^"`,
+				`set ^"OMB_R=Y:\os-drivers^"`,
+				`call :add ^"_common^"`,
+				`call :add ^"Lenovo_E14_intel^"`,
 				`set ^"OMB_URL=http://198.51.100.10:8080/boot/os-drivers-report?mac=aa:bb:cc:dd:ee:ff^"`,
-				`dism.exe /Add-Driver /Image:W:\ /Driver:^"^%~1^" /Recurse ^>^>W:\Windows\Panther\omb-drivers.log 2^>^&1`,
+				`dism.exe /Add-Driver /Image:W:\ /Driver:^"^%OMB_P^%^" ^%OMB_REC^% ^>^>W:\Windows\Panther\omb-drivers.log 2^>^&1`,
 			} {
 				if !strings.Contains(joined, want) {
 					t.Fatalf("%s missing %q in windowsPE paths", baseName, want)
@@ -296,5 +298,97 @@ func TestParseOSDriversLog(t *testing.T) {
 	detail := InstallReportDetail{OSDriverRuns: runs}
 	if !detail.HasOSDriverErrors() {
 		t.Fatal("expected HasOSDriverErrors() = true")
+	}
+
+	subLog := "[OMB] Adding drivers: Y:\\os-drivers\\t14\\chipset\n[OMB] Exit code: 0\n"
+	subRuns := parseOSDriversLog(subLog)
+	if len(subRuns) != 1 || subRuns[0].Pack != "t14/chipset" || subRuns[0].Status != "ok" {
+		t.Fatalf("unexpected subfolder run: %+v", subRuns)
+	}
+}
+
+func TestMatchOSDriverTargetsRespectsDisabledAndPartial(t *testing.T) {
+	disabled := false
+	enabled := true
+	pol := OSDriversPolicy{
+		Packs: []OSDriverPackPolicy{
+			{ID: 1, Slug: "_common", IsCommon: true, Enabled: &disabled},
+			{ID: 2, Slug: "qemu", ModelPatterns: []string{"*QEMU*"}, Enabled: &enabled},
+			{ID: 3, Slug: "t14", ModelPatterns: []string{"*T14*"}, Enabled: &enabled, Partial: true, IncludeRoot: true, Subdirs: []string{"chipset", "lan"}},
+			{ID: 4, Slug: "alloff", ModelPatterns: []string{"*T14*"}, Enabled: &enabled, Partial: true},
+		},
+		Installations: map[int64]OSDriversInstallationPolicy{
+			10: {ID: 10, Mode: OSDriversModeAuto},
+			11: {ID: 11, Mode: OSDriversModeManual, PackIDs: []int64{1, 2, 4}},
+		},
+	}
+
+	// Auto mode for QEMU: disabled _common is skipped, enabled qemu is whole-pack recursive.
+	gotAuto := MatchOSDriverTargets(pol, 10, "QEMU", "Standard PC")
+	if len(gotAuto) != 1 || gotAuto[0].Path != `Y:\os-drivers\qemu` || gotAuto[0].Label != "qemu" || !gotAuto[0].Recurse {
+		t.Fatalf("unexpected auto targets for qemu: %+v", gotAuto)
+	}
+
+	// Auto mode for T14: partial pack yields flat root + recursive enabled subdirs; all-disabled partial pack is skipped.
+	gotT14 := MatchOSDriverTargets(pol, 10, "LENOVO", "ThinkPad T14 Gen 4")
+	if len(gotT14) != 3 {
+		t.Fatalf("expected 3 targets for T14, got %+v", gotT14)
+	}
+	if gotT14[0].Path != `Y:\os-drivers\t14` || gotT14[0].Label != "t14" || gotT14[0].Recurse {
+		t.Fatalf("unexpected root target: %+v", gotT14[0])
+	}
+	if gotT14[1].Path != `Y:\os-drivers\t14\chipset` || gotT14[1].Label != "t14/chipset" || !gotT14[1].Recurse {
+		t.Fatalf("unexpected subdir 1 target: %+v", gotT14[1])
+	}
+	if gotT14[2].Path != `Y:\os-drivers\t14\lan` || gotT14[2].Label != "t14/lan" || !gotT14[2].Recurse {
+		t.Fatalf("unexpected subdir 2 target: %+v", gotT14[2])
+	}
+
+	// Manual mode: disabled pack (1) and all-subdirs-disabled pack (4) are both skipped; only pack 2 remains.
+	gotManual := MatchOSDriverTargets(pol, 11, "", "")
+	if len(gotManual) != 1 || gotManual[0].Label != "qemu" {
+		t.Fatalf("unexpected manual targets: %+v", gotManual)
+	}
+}
+
+func TestInjectWindowsOSDriverTargetsWithReport(t *testing.T) {
+	baseXML := []byte(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-Setup">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Path>cmd.exe /c &gt;&gt;X:\pe.cmd (echo:dism /Apply-Image /ApplyDir:W:\ &amp; echo:wpeutil.exe reboot)</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>cmd.exe /c "X:\pe.cmd"</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+</unattend>`)
+	targets := []OSDriverTarget{
+		{Path: `Y:\os-drivers\t14`, Label: "t14", Recurse: false},
+		{Path: `Y:\os-drivers\t14\chipset`, Label: "t14/chipset", Recurse: true},
+	}
+	out := string(injectWindowsOSDriverTargetsWithReport(baseXML, targets, "198.51.100.10:8080", "aa:bb:cc:dd:ee:ff"))
+	if strings.Contains(out, `<Path>Y:\os-drivers\t14</Path>`) {
+		t.Fatal("non-recursive root target must not be added to offlineServicing <DriverPaths>")
+	}
+	if !strings.Contains(out, `<Path>Y:\os-drivers\t14\chipset</Path>`) {
+		t.Fatal("recursive subdir target missing from offlineServicing <DriverPaths>")
+	}
+	unescaped := html.UnescapeString(out)
+	for _, want := range []string{
+		`call :add_flat ^"t14^"`,
+		`call :add ^"t14\chipset^"`,
+		`:add_flat`,
+		`^&pack=^%OMB_L^%^&status=^%OMB_ST^%`,
+	} {
+		if !strings.Contains(unescaped, want) {
+			t.Fatalf("expected %q in injected XML", want)
+		}
 	}
 }

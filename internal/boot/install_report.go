@@ -646,7 +646,10 @@ func parseOSDriversLog(raw string) []InstallReportOSDriverRun {
 	)
 	extractPack := func(rest string) string {
 		s := strings.TrimSpace(strings.Trim(rest, `"`))
-		if idx := strings.LastIndexAny(s, `\/`); idx >= 0 {
+		lower := strings.ToLower(s)
+		if idx := strings.Index(lower, `\os-drivers\`); idx >= 0 {
+			s = strings.ReplaceAll(s[idx+len(`\os-drivers\`):], `\`, `/`)
+		} else if idx := strings.LastIndexAny(s, `\/`); idx >= 0 {
 			s = s[idx+1:]
 		}
 		return sanitizeReportField(s, 120)

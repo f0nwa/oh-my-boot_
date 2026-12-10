@@ -625,6 +625,8 @@ CREATE TABLE IF NOT EXISTS windows_os_driver_packs (
 	description TEXT NOT NULL DEFAULT '',
 	source_kind TEXT NOT NULL DEFAULT 'fs' CHECK (source_kind IN ('web', 'fs')),
 	is_common BOOLEAN NOT NULL DEFAULT FALSE,
+	enabled BOOLEAN NOT NULL DEFAULT TRUE,
+	disabled_entries TEXT[] NOT NULL DEFAULT '{}',
 	model_patterns TEXT[] NOT NULL DEFAULT '{}',
 	inf_count INT NOT NULL DEFAULT 0 CHECK (inf_count >= 0),
 	file_count INT NOT NULL DEFAULT 0 CHECK (file_count >= 0),

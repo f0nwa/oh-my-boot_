@@ -1336,7 +1336,9 @@ button.user-fs-chip-btn:hover{filter:brightness(1.08);border-color:var(--line-st
 .proto-status.is-on{color:var(--ok)}
 .proto-status.is-off{color:var(--muted)}
 .proto-status .dot{margin-right:6px}
-.addr-box{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-family:var(--mono);font-size:12px;word-break:break-all}
+.addr-box{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-family:var(--mono);font-size:12px}
+.addr-box>span{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
+.addr-box .btn{flex:none;white-space:nowrap;font-family:var(--sans)}
 .sftp-port-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px}
 .user-dialog .sftp-port-row label,
 .sftp-port-row label{color:var(--text-2);margin:0;font-weight:normal}

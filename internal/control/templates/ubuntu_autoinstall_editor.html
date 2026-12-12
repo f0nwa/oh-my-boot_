@@ -12,7 +12,7 @@
 <h2>{{.Title}}</h2>
 <div class="ai-view-meta"><span class="chip chip-accent">{{t "Загружен из файла"}}</span><span class="mono">{{.File.SHA256}}</span><span aria-hidden="true">·</span><span>{{size .File.Size}}</span></div>
 </div>
-<div class="actions">{{if ne $info.User.Role "observer"}}<button type="button" class="btn" data-answer-metadata-open data-meta-kind="ubuntu" data-meta-id="{{.File.ID}}" data-meta-title="{{.Title}}" data-meta-description="{{.File.Description}}" data-meta-sha="{{.File.SHA256}}" data-meta-return="/ubuntu-autoinstall/{{.File.ID}}">{{t "Название и описание…"}}</button>{{end}}<button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a></div>
+<div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="ubuntu" data-sh-id="{{.File.ID}}">{{t "История версий"}}</button>{{if ne $info.User.Role "observer"}}<button type="button" class="btn" data-answer-metadata-open data-meta-kind="ubuntu" data-meta-id="{{.File.ID}}" data-meta-title="{{.Title}}" data-meta-description="{{.File.Description}}" data-meta-sha="{{.File.SHA256}}" data-meta-return="/ubuntu-autoinstall/{{.File.ID}}">{{t "Название и описание…"}}</button>{{end}}<button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a></div>
 </div>
 {{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}
 <dl class="ai-view-kv">
@@ -30,7 +30,7 @@
 <p class="lead">{{t "Настройте рабочий компьютер, проверьте YAML и сохраните скрипт установки."}}</p>
 {{if .Message}}<div class="notice error" role="alert">{{t .Message}}</div>{{end}}
 {{if .File}}
-<h2>{{.Title}}</h2>{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}<p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
+<div class="page-head"><div><h2>{{.Title}}</h2>{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}</div><div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="ubuntu" data-sh-id="{{.File.ID}}">{{t "История версий"}}</button></div></div><p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
 <p class="mono">{{.File.SHA256}} · {{t "Проверен конструктором"}}</p>
 {{if or .File.Author (not .File.CreatedAt.IsZero) (not .File.UpdatedAt.IsZero)}}<div class="ed-audit-line">{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span>{{t "Создан"}}: <strong>{{if .File.Author}}{{.File.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .File.CreatedAt.IsZero}} · <time datetime="{{.File.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</span>{{end}}{{if not .File.UpdatedAt.IsZero}}{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span aria-hidden="true">·</span>{{end}}<span>{{t "Последнее изменение"}}: <strong>{{if .File.UpdatedBy}}{{.File.UpdatedBy}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{.File.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.UpdatedAt.Local.Format "2006-01-02 15:04"}}</time></span>{{end}}</div>{{end}}
 <div class="actions"><a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a>{{if ne $info.User.Role "observer"}} <a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/copy">{{t "Создать копию"}}</a>{{end}}</div>
@@ -142,4 +142,4 @@
 <script defer src="/assets/codemirror.bundle.js"></script>
 <script defer src="/assets/code-editor.js"></script>
 <script defer src="/assets/post-scripts.js"></script>
-{{end}}{{end}}{{end}}{{template "bottom" .}}{{end}}
+{{end}}{{end}}{{end}}{{template "script_history_dialog" .}}{{template "bottom" .}}{{end}}

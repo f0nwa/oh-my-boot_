@@ -213,6 +213,7 @@ func (s Store) DeletePostScript(ctx context.Context, id int64) error {
 	if tag.RowsAffected() == 0 {
 		return errors.New("post script not found")
 	}
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM script_revisions WHERE entity_kind='post_script' AND entity_id=$1`, id)
 	return nil
 }
 

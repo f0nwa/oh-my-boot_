@@ -394,6 +394,9 @@ func (s *Server) postScriptSave(w http.ResponseWriter, r *http.Request) {
 		action string
 	)
 	if id > 0 {
+		if prevPS, perr := psStore.PostScript(r.Context(), id); perr == nil {
+			s.ensurePostScriptBaseline(r.Context(), prevPS)
+		}
 		saved, err = psStore.UpdatePostScript(r.Context(), norm)
 		action = "post_script.update"
 	} else {
@@ -404,6 +407,11 @@ func (s *Server) postScriptSave(w http.ResponseWriter, r *http.Request) {
 		respondErr(http.StatusServiceUnavailable, "Не удалось сохранить пост-скрипт")
 		return
 	}
+	revKind := ScriptRevCreated
+	if id > 0 {
+		revKind = ScriptRevEdited
+	}
+	s.recordPostScriptRevision(r.Context(), info.User, saved, revKind, "", 0)
 	_ = s.Store.Audit(r.Context(), info.User.ID, action, "ok", fmt.Sprintf("#%d %s", saved.ID, saved.Name))
 
 	if wantsJSON {
@@ -487,6 +495,31 @@ func (s *Server) postScriptSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var syncBatchID int64
+	ensureSyncBatch := func() int64 {
+		if syncBatchID > 0 {
+			return syncBatchID
+		}
+		rs, ok := s.scriptRevisionStore()
+		if !ok {
+			return 0
+		}
+		var psVer int64
+		if latest, lerr := rs.LatestScriptRevision(ctx, ScriptEntityPostScript, ps.ID); lerr == nil {
+			psVer = latest.Version
+		}
+		if b, berr := rs.CreatePostScriptSyncBatch(ctx, PostScriptSyncBatch{
+			PostScriptID:      ps.ID,
+			PostScriptVersion: psVer,
+			ActorID:           info.User.ID,
+			ActorName:         info.User.Username,
+		}); berr == nil {
+			syncBatchID = b.ID
+		}
+		return syncBatchID
+	}
+	syncNote := fmt.Sprintf("Синхронизация пост-скрипта «%s»", ps.Name)
+
 	for _, rawTarget := range targets {
 		parts := strings.SplitN(rawTarget, ":", 2)
 		if len(parts) != 2 {
@@ -547,13 +580,15 @@ func (s *Server) postScriptSync(w http.ResponseWriter, r *http.Request) {
 				failed = append(failed, fmt.Sprintf("Windows #%d", ansID))
 				continue
 			}
-			_, status, _ := s.updateWindowsAnswer(r, variant.ID, variant.Title, variant.Description, newXML)
+			s.ensureWindowsAnswerBaseline(ctx, variant, rawXML)
+			updatedVariant, status, _ := s.updateWindowsAnswer(r, variant.ID, variant.Title, variant.Description, newXML)
 			s.windowsMu.Unlock()
 			if status != 0 {
 				failed = append(failed, fmt.Sprintf("Windows #%d", ansID))
 				continue
 			}
-			s.syncWindowsAnswerPostScriptLinks(ctx, variant.ID, cfg.ScriptSettings.Scripts)
+			s.syncWindowsAnswerPostScriptLinks(ctx, updatedVariant.ID, cfg.ScriptSettings.Scripts)
+			s.recordWindowsAnswerRevision(ctx, info.User, updatedVariant, newXML, ScriptRevSynced, syncNote, 0, ensureSyncBatch())
 			updatedCount++
 		} else if kind == "ubuntu" {
 			file, err := s.Store.UbuntuAutoinstall(ctx, ansID)
@@ -561,6 +596,7 @@ func (s *Server) postScriptSync(w http.ResponseWriter, r *http.Request) {
 				failed = append(failed, fmt.Sprintf("Ubuntu #%d", ansID))
 				continue
 			}
+			s.ensureUbuntuAutoinstallBaseline(ctx, file)
 			file.Values.PostInstallScript = ps.Content
 			rendered, err := autoinstall.Render(file.Values)
 			if err != nil {
@@ -570,11 +606,13 @@ func (s *Server) postScriptSync(w http.ResponseWriter, r *http.Request) {
 			sum := sha256.Sum256(rendered)
 			file.UserData = rendered
 			file.SHA256 = hex.EncodeToString(sum[:])
-			if _, err := s.Store.UpdateUbuntuAutoinstall(ctx, file); err != nil {
+			updatedFile, err := s.Store.UpdateUbuntuAutoinstall(ctx, file)
+			if err != nil {
 				failed = append(failed, fmt.Sprintf("Ubuntu #%d", ansID))
 				continue
 			}
-			s.syncUbuntuAnswerPostScriptLinks(ctx, file.ID, ps.ID, ps.SHA256, ps.Content)
+			s.syncUbuntuAnswerPostScriptLinks(ctx, updatedFile.ID, ps.ID, ps.SHA256, ps.Content)
+			s.recordUbuntuAutoinstallRevision(ctx, info.User, updatedFile, ps.ID, ps.SHA256, ScriptRevSynced, syncNote, 0, ensureSyncBatch())
 			updatedCount++
 		}
 	}

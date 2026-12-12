@@ -72,6 +72,7 @@ func (s Store) DeleteWindowsAnswer(ctx context.Context, id int64) error {
 		return pgx.ErrNoRows
 	}
 	_, _ = s.Pool.Exec(ctx, `DELETE FROM post_script_links WHERE answer_kind='windows' AND answer_id=$1`, id)
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM script_revisions WHERE entity_kind='windows_answer' AND entity_id=$1`, id)
 	return nil
 }
 

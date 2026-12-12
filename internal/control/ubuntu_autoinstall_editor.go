@@ -245,6 +245,11 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 	editID := parseUbuntuEditID(r)
 	saveMode := r.FormValue("save_mode")
 	if editID > 0 && saveMode == "update" {
+		if _, hasRev := s.scriptRevisionStore(); hasRev {
+			if prevFile, perr := s.Store.UbuntuAutoinstall(r.Context(), editID); perr == nil {
+				s.ensureUbuntuAutoinstallBaseline(r.Context(), prevFile)
+			}
+		}
 		updated, err := s.Store.UpdateUbuntuAutoinstall(r.Context(), UbuntuAutoinstallFile{
 			ID:          editID,
 			Title:       payload.Title,
@@ -266,7 +271,9 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.update", "ok", strconv.FormatInt(updated.ID, 10))
 		psID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("post_script_id")), 10, 64)
-		s.syncUbuntuAnswerPostScriptLinks(r.Context(), updated.ID, psID, strings.TrimSpace(r.FormValue("post_script_synced_sha")), payload.Values.PostInstallScript)
+		psSyncedSHA := strings.TrimSpace(r.FormValue("post_script_synced_sha"))
+		s.syncUbuntuAnswerPostScriptLinks(r.Context(), updated.ID, psID, psSyncedSHA, payload.Values.PostInstallScript)
+		s.recordUbuntuAutoinstallRevision(r.Context(), requestInfo(r).User, updated, psID, psSyncedSHA, ScriptRevEdited, "", 0, 0)
 		s.InvalidateResourceAuthorsCache()
 		msg := fmt.Sprintf("Скрипт #%d «%s» обновлён", updated.ID, updated.Title)
 		http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)
@@ -284,7 +291,9 @@ func (s *Server) ubuntuAutoinstallSave(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.create", "ok", strconv.FormatInt(file.ID, 10))
 	psID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("post_script_id")), 10, 64)
-	s.syncUbuntuAnswerPostScriptLinks(r.Context(), file.ID, psID, strings.TrimSpace(r.FormValue("post_script_synced_sha")), payload.Values.PostInstallScript)
+	psSyncedSHA := strings.TrimSpace(r.FormValue("post_script_synced_sha"))
+	s.syncUbuntuAnswerPostScriptLinks(r.Context(), file.ID, psID, psSyncedSHA, payload.Values.PostInstallScript)
+	s.recordUbuntuAutoinstallRevision(r.Context(), requestInfo(r).User, file, psID, psSyncedSHA, ScriptRevCreated, "", 0, 0)
 	s.InvalidateResourceAuthorsCache()
 	http.Redirect(w, r, "/ubuntu-autoinstall/"+strconv.FormatInt(file.ID, 10), http.StatusSeeOther)
 }

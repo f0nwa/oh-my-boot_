@@ -160,6 +160,7 @@ func (s *Server) saveWindowsAnswer(r *http.Request, title, description, folder s
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "windows-answer.create", "ok", detail)
 	s.InvalidateResourceAuthorsCache()
 	variant.State = "ready"
+	s.recordWindowsAnswerRevision(r.Context(), requestInfo(r).User, variant, data, ScriptRevCreated, "", 0, 0)
 	return variant, 0, ""
 }
 

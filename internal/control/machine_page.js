@@ -22,6 +22,45 @@
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
 
+  var historyClearDlg = document.getElementById('machine-history-clear-dialog');
+  if (historyClearDlg) {
+    var historyClearForm = historyClearDlg.querySelector('[data-admin-confirm-form]');
+    var chkBoots = historyClearDlg.querySelector('[data-clear-boots]');
+    var chkReports = historyClearDlg.querySelector('[data-clear-reports]');
+    document.querySelectorAll('[data-machine-history-clear-open]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var activeTabBtn = document.querySelector('[data-machine-tab].is-active');
+        var activeTabName = activeTabBtn ? activeTabBtn.getAttribute('data-machine-tab') : '';
+        if (chkBoots && chkReports) {
+          var canBoots = !chkBoots.disabled;
+          var canReports = !chkReports.disabled;
+          if (activeTabName === 'reports' && canReports) {
+            chkBoots.checked = false;
+            chkReports.checked = true;
+          } else if (activeTabName === 'boots' && canBoots) {
+            chkBoots.checked = true;
+            chkReports.checked = false;
+          } else {
+            chkBoots.checked = canBoots;
+            chkReports.checked = canReports && !canBoots;
+          }
+        }
+        if (window.OMBAdminConfirm) {
+          window.OMBAdminConfirm.reset(historyClearDlg);
+          if (historyClearForm) window.OMBAdminConfirm.update(historyClearForm);
+        }
+        if (typeof historyClearDlg.showModal === 'function') historyClearDlg.showModal();
+        else historyClearDlg.setAttribute('open', '');
+      });
+    });
+    historyClearDlg.querySelectorAll('[data-close-dialog]').forEach(function(c) {
+      c.addEventListener('click', function() {
+        if (typeof historyClearDlg.close === 'function') historyClearDlg.close();
+        else historyClearDlg.removeAttribute('open');
+      });
+    });
+  }
+
   var machineTabs = document.querySelectorAll('[data-machine-tab]');
   var machinePanels = document.querySelectorAll('[data-machine-panel]');
   if (machineTabs.length && machinePanels.length) {

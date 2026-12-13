@@ -119,6 +119,32 @@
     previewEl.hidden = false;
   }
 
+  function findOversizedUploadBytes(isFolder, zipInput, folderInput, maxBytes) {
+    if (!maxBytes || maxBytes <= 0) return 0;
+    if (isFolder) {
+      var files = folderInput ? folderInput.files : null;
+      if (!files || !files.length) return 0;
+      var total = 0;
+      for (var i = 0; i < files.length; i++) {
+        total += Number(files[i].size) || 0;
+      }
+      return total > maxBytes ? total : 0;
+    }
+    var zips = zipInput ? zipInput.files : null;
+    if (!zips || !zips.length) return 0;
+    for (var j = 0; j < zips.length; j++) {
+      var sz = Number(zips[j].size) || 0;
+      if (sz > maxBytes) return sz;
+    }
+    return 0;
+  }
+
+  function formatTooLargeMessage(template, bytes) {
+    var fallback = 'Selected files (' + formatSize(bytes) + ') exceed the web upload limit (4 GB). Copy large folders via SMB [os-drivers] or SFTP /os-drivers and click "Rescan".';
+    if (!template) return fallback;
+    return template.replace('{size}', formatSize(bytes));
+  }
+
   function buildQueueFromInputs(isFolder, zipInput, folderInput, singleSubdir) {
     var items = [];
     if (isFolder) {
@@ -223,6 +249,25 @@
     var isFolder = !!(folderRadio && folderRadio.checked);
     var activeInput = isFolder ? folderInput : zipInput;
     var hasFiles = !!(activeInput && activeInput.files && activeInput.files.length > 0);
+    var maxBytes = Number(uploadForm.dataset.maxBytes) || 0;
+    var oversized = findOversizedUploadBytes(isFolder, zipInput, folderInput, maxBytes);
+    if (oversized > 0) {
+      if (errorBox) {
+        errorBox.textContent = formatTooLargeMessage(uploadForm.dataset.errTooLarge, oversized);
+        errorBox.hidden = false;
+        errorBox.dataset.sizeError = '1';
+      }
+      submitBtn.textContent = activeUploadTab === 'existing'
+        ? (uploadForm.dataset.txtSubmitExisting || 'Upload to pack')
+        : (uploadForm.dataset.txtSubmitNewFiles || 'Create & upload');
+      submitBtn.disabled = true;
+      return;
+    }
+    if (errorBox && errorBox.dataset.sizeError === '1') {
+      errorBox.hidden = true;
+      errorBox.textContent = '';
+      delete errorBox.dataset.sizeError;
+    }
     if (activeUploadTab === 'existing') {
       submitBtn.textContent = uploadForm.dataset.txtSubmitExisting || 'Upload to pack';
       var hasPack = !existingPackSelect || !!existingPackSelect.value;
@@ -352,6 +397,11 @@
         var targetID = existingPackSelect ? existingPackSelect.value : '';
         if (!targetID) { showErr(uploadForm.dataset.errPack || 'Select a target pack'); return; }
         var isExFolder = !!(folderRadio && folderRadio.checked);
+        var exOversized = findOversizedUploadBytes(isExFolder, zipInput, folderInput, Number(uploadForm.dataset.maxBytes) || 0);
+        if (exOversized > 0) {
+          showErr(formatTooLargeMessage(uploadForm.dataset.errTooLarge, exOversized));
+          return;
+        }
         var exQueue = buildQueueFromInputs(isExFolder, zipInput, folderInput, existingSubdirInput ? existingSubdirInput.value : '');
         if (exQueue.length === 0) {
           showErr(isExFolder ? (uploadForm.dataset.errFiles || 'Choose folder') : (uploadForm.dataset.errZip || 'Choose ZIP archive'));
@@ -376,6 +426,11 @@
       var slug = (slugInput ? slugInput.value : '').trim();
       if (!slug) { showErr(uploadForm.dataset.errSlug || 'Enter folder slug'); return; }
       var isNewFolder = folderRadio && folderRadio.checked;
+      var newOversized = findOversizedUploadBytes(isNewFolder, zipInput, folderInput, Number(uploadForm.dataset.maxBytes) || 0);
+      if (newOversized > 0) {
+        showErr(formatTooLargeMessage(uploadForm.dataset.errTooLarge, newOversized));
+        return;
+      }
       var newQueue = buildQueueFromInputs(isNewFolder, zipInput, folderInput, '');
 
       if (progressWrap) progressWrap.hidden = false;
@@ -1474,6 +1529,22 @@
       if (!addSubmitBtn) return;
       var isFolder = addFolderRadio && addFolderRadio.checked;
       var input = isFolder ? addFolderInput : addZipInput;
+      var maxBytes = addForm ? (Number(addForm.dataset.maxBytes) || 0) : 0;
+      var oversized = findOversizedUploadBytes(isFolder, addZipInput, addFolderInput, maxBytes);
+      if (oversized > 0) {
+        if (addErrBox) {
+          addErrBox.textContent = formatTooLargeMessage(addForm ? addForm.dataset.errTooLarge : '', oversized);
+          addErrBox.hidden = false;
+          addErrBox.dataset.sizeError = '1';
+        }
+        addSubmitBtn.disabled = true;
+        return;
+      }
+      if (addErrBox && addErrBox.dataset.sizeError === '1') {
+        addErrBox.hidden = true;
+        addErrBox.textContent = '';
+        delete addErrBox.dataset.sizeError;
+      }
       addSubmitBtn.disabled = !(input && input.files && input.files.length > 0);
     }
 
@@ -1531,6 +1602,14 @@
         ev.preventDefault();
         if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
         var isFolder = addFolderRadio && addFolderRadio.checked;
+        var addOversized = findOversizedUploadBytes(isFolder, addZipInput, addFolderInput, Number(addForm.dataset.maxBytes) || 0);
+        if (addOversized > 0) {
+          if (addErrBox) {
+            addErrBox.textContent = formatTooLargeMessage(addForm.dataset.errTooLarge, addOversized);
+            addErrBox.hidden = false;
+          }
+          return;
+        }
         var queue = buildQueueFromInputs(isFolder, addZipInput, addFolderInput, addSubdirInput ? addSubdirInput.value : '');
         if (queue.length === 0) {
           if (addErrBox) {

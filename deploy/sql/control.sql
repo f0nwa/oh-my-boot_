@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
  detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS audit_events_occurred_at_idx ON audit_events (occurred_at DESC);
+CREATE INDEX IF NOT EXISTS audit_events_action_occurred_idx ON audit_events (action, occurred_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS menu_versions (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -164,6 +165,7 @@ ALTER TABLE machines ADD COLUMN IF NOT EXISTS attention_ack_by TEXT NOT NULL DEF
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS bios_version TEXT NOT NULL DEFAULT '';
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_count INT NOT NULL DEFAULT 0;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS last_report_software_failed_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS history_cleared_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS machine_attention_policy (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -654,9 +656,11 @@ CREATE TABLE IF NOT EXISTS installation_revisions (
 	changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 	actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
 	actor_name TEXT NOT NULL DEFAULT '',
-	kind TEXT NOT NULL CHECK (kind IN ('created', 'edited')),
+	kind TEXT NOT NULL CHECK (kind IN ('created', 'edited', 'restored')),
+	restored_from_version BIGINT,
 	changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
-	CHECK (kind = 'created' OR jsonb_array_length(changes) > 0),
+	snapshot JSONB,
+	CHECK (kind IN ('created', 'restored') OR jsonb_array_length(changes) > 0),
 	PRIMARY KEY (installation_id, version)
 );
 
@@ -748,6 +752,60 @@ CREATE TABLE IF NOT EXISTS installation_software_packages (
 
 CREATE INDEX IF NOT EXISTS idx_installation_software_packages_inst
     ON installation_software_packages (installation_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS post_script_sync_batches (
+    id                  BIGSERIAL PRIMARY KEY,
+    post_script_id      BIGINT NOT NULL REFERENCES post_scripts(id) ON DELETE CASCADE,
+    post_script_version BIGINT NOT NULL DEFAULT 0,
+    actor_id            BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    actor_name          TEXT NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    rolled_back_at      TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS post_script_sync_batches_script_idx
+    ON post_script_sync_batches (post_script_id, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS script_revisions (
+    id                    BIGSERIAL PRIMARY KEY,
+    entity_kind           TEXT NOT NULL CHECK (entity_kind IN ('windows_answer', 'ubuntu_autoinstall', 'post_script')),
+    entity_id             BIGINT NOT NULL CHECK (entity_id > 0),
+    version               BIGINT NOT NULL CHECK (version > 0),
+    changed_at            TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    actor_id              BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    actor_name            TEXT NOT NULL DEFAULT '',
+    kind                  TEXT NOT NULL CHECK (kind IN ('created', 'edited', 'metadata', 'synced', 'restored')),
+    restored_from_version BIGINT,
+    sync_batch_id         BIGINT REFERENCES post_script_sync_batches(id) ON DELETE SET NULL,
+    note                  TEXT NOT NULL DEFAULT '',
+    title                 TEXT NOT NULL DEFAULT '',
+    description           TEXT NOT NULL DEFAULT '',
+    meta                  JSONB NOT NULL DEFAULT '{}'::jsonb,
+    content               TEXT,
+    sha256                TEXT NOT NULL DEFAULT '',
+    UNIQUE (entity_kind, entity_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS script_revisions_entity_idx
+    ON script_revisions (entity_kind, entity_id, version DESC);
+
+CREATE INDEX IF NOT EXISTS script_revisions_sync_batch_idx
+    ON script_revisions (sync_batch_id)
+    WHERE sync_batch_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS network_config_revisions (
+    version               BIGINT PRIMARY KEY CHECK (version > 0),
+    applied_at            TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    actor_id              BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    actor_name            TEXT NOT NULL DEFAULT '',
+    kind                  TEXT NOT NULL CHECK (kind IN ('applied', 'restored')),
+    restored_from_version BIGINT,
+    summary               TEXT NOT NULL DEFAULT '',
+    config                JSONB NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS network_config_revisions_applied_idx
+    ON network_config_revisions (version DESC);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,

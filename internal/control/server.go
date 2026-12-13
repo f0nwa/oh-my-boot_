@@ -378,6 +378,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /installations/new", s.protect("images", s.installationNewPage))
 	mux.HandleFunc("POST /installations", s.protect("images", withPageErrors(s.installationNewPage, s.installationCreate)))
 	mux.HandleFunc("GET /installations/{id}/edit", s.protect("images", s.installationNewPage))
+	mux.HandleFunc("GET /installations/{id}/revisions/{version}/restore-check", s.protect("images", s.installationRevisionRestoreCheck))
+	mux.HandleFunc("POST /installations/{id}/revisions/{version}/restore", s.protect("images", s.installationRevisionRestore))
+	mux.HandleFunc("GET /assets/installation-history.js", installationHistoryScript)
 	mux.HandleFunc("POST /installations/{id}", s.protect("images", withPageErrors(s.installationNewPage, s.installationCreate)))
 	mux.HandleFunc("POST /installations/{id}/prepare", s.protect("images", withPageErrors(s.installationsPage, s.installationPrepare)))
 	mux.HandleFunc("POST /installations/{id}/delete", s.protect("delete", withPageErrors(s.installationsPage, s.installationDelete)))
@@ -401,6 +404,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/machines/{id}/attention/ack", s.protect("images", s.machineAttentionAck))
 	mux.HandleFunc("POST /machines/attention-policy", s.protect("admin", s.machineAttentionPolicySave))
 	mux.HandleFunc("POST /events/machines/{id}/edit", s.protect("images", withPageErrors(s.machinePage, s.machineEdit)))
+	mux.HandleFunc("POST /events/machines/{id}/history/clear", s.protect("admin", withPageErrors(s.machinePage, s.machineHistoryClear)))
 	mux.HandleFunc("POST /events/machines/{id}/delete", s.protect("delete", withPageErrors(s.machinePage, s.machineDelete)))
 	mux.HandleFunc("POST /sessions/smb/disconnect", s.protect("images", withPageErrors(s.nowPage, s.disconnectSMBSession)))
 	mux.HandleFunc("POST /sessions/http/cancel", s.protect("images", withPageErrors(s.nowPage, s.cancelHTTPTransfer)))
@@ -429,6 +433,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /network", s.protect("view", s.networkPage))
 	mux.HandleFunc("POST /network/preview", s.protect("network", s.networkPreview))
 	mux.HandleFunc("POST /network/apply", s.protect("network", s.networkApply))
+	mux.HandleFunc("GET /network/revisions", s.protect("network", s.networkRevisionsList))
+	mux.HandleFunc("POST /network/revisions/{version}/restore", s.protect("network", s.networkRevisionRestore))
+	mux.HandleFunc("GET /assets/network-history.js", networkHistoryScript)
 	mux.HandleFunc("GET /menu", s.protect("view", s.menuPage))
 	mux.HandleFunc("GET /menu/versions", s.protect("view", s.menuVersions))
 	mux.HandleFunc("POST /menu/versions/clear", s.protect("admin", withPageErrors(s.menuPage, s.menuVersionsClear)))
@@ -497,11 +504,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/codemirror.bundle.js", codeMirrorBundleScript)
 	mux.HandleFunc("GET /assets/code-editor.js", codeEditorScript)
 	mux.HandleFunc("GET /assets/post-scripts.js", postScriptsScript)
+	mux.HandleFunc("GET /assets/script-history.js", scriptHistoryScript)
+	mux.HandleFunc("GET /assets/entity-history.js", entityHistoryScript)
+	mux.HandleFunc("GET /history/{scope}", s.protect("view", s.entityHistoryAPI))
 	mux.HandleFunc("GET /scripts", s.protect("view", s.postScriptsPage))
 	mux.HandleFunc("GET /api/post-scripts", s.protect("view", s.postScriptsAPI))
 	mux.HandleFunc("POST /scripts/save", s.protect("images", s.postScriptSave))
 	mux.HandleFunc("POST /scripts/{id}/delete", s.protect("delete", s.postScriptDelete))
 	mux.HandleFunc("POST /scripts/{id}/sync", s.protect("images", s.postScriptSync))
+	mux.HandleFunc("POST /scripts/{id}/sync-batches/{batch_id}/rollback", s.protect("images", s.postScriptSyncBatchRollback))
+	mux.HandleFunc("GET /script-revisions/{kind}/{id}", s.protect("view", s.scriptRevisionsList))
+	mux.HandleFunc("GET /script-revisions/{kind}/{id}/{version}", s.protect("view", s.scriptRevisionDetail))
+	mux.HandleFunc("POST /script-revisions/{kind}/{id}/restore", s.protect("images", s.scriptRevisionRestore))
 	mux.HandleFunc("POST /answers/upload", s.protect("images", withPageErrors(s.answersPage, s.windowsAnswerUpload)))
 	mux.HandleFunc("GET /drivers", s.protect("view", s.driversPage))
 	mux.HandleFunc("GET /drivers/packages/export", s.protect("images", withPageErrors(s.driversPage, s.driverPackagesExportAll)))
@@ -607,6 +621,22 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+const (
+	multipartUploadOverheadBytes int64 = 64 << 20
+	largeUploadDeadline                = 2 * time.Hour
+	driverArchiveUploadDeadline        = 15 * time.Minute
+
+	osDriverUploadTooLargeMsg = "Размер загрузки превышает лимит веб-интерфейса (4 ГБ). Скопируйте тяжёлые папки через SMB [os-drivers] или SFTP /os-drivers и нажмите «Пересканировать»."
+	softwareUploadTooLargeMsg = "Размер загрузки превышает лимит веб-интерфейса (16 ГБ). Скопируйте тяжёлые файлы через SMB [software] или SFTP /software и нажмите «Обновить с диска»."
+)
+
+func setUploadDeadlines(w http.ResponseWriter, d time.Duration) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(d)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
 func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("omb_session")
@@ -692,8 +722,20 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					return
 				}
 				headerCSRF = true
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
-				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxSoftwarePackageBytes+(16<<20))
+				softwareLimit := agent.MaxSoftwarePackageBytes + multipartUploadOverheadBytes
+				if r.ContentLength > softwareLimit {
+					msg := translate(normalizeLanguage(user.Language), softwareUploadTooLargeMsg)
+					if wantsJSON(r) {
+						w.Header().Set("Content-Type", "application/json; charset=utf-8")
+						w.WriteHeader(http.StatusRequestEntityTooLarge)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+					} else {
+						http.Error(w, msg, http.StatusRequestEntityTooLarge)
+					}
+					return
+				}
+				setUploadDeadlines(w, largeUploadDeadline)
+				r.Body = http.MaxBytesReader(w, r.Body, softwareLimit)
 			} else if r.Pattern == "POST /drivers/os/import" || r.Pattern == "POST /drivers/os/{id}/items/add" {
 				csrf := r.Header.Get("X-CSRF-Token")
 				if csrf == "" || !CheckCSRF(cookie.Value, csrf) {
@@ -701,8 +743,13 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 					return
 				}
 				headerCSRF = true
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute))
-				r.Body = http.MaxBytesReader(w, r.Body, agent.MaxOSDriverImportBytes+(16<<20))
+				osDriverLimit := agent.MaxOSDriverImportBytes + multipartUploadOverheadBytes
+				if r.ContentLength > osDriverLimit {
+					writeOSDriverImportError(w, http.StatusRequestEntityTooLarge, translate(normalizeLanguage(user.Language), osDriverUploadTooLargeMsg))
+					return
+				}
+				setUploadDeadlines(w, largeUploadDeadline)
+				r.Body = http.MaxBytesReader(w, r.Body, osDriverLimit)
 				var finish func(error)
 				r.Body, finish = s.ops().uploads.WrapReader("os-drivers", "Загрузка драйверов ОС", "", user.Username, r.Body, r.ContentLength, false)
 				defer finish(errDriverUpload)
@@ -715,7 +762,7 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 						return
 					}
 				}
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
+				setUploadDeadlines(w, driverArchiveUploadDeadline)
 				r.Body = http.MaxBytesReader(w, r.Body, drivers.MaxArchiveBytes+(1<<20))
 				var finish func(error)
 				r.Body, finish = s.ops().uploads.WrapReader("drivers", "Загрузка архива драйверов", "", user.Username, r.Body, r.ContentLength, false)

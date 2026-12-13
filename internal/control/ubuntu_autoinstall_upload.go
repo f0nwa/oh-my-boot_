@@ -82,6 +82,7 @@ func (s *Server) ubuntuAutoinstallUpload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "ubuntu-autoinstall.upload", "ok", strconv.FormatInt(saved.ID, 10))
+	s.recordUbuntuAutoinstallRevision(r.Context(), requestInfo(r).User, saved, 0, "", ScriptRevCreated, "", 0, 0)
 	s.InvalidateResourceAuthorsCache()
 	msg := fmt.Sprintf("Скрипт «%s» загружен", saved.Title)
 	http.Redirect(w, r, "/answers?message="+url.QueryEscape(msg)+"#ubuntu-autoinstall", http.StatusSeeOther)

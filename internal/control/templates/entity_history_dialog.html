@@ -1,0 +1,24 @@
+{{define "entity_history_dialog"}}
+<dialog id="entity-history-dialog" class="user-dialog eh-dialog" aria-labelledby="eh-title"
+  data-t-title="{{t "История изменений"}}"
+  data-t-loading="{{t "Загрузка…"}}"
+  data-t-load-err="{{t "Не удалось загрузить историю изменений"}}"
+  data-t-empty="{{t "Записей об изменениях пока нет."}}"
+  data-t-err="{{t "Ошибка"}}"
+  data-t-system="{{t "Система"}}">
+  <div class="user-dialog-head eh-head">
+    <h2 id="eh-title">{{t "История изменений"}}</h2>
+    <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <div class="eh-search-bar">
+    <input type="search" id="eh-search" placeholder="{{t "Фильтр по действию, автору или деталям…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
+  </div>
+  <div class="notice error eh-error" id="eh-error" role="alert" hidden></div>
+  <ul class="eh-list" id="eh-list"></ul>
+  <div class="eh-foot">
+    <span class="muted">{{t "Журнал аудита · секреты и пароли не записываются"}}</span>
+    <button type="button" class="btn btn-sm" id="eh-more" hidden>{{t "Показать ещё"}}</button>
+  </div>
+</dialog>
+<script defer src="/assets/entity-history.js"></script>
+{{end}}

@@ -84,6 +84,7 @@
               data-ps-readonly="{{if $p.CanEdit}}0{{else}}1{{end}}">{{if $p.CanEdit}}{{t "Редактор"}}{{else}}{{t "Просмотр"}}{{end}}</button>
             <button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="ps-menu-{{.ID}}" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
             <div id="ps-menu-{{.ID}}" class="row-menu-popover" popover>
+              <button type="button" class="row-menu-item" data-close-popover data-script-history-open data-sh-kind="post" data-sh-id="{{.ID}}">{{t "История версий…"}}</button>
               <button type="button" class="row-menu-item" data-close-popover data-ps-download="{{.ID}}" data-ps-name="{{.Name}}" data-ps-type="{{.ScriptType}}">{{t "Скачать"}}</button>
               {{if $p.CanDelete}}
               <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-open-dialog="ps-delete-dialog-{{.ID}}">{{t "Удалить"}}</button>
@@ -199,6 +200,7 @@
   </form>
 </dialog>
 
+{{template "script_history_dialog" .}}
 <script defer src="/assets/codemirror.bundle.js"></script>
 <script defer src="/assets/post-scripts.js"></script>
 {{template "bottom" .}}{{end}}

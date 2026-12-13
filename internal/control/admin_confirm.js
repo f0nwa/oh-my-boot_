@@ -8,13 +8,17 @@
   function isValid(form) {
     if (!form) return true;
     var check = form.querySelector('[data-admin-confirm-check]');
+    var anyGroup = form.querySelectorAll('[data-admin-confirm-any]');
     var secret = form.querySelector('[data-admin-confirm-secret]');
     var okCheck = !check || check.checked;
-    if (!secret) return okCheck;
+    var okAny = anyGroup.length === 0 || Array.prototype.some.call(anyGroup, function (el) {
+      return !el.disabled && el.checked;
+    });
+    if (!secret) return okCheck && okAny;
     var val = secret.value.trim();
     var expect = (secret.getAttribute('data-expect') || '').trim();
     var okSecret = expect ? val.toLowerCase() === expect.toLowerCase() : val.length > 0;
-    return okCheck && okSecret;
+    return okCheck && okAny && okSecret;
   }
 
   function update(form) {

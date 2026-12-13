@@ -861,14 +861,22 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	names := s.menuNames(r.Context())
 	now := time.Now()
 	rawSMB, smbKnown := s.loadRawSMBSessions(r.Context())
-	var install installLog
-	if smbKnown {
-		install = installEvents(rawSMB, httpEvents)
-	}
 	resolvedDHCP := resolveDHCPMACs(dhcp, httpEvents)
 	macDHCP := filterDHCPByMAC(resolvedDHCP, mac)
 	if sharedMAC {
 		macDHCP = filterDHCPNearHTTPEvents(macDHCP, httpEvents)
+	}
+	if knownMachine != nil && knownMachine.HistoryClearedAt != nil && !knownMachine.HistoryClearedAt.IsZero() {
+		clearedAt := *knownMachine.HistoryClearedAt
+		httpEvents = filterBootEventsAfter(httpEvents, clearedAt)
+		macDHCP = filterDHCPEventsAfter(macDHCP, clearedAt)
+		if smbKnown {
+			rawSMB = filterSMBSessionsAfter(rawSMB, clearedAt)
+		}
+	}
+	var install installLog
+	if smbKnown {
+		install = installEvents(rawSMB, httpEvents)
 	}
 	rows := machineRowsWith(httpEvents, macDHCP, install, names, now)
 	if len(rows) > 0 {
@@ -946,6 +954,9 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 		if data.MachineInstallReport != nil {
 			if list, err := s.Boot.ListInstallReports(r.Context(), machineKey); err == nil {
 				data.MachineInstallReports = list
+				if len(list) > 1 {
+					data.PrevInstallReportsCount = len(list) - 1
+				}
 			}
 		}
 	}
@@ -1195,4 +1206,144 @@ func (s *Server) machineInstallReportJSON(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	_, _ = w.Write(out)
+}
+
+func filterBootEventsAfter(events []boot.Event, clearedAt time.Time) []boot.Event {
+	if clearedAt.IsZero() || len(events) == 0 {
+		return events
+	}
+	kept := make([]boot.Event, 0, len(events))
+	for _, e := range events {
+		if !e.At.Before(clearedAt) {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
+func filterDHCPEventsAfter(events []agent.DHCPEvent, clearedAt time.Time) []agent.DHCPEvent {
+	if clearedAt.IsZero() || len(events) == 0 {
+		return events
+	}
+	kept := make([]agent.DHCPEvent, 0, len(events))
+	for _, e := range events {
+		if !e.At.Before(clearedAt) {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
+func filterSMBSessionsAfter(src agent.SMBSessions, clearedAt time.Time) agent.SMBSessions {
+	if clearedAt.IsZero() || len(src.Sessions) == 0 {
+		return src
+	}
+	kept := make([]agent.SMBSession, 0, len(src.Sessions))
+	for _, sess := range src.Sessions {
+		if sess.Ended != nil && !sess.Ended.IsZero() && !sess.Ended.After(clearedAt) {
+			continue
+		}
+		kept = append(kept, sess)
+	}
+	src.Sessions = kept
+	return src
+}
+
+// machineHistoryClear removes boot history and/or previous installation reports
+// (always keeping the latest report) for one machine. Admin-only with audit.
+func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	machineID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || machineID <= 0 {
+		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
+		return
+	}
+	machine, _, found := s.findMachineByID(r.Context(), machineID)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	clearBoots := strings.TrimSpace(r.FormValue("clear_boots")) == "1"
+	clearReports := strings.TrimSpace(r.FormValue("clear_reports")) == "1"
+	if !clearBoots && !clearReports {
+		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d empty selection", machine.ID))
+		http.Error(w, "Выберите хотя бы один раздел для очистки", http.StatusBadRequest)
+		return
+	}
+	if status, msg := s.verifyAdminConfirm(r, info, adminConfirmOptions{
+		Action:        "machine.history.clear",
+		KeycloakToken: "CLEAR",
+	}); status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
+	if s.Boot == nil {
+		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d boot unavailable", machine.ID))
+		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
+		return
+	}
+
+	machineKey := machine.EffectiveKey()
+	var (
+		bootsDeleted   int64
+		reportsDeleted int64
+		keptReportID   int64
+		auditParts     []string
+	)
+	if clearBoots {
+		legacyMAC := ""
+		if boot.IsHardwareMachineKey(machineKey) && machine.SharedMACCount <= 1 && machine.MAC != "" {
+			legacyMAC = machine.MAC
+		}
+		n, err := s.Boot.ClearMachineEvents(r.Context(), machineKey, legacyMAC)
+		if err != nil {
+			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d %s boots error", machine.ID, machine.MAC))
+			http.Error(w, "Не удалось очистить историю запусков", http.StatusServiceUnavailable)
+			return
+		}
+		bootsDeleted = n
+		auditParts = append(auditParts, fmt.Sprintf("запуски: удалено %d соб. Boot, DHCP/SMB скрыты", bootsDeleted))
+	}
+	if clearReports {
+		n, kept, err := s.Boot.PruneInstallReports(r.Context(), machineKey)
+		if err != nil {
+			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d %s reports error", machine.ID, machine.MAC))
+			http.Error(w, "Не удалось очистить предыдущие отчёты", http.StatusServiceUnavailable)
+			return
+		}
+		reportsDeleted = n
+		keptReportID = kept
+		if keptReportID > 0 {
+			auditParts = append(auditParts, fmt.Sprintf("отчёты: удалено %d, оставлен #%d", reportsDeleted, keptReportID))
+		} else {
+			auditParts = append(auditParts, fmt.Sprintf("отчёты: удалено %d", reportsDeleted))
+		}
+	}
+	if histStore, ok := s.Store.(MachineHistoryStore); ok {
+		if _, err := histStore.ClearMachineHistory(r.Context(), machine.ID, clearBoots, clearReports); err != nil {
+			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d %s store error", machine.ID, machine.MAC))
+			http.Error(w, "Не удалось обновить состояние истории машины", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	label := machine.DisplayLabel()
+	target := fmt.Sprintf("#%d %s", machine.ID, label)
+	if machine.MAC != "" && label != machine.MAC {
+		target = fmt.Sprintf("#%d %s (%s)", machine.ID, label, machine.MAC)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "ok", target+" · "+strings.Join(auditParts, " · "))
+
+	msg := "История запусков и предыдущие отчёты очищены"
+	redirectURL := fmt.Sprintf("/events/machines/%d?message=", machine.ID)
+	switch {
+	case clearBoots && !clearReports:
+		msg = "История запусков машины очищена"
+	case !clearBoots && clearReports:
+		msg = "Предыдущие отчёты удалены, последний сохранён"
+		redirectURL += url.QueryEscape(msg) + "&tab=reports"
+		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, redirectURL+url.QueryEscape(msg), http.StatusSeeOther)
 }

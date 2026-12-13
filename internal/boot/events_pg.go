@@ -116,6 +116,32 @@ func (s PostgresStore) DeleteBefore(ctx context.Context, before time.Time) (int6
 	return tag.RowsAffected(), nil
 }
 
+// DeleteMachineEvents removes boot_events belonging to a single machine key
+// (and optionally legacy rows with empty machine_key matching its unique MAC).
+func (s PostgresStore) DeleteMachineEvents(ctx context.Context, machineKey, legacyMAC string) (int64, error) {
+	normKey, ok := NormalizeMachineKey(machineKey)
+	if !ok {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if mac, ok := NormalizeMAC(legacyMAC); ok {
+		tag, err := s.Pool.Exec(ctx,
+			"DELETE FROM boot_events WHERE machine_key = $1 OR (machine_key = '' AND mac = $2)",
+			normKey, mac,
+		)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	}
+	tag, err := s.Pool.Exec(ctx, "DELETE FROM boot_events WHERE machine_key = $1", normKey)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Stats counts the requests, finds the oldest and measures the table.
 func (s PostgresStore) Stats(ctx context.Context) (JournalStats, error) {
 	var stats JournalStats

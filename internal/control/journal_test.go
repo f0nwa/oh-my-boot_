@@ -132,9 +132,12 @@ func TestEventsPageRedesignHasNoDetailsAndUsesModalDialogAndServiceStrip(t *test
 	if cnt := strings.Count(pageAdmin, "data-journal-settings-open"); cnt != 1 {
 		t.Errorf("expected exactly 1 data-journal-settings-open button, got %d", cnt)
 	}
-	// Check that close button in header (cross icon) is removed and only bottom button exists
-	if strings.Contains(pageAdmin, `<button type="button" class="btn btn-ghost" data-close-dialog aria-label="Закрыть">×`) {
-		t.Errorf("expected duplicate cross close button to be removed")
+	// Check that close button in header (cross icon) is removed from journal dialogs and only bottom button exists
+	if dlgIdx := strings.Index(pageAdmin, `id="journal-settings-dialog"`); dlgIdx != -1 {
+		dlgEnd := strings.Index(pageAdmin[dlgIdx:], `</dialog>`)
+		if dlgEnd != -1 && strings.Contains(pageAdmin[dlgIdx:dlgIdx+dlgEnd], `<button type="button" class="btn btn-ghost" data-close-dialog aria-label="Закрыть">×`) {
+			t.Errorf("expected duplicate cross close button to be removed from journal-settings-dialog")
+		}
 	}
 
 	// Observer view

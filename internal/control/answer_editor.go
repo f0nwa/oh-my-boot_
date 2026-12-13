@@ -906,6 +906,11 @@ func (s *Server) answerEditorSave(w http.ResponseWriter, r *http.Request) {
 		updated bool
 	)
 	if v.SourceID > 0 && saveMode == "update" {
+		if _, hasRev := s.scriptRevisionStore(); hasRev {
+			if prevVariant, err := s.Store.WindowsAnswer(r.Context(), v.SourceID); err == nil {
+				s.ensureWindowsAnswerBaseline(r.Context(), prevVariant, nil)
+			}
+		}
 		variant, status, message = s.updateWindowsAnswer(r, v.SourceID, v.Title, v.Description, xml)
 		updated = true
 	} else {
@@ -914,6 +919,9 @@ func (s *Server) answerEditorSave(w http.ResponseWriter, r *http.Request) {
 	if status != 0 {
 		fail(status, message)
 		return
+	}
+	if updated {
+		s.recordWindowsAnswerRevision(r.Context(), requestInfo(r).User, variant, xml, ScriptRevEdited, "", 0, 0)
 	}
 	s.syncWindowsAnswerPostScriptLinks(r.Context(), variant.ID, cfg.ScriptSettings.Scripts)
 	var msg string

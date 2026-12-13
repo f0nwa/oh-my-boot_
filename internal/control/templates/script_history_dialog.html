@@ -1,0 +1,51 @@
+{{define "script_history_dialog"}}
+<dialog id="script-history-dialog" class="user-dialog script-history-dialog" aria-labelledby="sh-title" data-csrf="{{.Info.CSRF}}" data-lang="{{.Info.User.Language}}"
+  data-t-history="{{t "История версий"}}"
+  data-t-loading="{{t "Загрузка…"}}"
+  data-t-load-err="{{t "Не удалось загрузить историю версий"}}"
+  data-t-tab-revs="{{t "Версии текста"}}"
+  data-t-tab-sync="{{t "Синхронизации"}}"
+  data-t-cur="{{t "Текущая"}}"
+  data-t-created="{{t "Создан"}}"
+  data-t-edited="{{t "Правка"}}"
+  data-t-metadata="{{t "Метаданные"}}"
+  data-t-synced="{{t "Синхронизация"}}"
+  data-t-restored="{{t "Откат к"}}"
+  data-t-diff="{{t "Изменения"}}"
+  data-t-full="{{t "Полный текст"}}"
+  data-t-cmp-prev="{{t "С предыдущей"}}"
+  data-t-cmp-cur="{{t "С текущей"}}"
+  data-t-meta-only="{{t "Текст файла в этой версии не менялся — сохранены только метаданные."}}"
+  data-t-no-diff="{{t "Отличий в тексте нет."}}"
+  data-t-keep-hint="{{t "Хранятся последние 50 версий · Откат не удаляет историю"}}"
+  data-t-restore-btn="{{t "Восстановить"}}"
+  data-t-restore-confirm="{{t "Восстановить выбранную версию? Будет создана новая ревизия; текущая версия сохранится в истории."}}"
+  data-t-cancel="{{t "Отмена"}}"
+  data-t-confirm-btn="{{t "Подтвердить восстановление"}}"
+  data-t-restoring="{{t "Восстановление…"}}"
+  data-t-sync-intro="{{t "Массовые обновления файлов ответов из этого пост-скрипта. При откате для каждого выбранного файла создаётся новая ревизия с содержимым до синхронизации."}}"
+  data-t-sync-batch="{{t "Синхронизация"}}"
+  data-t-sync-ver="{{t "версия скрипта"}}"
+  data-t-sync-files="{{t "Файлов"}}"
+  data-t-sync-rolled="{{t "Откатывалась"}}"
+  data-t-sync-mod="{{t "Изменён вручную после синхронизации"}}"
+  data-t-sync-clean="{{t "Не менялся"}}"
+  data-t-sync-mod-hint="{{t "Галочка снята, чтобы не потерять ручные изменения."}}"
+  data-t-sync-clean-hint="{{t "Файл соответствует версии, записанной этой синхронизацией."}}"
+  data-t-sync-no-prev="{{t "Нет предыдущей текстовой версии для отката."}}"
+  data-t-sync-btn="{{t "Откатить выбранные"}}"
+  data-t-sync-obs="{{t "Режим наблюдателя: откат доступен оператору и администратору."}}"
+  data-t-no-actor="{{t "Система"}}">
+  <div class="user-dialog-head sh-head">
+    <div>
+      <h2 id="sh-title">{{t "История версий"}}</h2>
+      <p class="sh-sub muted" id="sh-sub"></p>
+    </div>
+    <button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+  </div>
+  <div class="tabs sh-tabs" id="sh-tabs" hidden></div>
+  <div class="notice error sh-error" id="sh-error" role="alert" hidden></div>
+  <div class="sh-body" id="sh-body"></div>
+</dialog>
+<script defer src="/assets/script-history.js"></script>
+{{end}}

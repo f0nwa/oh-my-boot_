@@ -779,3 +779,34 @@ console.log('USERS_FS_JS_GATE_PASS');
 		t.Fatalf("missing pass marker: %s", string(out))
 	}
 }
+
+func TestFileServerUI_AddrBoxCopyButtonNoWrap(t *testing.T) {
+	cssBytes, err := os.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+
+	const addrBoxPrefix = ".addr-box{"
+	idx := strings.Index(css, addrBoxPrefix)
+	if idx < 0 {
+		t.Fatalf("style.css missing %q", addrBoxPrefix)
+	}
+	end := strings.IndexByte(css[idx:], '}')
+	if end < 0 {
+		t.Fatalf("unterminated .addr-box rule")
+	}
+	rule := css[idx : idx+end+1]
+	if strings.Contains(rule, "word-break:break-all") {
+		t.Fatalf(".addr-box must not set word-break:break-all on the flex container (breaks the Copy button label): %s", rule)
+	}
+
+	for _, want := range []string{
+		".addr-box>span{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}",
+		".addr-box .btn{flex:none;white-space:nowrap;font-family:var(--sans)}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing %q", want)
+		}
+	}
+}

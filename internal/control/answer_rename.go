@@ -92,12 +92,41 @@ func (s *Server) answerMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var auditAction string
+	_, hasRevStore := s.scriptRevisionStore()
 	if kind == "windows" {
+		var prevVariant WindowsAnswerVariant
+		var hasPrev bool
+		if hasRevStore {
+			if pv, perr := s.Store.WindowsAnswer(r.Context(), id); perr == nil {
+				prevVariant = pv
+				hasPrev = true
+				s.ensureWindowsAnswerBaseline(r.Context(), pv, nil)
+			}
+		}
 		err = s.Store.SetWindowsAnswerMetadata(r.Context(), id, title, description)
 		auditAction = "windows-answer.metadata"
+		if err == nil && hasPrev {
+			prevVariant.Title = title
+			prevVariant.Description = description
+			s.recordWindowsAnswerRevision(r.Context(), requestInfo(r).User, prevVariant, nil, ScriptRevMetadata, "", 0, 0)
+		}
 	} else {
+		var prevFile UbuntuAutoinstallFile
+		var hasPrev bool
+		if hasRevStore {
+			if pf, perr := s.Store.UbuntuAutoinstall(r.Context(), id); perr == nil {
+				prevFile = pf
+				hasPrev = true
+				s.ensureUbuntuAutoinstallBaseline(r.Context(), pf)
+			}
+		}
 		err = s.Store.SetUbuntuAutoinstallMetadata(r.Context(), id, title, description)
 		auditAction = "ubuntu-autoinstall.metadata"
+		if err == nil && hasPrev {
+			prevFile.Title = title
+			prevFile.Description = description
+			s.recordUbuntuAutoinstallRevision(r.Context(), requestInfo(r).User, prevFile, 0, "", ScriptRevMetadata, "", 0, 0)
+		}
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, os.ErrNotExist) {

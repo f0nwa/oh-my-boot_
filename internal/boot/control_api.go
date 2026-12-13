@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -22,6 +23,10 @@ type EventSearchReader interface {
 
 type EventFilterReader interface {
 	RecentPagedFilter(limit int, beforeTime *time.Time, beforeID int64, mac, machineKey, q string) ([]Event, error)
+}
+
+type MachineEventDeleter interface {
+	DeleteMachineEvents(ctx context.Context, machineKey, legacyMAC string) (int64, error)
 }
 
 // ControlHandler is served only over a permission-restricted Unix socket.
@@ -426,6 +431,73 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 	})
 	mux.HandleFunc("GET /install-reports/{mac}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		serveReportByID(w, r, r.PathValue("mac"), r.PathValue("id"))
+	})
+	mux.HandleFunc("POST /install-reports/prune", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			MachineKey string `json:"machine_key"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		key, ok := NormalizeMachineKey(input.MachineKey)
+		if !ok {
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
+			return
+		}
+		pruner, ok := p.InstallReportTokens().(InstallReportPruner)
+		if !ok || pruner == nil {
+			http.Error(w, "install report pruning unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		deleted, keptID, err := pruner.PruneInstallReports(r.Context(), key)
+		if err != nil {
+			http.Error(w, "failed to prune install reports", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]int64{
+			"deleted": deleted,
+			"kept_id": keptID,
+		})
+	})
+	mux.HandleFunc("POST /events/clear-machine", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			MachineKey string `json:"machine_key"`
+			LegacyMAC  string `json:"legacy_mac"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		key, ok := NormalizeMachineKey(input.MachineKey)
+		if !ok {
+			http.Error(w, "invalid machine key", http.StatusBadRequest)
+			return
+		}
+		legacyMAC := ""
+		if strings.TrimSpace(input.LegacyMAC) != "" {
+			normMAC, ok := NormalizeMAC(input.LegacyMAC)
+			if !ok {
+				http.Error(w, "invalid legacy mac", http.StatusBadRequest)
+				return
+			}
+			legacyMAC = normMAC
+		}
+		deleter, ok := events.(MachineEventDeleter)
+		if !ok || deleter == nil {
+			http.Error(w, "event deletion unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		deleted, err := deleter.DeleteMachineEvents(r.Context(), key, legacyMAC)
+		if err != nil {
+			http.Error(w, "failed to clear machine events", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]int64{"deleted": deleted})
 	})
 	mux.HandleFunc("GET /transfers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

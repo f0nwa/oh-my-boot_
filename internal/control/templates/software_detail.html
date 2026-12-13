@@ -8,6 +8,7 @@
     </p>
   </div>
   <div class="page-head-actions">
+    <button type="button" class="btn" data-entity-history-open data-eh-scope="software" data-eh-entity="{{$pkg.Slug}}" data-eh-title="{{$pkg.Name}}">{{t "История"}}</button>
     {{if gt $pkg.FileCount 0}}
       <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
     {{end}}
@@ -115,7 +116,7 @@
     </form>
   </section>
 
-  <section class="card" data-sw-uploader data-mode="detail" data-upload-url="/software/{{$pkg.ID}}/upload" data-csrf="{{.Info.CSRF}}">
+  <section class="card" data-sw-uploader data-mode="detail" data-upload-url="/software/{{$pkg.ID}}/upload" data-csrf="{{.Info.CSRF}}" data-max-bytes="17179869184" data-err-too-large="{{t "Размер выбранных файлов ({size}) превышает лимит веб-загрузки (16 ГБ). Скопируйте тяжёлые файлы через SMB [software] или SFTP /software и нажмите «Обновить с диска»."}}">
     <div class="card-head-row">
       <h2>{{t "Файлы пакета"}} <span class="tab-count">{{$pkg.FileCount}}</span></h2>
       {{if $d.CanEdit}}

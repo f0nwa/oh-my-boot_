@@ -255,6 +255,7 @@ func TestInjectPECmdOSDriversOnGoldenFiles(t *testing.T) {
 				`WinHttp.WinHttpRequest.5.1`,
 				`MSXML2.ServerXMLHTTP`,
 				`cscript.exe //nologo //b X:\omb-ping.vbs`,
+				`>>X:\omb-drv.cmd echo:chcp 65001 ^>nul 2^>^&1`,
 				`set ^"OMB_R=Y:\os-drivers^"`,
 				`call :add ^"_common^"`,
 				`call :add ^"Lenovo_E14_intel^"`,

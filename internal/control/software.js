@@ -164,9 +164,26 @@
   var submitBtn = createForm ? createForm.querySelector("[data-sw-submit]") : null;
 
   var pickedFiles = [];
+  var maxUploadBytes = Number(uploader.dataset.maxBytes) || 0;
 
   function fileKey(f) {
     return (f.webkitRelativePath && f.webkitRelativePath.length > 0 ? f.webkitRelativePath : f.name);
+  }
+
+  function totalPickedBytes() {
+    var total = 0;
+    pickedFiles.forEach(function (f) { total += Number(f.size) || 0; });
+    return total;
+  }
+
+  function getOversizedError() {
+    if (!maxUploadBytes || maxUploadBytes <= 0) return "";
+    var total = totalPickedBytes();
+    if (total <= maxUploadBytes) return "";
+    var tpl = uploader.dataset.errTooLarge || (en
+      ? "Selected files ({size}) exceed the web upload limit (16 GB). Copy large files via SMB [software] or SFTP /software and click \"Refresh from disk\"."
+      : "Размер выбранных файлов ({size}) превышает лимит веб-загрузки (16 ГБ). Скопируйте тяжёлые файлы через SMB [software] или SFTP /software и нажмите «Обновить с диска».");
+    return tpl.replace("{size}", formatBytes(total));
   }
 
   function addFiles(fileList) {
@@ -191,6 +208,15 @@
     if (uploadBar) uploadBar.hidden = n === 0;
     if (submitBtn) {
       submitBtn.textContent = n > 0 ? (submitBtn.dataset.labelFiles || submitBtn.textContent) : (submitBtn.dataset.labelEmpty || submitBtn.textContent);
+    }
+    var sizeErr = getOversizedError();
+    if (sizeErr) {
+      showError(sizeErr);
+      if (startUploadBtn) startUploadBtn.disabled = true;
+      if (submitBtn && n > 0) submitBtn.disabled = true;
+    } else {
+      if (startUploadBtn) startUploadBtn.disabled = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
     if (!listEl) return;
     listEl.textContent = "";
@@ -247,6 +273,7 @@
   if (clearBtn) {
     clearBtn.addEventListener("click", function () {
       pickedFiles = [];
+      clearError();
       renderPicked();
     });
   }
@@ -309,6 +336,11 @@
   if (mode === "detail" && startUploadBtn) {
     startUploadBtn.addEventListener("click", function () {
       if (!pickedFiles.length) return;
+      var sizeErr = getOversizedError();
+      if (sizeErr) {
+        showError(sizeErr);
+        return;
+      }
       clearError();
       startUploadBtn.disabled = true;
       var uploadUrl = uploader.dataset.uploadUrl;
@@ -330,6 +362,11 @@
     createForm.addEventListener("submit", function (ev) {
       if (!pickedFiles.length) return; // normal form POST when no files selected
       ev.preventDefault();
+      var sizeErr = getOversizedError();
+      if (sizeErr) {
+        showError(sizeErr);
+        return;
+      }
       clearError();
       if (submitBtn) submitBtn.disabled = true;
       var csrf = createForm.dataset.csrf || "";

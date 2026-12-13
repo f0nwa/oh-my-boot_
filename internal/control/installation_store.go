@@ -226,21 +226,46 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 			return Installation{}, false, err
 		}
 	}
+	if opts.HasSoftwarePackages {
+		if _, err := tx.Exec(ctx, `DELETE FROM installation_software_packages WHERE installation_id=$1`, item.ID); err != nil {
+			return Installation{}, false, err
+		}
+		seen := make(map[int64]bool, len(opts.SoftwarePackageIDs))
+		order := 0
+		for _, pid := range opts.SoftwarePackageIDs {
+			if pid <= 0 || seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO installation_software_packages (installation_id, package_id, sort_order) VALUES ($1, $2, $3)`,
+				item.ID, pid, order,
+			); err != nil {
+				return Installation{}, false, err
+			}
+			order++
+		}
+	}
+	afterSnap, err := loadInstallationSnapshotTx(ctx, tx, item.ID)
+	if err != nil {
+		return Installation{}, false, err
+	}
 	changed := false
 	if !update {
 		changed = true
-		if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionCreated, nil); err != nil {
+		if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionCreated, 0, nil, &afterSnap.Raw); err != nil {
 			return Installation{}, false, err
 		}
 	} else {
-		afterSnap, err := loadInstallationSnapshotTx(ctx, tx, item.ID)
-		if err != nil {
-			return Installation{}, false, err
-		}
 		changes := diffInstallationSnapshots(beforeSnap, afterSnap)
-		if len(changes) > 0 {
+		if opts.RestoredFromVersion > 0 {
 			changed = true
-			if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionEdited, changes); err != nil {
+			if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionRestored, opts.RestoredFromVersion, changes, &afterSnap.Raw); err != nil {
+				return Installation{}, false, err
+			}
+		} else if len(changes) > 0 {
+			changed = true
+			if err := insertInstallationRevisionTx(ctx, tx, item.ID, opts.Actor, InstallationRevisionEdited, 0, changes, &afterSnap.Raw); err != nil {
 				return Installation{}, false, err
 			}
 		}

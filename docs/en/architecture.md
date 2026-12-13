@@ -165,11 +165,8 @@ flowchart TD
    - **Legacy BIOS:** `ipxeboot/x86_64/undionly.kpxe`.
 2. iPXE posts `/boot/hello` (MAC, manufacturer, `product`, SMBIOS `version`, serial, UUID) and fetches `/boot/gate` / `/boot/menu.ipxe`.
 3. When a menu entry is chosen, `omb-boot` logs `/boot/choice` and sets `machine_local_boot` if post-install disk boot is enabled.
-4. iPXE downloads `wimboot`, `BCD`, `boot.sdi`, `boot.wim`, and `omb-setup.cmd` over HTTP. When serving `omb-answer.xml` (or `/boot/os-drivers-answer.xml` for manual Setup without an answer file), `omb-boot` dynamically injects:
-   - `<DriverPaths>` in `offlineServicing` for SMBIOS-matched OS driver packs (`_common` + matched `Y:\os-drivers\<slug>`);
-   - UEFI boot-order command (when enabled);
-   - the self-deleting `OMBReport` first-boot task (7 short `RunSynchronousCommand` entries).
-5. WinPE maps read-only `\\<OMB-IP>\ombwinpe` as `Y:` and runs `setup.exe`. On first Windows boot, `OMBReport` posts a UTF-8 JSON report (problem PnP devices, OEM drivers, `setuperr.log` tail) to `POST /boot/ir?t=<token>` and deletes itself.
+4. iPXE downloads `wimboot`, `BCD`, `boot.sdi`, `boot.wim`, `omb-setup.cmd`, and the answer file over HTTP when the boot entry provides one. `omb-boot` adds the selected OS driver paths to `offlineServicing`. For automatic partitioning with `pe.cmd`, it also adds a call to `X:\omb-drv.cmd` to run DISM after applying the image. OMB can add the UEFI boot-order command and the `OMBReport` task to a custom answer file. [Windows driver installation](images-installation.md#how-windows-drivers-are-installed).
+5. In WinPE, `omb-setup.cmd` maps the read-only `\\<OMB-IP>\ombwinpe` share as `Y:` and runs `setup.exe`. If the `OMBReport` task is configured, after Windows reboots it sends a JSON report (problem PnP devices, OEM drivers, and the `setuperr.log` tail) to `POST /boot/ir?t=<token>`, then deletes the temporary script and itself.
 
 ### Custom WinPE (As-Is)
 

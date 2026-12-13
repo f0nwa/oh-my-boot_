@@ -328,12 +328,21 @@ func (s *Server) checkNetworkApplyReadiness(ctx context.Context, actorID int64) 
 }
 
 func (s *Server) applyNetworkOperation(ctx context.Context, c network.Config, actorID int64, progress *TaskProgress) (TaskResult, error) {
+	return s.applyNetworkOperationWithSource(ctx, c, actorID, 0, progress)
+}
+
+func (s *Server) applyNetworkOperationWithSource(ctx context.Context, c network.Config, actorID int64, restoredFrom int64, progress *TaskProgress) (TaskResult, error) {
 	if err := s.checkedNetwork(c); err != nil {
 		_ = s.Store.Audit(ctx, actorID, "network.apply", "denied", c.Interface)
 		return TaskResult{}, fmt.Errorf("Недопустимая конфигурация: %w", err)
 	}
 	if _, err := s.checkNetworkApplyReadiness(ctx, actorID); err != nil {
 		return TaskResult{}, err
+	}
+	var prevCfg *network.Config
+	if cur, cerr := s.Agent.Config(ctx); cerr == nil {
+		cp := cur
+		prevCfg = &cp
 	}
 	progress.SetStage("apply", "Применение настроек PXE-сети")
 	updates, err := s.Agent.ApplyWithWinPE(ctx, c)
@@ -356,6 +365,7 @@ func (s *Server) applyNetworkOperation(ctx context.Context, c network.Config, ac
 	if err != nil {
 		return TaskResult{}, err
 	}
+	s.recordNetworkRevisionAfterApply(ctx, actorID, prevCfg, c, restoredFrom)
 	s.resolveSystemEventsByKey(ctx, networkApplyEventKey)
 	return TaskResult{Detail: fmt.Sprintf("Обновлено скриптов WinPE: %d", len(updates))}, nil
 }

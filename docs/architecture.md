@@ -169,11 +169,8 @@ flowchart TD
    - **Legacy BIOS:** `ipxeboot/x86_64/undionly.kpxe`.
 2. iPXE отправляет `/boot/hello` (MAC, производитель, модель `product`, версия модели SMBIOS `version`, серийный номер, UUID) и запрашивает `/boot/gate` / `/boot/menu.ipxe`.
 3. Оператор выбирает пункт (или срабатывает таймер); `omb-boot` фиксирует `/boot/choice` и, если включена защита после установки, ставит пометку `machine_local_boot`.
-4. iPXE скачивает по HTTP `wimboot`, `BCD`, `boot.sdi`, `boot.wim` и `omb-setup.cmd`. При запросе `omb-answer.xml` (или `/boot/os-drivers-answer.xml` для ручной установки без XML) `omb-boot` на лету инъектирует:
-   - `<DriverPaths>` в проход `offlineServicing` для подобранных по SMBIOS (`_common` + совпавшие пакеты `Y:\os-drivers\<slug>`);
-   - смену порядка загрузки UEFI (если включена);
-   - одноразовый самоудаляющийся скрипт `OMBReport` (7 коротких `RunSynchronousCommand`).
-5. В WinPE `omb-setup.cmd` подключает read-only шару `\\<OMB-IP>\ombwinpe` как `Y:` и запускает `setup.exe`. После перезагрузки и первого запуска Windows задача `OMBReport` отправляет UTF-8 JSON-отчёт (проблемные PnP-устройства, OEM-драйверы, хвост `setuperr.log`) на `POST /boot/ir?t=<token>` и удаляет себя и временный скрипт.
+4. iPXE скачивает по HTTP `wimboot`, `BCD`, `boot.sdi`, `boot.wim`, `omb-setup.cmd` и файл ответов, если он предусмотрен загрузкой. `omb-boot` добавляет в ответ пути к выбранным драйверам ОС в `offlineServicing`. Для сценария с авторазметкой `pe.cmd` он также добавляет вызов `X:\omb-drv.cmd` для установки драйверов через DISM после развёртывания образа. В пользовательский файл ответов OMB при необходимости добавляет смену порядка загрузки UEFI и задачу `OMBReport`. [Установка драйверов Windows](images-installation.md#как-устанавливаются-драйверы).
+5. В WinPE `omb-setup.cmd` подключает шару `\\<OMB-IP>\ombwinpe` как `Y:` только для чтения и запускает `setup.exe`. Если настроена задача `OMBReport`, после перезагрузки Windows она отправляет JSON-отчёт (проблемные PnP-устройства, OEM-драйверы, хвост `setuperr.log`) на `POST /boot/ir?t=<token>` и удаляет временный скрипт и саму себя.
 
 ### Кастомный WinPE (как есть)
 

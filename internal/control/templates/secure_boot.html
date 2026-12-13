@@ -5,12 +5,13 @@
 <h1>{{t "Сертификаты"}}</h1>
 <p class="lead">{{t "Собственный сертификат подписи EFI-загрузчиков для ноутбуков без стороннего Microsoft 3rd-party UEFI CA."}}<br>{{t "Подпись добавляется поверх штатных подписей Microsoft — обычные машины продолжают грузиться без изменений."}}</p>
 </div>
-{{if and $sb $sb.IsAdmin $sb.HasActive}}
 <div class="page-head-actions">
+<button type="button" class="btn" data-entity-history-open data-eh-scope="certificates">{{t "История"}}</button>
+{{if and $sb $sb.IsAdmin $sb.HasActive}}
 <button type="button" class="btn" data-sb-open="gen">{{t "Заменить / CSR…"}}</button>
 <button type="button" class="btn btn-danger" data-sb-disable-open>{{t "Отключить подпись OMB"}}</button>
-</div>
 {{end}}
+</div>
 </div>
 
 {{if $sb}}

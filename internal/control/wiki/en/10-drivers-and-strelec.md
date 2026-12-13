@@ -63,9 +63,26 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
    - via the Web UI (**Upload OS drivers** — one or multiple ZIP archives or a folder; you can create an empty pack or upload additional archives into an existing pack, each ZIP extracts into its own subfolder; a built-in CP866 decoder handles Windows ZIP archives created without the UTF-8 flag);
    - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storages) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
 3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested). Click a pack name (or its `☰` menu) to open `/drivers/os/{id}`, which combines **Models & properties** (with live match counts) and **Contents & files** (uploading/deleting subfolders, non-ASCII path warnings, and ZIP export of a subfolder, a single pack, selected packs, or all packs).
-4. In a Windows boot entry, set **OS drivers by model → Auto by model** (or **Select manually**). At boot time `omb-boot` matches the machine's `manufacturer`/`product`/`version` from `/boot/hello` and:
-   - in standard `setup.exe` mode, injects `<DriverPaths>` (`Y:\os-drivers\<slug>`) into `offlineServicing` of `omb-answer.xml` on the fly (or serves a minimal `offlineServicing`-only XML for manual installs without an answer file);
-   - in `X:\pe.cmd` auto-partitioning mode (which runs `dism /Apply-Image` bypassing `offlineServicing`), automatically generates `X:\omb-drv.cmd`, runs `dism.exe /Add-Driver /Image:<L>:\ /Driver:"Y:\os-drivers\<slug>" /Recurse`, logs to `C:\Windows\Panther\omb-drivers.log`, and posts live per-pack status to the machine’s **Boot history**. On first boot, `OMBReport` collects `omb-drivers.log`, displaying a DISM attempts table and toggleable log on the **Installed OEM drivers** tab under **Report history**.
+4. In the Windows boot settings, **Auto by model** selects the enabled common packs and all enabled packs with matching SMBIOS patterns. With **Select manually**, the selected enabled packs apply to every machine that starts that installation.
+
+### How Windows drivers are installed
+
+iPXE sends SMBIOS data to `/boot/hello` and fetches `omb-answer.xml` over HTTP when the boot entry provides one. WinPE reads the driver files over SMB. On the server, `/var/lib/omb/os-drivers` is bind-mounted read-only at `/mnt/omb-iso/profiles/os-drivers`. The `omb-setup.cmd` script maps `\\<server>\ombwinpe` as `Y:` and reads the packs from `Y:\os-drivers\<pack>`.
+
+- **Standard Windows Setup.** When serving `omb-answer.xml`, `omb-boot` adds the paths under `offlineServicing → Microsoft-Windows-PnpCustomizationsNonWinPE → DriverPaths`. Setup reads the directories and their subdirectories and adds the INF packages to the target Windows Driver Store. For a standard boot with OS drivers enabled and no custom XML, OMB serves a minimal answer file from `/boot/os-drivers-answer.xml`. A boot with a separate WinPE driver configuration requires an attached answer file for OS drivers. When some pack subdirectories are disabled, Setup receives the enabled subdirectories. INF files in the pack root are skipped.
+- **Automatic partitioning with `X:\pe.cmd`.** The script applies the Windows image with `DISM /Apply-Image`. OMB amends the answer file so `pe.cmd` calls `X:\omb-drv.cmd` before `wpeutil.exe reboot`. For a whole pack, the helper runs this command.
+
+```bat
+dism.exe /Add-Driver /Image:W:\ /Driver:"Y:\os-drivers\<pack>" /Recurse
+```
+
+`W:` is the standard target Windows partition letter in WinPE. When some subdirectories are disabled, DISM gets each enabled subdirectory separately. Root-level INF files are processed in a separate call without `/Recurse`.
+
+### Where to check the result
+
+- **WinPE driver loading.** For Windows Setup, the startup script loads each selected INF from `X:\Windows\System32\omb-drivers\<pack SHA-256>\…` with `drvload` before `wpeinit`. This step logs to `X:\omb-driver.log`.
+- **Adding packages to the image.** During automatic partitioning, OMB captures the DISM output in `W:\Windows\Panther\omb-drivers.log`. After reboot, the file is available at `%WINDIR%\Panther\omb-drivers.log`. Status for a whole pack can appear in Boot history. The server rejects the `pack/subdirectory` label sent for an individual subdirectory, so check the DISM log for that result. When install reporting is enabled and `OMBReport` runs, the OEM driver list and the log tail appear in Report history.
+- **Driver selected for a device.** DISM exit code `0` confirms the package was added to the image. Windows Plug and Play selects an INF for the device when Windows starts. Check Device Manager and `%WINDIR%\INF\setupapi.dev.log` for that result. [Microsoft SetupAPI log documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/setupapi-device-installation-log-entries)
 
 ### Folder Rules and Rescan Discovery
 

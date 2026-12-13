@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -596,6 +597,11 @@ func (s *Server) softwareUpload(w http.ResponseWriter, r *http.Request) {
 	unpackZIP := r.URL.Query().Get("unpack_zip") == "1"
 	scan, err := api.UploadSoftwareFiles(r.Context(), pkg.Slug, unpackZIP, r.Header.Get("Content-Type"), r.Body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			fail(translate(normalizeLanguage(info.User.Language), softwareUploadTooLargeMsg), http.StatusRequestEntityTooLarge)
+			return
+		}
 		fail("Ошибка загрузки файлов: "+err.Error(), http.StatusBadRequest)
 		return
 	}

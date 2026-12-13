@@ -150,5 +150,6 @@ func (s Store) DeleteUbuntuAutoinstall(ctx context.Context, id int64) error {
 		return pgx.ErrNoRows
 	}
 	_, _ = s.Pool.Exec(ctx, `DELETE FROM post_script_links WHERE answer_kind='ubuntu' AND answer_id=$1`, id)
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM script_revisions WHERE entity_kind='ubuntu_autoinstall' AND entity_id=$1`, id)
 	return nil
 }

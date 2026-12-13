@@ -111,15 +111,14 @@
     }).join('');
 
     var isKeycloak = d.auth_source === 'keycloak';
-    var footerHTML = '';
-    if (!cur.current && !cur.virtual) {
-      if (state.askConfirm) {
-        var inputHTML = isKeycloak
-          ? '<input type="text" id="nh-confirm-input" class="mono" autocomplete="off" placeholder="RESTORE">'
-          : '<input type="password" id="nh-confirm-input" autocomplete="current-password" placeholder="' + esc(tr('pw-placeholder')) + '">';
-        var hintText = isKeycloak ? tr('kc-hint') : tr('pw-hint');
-        footerHTML =
-          '<div class="nh-confirm-box">' +
+    function buildFooterHTML() {
+      if (!cur.current && !cur.virtual) {
+        if (state.askConfirm) {
+          var inputHTML = isKeycloak
+            ? '<input type="text" id="nh-confirm-input" class="mono" autocomplete="off" placeholder="RESTORE">'
+            : '<input type="password" id="nh-confirm-input" autocomplete="current-password" placeholder="' + esc(tr('pw-placeholder')) + '">';
+          var hintText = isKeycloak ? tr('kc-hint') : tr('pw-hint');
+          return '<div class="nh-confirm-box">' +
             '<div><strong>' + esc(tr('confirm-title')) + '</strong> ' + esc(hintText) + '</div>' +
             '<div class="nh-confirm-row">' +
               inputHTML +
@@ -127,18 +126,41 @@
               '<button type="button" class="btn btn-sm btn-primary" id="nh-apply"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy ? tr('applying') : tr('apply-btn') + ' v' + cur.version) + '</button>' +
             '</div>' +
           '</div>';
-      } else {
-        footerHTML =
-          '<div class="sh-restore-bar">' +
-            '<span class="muted sh-keep-hint">' + esc(tr('keep-hint')) + '</span>' +
-            '<button type="button" class="btn btn-primary" id="nh-ask">' + esc(tr('restore-btn')) + ' v' + cur.version + '</button>' +
-          '</div>';
-      }
-    } else {
-      footerHTML =
-        '<div class="sh-restore-bar">' +
-          '<span class="muted sh-keep-hint">' + esc(tr('active-hint')) + '</span>' +
+        }
+        return '<div class="sh-restore-bar">' +
+          '<span class="muted sh-keep-hint">' + esc(tr('keep-hint')) + '</span>' +
+          '<button type="button" class="btn btn-primary" id="nh-ask">' + esc(tr('restore-btn')) + ' v' + cur.version + '</button>' +
         '</div>';
+      }
+      return '<div class="sh-restore-bar">' +
+        '<span class="muted sh-keep-hint">' + esc(tr('active-hint')) + '</span>' +
+      '</div>';
+    }
+
+    function bindFooter() {
+      var askBtn = document.getElementById('nh-ask');
+      if (askBtn) askBtn.addEventListener('click', function () {
+        state.askConfirm = true;
+        showErr('');
+        updateFooter();
+        var inp = document.getElementById('nh-confirm-input');
+        if (inp) inp.focus();
+      });
+      var cancelBtn = document.getElementById('nh-cancel');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () {
+        state.askConfirm = false;
+        showErr('');
+        updateFooter();
+      });
+      var applyBtn = document.getElementById('nh-apply');
+      if (applyBtn) applyBtn.addEventListener('click', function () { performRestore(cur.version, isKeycloak); });
+    }
+
+    function updateFooter() {
+      var slot = bodyEl.querySelector('.nh-footer-slot');
+      if (!slot) return;
+      slot.innerHTML = buildFooterHTML();
+      bindFooter();
     }
 
     var diffBadge = cur.diff_count > 0
@@ -160,7 +182,7 @@
             '<th>' + esc(tr('col-now')) + '</th>' +
             '<th>' + esc(tr('col-ver')) + ' v' + cur.version + '</th>' +
           '</tr></thead><tbody>' + rowsHTML + '</tbody></table></div>' +
-          footerHTML +
+          '<div class="nh-footer-slot">' + buildFooterHTML() + '</div>' +
         '</div>' +
       '</div>';
 
@@ -172,22 +194,7 @@
         render();
       });
     });
-    var askBtn = document.getElementById('nh-ask');
-    if (askBtn) askBtn.addEventListener('click', function () {
-      state.askConfirm = true;
-      showErr('');
-      render();
-      var inp = document.getElementById('nh-confirm-input');
-      if (inp) inp.focus();
-    });
-    var cancelBtn = document.getElementById('nh-cancel');
-    if (cancelBtn) cancelBtn.addEventListener('click', function () {
-      state.askConfirm = false;
-      showErr('');
-      render();
-    });
-    var applyBtn = document.getElementById('nh-apply');
-    if (applyBtn) applyBtn.addEventListener('click', function () { performRestore(cur.version, isKeycloak); });
+    bindFooter();
   }
 
   function performRestore(ver, isKeycloak) {

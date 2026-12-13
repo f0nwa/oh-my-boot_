@@ -2386,11 +2386,12 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .sh-meta-kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0; }
 .sh-meta-kv dt { color: var(--muted); }
 .sh-meta-kv dd { margin: 0; }
-.sh-restore-bar { flex: none; padding: 12px 18px; border-top: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sh-restore-bar { flex: none; min-height: 58px; padding: 12px 18px; border-top: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sh-restore-bar .btn, .sh-restore-warn .btn, .nh-confirm-box .btn { margin: 0; }
 .sh-keep-hint { font-size: 12px; }
-.sh-restore-warn { flex: none; padding: 12px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.sh-restore-warn p { margin: 0; font-size: 12.5px; color: var(--text); }
-.sh-restore-actions { display: flex; gap: 8px; }
+.sh-restore-warn { flex: none; min-height: 58px; padding: 12px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sh-restore-warn p { margin: 0; font-size: 12.5px; color: var(--text); flex: 1 1 260px; }
+.sh-restore-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .sh-sync-panel { height: min(560px, 72vh); padding: 16px 22px 20px; overflow-y: auto; }
 .sh-sync-intro { margin: 0 0 12px; font-size: 12.5px; }
 .sh-sync-card { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin-bottom: 12px; overflow: hidden; }
@@ -2414,6 +2415,9 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .install-history-actions { display: flex; align-items: center; justify-content: flex-end; }
 .install-history-actions .btn { margin: 0; }
 .ir-dialog { width: min(560px, calc(100vw - 32px)); }
+.ir-dialog #ir-dlg-body { min-height: 210px; display: flex; flex-direction: column; }
+.ir-dialog #ir-dlg-body .user-dialog-actions { margin-top: auto; padding-top: 14px; }
+.ir-dialog #ir-dlg-body .btn { margin: 0; }
 .ir-lead { margin: 0 0 10px; font-size: 12.5px; }
 .ir-diff-box { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 10px 14px; margin: 10px 0; }
 .ir-diff-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
@@ -2427,7 +2431,7 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .nh-cmp-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .nh-cmp-table tr.nh-changed { background: var(--draft-bg); }
 .nh-cmp-table tr:last-child td { border-bottom: 0; }
-.nh-confirm-box { padding: 14px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; flex-direction: column; gap: 10px; }
+.nh-confirm-box { flex: none; padding: 12px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; flex-direction: column; gap: 8px; }
 .nh-confirm-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nh-confirm-row input { min-height: 32px; flex: 1 1 200px; max-width: 260px; margin: 0; }
 

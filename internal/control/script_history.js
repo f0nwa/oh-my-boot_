@@ -285,22 +285,48 @@
       }
     }
 
-    var footerHTML = '';
-    if (state.confirmRestore && canRestore) {
-      footerHTML =
-        '<div class="sh-restore-warn">' +
+    function buildFooterHTML() {
+      if (state.confirmRestore && canRestore) {
+        return '<div class="sh-restore-warn">' +
           '<p>' + esc(tr('restore-confirm')) + '</p>' +
           '<div class="sh-restore-actions">' +
             '<button type="button" class="btn btn-sm" id="sh-cancel-restore"' + (state.busy ? ' disabled' : '') + '>' + esc(tr('cancel')) + '</button>' +
             '<button type="button" class="btn btn-sm btn-primary" id="sh-do-restore"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy ? tr('restoring') : tr('confirm-btn')) + '</button>' +
           '</div>' +
         '</div>';
-    } else {
-      footerHTML =
-        '<div class="sh-restore-bar">' +
-          '<span class="muted sh-keep-hint">' + esc(tr('keep-hint')) + '</span>' +
-          (canRestore ? '<button type="button" class="btn btn-primary" id="sh-ask-restore">' + esc(tr('restore-btn')) + ' v' + det.version + '</button>' : '') +
-        '</div>';
+      }
+      return '<div class="sh-restore-bar">' +
+        '<span class="muted sh-keep-hint">' + esc(tr('keep-hint')) + '</span>' +
+        (canRestore ? '<button type="button" class="btn btn-primary" id="sh-ask-restore">' + esc(tr('restore-btn')) + ' v' + det.version + '</button>' : '') +
+      '</div>';
+    }
+
+    function bindFooter() {
+      var askBtn = document.getElementById('sh-ask-restore');
+      if (askBtn) {
+        askBtn.addEventListener('click', function () {
+          state.confirmRestore = true;
+          updateFooter();
+        });
+      }
+      var cancelBtn = document.getElementById('sh-cancel-restore');
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', function () {
+          state.confirmRestore = false;
+          updateFooter();
+        });
+      }
+      var doBtn = document.getElementById('sh-do-restore');
+      if (doBtn) {
+        doBtn.addEventListener('click', performRestore);
+      }
+    }
+
+    function updateFooter() {
+      var slot = pane.querySelector('.sh-footer-slot');
+      if (!slot) return;
+      slot.innerHTML = buildFooterHTML();
+      bindFooter();
     }
 
     pane.innerHTML =
@@ -314,7 +340,7 @@
         '<div class="sh-detail-controls">' + controlsHTML + '</div>' +
       '</div>' +
       renderDiffContent(det) +
-      footerHTML;
+      '<div class="sh-footer-slot">' + buildFooterHTML() + '</div>';
 
     pane.querySelectorAll('[data-sh-mode]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -329,24 +355,7 @@
         loadDetail();
       });
     }
-    var askBtn = document.getElementById('sh-ask-restore');
-    if (askBtn) {
-      askBtn.addEventListener('click', function () {
-        state.confirmRestore = true;
-        renderDetail();
-      });
-    }
-    var cancelBtn = document.getElementById('sh-cancel-restore');
-    if (cancelBtn) {
-      cancelBtn.addEventListener('click', function () {
-        state.confirmRestore = false;
-        renderDetail();
-      });
-    }
-    var doBtn = document.getElementById('sh-do-restore');
-    if (doBtn) {
-      doBtn.addEventListener('click', performRestore);
-    }
+    bindFooter();
   }
 
   function performRestore() {

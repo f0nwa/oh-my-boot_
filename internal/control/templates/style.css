@@ -2412,3 +2412,14 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .ir-diff-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
 .ir-no-changes { margin: 0; font-size: 12.5px; }
 .ir-preflight-ok { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok); font-size: 12.5px; margin: 12px 0; }
+
+/* Network config history modal (/network) */
+.nh-cmp-wrap { flex: 1 1 auto; overflow: auto; padding: 14px 18px; background: var(--bg); }
+.nh-cmp-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.nh-cmp-table th, .nh-cmp-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; font-size: 12.5px; }
+.nh-cmp-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.nh-cmp-table tr.nh-changed { background: var(--draft-bg); }
+.nh-cmp-table tr:last-child td { border-bottom: 0; }
+.nh-confirm-box { padding: 14px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; flex-direction: column; gap: 10px; }
+.nh-confirm-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nh-confirm-row input { min-height: 32px; flex: 1 1 200px; max-width: 260px; margin: 0; }

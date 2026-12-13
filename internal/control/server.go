@@ -505,6 +505,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/code-editor.js", codeEditorScript)
 	mux.HandleFunc("GET /assets/post-scripts.js", postScriptsScript)
 	mux.HandleFunc("GET /assets/script-history.js", scriptHistoryScript)
+	mux.HandleFunc("GET /assets/entity-history.js", entityHistoryScript)
+	mux.HandleFunc("GET /history/{scope}", s.protect("view", s.entityHistoryAPI))
 	mux.HandleFunc("GET /scripts", s.protect("view", s.postScriptsPage))
 	mux.HandleFunc("GET /api/post-scripts", s.protect("view", s.postScriptsAPI))
 	mux.HandleFunc("POST /scripts/save", s.protect("images", s.postScriptSave))

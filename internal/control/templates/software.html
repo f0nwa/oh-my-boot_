@@ -6,6 +6,7 @@
   </div>
   <div class="page-head-actions">
     {{if $p.SMBShareHint}}<span class="chip mono" title="{{t "Локальная шара SMB включена"}}">SMB: {{$p.SMBShareHint}}</span>{{end}}
+    <button type="button" class="btn" data-entity-history-open data-eh-scope="software">{{t "История"}}</button>
     {{if $p.CanEdit}}
     <form method="post" action="/software/sync" class="inline">
       <input type="hidden" name="csrf" value="{{.Info.CSRF}}">

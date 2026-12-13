@@ -2423,3 +2423,19 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .nh-confirm-box { padding: 14px 18px; border-top: 1px solid var(--draft-line); background: var(--draft-bg); display: flex; flex-direction: column; gap: 10px; }
 .nh-confirm-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nh-confirm-row input { min-height: 32px; flex: 1 1 200px; max-width: 260px; margin: 0; }
+
+/* Unified entity change history modal */
+.eh-dialog { width: min(760px, calc(100vw - 32px)); max-width: none; padding: 0; overflow: hidden; }
+.eh-head { padding: 16px 20px; margin: 0; border-bottom: 1px solid var(--line); }
+.eh-head h2 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.eh-search-bar { padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.eh-search-bar input { width: 100%; min-height: 32px; margin: 0; }
+.eh-error { margin: 10px 20px 0; }
+.eh-list { list-style: none; margin: 0; padding: 0; max-height: 58vh; overflow-y: auto; }
+.eh-item { padding: 11px 20px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
+.eh-item:last-child { border-bottom: 0; }
+.eh-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.eh-action { font-weight: 500; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.eh-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.eh-detail { font-size: 12px; color: var(--text-2); word-break: break-word; }
+.eh-foot { padding: 11px 20px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }

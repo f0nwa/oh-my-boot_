@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
  detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS audit_events_occurred_at_idx ON audit_events (occurred_at DESC);
+CREATE INDEX IF NOT EXISTS audit_events_action_occurred_idx ON audit_events (action, occurred_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS menu_versions (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

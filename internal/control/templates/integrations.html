@@ -4,6 +4,9 @@
     <h1>{{t "Интеграции входа"}}</h1>
     <p class="hint">{{t "Внешние источники авторизации. Локальный вход и аварийный локальный администратор остаются активны всегда."}}</p>
   </div>
+  <div class="page-head-actions">
+    <button type="button" class="btn" data-entity-history-open data-eh-scope="integrations">{{t "История"}}</button>
+  </div>
 </div>
 
 {{if .Message}}<p class="notice">{{.Message}}</p>{{end}}

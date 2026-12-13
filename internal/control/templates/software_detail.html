@@ -8,6 +8,7 @@
     </p>
   </div>
   <div class="page-head-actions">
+    <button type="button" class="btn" data-entity-history-open data-eh-scope="software" data-eh-entity="{{$pkg.Slug}}" data-eh-title="{{$pkg.Name}}">{{t "История"}}</button>
     {{if gt $pkg.FileCount 0}}
       <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
     {{end}}

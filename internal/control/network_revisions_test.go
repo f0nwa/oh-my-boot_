@@ -139,7 +139,7 @@ func TestNetworkRevisions_ListCompareAndAuthConfirm(t *testing.T) {
 func TestNetworkHistoryAssetEndpoint(t *testing.T) {
 	rec := httptest.NewRecorder()
 	networkHistoryScript(rec, httptest.NewRequest(http.MethodGet, "/assets/network-history.js", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "network-history-dialog") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "network-history-dialog") || !strings.Contains(rec.Body.String(), "admin_password") {
 		t.Fatalf("unexpected network-history.js response: %d", rec.Code)
 	}
 }

@@ -154,6 +154,10 @@
       });
       var applyBtn = document.getElementById('nh-apply');
       if (applyBtn) applyBtn.addEventListener('click', function () { performRestore(cur.version, isKeycloak); });
+      var inp = document.getElementById('nh-confirm-input');
+      if (inp) inp.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); performRestore(cur.version, isKeycloak); }
+      });
     }
 
     function updateFooter() {
@@ -213,7 +217,7 @@
     var body = new URLSearchParams();
     body.set('csrf', dlg.getAttribute('data-csrf') || '');
     if (isKeycloak) body.set('confirm_token', val);
-    else body.set('confirm_password', val);
+    else body.set('admin_password', val);
 
     fetch('/network/revisions/' + ver + '/restore', {
       method: 'POST',

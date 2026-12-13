@@ -148,7 +148,11 @@
     if (!state.selectedVer) return;
     var pane = bodyEl.querySelector('.sh-detail');
     if (pane) {
-      pane.innerHTML = '<div class="sh-loading muted">' + esc(tr('loading')) + '</div>';
+      if (!pane.innerHTML.trim()) {
+        pane.innerHTML = '<div class="sh-loading muted">' + esc(tr('loading')) + '</div>';
+      } else {
+        pane.classList.add('is-loading');
+      }
     }
     var url = '/script-revisions/' + encodeURIComponent(state.kind) + '/' + state.id + '/' + state.selectedVer +
       '?mode=' + encodeURIComponent(state.mode) + '&compare=' + encodeURIComponent(state.compare);
@@ -158,6 +162,7 @@
     })
       .then(function (res) { return res.json().then(function (j) { return { ok: res.ok, json: j }; }); })
       .then(function (r) {
+        if (pane) pane.classList.remove('is-loading');
         if (!r.ok || !r.json.ok) {
           showError((r.json && r.json.detail) || tr('load-err'));
           return;
@@ -166,6 +171,7 @@
         renderDetail();
       })
       .catch(function () {
+        if (pane) pane.classList.remove('is-loading');
         showError(tr('load-err'));
       });
   }
@@ -266,7 +272,7 @@
     var controlsHTML = '';
     if (showModeControls) {
       controlsHTML =
-        '<div class="seg-control sh-seg">' +
+        '<div class="sh-seg">' +
           '<button type="button" data-sh-mode="diff"' + (state.mode === 'diff' ? ' class="active"' : '') + '>' + esc(tr('diff')) + '</button>' +
           '<button type="button" data-sh-mode="full"' + (state.mode === 'full' ? ' class="active"' : '') + '>' + esc(tr('full')) + '</button>' +
         '</div>';

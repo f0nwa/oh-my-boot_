@@ -2402,3 +2402,13 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
   .sh-grid { grid-template-columns: 1fr; max-height: 78vh; }
   .sh-list { max-height: 200px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+/* Installation revision restore modal (/installations/{id}/edit) */
+.install-history-meta-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.install-history-meta-right { display: flex; align-items: center; gap: 10px; }
+.ir-dialog { width: min(560px, calc(100vw - 32px)); }
+.ir-lead { margin: 0 0 10px; font-size: 12.5px; }
+.ir-diff-box { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 10px 14px; margin: 10px 0; }
+.ir-diff-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
+.ir-no-changes { margin: 0; font-size: 12.5px; }
+.ir-preflight-ok { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok); font-size: 12.5px; margin: 12px 0; }

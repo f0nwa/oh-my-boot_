@@ -655,9 +655,11 @@ CREATE TABLE IF NOT EXISTS installation_revisions (
 	changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 	actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
 	actor_name TEXT NOT NULL DEFAULT '',
-	kind TEXT NOT NULL CHECK (kind IN ('created', 'edited')),
+	kind TEXT NOT NULL CHECK (kind IN ('created', 'edited', 'restored')),
+	restored_from_version BIGINT,
 	changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
-	CHECK (kind = 'created' OR jsonb_array_length(changes) > 0),
+	snapshot JSONB,
+	CHECK (kind IN ('created', 'restored') OR jsonb_array_length(changes) > 0),
 	PRIMARY KEY (installation_id, version)
 );
 

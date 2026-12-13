@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	InstallationRevisionCreated = "created"
-	InstallationRevisionEdited  = "edited"
+	InstallationRevisionCreated  = "created"
+	InstallationRevisionEdited   = "edited"
+	InstallationRevisionRestored = "restored"
 
 	InstallationChangeAdded   = "added"
 	InstallationChangeRemoved = "removed"
@@ -32,6 +33,7 @@ const (
 	InstallationFieldScript             = "script"
 	InstallationFieldOSDriversMode      = "os_drivers_mode"
 	InstallationFieldOSDriverPack       = "os_driver_pack"
+	InstallationFieldSoftwarePackage    = "software_package"
 	InstallationFieldAfterInstallServer = "after_install_server"
 	InstallationFieldAfterInstallClient = "after_install_client"
 
@@ -53,15 +55,36 @@ type InstallationChange struct {
 	New   *InstallationChangeValue `json:"new,omitempty"`
 }
 
+// InstallationRevisionSnapshot stores the full restorable state of an installation
+// at the time a revision was recorded.
+type InstallationRevisionSnapshot struct {
+	BootProfileID      int64   `json:"boot_profile_id"`
+	Title              string  `json:"title"`
+	Folder             string  `json:"folder"`
+	AnswerID           int64   `json:"answer_id,omitempty"`
+	DriverConfigID     int64   `json:"driver_config_id,omitempty"`
+	BootImageID        int64   `json:"boot_image_id,omitempty"`
+	InstallImageID     int64   `json:"install_image_id,omitempty"`
+	AutoinstallID      int64   `json:"autoinstall_id,omitempty"`
+	OSDriversMode      string  `json:"os_drivers_mode,omitempty"`
+	OSDriverPackIDs    []int64 `json:"os_driver_pack_ids,omitempty"`
+	AfterInstallServer string  `json:"after_install_server,omitempty"`
+	AfterInstallClient string  `json:"after_install_client,omitempty"`
+	SoftwarePackageIDs []int64 `json:"software_package_ids,omitempty"`
+}
+
 // InstallationRevision is a persisted version record for a single installation.
 type InstallationRevision struct {
-	InstallationID int64                `json:"installation_id"`
-	Version        int64                `json:"version"`
-	ChangedAt      time.Time            `json:"changed_at"`
-	ActorID        int64                `json:"actor_id,omitempty"`
-	ActorName      string               `json:"actor_name"`
-	Kind           string               `json:"kind"`
-	Changes        []InstallationChange `json:"changes"`
+	InstallationID      int64                         `json:"installation_id"`
+	Version             int64                         `json:"version"`
+	ChangedAt           time.Time                     `json:"changed_at"`
+	ActorID             int64                         `json:"actor_id,omitempty"`
+	ActorName           string                        `json:"actor_name"`
+	Kind                string                        `json:"kind"`
+	RestoredFromVersion int64                         `json:"restored_from_version,omitempty"`
+	Changes             []InstallationChange          `json:"changes"`
+	HasSnapshot         bool                          `json:"has_snapshot,omitempty"`
+	Snapshot            *InstallationRevisionSnapshot `json:"snapshot,omitempty"`
 }
 
 // InstallationLatestEdit is the compact summary of the latest 'edited' revision
@@ -76,6 +99,7 @@ type InstallationLatestEdit struct {
 // InstallationHistoryPage holds a paginated slice of revisions for the card view.
 type InstallationHistoryPage struct {
 	Revisions      []InstallationRevision
+	LatestVersion  int64
 	HasMore        bool
 	NextVersion    int64
 	ThroughVersion int64
@@ -83,10 +107,28 @@ type InstallationHistoryPage struct {
 	LoadError      bool
 }
 
-// InstallationSaveOptions passes actor and optional menu draft into SaveInstallation.
+// InstallationSaveOptions passes actor, optional menu draft, software packages,
+// and restore metadata into SaveInstallation.
 type InstallationSaveOptions struct {
-	Actor User
-	Draft *MenuDraft
+	Actor               User
+	Draft               *MenuDraft
+	SoftwarePackageIDs  []int64
+	HasSoftwarePackages bool
+	RestoredFromVersion int64
+}
+
+// InstallationRestoreStore is an optional Store capability for reading a single
+// installation revision with its restorable snapshot.
+type InstallationRestoreStore interface {
+	InstallationRevision(ctx context.Context, installationID, version int64) (InstallationRevision, error)
+}
+
+func (s *Server) installationRestoreStore() (InstallationRestoreStore, bool) {
+	if s == nil || s.Store == nil {
+		return nil, false
+	}
+	rs, ok := s.Store.(InstallationRestoreStore)
+	return rs, ok
 }
 
 // InstallationHistoryStore is an optional Store capability for transactional
@@ -117,8 +159,10 @@ type installationSnapshot struct {
 	Script             *InstallationChangeValue
 	OSDriversMode      string
 	OSDriverPacks      []InstallationChangeValue
+	SoftwarePackages   []InstallationChangeValue
 	AfterInstallServer string
 	AfterInstallClient string
+	Raw                InstallationRevisionSnapshot
 }
 
 func normalizeSnapshot(snap installationSnapshot) installationSnapshot {
@@ -139,6 +183,7 @@ func normalizeSnapshot(snap installationSnapshot) installationSnapshot {
 	} else {
 		snap.OSDriverPacks = nil
 	}
+	snap.SoftwarePackages = dedupeAndSortChangeValues(snap.SoftwarePackages)
 	return snap
 }
 
@@ -292,6 +337,7 @@ func diffInstallationSnapshots(before, after installationSnapshot) []Installatio
 		})
 	}
 	changes = append(changes, diffValueSet(InstallationFieldOSDriverPack, b.OSDriverPacks, a.OSDriverPacks)...)
+	changes = append(changes, diffValueSet(InstallationFieldSoftwarePackage, b.SoftwarePackages, a.SoftwarePackages)...)
 	if b.AfterInstallServer != a.AfterInstallServer {
 		changes = append(changes, InstallationChange{
 			Field: InstallationFieldAfterInstallServer,
@@ -466,16 +512,72 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		}
 	}
 
+	var swIDs []int64
+	swRows, err := tx.Query(ctx, `
+		SELECT isp.package_id, COALESCE(NULLIF(btrim(sp.name), ''), sp.slug)
+		  FROM installation_software_packages isp
+		  LEFT JOIN software_packages sp ON sp.id = isp.package_id
+		 WHERE isp.installation_id = $1
+		 ORDER BY isp.sort_order, isp.package_id`, installationID)
+	if err != nil {
+		return installationSnapshot{}, err
+	}
+	for swRows.Next() {
+		var pid int64
+		var label string
+		if err := swRows.Scan(&pid, &label); err != nil {
+			swRows.Close()
+			return installationSnapshot{}, err
+		}
+		swIDs = append(swIDs, pid)
+		label = strings.TrimSpace(label)
+		if label == "" {
+			label = fmt.Sprintf("#%d", pid)
+		}
+		snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
+			Key:   strconv.FormatInt(pid, 10),
+			Label: label,
+		})
+	}
+	if err := swRows.Err(); err != nil {
+		swRows.Close()
+		return installationSnapshot{}, err
+	}
+	swRows.Close()
+
+	snap.Raw = InstallationRevisionSnapshot{
+		BootProfileID:      bootProfileID,
+		Title:              title,
+		Folder:             folder,
+		AnswerID:           answerID,
+		DriverConfigID:     driverConfigID,
+		BootImageID:        bootImageID,
+		InstallImageID:     installImageID,
+		AutoinstallID:      autoinstallID,
+		OSDriversMode:      osDriversMode,
+		OSDriverPackIDs:    append([]int64(nil), osDriverPackIDs...),
+		AfterInstallServer: afterInstallServer,
+		AfterInstallClient: afterInstallClient,
+		SoftwarePackageIDs: swIDs,
+	}
+
 	return normalizeSnapshot(snap), nil
 }
 
-func insertInstallationRevisionTx(ctx context.Context, tx pgx.Tx, installationID int64, actor User, kind string, changes []InstallationChange) error {
+func insertInstallationRevisionTx(ctx context.Context, tx pgx.Tx, installationID int64, actor User, kind string, restoredFrom int64, changes []InstallationChange, snap *InstallationRevisionSnapshot) error {
 	if changes == nil {
 		changes = []InstallationChange{}
 	}
 	rawChanges, err := json.Marshal(changes)
 	if err != nil {
 		return err
+	}
+	var rawSnap []byte
+	if snap != nil {
+		rawSnap, err = json.Marshal(snap)
+		if err != nil {
+			return err
+		}
 	}
 	actorName := strings.TrimSpace(actor.Username)
 	if actor.ID > 0 && actorName == "" {
@@ -489,11 +591,42 @@ func insertInstallationRevisionTx(ctx context.Context, tx pgx.Tx, installationID
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO installation_revisions (installation_id, version, actor_id, actor_name, kind, changes)
-		VALUES ($1, $2, NULLIF($3, 0), $4, $5, $6)`,
-		installationID, nextVersion, actor.ID, actorName, kind, rawChanges,
+		INSERT INTO installation_revisions (installation_id, version, actor_id, actor_name, kind, restored_from_version, changes, snapshot)
+		VALUES ($1, $2, NULLIF($3, 0), $4, $5, NULLIF($6, 0), $7, $8)`,
+		installationID, nextVersion, actor.ID, actorName, kind, restoredFrom, rawChanges, rawSnap,
 	)
 	return err
+}
+
+// InstallationRevision loads a single revision with its restorable snapshot.
+func (s Store) InstallationRevision(ctx context.Context, installationID, version int64) (InstallationRevision, error) {
+	var (
+		rev        InstallationRevision
+		rawChanges []byte
+		rawSnap    []byte
+	)
+	err := s.Pool.QueryRow(ctx, `
+		SELECT installation_id, version, changed_at, COALESCE(actor_id, 0), actor_name, kind, COALESCE(restored_from_version, 0), changes, snapshot
+		  FROM installation_revisions
+		 WHERE installation_id = $1 AND version = $2`, installationID, version,
+	).Scan(&rev.InstallationID, &rev.Version, &rev.ChangedAt, &rev.ActorID, &rev.ActorName, &rev.Kind, &rev.RestoredFromVersion, &rawChanges, &rawSnap)
+	if err != nil {
+		return InstallationRevision{}, err
+	}
+	if len(rawChanges) > 0 {
+		if err := json.Unmarshal(rawChanges, &rev.Changes); err != nil {
+			return InstallationRevision{}, err
+		}
+	}
+	if len(rawSnap) > 0 && string(rawSnap) != "null" {
+		var snap InstallationRevisionSnapshot
+		if err := json.Unmarshal(rawSnap, &snap); err != nil {
+			return InstallationRevision{}, err
+		}
+		rev.Snapshot = &snap
+		rev.HasSnapshot = true
+	}
+	return rev, nil
 }
 
 // InstallationHistory reads revisions for a single installation in reverse chronological order.
@@ -505,20 +638,21 @@ func (s Store) InstallationHistory(ctx context.Context, installationID int64, th
 	page := InstallationHistoryPage{
 		ThroughVersion: throughVersion,
 	}
+	_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM installation_revisions WHERE installation_id = $1`, installationID).Scan(&page.LatestVersion)
 	var (
 		rows pgx.Rows
 		err  error
 	)
 	if throughVersion > 0 {
 		rows, err = s.Pool.Query(ctx, `
-			SELECT installation_id, version, changed_at, COALESCE(actor_id, 0), actor_name, kind, changes
+			SELECT installation_id, version, changed_at, COALESCE(actor_id, 0), actor_name, kind, COALESCE(restored_from_version, 0), changes, (snapshot IS NOT NULL)
 			FROM installation_revisions
 			WHERE installation_id = $1 AND version <= $2
 			ORDER BY version DESC
 			LIMIT $3`, installationID, throughVersion, limit+1)
 	} else {
 		rows, err = s.Pool.Query(ctx, `
-			SELECT installation_id, version, changed_at, COALESCE(actor_id, 0), actor_name, kind, changes
+			SELECT installation_id, version, changed_at, COALESCE(actor_id, 0), actor_name, kind, COALESCE(restored_from_version, 0), changes, (snapshot IS NOT NULL)
 			FROM installation_revisions
 			WHERE installation_id = $1
 			ORDER BY version DESC
@@ -532,7 +666,7 @@ func (s Store) InstallationHistory(ctx context.Context, installationID int64, th
 	for rows.Next() {
 		var rev InstallationRevision
 		var rawChanges []byte
-		if err := rows.Scan(&rev.InstallationID, &rev.Version, &rev.ChangedAt, &rev.ActorID, &rev.ActorName, &rev.Kind, &rawChanges); err != nil {
+		if err := rows.Scan(&rev.InstallationID, &rev.Version, &rev.ChangedAt, &rev.ActorID, &rev.ActorName, &rev.Kind, &rev.RestoredFromVersion, &rawChanges, &rev.HasSnapshot); err != nil {
 			return InstallationHistoryPage{}, err
 		}
 		if len(rawChanges) > 0 {
@@ -560,7 +694,7 @@ func (s Store) InstallationHistory(ctx context.Context, installationID int64, th
 	return page, nil
 }
 
-// LatestInstallationEdits returns the latest 'edited' revision metadata (without JSON diff)
+// LatestInstallationEdits returns the latest 'edited' or 'restored' revision metadata (without JSON diff)
 // for each requested installation ID in a single query.
 func (s Store) LatestInstallationEdits(ctx context.Context, installationIDs []int64) (map[int64]InstallationLatestEdit, error) {
 	result := make(map[int64]InstallationLatestEdit)
@@ -570,7 +704,7 @@ func (s Store) LatestInstallationEdits(ctx context.Context, installationIDs []in
 	rows, err := s.Pool.Query(ctx, `
 		SELECT DISTINCT ON (installation_id) installation_id, version, changed_at, actor_name
 		FROM installation_revisions
-		WHERE installation_id = ANY($1) AND kind = 'edited'
+		WHERE installation_id = ANY($1) AND kind IN ('edited', 'restored')
 		ORDER BY installation_id, version DESC`, installationIDs)
 	if err != nil {
 		return nil, err
@@ -732,6 +866,11 @@ func buildInstallationChangeView(lang string, ch InstallationChange) installatio
 			return installationChangeView{Op: ch.Op, Prefix: translate(lang, "Добавлен пакет драйверов ОС"), NewText: newText}
 		}
 		return installationChangeView{Op: InstallationChangeRemoved, Prefix: translate(lang, "Удалён пакет драйверов ОС"), OldText: oldText}
+	case InstallationFieldSoftwarePackage:
+		if ch.Op == InstallationChangeAdded {
+			return installationChangeView{Op: ch.Op, Prefix: translate(lang, "Добавлен пакет ПО"), NewText: newText}
+		}
+		return installationChangeView{Op: InstallationChangeRemoved, Prefix: translate(lang, "Удалён пакет ПО"), OldText: oldText}
 	case InstallationFieldAfterInstallServer:
 		return installationChangeView{
 			Op:      InstallationChangeChanged,

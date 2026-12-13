@@ -1166,8 +1166,22 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		item.DriverConfigID = selectedConfig.ID
 	}
 
+	var swIDs []int64
+	hasSwIDs := false
+	if s.softwareStore() != nil {
+		hasSwIDs = true
+		for _, raw := range r.Form["software_package_ids"] {
+			if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
+				swIDs = append(swIDs, pid)
+			}
+		}
+	}
 	if hs := s.installationHistoryStore(); hs != nil {
-		opts := InstallationSaveOptions{Actor: requestInfo(r).User}
+		opts := InstallationSaveOptions{
+			Actor:               requestInfo(r).User,
+			SoftwarePackageIDs:  swIDs,
+			HasSoftwarePackages: hasSwIDs,
+		}
 		if editID > 0 {
 			item.ID = editID
 			if draft.InstallationIndex(editID) >= 0 {
@@ -1243,13 +1257,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	locked = false
 	_ = s.SyncBootAfterInstall(r.Context())
 	_ = s.SyncOSDriversPolicy(r.Context())
-	if swStore := s.softwareStore(); swStore != nil {
-		var swIDs []int64
-		for _, raw := range r.Form["software_package_ids"] {
-			if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
-				swIDs = append(swIDs, pid)
-			}
-		}
+	if swStore := s.softwareStore(); swStore != nil && s.installationHistoryStore() == nil {
 		_ = swStore.SetInstallationSoftwarePackages(r.Context(), item.ID, swIDs)
 	}
 	_ = s.SyncSoftwarePolicy(r.Context())

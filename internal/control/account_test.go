@@ -67,12 +67,12 @@ func TestAccountPageShowsProfileLanguageAndPasswordForm(t *testing.T) {
 		t.Fatalf("status=%d body=%s", res.Code, body)
 	}
 	for _, want := range []string{
-		`class="account-grid"`, `class="card account-card"`, `class="account-card-head"`, `data-account-password-open`,
-		`class="kv account-kv"`, `class="account-lang-block"`, `class="account-lang-row"`,
+		`class="acc-passport"`, `class="acc-head"`, `class="acc-col account-card"`, `data-account-password-open`,
+		`class="kv kv-compact acc-kv"`, `class="acc-lang-form"`,
 		`id="account-password-dialog"`, `class="user-dialog"`,
 		"viewer", "Observer", "View state, catalog and logs only",
 		`action="/settings/language"`, `name="return" value="/account"`, `<option value="en" selected>`,
-		`<button type="submit" class="btn" disabled>Save</button>`,
+		`<button type="submit" class="btn btn-sm" disabled>Save</button>`,
 		`action="/account/password"`, `name="current_password"`, `data-password-generator`,
 		`data-password-confirm="#account-confirm-password"`, `name="confirm_password"`, `id="account-confirm-password"`,
 		`src="/assets/password.js"`, `src="/assets/account.js"`,
@@ -105,7 +105,7 @@ func TestAccountAndHeaderShowExpiringSoonWarning(t *testing.T) {
 		Info: requestContext{User: u, CSRF: "x", Path: "/account", PasswordPolicy: pol, PasswordState: pwState},
 	})
 	body := res.Body.String()
-	for _, want := range []string{`data-pw-warn-bar`, `class="account-warn-box"`, `Истекает через`} {
+	for _, want := range []string{`data-pw-warn-bar`, `class="acc-warn-banner"`, `Истекает через`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expiring account page lacks %q", want)
 		}

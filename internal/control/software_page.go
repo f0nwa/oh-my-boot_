@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -275,6 +276,14 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 		show = "all"
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	sortBy := strings.TrimSpace(r.URL.Query().Get("sort"))
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	pd.Query = q
+	if show != "all" {
+		pd.Tab = show
+	}
+	pd.Sort = sortBy
+	pd.Dir = dir
 	data := softwarePageData{
 		Show:         show,
 		Query:        q,
@@ -337,10 +346,85 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 					CanDelete:     rowCanDelete,
 				})
 			}
+			if sortBy != "" {
+				sortSoftwareRows(data.Rows, sortBy, dir)
+			}
 		}
 	}
 	pd.Software = &data
 	render(w, "software", pd)
+}
+
+func sortSoftwareRows(rows []softwareRow, sortBy, dir string) {
+	desc := dir == "desc"
+	updatedAtOf := func(r softwareRow) time.Time {
+		if r.UpdatedAt != nil {
+			return *r.UpdatedAt
+		}
+		return time.Time{}
+	}
+	switch sortBy {
+	case "name":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].Name, rows[j].Name, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(rows[i].Slug, rows[j].Slug, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "os":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].TargetOS, rows[j].TargetOS, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(rows[i].ExecContext, rows[j].ExecContext, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "action":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].ActionMode, rows[j].ActionMode, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(rows[i].FileCount, rows[j].FileCount, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInt64s(rows[i].TotalBytes, rows[j].TotalBytes, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "uses":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareInts(len(rows[i].Usages), len(rows[j].Usages), desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "created":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareTimes(rows[i].CreatedAt, rows[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(rows[i].CreatedBy, rows[j].CreatedBy, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "updated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareTimes(updatedAtOf(rows[i]), updatedAtOf(rows[j]), desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(rows[i].UpdatedBy, rows[j].UpdatedBy, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	}
 }
 
 func (s *Server) softwareNewPage(w http.ResponseWriter, r *http.Request) {

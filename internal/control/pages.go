@@ -388,6 +388,8 @@ type pageData struct {
 	Tab                   string
 	Sort                  string
 	Dir                   string
+	PkgSort               string
+	PkgDir                string
 	ReturnTo              string
 	MACFilter             string
 	Machines              []machineRow
@@ -821,6 +823,8 @@ func (p pageData) SortCol(targetCol, label, defaultDir string) TableColumn {
 	params := url.Values{}
 	if p.ImageTab != "" && p.ImageTab != "iso" {
 		params.Set("tab", p.ImageTab)
+	} else if p.ActiveTab == "os" {
+		params.Set("tab", "os")
 	}
 	if p.Query != "" {
 		params.Set("q", p.Query)
@@ -828,9 +832,34 @@ func (p pageData) SortCol(targetCol, label, defaultDir string) TableColumn {
 	if p.Tab != "" {
 		params.Set("show", p.Tab)
 	}
+	if p.PkgSort != "" {
+		params.Set("pkg_sort", p.PkgSort)
+		if p.PkgDir != "" {
+			params.Set("pkg_dir", p.PkgDir)
+		}
+	}
 	baseURL := p.Info.Path
 	if baseURL == "" {
 		baseURL = "/"
 	}
 	return MakeSortCol(baseURL, p.Sort, p.Dir, targetCol, label, defaultDir, params)
+}
+
+// PkgSortCol creates a TableColumn for the WinPE driver packages table on /drivers.
+func (p pageData) PkgSortCol(targetCol, label, defaultDir string) TableColumn {
+	params := url.Values{}
+	if p.Query != "" {
+		params.Set("q", p.Query)
+	}
+	if p.Sort != "" {
+		params.Set("sort", p.Sort)
+		if p.Dir != "" {
+			params.Set("dir", p.Dir)
+		}
+	}
+	baseURL := p.Info.Path
+	if baseURL == "" {
+		baseURL = "/"
+	}
+	return MakeSortColWithKeys(baseURL, "pkg_sort", "pkg_dir", p.PkgSort, p.PkgDir, targetCol, label, defaultDir, params)
 }

@@ -23,6 +23,12 @@ type TableColumn struct {
 // - defaultDir: initial sort direction when clicking an inactive column ("asc" or "desc")
 // - queryParams: additional query params (q, show, etc.) to preserve
 func MakeSortCol(baseURL, currentSort, currentDir, targetCol, label, defaultDir string, queryParams url.Values) TableColumn {
+	return MakeSortColWithKeys(baseURL, "sort", "dir", currentSort, currentDir, targetCol, label, defaultDir, queryParams)
+}
+
+// MakeSortColWithKeys is like MakeSortCol but allows custom query parameter names
+// (e.g. "pkg_sort"/"pkg_dir") when a page contains multiple independent sortable tables.
+func MakeSortColWithKeys(baseURL, sortKey, dirKey, currentSort, currentDir, targetCol, label, defaultDir string, queryParams url.Values) TableColumn {
 	if defaultDir != "desc" {
 		defaultDir = "asc"
 	}
@@ -48,7 +54,7 @@ func MakeSortCol(baseURL, currentSort, currentDir, targetCol, label, defaultDir 
 	v := url.Values{}
 	if queryParams != nil {
 		for k, vals := range queryParams {
-			if k == "sort" || k == "dir" {
+			if k == sortKey || k == dirKey {
 				continue
 			}
 			for _, val := range vals {
@@ -58,9 +64,9 @@ func MakeSortCol(baseURL, currentSort, currentDir, targetCol, label, defaultDir 
 			}
 		}
 	}
-	v.Set("sort", targetCol)
+	v.Set(sortKey, targetCol)
 	if nextDir != "" {
-		v.Set("dir", nextDir)
+		v.Set(dirKey, nextDir)
 	}
 
 	link := baseURL

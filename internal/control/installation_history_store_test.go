@@ -100,7 +100,7 @@ func TestInstallationHistoryStoreLifecycle(t *testing.T) {
 	draft := MenuDraft{
 		Title: "oh my boot_",
 		Items: []MenuDraftItem{
-			{InstallationID: created.ID, Title: created.Title, Folder: created.Folder, InheritsTitle: true, Components: installationComponents(created)},
+			{InstallationID: created.ID, Title: created.Title, Folder: created.Folder, Components: installationComponents(created)},
 		},
 	}
 	if err := store.SaveMenuDraft(ctx, draft); err != nil {

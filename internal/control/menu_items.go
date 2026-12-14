@@ -161,24 +161,10 @@ func (s *Server) menuItemRename(w http.ResponseWriter, r *http.Request) {
 			return errItemNotInMenu
 		}
 		title, folder := strings.TrimSpace(r.FormValue("title")), strings.TrimSpace(r.FormValue("folder"))
-		inherits := r.FormValue("inherit_title") == "yes" || title == "" || d.Items[i].InheritsTitle && title == d.Items[i].Title
-		if inherits {
-			items, err := s.Store.Installations(r.Context())
-			if err != nil {
-				return draftError("Не удалось прочитать загрузку")
-			}
-			found := false
-			for _, item := range items {
-				if item.ID == d.Items[i].InstallationID {
-					title, found = item.Title, true
-					break
-				}
-			}
-			if !found {
-				return draftError("Загрузка не найдена")
-			}
+		if title == "" {
+			return draftError("Укажите название")
 		}
-		if title != "" && (!safeMenuText(title, 80) || !isASCII(title)) {
+		if !safeMenuText(title, 80) || !isASCII(title) {
 			return draftError("Название в меню — только латиница, цифры и простые знаки, до 80 символов")
 		}
 		if !isASCII(folder) {
@@ -187,7 +173,40 @@ func (s *Server) menuItemRename(w http.ResponseWriter, r *http.Request) {
 		if validateMenuFolder(folder) != nil {
 			return draftError("Недопустимый каталог в меню")
 		}
-		d.Items[i].Title, d.Items[i].Folder, d.Items[i].InheritsTitle = title, folder, inherits
+		items, err := s.Store.Installations(r.Context())
+		if err != nil {
+			return draftError("Не удалось прочитать загрузку")
+		}
+		var inst Installation
+		found := false
+		for _, item := range items {
+			if item.ID == d.Items[i].InstallationID {
+				inst, found = item, true
+				break
+			}
+		}
+		if !found {
+			return draftError("Загрузка не найдена")
+		}
+		if inst.Title != title {
+			inst.Title = title
+			if hs, ok := s.Store.(InstallationHistoryStore); ok {
+				saved, _, saveErr := hs.SaveInstallation(r.Context(), inst, InstallationSaveOptions{
+					Actor: requestInfo(r).User,
+				})
+				if saveErr != nil {
+					return draftError("Не удалось сохранить загрузку")
+				}
+				inst = saved
+			} else if err := s.Store.UpdateInstallation(r.Context(), inst); err != nil {
+				return draftError("Не удалось сохранить загрузку")
+			}
+			s.InvalidateResourceAuthorsCache()
+			if d.Items[i].Components != nil {
+				d.Items[i].Components = installationComponents(inst)
+			}
+		}
+		d.Items[i].Title, d.Items[i].Folder = title, folder
 		return nil
 	})
 }
@@ -316,7 +335,7 @@ func (d *MenuDraft) AddInstallation(item Installation) error {
 	if d.InstallationIndex(item.ID) >= 0 {
 		return draftError("installation is already in menu")
 	}
-	d.Items = append(d.Items, MenuDraftItem{InstallationID: item.ID, Title: item.Title, Folder: item.Folder, InheritsTitle: true})
+	d.Items = append(d.Items, MenuDraftItem{InstallationID: item.ID, Title: item.Title, Folder: item.Folder})
 	return nil
 }
 

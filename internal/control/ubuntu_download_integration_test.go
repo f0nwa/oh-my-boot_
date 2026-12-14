@@ -55,7 +55,7 @@ func TestUbuntuImageToPublishedMenuWithPostgres(t *testing.T) {
 		t.Fatalf("add: %d %s", res.Code, res.Body.String())
 	}
 	draft, exists, err = store.MenuDraft(ctx)
-	if err != nil || !exists || len(draft.Items) != 1 || !draft.Items[0].InheritsTitle || len(*published) != 0 {
+	if err != nil || !exists || len(draft.Items) != 1 || len(*published) != 0 {
 		t.Fatalf("draft=%+v exists=%v err=%v", draft, exists, err)
 	}
 	res = menuPost(t, server, "/menu/publish", url.Values{})
@@ -72,28 +72,25 @@ func TestUbuntuImageToPublishedMenuWithPostgres(t *testing.T) {
 		t.Fatalf("rename: %d %s", res.Code, res.Body.String())
 	}
 	draft, _, err = store.MenuDraft(ctx)
-	if err != nil || draft.Items[0].Title != "Ubuntu New" || !draft.Items[0].InheritsTitle {
-		t.Fatalf("inherited rename: %+v %v", draft, err)
+	if err != nil || draft.Items[0].Title != "Ubuntu New" {
+		t.Fatalf("rename from entry: %+v %v", draft, err)
 	}
 	if res := menuPost(t, server, menuPath, url.Values{"title": {"Special"}, "folder": {"Linux"}}); res.Code != http.StatusSeeOther {
-		t.Fatalf("override: %d", res.Code)
+		t.Fatalf("rename from menu: %d", res.Code)
+	}
+	entries, err = store.Installations(ctx)
+	if err != nil || len(entries) != 1 || entries[0].Title != "Special" {
+		t.Fatalf("menu rename did not update installation: %+v %v", entries, err)
 	}
 	if res := menuPost(t, server, entryPath, url.Values{"boot_profile_id": {fmt.Sprint(profiles[0].ID)}, "title": {"Ubuntu Latest"}, "folder": {"Linux"}}); res.Code != http.StatusSeeOther {
-		t.Fatalf("rename after override: %d", res.Code)
+		t.Fatalf("rename after menu edit: %d", res.Code)
 	}
 	draft, _, err = store.MenuDraft(ctx)
-	if err != nil || draft.Items[0].Title != "Special" || draft.Items[0].InheritsTitle {
-		t.Fatalf("override lost: %+v %v", draft, err)
+	if err != nil || draft.Items[0].Title != "Ubuntu Latest" {
+		t.Fatalf("entry rename did not update draft: %+v %v", draft, err)
 	}
 	versions, err = store.MenuVersions(ctx)
 	if err != nil || versions[0].Items[0].Title != "Ubuntu Lab" {
 		t.Fatalf("published snapshot changed: %+v %v", versions, err)
-	}
-	if res := menuPost(t, server, menuPath, url.Values{"title": {"Special"}, "folder": {"Linux"}, "inherit_title": {"yes"}}); res.Code != http.StatusSeeOther {
-		t.Fatalf("reset title: %d", res.Code)
-	}
-	draft, _, err = store.MenuDraft(ctx)
-	if err != nil || draft.Items[0].Title != "Ubuntu Latest" || !draft.Items[0].InheritsTitle {
-		t.Fatalf("inheritance not restored: %+v %v", draft, err)
 	}
 }

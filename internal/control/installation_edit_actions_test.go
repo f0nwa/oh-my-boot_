@@ -116,7 +116,7 @@ func TestInstallationRemoveAndDelete(t *testing.T) {
 			}
 			draft := active
 			draft.Message, draft.DefaultInstallationID = "Unpublished message", entries[2].ID
-			draft.Items = []MenuDraftItem{{InstallationID: entries[2].ID, Title: "Draft only"}, {InstallationID: entries[1].ID, Title: "Unpublished title", Folder: "Draft folder"}}
+			draft.Items = []MenuDraftItem{{InstallationID: entries[2].ID, Title: "Draft only"}, {InstallationID: entries[1].ID, Title: "Published title", Folder: "Draft folder"}}
 			if !pendingRemoval {
 				draft.Items = append(draft.Items, active.Items[0])
 			}
@@ -207,7 +207,7 @@ func TestInstallationRemoveAndDelete(t *testing.T) {
 				}
 			}
 			saved, _, _ = store.MenuDraft(ctx)
-			if len(saved.Items) != 2 || saved.Items[0].InstallationID != entries[2].ID || saved.Items[1].Title != "Unpublished title" || saved.Message != "Unpublished message" || saved.DefaultInstallationID != entries[2].ID {
+			if len(saved.Items) != 2 || saved.Items[0].InstallationID != entries[2].ID || saved.Items[1].Folder != "Draft folder" || saved.Message != "Unpublished message" || saved.DefaultInstallationID != entries[2].ID {
 				t.Fatalf("lost draft: %+v", saved)
 			}
 			if profiles, _ := store.BootProfiles(ctx); len(profiles) != 1 {

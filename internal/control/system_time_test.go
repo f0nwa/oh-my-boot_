@@ -317,7 +317,8 @@ func TestSystemPageShowsTimeCardAndDialogForAdmin(t *testing.T) {
 		`data-time-browser-now`,
 		`class="btn btn-primary" disabled`,
 		`class="system-layout"`,
-		`class="grid grid-4"`,
+		`class="sys-passport"`,
+		`class="sys-spec"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("GET /system (admin) missing %q", want)

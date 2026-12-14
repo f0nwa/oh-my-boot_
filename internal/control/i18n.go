@@ -4070,4 +4070,9 @@ var englishMessages = map[string]string{
 	"Драйверы ОС":                                           "OS drivers",
 	"Правила MAC":                                           "MAC rules",
 	"Недостаточно прав":                                     "Insufficient permissions",
+	"Сервер OMB":                                            "OMB server",
+	"Активный порт omb-control":                             "Active omb-control port",
+	"Все работают":                                          "All running",
+	"Есть ошибки":                                           "Issues detected",
+	"Использование":                                         "Usage",
 }

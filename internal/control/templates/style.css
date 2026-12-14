@@ -2475,3 +2475,74 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .eh-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .eh-detail { font-size: 12px; color: var(--text-2); word-break: break-word; }
 .eh-foot { padding: 11px 20px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+
+/* System overview — unified server passport + storage table */
+.sys-passport { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.sys-passport-head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.sys-passport-id { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.sys-passport-id .dot { margin-right: 0; }
+.sys-passport-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.sys-passport-ver { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.sys-passport-id .release-repo-link { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.sys-passport-uptime { font-size: 12px; font-variant-numeric: tabular-nums; }
+.sys-passport-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sys-passport-actions .btn { margin: 0; min-height: 28px; padding: 0 10px; font-size: 12px; }
+.sys-update-banner { margin: 0; padding: 8px 18px; border-bottom: 1px solid var(--draft-line); background: var(--draft-bg); color: var(--accent-ink); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+.sys-update-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.sys-update-banner[hidden] { display: none; }
+
+.sys-telemetry { display: grid; grid-template-columns: 1fr 1.2fr 1fr 1fr; border-bottom: 1px solid var(--line); }
+.sys-telemetry-3 { grid-template-columns: 1fr 1.25fr 1fr; }
+.sys-tcell { padding: 14px 18px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sys-tcell:first-child { border-left: 0; }
+.sys-tcell-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sys-tcell-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 500; }
+.sys-tcell-meta { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.sys-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 18px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.sys-kpi-addr { font-size: 15px; }
+.sys-kpi-sub { font-size: 12px; font-weight: 400; color: var(--muted); }
+.sys-net-rates { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sys-tcell-sub { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.sys-passport .meter-track-sm { height: 5px; }
+
+.sys-spec { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sys-spec-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sys-scol { padding: 15px 18px; border-left: 1px solid var(--line); min-width: 0; }
+.sys-scol:first-child { border-left: 0; }
+.sys-scol-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.sys-scol-head h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.sys-head-link { font-size: 12px; color: var(--text-2); text-decoration: none; border: 0; background: transparent; padding: 0; margin: 0; min-height: 0; font-family: var(--sans); font-weight: 400; cursor: pointer; }
+.sys-head-link:hover { color: var(--text); text-decoration: underline; background: transparent; }
+.sys-svc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sys-svc-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.sys-kv { margin: 0; font-size: 12.5px; }
+
+.sys-storage-wrap { margin: 0; }
+.sys-table-bar { padding: 13px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sys-table-bar h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.sys-storage-table th, .sys-storage-table td { padding: 11px 18px; }
+.sys-col-name { width: 18%; }
+.sys-col-path { width: 26%; }
+.sys-col-usage { width: 36%; }
+.sys-col-free { width: 20%; }
+.sys-stor-name { white-space: nowrap; }
+.sys-stor-path { word-break: break-word; }
+.sys-stor-usage-meta { font-size: 11.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.sys-stor-free { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sys-empty { margin: 0; padding: 16px 18px; }
+.sys-table-foot { padding: 10px 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+
+@media (max-width: 1100px) {
+  .sys-telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-telemetry-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-tcell:nth-child(3) { border-left: 0; }
+  .sys-tcell:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .sys-spec, .sys-spec-2 { grid-template-columns: 1fr; }
+  .sys-scol { border-left: 0; border-top: 1px solid var(--line); }
+  .sys-scol:first-child { border-top: 0; }
+}
+@media (max-width: 640px) {
+  .sys-telemetry, .sys-telemetry-3 { grid-template-columns: 1fr; }
+  .sys-tcell { border-left: 0; border-top: 1px solid var(--line); }
+  .sys-tcell:first-child { border-top: 0; }
+}

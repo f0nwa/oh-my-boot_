@@ -136,8 +136,8 @@ func TestSystemUIRender(t *testing.T) {
 	}
 	bodyRU := libraryGet(t, s, "/system")
 	for _, want := range []string{
-		`class="card card-wide" id="server-resources-card"`,
-		"Ресурсы сервера",
+		`class="sys-passport" id="server-resources-card"`,
+		"Сервер OMB",
 		"все интерфейсы",
 		"Процессор",
 		"4 ядер",
@@ -167,7 +167,7 @@ func TestSystemUIRender(t *testing.T) {
 	}
 	bodyEN := libraryGet(t, sEN, "/system")
 	for _, want := range []string{
-		"Server resources",
+		"OMB server",
 		"all interfaces",
 		"CPU",
 		"4 cores",
@@ -189,7 +189,7 @@ func TestSystemUIRender(t *testing.T) {
 	cssRes := httptest.NewRecorder()
 	s.Handler().ServeHTTP(cssRes, cssReq)
 	css := cssRes.Body.String()
-	for _, want := range []string{".card-wide{grid-column:1/-1}", ".resource-grid", ".meter-track", ".fill-cache", ".net-rates"} {
+	for _, want := range []string{".sys-passport", ".sys-telemetry", ".sys-storage-table", ".meter-track", ".fill-cache"} {
 		if !strings.Contains(css, want) {
 			t.Fatalf("style.css lacks %q", want)
 		}

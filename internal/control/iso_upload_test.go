@@ -143,6 +143,9 @@ func TestISOPageListsUploadTargetsWithFreeSpace(t *testing.T) {
 		s.Handler().ServeHTTP(res, req)
 		body := res.Body.String()
 		want := []string{"свободно 566,0 ГБ из 2,0 ТБ", "свободно 26,0 ГБ из 39,0 ГБ"}
+		if page == "/system" {
+			want = []string{`566,0 ГБ <span class="muted">из 2,0 ТБ</span>`, `26,0 ГБ <span class="muted">из 39,0 ГБ</span>`}
+		}
 		if page == "/images" {
 			want = []string{`<option value="7" data-free="607737872384">DSM · SMB · свободно 566,0 ГБ</option>`, `<option value="3" data-free="27917287424">Local · Локальный каталог · свободно 26,0 ГБ</option>`}
 		}

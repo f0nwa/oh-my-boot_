@@ -556,22 +556,26 @@ button[disabled]{opacity:.45;cursor:default}
 .crumbs{margin:0 0 4px;font-size:12px}.crumbs a{color:var(--muted);text-decoration:none}
 .mono-title{font-family:var(--mono);font-weight:500}
 .split{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
-.split-main{flex:999 1 560px;min-width:0}.split-side{flex:1 1 260px;max-width:360px}
+.split-main{flex:999 1 560px;min-width:0}.split-side{flex:1 1 320px;max-width:360px;min-width:0}
 .outcome{border:1px solid var(--draft-line);background:var(--draft-bg);border-radius:8px;padding:14px 16px}
-.outcome h2{display:flex;align-items:center;margin-bottom:6px}.outcome p{margin:0}
+.outcome h2{display:flex;align-items:center;margin-bottom:6px;min-width:0;overflow-wrap:anywhere}.outcome p{margin:0}
 .outcome-bad{border-color:var(--bad-line);background:var(--bad-bg)}.outcome-bad h2{color:var(--bad-text)}
 .outcome-ok{border-color:var(--line);background:var(--panel)}
 .timeline{list-style:none;margin:0;padding:0}
-.timeline-step{display:grid;grid-template-columns:72px 16px 64px minmax(0,1fr);gap:0 12px;align-items:baseline;padding:7px 0;position:relative}
+.timeline-step{display:grid;grid-template-columns:72px 16px 76px minmax(0,1fr);gap:0 12px;align-items:baseline;padding:7px 0;position:relative}
 .timeline-step::before{content:"";position:absolute;left:91px;top:0;bottom:0;width:2px;background:var(--line-strong)}
 .timeline-step:first-child::before{top:50%}.timeline-step:last-child::before{bottom:50%}
 .timeline-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);justify-self:center;position:relative;top:1px}
 .timeline-step.failed .timeline-dot{background:var(--bad)}
 .timeline-stage{color:var(--text-2);font-weight:500}
 .timeline-step.failed .timeline-stage,.timeline-step.failed .timeline-text{color:var(--bad)}
+.timeline-text{min-width:0;overflow-wrap:anywhere}
 .timeline-text small{margin-left:8px}
 .session-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .session-list a{display:grid;grid-template-columns:88px minmax(0,1fr) 10px;gap:10px;align-items:center;padding:7px 8px;border-radius:6px;text-decoration:none}
+.session-list a>span:first-child,.install-report-history-item>span:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.session-list a>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.session-list .dot{margin:0;justify-self:center}
 .session-list a:hover,.session-list a.active{background:var(--chip)}
 
 @media (max-width:760px){

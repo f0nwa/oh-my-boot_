@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -626,5 +627,24 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 	jsonBody := libraryGet(t, s, "/events/machines/15/install-reports/1")
 	if !strings.Contains(jsonBody, `"serial":"VM-LAB-002"`) || !strings.Contains(jsonBody, `"hostname":"ubuntu-lab-02"`) {
 		t.Fatalf("report by id json missing serial/hostname: %s", jsonBody)
+	}
+}
+
+func TestMachineBootHistoryCSS_NoOverflow(t *testing.T) {
+	cssBytes, err := os.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+
+	for _, want := range []string{
+		".split-side{flex:1 1 320px;max-width:360px;min-width:0}",
+		".session-list a>span:nth-child(2){min-width:0;overflow-wrap:anywhere}",
+		".session-list .dot{margin:0;justify-self:center}",
+		".timeline-text{min-width:0;overflow-wrap:anywhere}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing %q", want)
+		}
 	}
 }

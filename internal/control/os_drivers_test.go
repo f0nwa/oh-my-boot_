@@ -724,6 +724,12 @@ func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
 			t.Fatalf("os_driver_pack missing %q", want)
 		}
 	}
+	toggleIdx := strings.Index(packHTML, `id="os-pack-toggle-wrap"`)
+	historyIdx := strings.Index(packHTML, `data-entity-history-open`)
+	downloadIdx := strings.Index(packHTML, `id="os-pack-download-btn"`)
+	if toggleIdx < 0 || historyIdx < 0 || downloadIdx < 0 || !(toggleIdx < historyIdx && historyIdx < downloadIdx) {
+		t.Fatalf("expected History button between toggle and action buttons in os_driver_pack header (toggle=%d history=%d download=%d)", toggleIdx, historyIdx, downloadIdx)
+	}
 
 	// Disabled pack on detail page shows the disabled note.
 	disabledPack := pack

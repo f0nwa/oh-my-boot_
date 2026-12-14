@@ -240,6 +240,7 @@ flowchart TD
 
 ## Связанные документы
 
+- [Кодовая база: пакеты Go, генерация файлов ответов и конвейер инъекций](codebase.md)
 - [Установка и настройка Control](control-installation.md)
 - [Каталог образов ISO и профили Windows](images-installation.md)
 - [Зависимости и сторонние компоненты](dependencies.md)

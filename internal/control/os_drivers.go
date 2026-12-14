@@ -40,7 +40,9 @@ func (s *Server) osDriverAPI() OSDriverAPI {
 	return nil
 }
 
-// OSDriverUseRef links an OS driver pack to a Windows installation that selects it manually.
+const osDriverUsagePreviewLimit = 3
+
+// OSDriverUseRef links an OS driver pack to a Windows installation that uses it.
 type OSDriverUseRef struct {
 	ID    int64
 	Title string
@@ -48,20 +50,52 @@ type OSDriverUseRef struct {
 
 // OSDriverPackUsage summarizes where one OS driver pack is used across installations.
 type OSDriverPackUsage struct {
-	Manual    []OSDriverUseRef
-	AutoCount int
+	Manual []OSDriverUseRef
+	Auto   []OSDriverUseRef
+}
+
+func (u OSDriverPackUsage) HasAny() bool {
+	return len(u.Manual) > 0 || len(u.Auto) > 0
+}
+
+func (u OSDriverPackUsage) ManualPreview() []OSDriverUseRef {
+	if len(u.Manual) <= osDriverUsagePreviewLimit {
+		return u.Manual
+	}
+	return u.Manual[:osDriverUsagePreviewLimit]
+}
+
+func (u OSDriverPackUsage) ManualExtra() int {
+	if len(u.Manual) <= osDriverUsagePreviewLimit {
+		return 0
+	}
+	return len(u.Manual) - osDriverUsagePreviewLimit
+}
+
+func (u OSDriverPackUsage) AutoPreview() []OSDriverUseRef {
+	if len(u.Auto) <= osDriverUsagePreviewLimit {
+		return u.Auto
+	}
+	return u.Auto[:osDriverUsagePreviewLimit]
+}
+
+func (u OSDriverPackUsage) AutoExtra() int {
+	if len(u.Auto) <= osDriverUsagePreviewLimit {
+		return 0
+	}
+	return len(u.Auto) - osDriverUsagePreviewLimit
 }
 
 func buildOSDriverPackUsage(packs []OSDriverPack, installations []Installation) map[int64]OSDriverPackUsage {
 	out := make(map[int64]OSDriverPackUsage, len(packs))
 	manualByPack := make(map[int64][]OSDriverUseRef)
-	autoCount := 0
+	var autoRefs []OSDriverUseRef
 	for _, inst := range installations {
+		ref := OSDriverUseRef{ID: inst.ID, Title: inst.Title}
 		switch inst.OSDriversMode {
 		case OSDriversModeAuto:
-			autoCount++
+			autoRefs = append(autoRefs, ref)
 		case OSDriversModeManual:
-			ref := OSDriverUseRef{ID: inst.ID, Title: inst.Title}
 			for _, pid := range inst.OSDriverPackIDs {
 				manualByPack[pid] = append(manualByPack[pid], ref)
 			}
@@ -70,7 +104,7 @@ func buildOSDriverPackUsage(packs []OSDriverPack, installations []Installation) 
 	for _, p := range packs {
 		u := OSDriverPackUsage{Manual: manualByPack[p.ID]}
 		if p.IsCommon || len(p.ModelPatterns) > 0 {
-			u.AutoCount = autoCount
+			u.Auto = autoRefs
 		}
 		out[p.ID] = u
 	}
@@ -403,11 +437,18 @@ func (s *Server) osDriverPackPage(w http.ResponseWriter, r *http.Request) {
 	}
 	models, _ := osStore.KnownMachineModels(r.Context())
 	authors := s.resourceAuthors(r.Context())
+	var osUsage map[int64]OSDriverPackUsage
+	if s.Store != nil {
+		if installations, err := s.Store.Installations(r.Context()); err == nil {
+			osUsage = buildOSDriverPackUsage([]OSDriverPack{pack}, installations)
+		}
+	}
 	render(w, "os_driver_pack", pageData{
 		Info:                   info,
 		Message:                r.URL.Query().Get("message"),
 		Error:                  r.URL.Query().Get("error"),
 		OSDriverPack:           pack,
+		OSDriverUsage:          osUsage,
 		OSDriverEdited:         authors.OSDriverPackEdited,
 		KnownMachineModels:     models,
 		KnownMachineModelsJSON: marshalKnownMachineModels(models),

@@ -125,16 +125,18 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<th>Пакет</th>`,
 				`<th>Модели SMBIOS</th>`,
 				`<th class="col-mid">Состав</th>`,
-				`<th class="col-mid">Где используется</th>`,
+				`<th>Где используется</th>`,
 				`<th class="col-mid">Источник</th>`,
 				`<th class="col-mid">Создан</th>`,
 				`<th class="col-mid">Изменён</th>`,
 				`data-os-driver-row`,
 				`Y:\os-drivers\_common`,
 				`Y:\os-drivers\Dell_Latitude_5440`,
-				`Авто · 2 загр.`,
+				`href="/installations/10/edit">Win11 Auto</a>`,
+				`href="/installations/11/edit">Win11 Auto 2</a>`,
 				`href="/installations/12/edit">Win11 Dell Manual</a>`,
-				`вручную · авто: 2`,
+				`<small class="driver-meta">вручную</small>`,
+				`<small class="driver-meta">авто</small>`,
 				`Не используется`,
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Веб</span>`,
@@ -158,12 +160,13 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 				`<th>Package</th>`,
 				`<th>SMBIOS models</th>`,
 				`<th class="col-mid">Contents</th>`,
-				`<th class="col-mid">Used in</th>`,
+				`<th>Used in</th>`,
 				`<th class="col-mid">Source</th>`,
 				`<th class="col-mid">Created</th>`,
 				`<th class="col-mid">Changed</th>`,
-				`Auto · 2 entries`,
-				`manual · auto: 2`,
+				`href="/installations/10/edit">Win11 Auto</a>`,
+				`<small class="driver-meta">manual</small>`,
+				`<small class="driver-meta">auto</small>`,
 				`<span class="chip">SMB / SFTP</span>`,
 				`<span class="chip">Web</span>`,
 				`<span class="answer-who">ivanov</span>`,
@@ -657,5 +660,81 @@ func TestDecorateOSDriverContentsAndToggleUI(t *testing.T) {
 	obsHTML := recObs.Body.String()
 	if strings.Contains(obsHTML, `id="os-pack-toggle-input"`) || !strings.Contains(obsHTML, `data-can-toggle="0"`) {
 		t.Fatalf("observer must not get interactive toggle controls on os_driver_pack")
+	}
+}
+
+func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
+	pack := OSDriverPack{
+		ID:            14,
+		Slug:          "Dell_5440",
+		Title:         "Dell Latitude 5440",
+		SourceKind:    "web",
+		Enabled:       true,
+		ModelPatterns: []string{"Latitude 5440*"},
+	}
+	installs := []Installation{
+		{ID: 1, Title: "Win11_A", OSDriversMode: OSDriversModeAuto},
+		{ID: 2, Title: "Win11_B", OSDriversMode: OSDriversModeAuto},
+		{ID: 3, Title: "Win11_C", OSDriversMode: OSDriversModeAuto},
+		{ID: 4, Title: "Win11_D", OSDriversMode: OSDriversModeAuto},
+		{ID: 5, Title: "Win11_E", OSDriversMode: OSDriversModeAuto},
+		{ID: 6, Title: "Win11_Manual", OSDriversMode: OSDriversModeManual, OSDriverPackIDs: []int64{14}},
+	}
+	usage := buildOSDriverPackUsage([]OSDriverPack{pack}, installs)
+
+	// Table view: 3 preview auto links + "+ ещё 2" popover with all 5 auto links.
+	recTable := httptest.NewRecorder()
+	render(recTable, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{pack},
+		OSDriverUsage: usage,
+	})
+	tableHTML := recTable.Body.String()
+	for _, want := range []string{
+		`href="/installations/6/edit">Win11_Manual</a>`,
+		`href="/installations/1/edit">Win11_A</a>`,
+		`href="/installations/3/edit">Win11_C</a>`,
+		`Ещё 2`,
+		`popovertarget="os-use-pop-auto-14"`,
+		`id="os-use-pop-auto-14"`,
+		`href="/installations/5/edit">Win11_E</a>`,
+	} {
+		if !strings.Contains(tableHTML, want) {
+			t.Fatalf("drivers table missing %q", want)
+		}
+	}
+
+	// Pack detail page: full list of manual + auto links without truncation.
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/14"},
+		OSDriverPack:  pack,
+		OSDriverUsage: usage,
+	})
+	packHTML := recPack.Body.String()
+	for _, want := range []string{
+		`class="os-pack-usage-bar"`,
+		`Где используется`,
+		`href="/installations/6/edit">Win11_Manual</a>`,
+		`href="/installations/1/edit">Win11_A</a>`,
+		`href="/installations/5/edit">Win11_E</a>`,
+	} {
+		if !strings.Contains(packHTML, want) {
+			t.Fatalf("os_driver_pack missing %q", want)
+		}
+	}
+
+	// Disabled pack on detail page shows the disabled note.
+	disabledPack := pack
+	disabledPack.Enabled = false
+	recOff := httptest.NewRecorder()
+	render(recOff, "os_driver_pack", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/14"},
+		OSDriverPack:  disabledPack,
+		OSDriverUsage: usage,
+	})
+	if !strings.Contains(recOff.Body.String(), "пакет отключён, привязки не применяются") {
+		t.Fatalf("disabled os_driver_pack missing disabled usage note")
 	}
 }

@@ -56,6 +56,13 @@
 </div>
 </div>
 </form>
+{{$u := index .OSDriverUsage .OSDriverPack.ID}}
+<div class="os-pack-usage-bar">
+<span class="os-pack-usage-label">{{t "Где используется"}}</span>
+<div class="os-pack-usage-body">
+{{if $u.HasAny}}{{if $u.Manual}}<div class="os-pack-usage-group"><span class="os-use-mode-tag is-manual">{{t "вручную"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Manual}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if $u.Auto}}<div class="os-pack-usage-group"><span class="os-use-mode-tag">{{t "авто"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Auto}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if not .OSDriverPack.Enabled}}<span class="muted os-pack-usage-off-note">({{t "пакет отключён, привязки не применяются"}})</span>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
+</div>
+</div>
 </section>
 
 <section class="os-pack-contents-section" id="os-pack-contents-root"

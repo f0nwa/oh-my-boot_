@@ -181,5 +181,3 @@ flowchart TD
 - [Зависимости и сторонние компоненты](dependencies.md)
 - [Редактор файлов ответов Windows (`internal/unattend`)](answer-editor.md) и [internal/unattend/UPSTREAM.md](../internal/unattend/UPSTREAM.md)
 - [Установка образов и драйверов Windows](images-installation.md)
-- [Как OMB устанавливает драйверы Windows по PXE](research/2026-12-10-windows-driver-installation-path.md)
-- [Аудит цепочки «PXE → установка → перезагрузка → первый запуск»](research/2026-12-02-boot-lifecycle-audit.md)

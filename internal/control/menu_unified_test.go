@@ -24,6 +24,15 @@ type unifiedMenuStore struct {
 func (s *unifiedMenuStore) Installations(context.Context) ([]Installation, error) {
 	return s.installations, nil
 }
+func (s *unifiedMenuStore) UpdateInstallation(_ context.Context, item Installation) error {
+	for i := range s.installations {
+		if s.installations[i].ID == item.ID {
+			s.installations[i] = item
+			return nil
+		}
+	}
+	return fmt.Errorf("installation %d not found", item.ID)
+}
 func (s *unifiedMenuStore) BootProfiles(context.Context) ([]BootProfile, error) {
 	return s.bootProfiles, nil
 }

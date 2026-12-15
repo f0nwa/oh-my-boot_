@@ -274,15 +274,11 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		draft := *opts.Draft
 		draft.Items = append([]MenuDraftItem(nil), opts.Draft.Items...)
 		if i := draft.InstallationIndex(item.ID); i >= 0 && (changed || draft.Items[i].Components == nil) {
-			menuTitle := draft.Items[i].Title
-			if draft.Items[i].InheritsTitle {
-				menuTitle = item.Title
-			}
 			menuFolder := draft.Items[i].Folder
 			if menuFolder == previousFolder {
 				menuFolder = item.Folder
 			}
-			if err := draft.UpdateInstallation(item.ID, menuTitle, menuFolder); err != nil {
+			if err := draft.UpdateInstallation(item.ID, item.Title, menuFolder); err != nil {
 				return Installation{}, false, err
 			}
 			if idx := draft.InstallationIndex(item.ID); idx >= 0 {

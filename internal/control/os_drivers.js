@@ -1645,4 +1645,44 @@
       });
     }
   }
+
+  // Position native usage popovers on /drivers?tab=os.
+  var activeUsagePop = null;
+  function placeUsagePop() {
+    if (!activeUsagePop || !activeUsagePop.panel.matches(':popover-open')) return;
+    var gap = 6;
+    var margin = 8;
+    var rect = activeUsagePop.button.getBoundingClientRect();
+    var panel = activeUsagePop.panel;
+    var left = Math.max(margin, Math.min(rect.left, window.innerWidth - panel.offsetWidth - margin));
+    var below = rect.bottom + gap;
+    var top = below + panel.offsetHeight <= window.innerHeight - margin
+      ? below
+      : Math.max(margin, rect.top - panel.offsetHeight - gap);
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('toggle', function (event) {
+      var panel = event.target;
+      if (!panel.matches || !panel.matches('.os-use-popover[popover]')) return;
+      var button = document.querySelector('button[data-os-use-pop][popovertarget="' + CSS.escape(panel.id) + '"]');
+      if (!button) return;
+      var open = event.newState === 'open';
+      button.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        if (activeUsagePop && activeUsagePop.panel !== panel && activeUsagePop.panel.matches(':popover-open') && typeof activeUsagePop.panel.hidePopover === 'function') {
+          activeUsagePop.panel.hidePopover();
+        }
+        activeUsagePop = { button: button, panel: panel };
+        placeUsagePop();
+      } else if (activeUsagePop && activeUsagePop.panel === panel) {
+        activeUsagePop = null;
+      }
+    }, true);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', placeUsagePop);
+    window.addEventListener('scroll', placeUsagePop, true);
+  }
 })();

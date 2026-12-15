@@ -11,7 +11,7 @@ func TestPendingRemoveUsesPublishedPlacement(t *testing.T) {
 	sources := InstallationMenuSources{BootProfiles: []BootProfile{{ID: 1, Kind: BootProfileUbuntuBuiltin, Title: "Ubuntu"}}, Installations: []Installation{{ID: 7, BootProfileID: 1, Title: "Source title", Folder: "Source"}}}
 	active := MenuDraft{Items: []MenuDraftItem{{InstallationID: 7, Title: "Published title", Folder: "Published"}}}
 	rows := installationRows(nil, nil, nil, MenuDraft{}, active, sources)
-	if len(rows) != 1 || rows[0].Status != "pending_remove" || rows[0].Title != "Published title" || rows[0].Folder != "Published" {
+	if len(rows) != 1 || rows[0].Status != "pending_remove" || rows[0].Title != "Source title" || rows[0].Folder != "Published" {
 		t.Fatalf("rows=%+v", rows)
 	}
 }

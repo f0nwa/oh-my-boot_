@@ -727,9 +727,9 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 		{
 			lang: "ru",
 			want: []string{
-				`<th class="col-mid">Конфигурации, №</th>`,
-				`<th class="col-mid">Загружен</th>`,
-				`<th class="col-mid">Изменён</th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=configs">Конфигурации, №</a></th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=created">Загружен</a></th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=updated">Изменён</a></th>`,
 				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
 				`1 INF · 3 файлов`,
 				humanSize("ru", pkg.TotalSize()),
@@ -742,9 +742,9 @@ func TestWinPEDriverPackagesTableShowsSizeAndUploadedStamp(t *testing.T) {
 		{
 			lang: "en",
 			want: []string{
-				`<th class="col-mid">Configurations, #</th>`,
-				`<th class="col-mid">Uploaded</th>`,
-				`<th class="col-mid">Changed</th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=configs">Configurations, #</a></th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=created">Uploaded</a></th>`,
+				`<th class="col-mid"><a href="/drivers?pkg_dir=desc&amp;pkg_sort=updated">Changed</a></th>`,
 				`<span class="driver-pkg-cfg-item"><a href="#driver-config-4">4</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-6">6</a></span> <span class="driver-pkg-cfg-item"><a href="#driver-config-9">9</a></span>`,
 				`1 INF · 3 files`,
 				humanSize("en", pkg.TotalSize()),

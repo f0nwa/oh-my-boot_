@@ -10,13 +10,12 @@ import (
 	"strings"
 )
 
-// MenuDraftItem places an installation in the menu with its own title/folder.
+// MenuDraftItem places an installation in the menu with its title and folder.
 type MenuDraftItem struct {
 	InstallationID int64
 	Components     *InstallationComponents
 	Folder         string
 	Title          string
-	InheritsTitle  bool
 }
 
 // MenuDraft is the boot menu being prepared; Items are in menu order.

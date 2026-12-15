@@ -289,7 +289,7 @@ func installationRows(profiles []WindowsProfile, answers []WindowsAnswerVariant,
 			item = published
 		}
 		if draftHas || activeHas {
-			if item.Title != "" {
+			if row.Title == "" && item.Title != "" {
 				row.Title = item.Title
 			}
 			if item.Folder != defaultMenuFolder {
@@ -678,7 +678,7 @@ func (s *Server) addInstallationToMenuDraftLocked(ctx context.Context, id, actor
 		return Installation{}, http.StatusServiceUnavailable, fmt.Errorf("Не удалось прочитать черновик меню")
 	}
 	if draft.InstallationIndex(id) < 0 {
-		draft.Items = insertDraftItem(draft.Items, active.Items, MenuDraftItem{InstallationID: id, Title: installation.Title, Folder: installation.Folder, Components: installationComponents(installation), InheritsTitle: true})
+		draft.Items = insertDraftItem(draft.Items, active.Items, MenuDraftItem{InstallationID: id, Title: installation.Title, Folder: installation.Folder, Components: installationComponents(installation)})
 		if err := s.Store.SaveMenuDraft(ctx, draft); err != nil {
 			return Installation{}, http.StatusServiceUnavailable, fmt.Errorf("Не удалось сохранить черновик меню")
 		}
@@ -739,19 +739,12 @@ func insertDraftItem(items, published []MenuDraftItem, item MenuDraftItem) []Men
 		if menuDraftItemKey(old) != menuDraftItemKey(item) {
 			continue
 		}
-		// A menu-only rename/folder override survives undoing removal unless
-		// the saved entry itself was edited since that menu was published.
+		// A menu-only folder override survives undoing removal unless
+		// the saved entry's folder itself was edited since that menu was published.
 		if old.Components == nil {
-			item.Title, item.Folder, item.Components, item.InheritsTitle = old.Title, old.Folder, nil, false
-		} else {
-			if old.Title != old.Components.Title {
-				item.Title, item.InheritsTitle = old.Title, false
-			} else if item.Components == nil || item.Components.Title == old.Components.Title {
-				item.Title = old.Title
-			}
-			if item.Components == nil || item.Components.Folder == old.Components.Folder {
-				item.Folder = old.Folder
-			}
+			item.Folder, item.Components = old.Folder, nil
+		} else if item.Components == nil || item.Components.Folder == old.Components.Folder {
+			item.Folder = old.Folder
 		}
 		for _, later := range published[i+1:] {
 			for j, current := range items {

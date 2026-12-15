@@ -1214,15 +1214,11 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		if editID > 0 && draft.InstallationIndex(editID) >= 0 {
 			i := draft.InstallationIndex(editID)
-			menuTitle := draft.Items[i].Title
-			if draft.Items[i].InheritsTitle {
-				menuTitle = title
-			}
 			menuFolder := draft.Items[i].Folder
 			if menuFolder == previous.Folder {
 				menuFolder = folder
 			}
-			err = draft.UpdateInstallation(editID, menuTitle, menuFolder)
+			err = draft.UpdateInstallation(editID, title, menuFolder)
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

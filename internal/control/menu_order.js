@@ -423,7 +423,7 @@
 
   forms.forEach(function (form) {
     var formFields = Array.prototype.slice.call(form.querySelectorAll("[data-ascii-field]"));
-    var saveBtn = form.querySelector('button:not([name="inherit_title"])');
+    var saveBtn = form.querySelector("button");
 
     function checkForm() {
       var firstBad = null;
@@ -445,7 +445,6 @@
 
     form.addEventListener("input", checkForm);
     form.addEventListener("submit", function (e) {
-      if (e.submitter && e.submitter.name === "inherit_title") return;
       var bad = checkForm();
       if (bad) {
         e.preventDefault();

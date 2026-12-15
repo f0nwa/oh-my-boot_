@@ -6,8 +6,8 @@
 {{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
-<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>
 {{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}"><input type="checkbox" id="os-pack-toggle-input"{{if .OSDriverPack.Enabled}} checked{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if .OSDriverPack.Enabled}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>{{end}}
+<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>
 {{if ne .Info.User.Role "observer"}}<a id="os-pack-download-btn" class="btn" href="/drivers/os/{{.OSDriverPack.ID}}/export" download{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>{{end}}
 {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
 {{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>{{end}}
@@ -56,6 +56,13 @@
 </div>
 </div>
 </form>
+{{$u := index .OSDriverUsage .OSDriverPack.ID}}
+<div class="os-pack-usage-bar">
+<span class="os-pack-usage-label">{{t "Где используется"}}</span>
+<div class="os-pack-usage-body">
+{{if $u.HasAny}}{{if $u.Manual}}<div class="os-pack-usage-group"><span class="os-use-mode-tag is-manual">{{t "вручную"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Manual}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if $u.Auto}}<div class="os-pack-usage-group"><span class="os-use-mode-tag">{{t "авто"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Auto}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if not .OSDriverPack.Enabled}}<span class="muted os-pack-usage-off-note">({{t "пакет отключён, привязки не применяются"}})</span>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
+</div>
+</div>
 </section>
 
 <section class="os-pack-contents-section" id="os-pack-contents-root"

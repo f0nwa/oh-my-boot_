@@ -23,8 +23,8 @@ func TestAddThenPublishLeavesNoPendingChanges(t *testing.T) {
 	}
 }
 
-func TestReaddingRemovedItemRestoresItsTitleAndFolder(t *testing.T) {
-	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Custom", Folder: "Lab"}})
+func TestReaddingRemovedItemRestoresItsFolder(t *testing.T) {
+	store := newDraftStore(t, "operator", []MenuDraftItem{{InstallationID: 1017, Title: "Windows 11", Folder: "Lab"}})
 	store.draft = &MenuDraft{Title: "oh my boot_", Label: "Diagnostics", Message: "Ready"}
 	s, _ := draftServer(t, store)
 	menuPost(t, s, "/installations/install_1017/add", url.Values{})

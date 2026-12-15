@@ -85,7 +85,7 @@ func TestSystemPageRendersReleaseCardRUAndEN(t *testing.T) {
 		Release: rel,
 	}
 	bodyRU := libraryGet(t, sRU, "/system")
-	for _, want := range []string{`id="server-release-card"`, "Выпуск OMB", "v0.2.0-dev.1", "<dt>Канал</dt>", "dev (разработка)", "Все выпуски"} {
+	for _, want := range []string{`id="server-release-card"`, "Сервер OMB", "v0.2.0-dev.1", "dev (разработка)", "Все выпуски"} {
 		if !strings.Contains(bodyRU, want) {
 			t.Fatalf("RU /system missing %q", want)
 		}
@@ -96,7 +96,7 @@ func TestSystemPageRendersReleaseCardRUAndEN(t *testing.T) {
 		Release: &ReleaseInfo{Version: "0.2.0", DisplayVersion: "v0.2.0", Channel: ChannelStable, Commit: "b7f1cab", Package: "omb 0.2.0"},
 	}
 	bodyEN := libraryGet(t, sEN, "/system")
-	for _, want := range []string{`id="server-release-card"`, "OMB release", "v0.2.0", "<dt>Channel</dt>", "stable (stable)", "All releases"} {
+	for _, want := range []string{`id="server-release-card"`, "OMB server", "v0.2.0", "stable (stable)", "All releases"} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("EN /system missing %q", want)
 		}

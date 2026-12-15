@@ -23,6 +23,8 @@
 <div class="toolbar">
   <form method="get" action="/software" class="search search-form">
     {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
+    {{if .Sort}}<input type="hidden" name="sort" value="{{.Sort}}">{{end}}
+    {{if .Dir}}<input type="hidden" name="dir" value="{{.Dir}}">{{end}}
     <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, slug, команде, пути, автору…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
   </form>
   <div class="filters">
@@ -47,12 +49,12 @@
     <thead>
       <tr>
         {{if $p.CanDelete}}<th class="col-check"><input type="checkbox" data-bulk-select-all="software" aria-label="{{t "Выбрать все доступные пакеты"}}"{{if not $p.HasDeletable}} disabled title="{{t "Нет пакетов, доступных для удаления"}}"{{end}}></th>{{end}}
-        <th>{{t "Пакет"}}</th>
-        <th class="col-mid">{{t "ОС и контекст"}}</th>
-        <th>{{t "Действие и состав"}}</th>
-        <th class="col-mid">{{t "Где используется"}}</th>
-        <th class="col-mid">{{t "Создан"}}</th>
-        <th class="col-mid">{{t "Изменён"}}</th>
+        {{template "sortTh" ($.SortCol "name" "Пакет" "asc")}}
+        {{template "sortThMid" ($.SortCol "os" "ОС и контекст" "asc")}}
+        {{template "sortTh" ($.SortCol "action" "Действие и состав" "asc")}}
+        {{template "sortThMid" ($.SortCol "uses" "Где используется" "desc")}}
+        {{template "sortThMid" ($.SortCol "created" "Создан" "desc")}}
+        {{template "sortThMid" ($.SortCol "updated" "Изменён" "desc")}}
         <th class="col-right">{{t "Действия"}}</th>
       </tr>
     </thead>

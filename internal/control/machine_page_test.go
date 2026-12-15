@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -626,5 +627,62 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 	jsonBody := libraryGet(t, s, "/events/machines/15/install-reports/1")
 	if !strings.Contains(jsonBody, `"serial":"VM-LAB-002"`) || !strings.Contains(jsonBody, `"hostname":"ubuntu-lab-02"`) {
 		t.Fatalf("report by id json missing serial/hostname: %s", jsonBody)
+	}
+}
+
+func TestMachineBootHistoryCSS_NoOverflow(t *testing.T) {
+	cssBytes, err := os.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+
+	for _, want := range []string{
+		".split-side{flex:1 1 320px;max-width:360px;min-width:0}",
+		".session-list a>span:nth-child(2){min-width:0;overflow-wrap:anywhere}",
+		".session-list .dot{margin:0;justify-self:center}",
+		".timeline-text{min-width:0;overflow-wrap:anywhere}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("style.css missing %q", want)
+		}
+	}
+}
+
+func TestMachineBootHistorySwitchesInPlace(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 17, 53, 0, 0, time.UTC)
+	data := samplePageData(langRU)
+	data.Info.Path = "/events/machines/5"
+	data.MACFilter = "52:54:00:b2:44:0d"
+	data.Machine = &machineCard{MachineInfo: MachineInfo{ID: 5, MachineKey: "mac:" + data.MACFilter, MAC: data.MACFilter}, Known: true}
+	data.Sessions = []bootSession{
+		{Start: t0, End: t0, Outcome: "dhcp_only"},
+		{Start: t0.Add(-time.Hour), End: t0.Add(-time.Hour), Outcome: "install_complete", Choice: "Windows 11 26H2"},
+	}
+	data.SessionIndex = 1
+
+	body := renderPage("machine", data)
+	for _, want := range []string{
+		`href="/events/machines/5?boot=0" data-boot-index="0"`,
+		`href="/events/machines/5?boot=1" class="active" aria-current="page" data-boot-index="1"`,
+		`<div data-boot-panel="0" hidden>`,
+		`<div data-boot-panel="1">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine page missing %q", want)
+		}
+	}
+
+	s := &Server{}
+	js := libraryGet(t, s, "/assets/machine-page.js")
+	for _, want := range []string{
+		"[data-boot-index]",
+		"[data-boot-panel]",
+		"e.preventDefault()",
+		"u.searchParams.set('boot', idx)",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("/assets/machine-page.js missing %q", want)
+		}
 	}
 }

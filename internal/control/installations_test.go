@@ -199,7 +199,7 @@ func TestUnifiedInstallationReAddRestoresPublishedPlacement(t *testing.T) {
 			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 		}
 	}
-	if len(store.draft.Items) != 2 || store.draft.Items[0].InstallationID != 100 || store.draft.Items[0].Title != "Published Ubuntu" || store.draft.Items[0].Folder != "Lab" || len(*published) != 0 {
+	if len(store.draft.Items) != 2 || store.draft.Items[0].InstallationID != 100 || store.draft.Items[0].Title != "Ubuntu" || store.draft.Items[0].Folder != "Lab" || len(*published) != 0 {
 		t.Fatalf("draft=%+v published=%v", store.draft, *published)
 	}
 }
@@ -410,7 +410,7 @@ func TestInstallationEditAllowsSwappingBootAndInstallWIM(t *testing.T) {
 	}}
 	store.draft = &MenuDraft{
 		Title: productMenuTitle, Label: "Diagnostics", Message: "Ready",
-		Items: []MenuDraftItem{{InstallationID: 100, Title: "Win11 Corp", Folder: "Windows", Components: installationComponents(orig), InheritsTitle: true}},
+		Items: []MenuDraftItem{{InstallationID: 100, Title: "Win11 Corp", Folder: "Windows", Components: installationComponents(orig)}},
 	}
 
 	// 1. Edit page pre-populates boot_image_id and install_image_id for bare WIM installation.

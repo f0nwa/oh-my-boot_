@@ -148,3 +148,23 @@ func TestDesignSystemNoHTMLTemplateDataOnAttributes(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallationFormSideSticky(t *testing.T) {
+	cssBytes, err := templateFS.ReadFile("templates/style.css")
+	if err != nil {
+		t.Fatalf("read style.css: %v", err)
+	}
+	css := string(cssBytes)
+	for _, want := range []string{
+		"--sticky-top:72px",
+		"body:has(.nav-shell .subnav){--sticky-top:112px}",
+		"body:has(.nav-shell .draftbar:not([hidden])){--sticky-top:120px}",
+		"body:has(.nav-shell .subnav):has(.nav-shell .draftbar:not([hidden])){--sticky-top:162px}",
+		".new-install-side{flex:1 1 300px;max-width:400px;display:flex;flex-direction:column;gap:12px;position:sticky;top:var(--sticky-top);max-height:calc(100vh - var(--sticky-top) - 16px);overflow-y:auto;padding:4px;margin:-4px}",
+		"@media (max-width:932px){.new-install-side{position:static;max-height:none;overflow:visible;padding:0;margin:0}}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing sticky installation sidebar rule %q", want)
+		}
+	}
+}

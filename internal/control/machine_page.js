@@ -87,6 +87,36 @@
     });
   }
 
+  var bootLinks = document.querySelectorAll('[data-boot-index]');
+  var bootPanels = document.querySelectorAll('[data-boot-panel]');
+  if (bootLinks.length && bootPanels.length) {
+    bootLinks.forEach(function(link) {
+      link.addEventListener('click', function(e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        var idx = link.getAttribute('data-boot-index');
+        bootLinks.forEach(function(a) {
+          var active = a === link;
+          a.classList.toggle('active', active);
+          if (active) a.setAttribute('aria-current', 'page');
+          else a.removeAttribute('aria-current');
+        });
+        bootPanels.forEach(function(panel) {
+          panel.hidden = panel.getAttribute('data-boot-panel') !== idx;
+        });
+        if (window.history && typeof window.history.replaceState === 'function') {
+          try {
+            var u = new URL(window.location.href);
+            if (idx === '0') u.searchParams.delete('boot');
+            else u.searchParams.set('boot', idx);
+            u.searchParams.delete('tab');
+            window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+          } catch (_) {}
+        }
+      });
+    });
+  }
+
   var reportPanel = document.getElementById('machine-install-report-panel');
   if (reportPanel) {
     var reportTabs = reportPanel.querySelectorAll('[data-report-tab]');
@@ -131,6 +161,7 @@
     var historyItems = document.querySelectorAll('.install-report-history-item[data-report-id]');
     if (historyItems.length > 1) {
       var machineId = reportPanel.getAttribute('data-machine-id') || '';
+      var mac = reportPanel.getAttribute('data-mac') || '';
       var currentId = reportPanel.getAttribute('data-current-report-id') || '';
       var headingEl = reportPanel.querySelector('[data-report-heading]');
       var metaEl = reportPanel.querySelector('[data-report-meta]');

@@ -185,7 +185,7 @@ func TestSystemOverviewRendersUpdatedStoragesCard(t *testing.T) {
 		},
 	})
 	body := libraryGet(t, s, "/system")
-	for _, want := range []string{"NAS Synology", "Артефакты сервера", "свободно 115,0 ГБ из 385,0 ГБ", "свободно 18,0 ГБ из 48,0 ГБ"} {
+	for _, want := range []string{`class="lib-table sys-storage-table"`, "NAS Synology", "Артефакты сервера", `115,0 ГБ <span class="muted">из 385,0 ГБ</span>`, `18,0 ГБ <span class="muted">из 48,0 ГБ</span>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/system lacks %q:\n%s", want, body)
 		}

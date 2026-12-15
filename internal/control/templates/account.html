@@ -1,117 +1,147 @@
 {{define "account"}}{{template "top" .}}
 <div class="page-head"><div><h1>{{t "Личный кабинет"}}</h1></div></div>
-<div class="account-grid">
-  <section class="card account-card">
-    <div class="account-card-head"><h2>{{t "Учётная запись"}}</h2>{{if .Info.User.IsLocal}}<button type="button" class="btn" data-account-password-open>{{t "Сменить пароль"}}</button>{{end}}</div>
-    {{if and .Info.User.IsLocal .Info.PasswordState.ExpiringSoon}}<div class="account-warn-box" role="status"><span class="dot dot-accent"></span><span>{{passwordWarnMessage .Info.PasswordState}}</span></div>{{end}}
-    <dl class="kv account-kv">
-      <dt>{{t "Имя пользователя"}}</dt><dd><strong>{{.Info.User.Username}}</strong></dd>
-      <dt>{{t "Источник входа"}}</dt><dd>{{if eq .Info.User.AuthSource "ldap"}}<span class="chip-src chip-src-ldap">LDAP / Active Directory</span>{{else if eq .Info.User.AuthSource "keycloak"}}<span class="chip-src chip-src-kc">Keycloak (OIDC)</span>{{else}}<span class="chip-src">{{t "Локальный"}}</span>{{end}}</dd>
-      <dt>{{t "Роль"}}</dt><dd>{{t (roleLabel .Info.User.Role)}}{{if not .Info.User.IsLocal}} <span class="muted">({{t "задаётся источником входа"}})</span>{{end}}</dd>
-      <dt>{{t "Доступ"}}</dt><dd>{{t (roleDescription .Info.User.Role)}}</dd>
-      {{if .Info.User.IsLocal}}
-        <dt>{{t "Пароль изменён"}}</dt><dd class="mono">{{formatLocalDateTime .Info.User.PasswordChangedAt}}</dd>
-        <dt>{{t "Срок действия пароля"}}</dt><dd class="account-pw-status"><span class="dot {{if .Info.PasswordState.Expired}}dot-error{{else if or .Info.PasswordState.MustChange .Info.PasswordState.ExpiringSoon}}dot-accent{{else}}dot-ok{{end}}"></span><span>{{passwordStatusLabel .Info.PasswordState}}</span><span class="muted"> · {{passwordRuleLabel .Info.User .Info.PasswordPolicy}}</span></dd>
-      {{else}}
-        <dt>{{t "Сессия"}}</dt><dd class="muted">{{t "Внешняя · действует до 30 минут"}}</dd>
-      {{end}}
-    </dl>
-    {{if not .Info.User.IsLocal}}<p class="hint account-external-note">{{t "Пароль для входа в oh my boot_ управляется внешним источником. Смена пароля в панели недоступна."}}</p>{{end}}
-    <div class="account-lang-block">
-      <form method="post" action="/settings/language">
+{{$hasFS := or (eq .Info.User.FSAccessMode "ro") (eq .Info.User.FSAccessMode "rw")}}
+<section class="acc-passport">
+  <div class="acc-head">
+    <div class="acc-id">
+      <span class="dot {{if and .Info.User.IsLocal .Info.PasswordState.Expired}}dot-error{{else if and .Info.User.IsLocal (or .Info.PasswordState.MustChange .Info.PasswordState.ExpiringSoon)}}dot-accent{{else}}dot-ok{{end}}" aria-hidden="true"></span>
+      <strong class="acc-user">{{.Info.User.Username}}</strong>
+      {{if eq .Info.User.AuthSource "ldap"}}<span class="chip-src chip-src-ldap">LDAP / Active Directory</span>{{else if eq .Info.User.AuthSource "keycloak"}}<span class="chip-src chip-src-kc">Keycloak (OIDC)</span>{{else}}<span class="chip-src">{{t "Локальный"}}</span>{{end}}
+      <span class="muted" aria-hidden="true">·</span>
+      <span>{{t (roleLabel .Info.User.Role)}}{{if not .Info.User.IsLocal}} <span class="muted">({{t "задаётся источником входа"}})</span>{{end}}</span>
+      <span class="muted acc-role-sep" aria-hidden="true">·</span>
+      <span class="muted acc-role-desc">{{t (roleDescription .Info.User.Role)}}</span>
+    </div>
+    <div class="acc-head-actions">
+      <form method="post" action="/settings/language" class="acc-lang-form">
         <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
         <input type="hidden" name="return" value="/account">
-        <label for="account-language" class="account-lang-label">{{t "Язык интерфейса"}}</label>
-        <div class="account-lang-row">
-          <select id="account-language" name="language">
-            <option value="ru"{{if eq lang "ru"}} selected{{end}}>Русский</option>
-            <option value="en"{{if eq lang "en"}} selected{{end}}>English</option>
-          </select>
-          <button type="submit" class="btn" disabled>{{t "Сохранить"}}</button>
-        </div>
+        <label for="account-language" class="acc-lang-label">{{t "Язык"}}:</label>
+        <select id="account-language" name="language" aria-label="{{t "Язык интерфейса"}}">
+          <option value="ru"{{if eq lang "ru"}} selected{{end}}>Русский</option>
+          <option value="en"{{if eq lang "en"}} selected{{end}}>English</option>
+        </select>
+        <button type="submit" class="btn btn-sm" disabled>{{t "Сохранить"}}</button>
       </form>
+      {{if .Info.User.IsLocal}}<button type="button" class="btn btn-sm" data-account-password-open>{{t "Сменить пароль"}}</button>{{end}}
     </div>
-  </section>
+  </div>
+  {{if and .Info.User.IsLocal .Info.PasswordState.ExpiringSoon}}<div class="acc-warn-banner" role="status"><span class="dot dot-accent"></span><span>{{passwordWarnMessage .Info.PasswordState}}</span></div>{{end}}
 
-  {{if .Info.User.IsLocal}}
-  <section class="card account-card account-2fa-card" data-account-2fa-card data-csrf="{{.Info.CSRF}}" data-username="{{.Info.User.Username}}">
-    <div class="account-card-head">
-      <div>
-        <h2>{{t "Двухфакторная аутентификация (2FA)"}}</h2>
-        <div class="muted">{{t "Одноразовые коды TOTP для входа в веб-панель"}}</div>
+  <div class="acc-cols{{if and .Info.User.IsLocal $hasFS}} acc-cols-3{{else if or .Info.User.IsLocal $hasFS}} acc-cols-2{{else}} acc-cols-1{{end}}">
+    <div class="acc-col account-card">
+      <div class="acc-col-body">
+        <div class="acc-col-head">
+          <h2>{{t "Учётная запись"}}</h2>
+        </div>
+        <dl class="kv kv-compact acc-kv">
+          <dt>{{t "Имя пользователя"}}</dt><dd class="mono">{{.Info.User.Username}}</dd>
+          <dt>{{t "Роль"}}</dt><dd>{{t (roleLabel .Info.User.Role)}}</dd>
+          {{if .Info.User.IsLocal}}
+            <dt>{{t "Пароль изменён"}}</dt><dd class="mono">{{formatLocalDateTime .Info.User.PasswordChangedAt}}</dd>
+            <dt>{{t "Срок действия пароля"}}</dt><dd class="account-pw-status"><span class="dot {{if .Info.PasswordState.Expired}}dot-error{{else if or .Info.PasswordState.MustChange .Info.PasswordState.ExpiringSoon}}dot-accent{{else}}dot-ok{{end}}"></span><span>{{passwordStatusLabel .Info.PasswordState}}</span><span class="muted"> · {{passwordRuleLabel .Info.User .Info.PasswordPolicy}}</span></dd>
+          {{else}}
+            <dt>{{t "Сессия"}}</dt><dd class="muted">{{t "Внешняя · действует до 30 минут"}}</dd>
+          {{end}}
+        </dl>
+        {{if not .Info.User.IsLocal}}<p class="hint account-external-note">{{t "Пароль для входа в oh my boot_ управляется внешним источником. Смена пароля в панели недоступна."}}</p>{{end}}
       </div>
-      {{if not .Info.User.TOTPEnabled}}
-        <button type="button" class="btn btn-primary btn-sm" data-2fa-setup-open{{if not .TOTPConfigured}} disabled title="{{t "Ключ шифрования секретов не настроен на сервере"}}"{{end}}>{{t "Включить 2FA"}}</button>
-      {{end}}
     </div>
-    <dl class="kv account-kv">
-      <dt>{{t "Статус"}}</dt>
-      <dd>
-        {{if .Info.User.TOTPEnabled}}
-          <span class="dot dot-ok"></span><span>{{t "Включена"}}</span>
-          {{if .Info.User.TOTPEnabledAt}}<span class="muted">· {{formatLocalDate .Info.User.TOTPEnabledAt}}</span>{{end}}
-        {{else if .TOTPRequired}}
-          <span class="dot dot-accent"></span><span>{{t "Требуется по политике"}}</span>
-        {{else}}
-          <span class="dot dot-off"></span><span>{{t "Выключена"}}</span>
-        {{end}}
-      </dd>
-      <dt>{{t "Резервные коды"}}</dt>
-      <dd>
-        {{if .Info.User.TOTPEnabled}}
-          <span class="mono">{{.TOTPUnusedCodes}} / 8</span>
-          <span class="muted">{{t "неиспользованных"}}</span>
-        {{else}}
-          <span class="muted">{{t "Не созданы"}}</span>
-        {{end}}
-      </dd>
+
+    {{if .Info.User.IsLocal}}
+    <div class="acc-col account-2fa-card" data-account-2fa-card data-csrf="{{.Info.CSRF}}" data-username="{{.Info.User.Username}}">
+      <div class="acc-col-body">
+        <div class="acc-col-head">
+          <h2>{{t "Двухфакторная аутентификация (2FA)"}}</h2>
+          {{if .Info.User.TOTPEnabled}}
+            <span class="chip chip-ok">{{t "Включена"}}</span>
+          {{else if .TOTPRequired}}
+            <span class="chip chip-accent">{{t "Требуется по политике"}}</span>
+          {{else}}
+            <button type="button" class="btn btn-primary btn-sm" data-2fa-setup-open{{if not .TOTPConfigured}} disabled title="{{t "Ключ шифрования секретов не настроен на сервере"}}"{{end}}>{{t "Включить 2FA"}}</button>
+          {{end}}
+        </div>
+        <dl class="kv kv-compact acc-kv">
+          <dt>{{t "Статус"}}</dt>
+          <dd>
+            {{if .Info.User.TOTPEnabled}}
+              <span class="dot dot-ok"></span><span>{{t "Включена"}}</span>
+              {{if .Info.User.TOTPEnabledAt}}<span class="muted">· {{formatLocalDate .Info.User.TOTPEnabledAt}}</span>{{end}}
+            {{else if .TOTPRequired}}
+              <span class="dot dot-accent"></span><span>{{t "Требуется по политике"}}</span>
+            {{else}}
+              <span class="dot dot-off"></span><span>{{t "Выключена"}}</span>
+            {{end}}
+          </dd>
+          <dt>{{t "Резервные коды"}}</dt>
+          <dd>
+            {{if .Info.User.TOTPEnabled}}
+              <span class="mono">{{.TOTPUnusedCodes}} / 8</span>
+              <span class="muted">{{t "неиспользованных"}}</span>
+            {{else}}
+              <span class="muted">{{t "Не созданы"}}</span>
+            {{end}}
+          </dd>
+          {{if .Info.User.TOTPEnabled}}
+          <dt>{{t "Доверенные браузеры"}}</dt>
+          <dd>
+            {{if gt .TOTPTrustedBrowsers 0}}
+              <span>{{.TOTPTrustedBrowsers}}</span>
+              {{if .TOTPThisBrowser}}<span class="muted">· {{t "включая этот браузер"}}</span>{{end}}
+            {{else}}
+              <span class="muted">{{t "Нет доверенных браузеров"}}</span>
+            {{end}}
+          </dd>
+          {{end}}
+        </dl>
+      </div>
       {{if .Info.User.TOTPEnabled}}
-      <dt>{{t "Доверенные браузеры"}}</dt>
-      <dd>
+      <div class="acc-col-foot account-2fa-actions">
+        <button type="button" class="btn btn-sm" data-2fa-regen-open>{{t "Перевыпустить коды…"}}</button>
         {{if gt .TOTPTrustedBrowsers 0}}
-          <span>{{.TOTPTrustedBrowsers}}</span>
-          {{if .TOTPThisBrowser}}<span class="muted">· {{t "включая этот браузер"}}</span>{{end}}
-        {{else}}
-          <span class="muted">{{t "Нет доверенных браузеров"}}</span>
+        <form method="post" action="/account/2fa/revoke-trusted" class="inline-form">
+          <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
+          <button type="submit" class="btn btn-sm">{{t "Сбросить доверенные браузеры"}}</button>
+        </form>
         {{end}}
-      </dd>
-      {{end}}
-    </dl>
-    {{if .Info.User.TOTPEnabled}}
-    <div class="account-2fa-actions">
-      <button type="button" class="btn btn-sm" data-2fa-regen-open>{{t "Перевыпустить коды…"}}</button>
-      {{if gt .TOTPTrustedBrowsers 0}}
-      <form method="post" action="/account/2fa/revoke-trusted" class="inline-form">
-        <input type="hidden" name="csrf" value="{{$.Info.CSRF}}">
-        <button type="submit" class="btn btn-sm btn-danger">{{t "Сбросить доверенные браузеры"}}</button>
-      </form>
-      {{end}}
-      {{if not .TOTPRequired}}
-        <button type="button" class="btn btn-sm btn-danger" data-2fa-disable-open>{{t "Выключить 2FA…"}}</button>
-      {{else}}
-        <span class="muted account-2fa-locked">{{t "Обязательна по политике безопасности"}}</span>
+        {{if not .TOTPRequired}}
+          <button type="button" class="btn btn-sm btn-danger-outline" data-2fa-disable-open>{{t "Выключить 2FA…"}}</button>
+        {{else}}
+          <span class="muted account-2fa-locked">{{t "Обязательна по политике безопасности"}}</span>
+        {{end}}
+      </div>
+      {{else if .TOTPRequired}}
+      <div class="acc-col-foot">
+        <button type="button" class="btn btn-primary btn-sm" data-2fa-setup-open{{if not .TOTPConfigured}} disabled title="{{t "Ключ шифрования секретов не настроен на сервере"}}"{{end}}>{{t "Включить 2FA"}}</button>
+      </div>
       {{end}}
     </div>
     {{end}}
-  </section>
-  {{end}}
 
-  {{if or (eq .Info.User.FSAccessMode "ro") (eq .Info.User.FSAccessMode "rw")}}
-  <section class="card account-card account-fs-card">
-    <div class="account-card-head"><div><h2>{{t "Доступ к хранилищу ISO (SMB / SFTP)"}}</h2><div class="muted">{{t "Отдельный пароль для загрузки образов на сервер"}}</div></div><button type="button" class="btn btn-sm" data-account-fs-password-open>{{t "Сменить пароль SMB/SFTP…"}}</button></div>
-    <dl class="kv account-kv">
-      <dt>{{t "Режим доступа"}}</dt><dd><span class="chip {{if eq .Info.User.FSAccessMode "rw"}}chip-ok{{else}}chip-ro{{end}}">{{if eq .Info.User.FSAccessMode "rw"}}{{t "Чтение и запись"}}{{else}}{{t "Только чтение"}}{{end}}</span></dd>
-      <dt>{{t "Логин"}}</dt><dd class="mono">{{.Info.User.Username}}</dd>
-      <dt>{{t "Пароль SMB / SFTP"}}</dt><dd class="muted">{{if .Info.User.FSPasswordChangedAt}}{{t "Задан"}} {{formatLocalDate .Info.User.FSPasswordChangedAt}}{{else}}{{t "Не задан"}}{{end}}</dd>
-    </dl>
-    <div class="account-fs-addrs">
-      <div class="addr-box"><span><span class="muted">SMB:</span> <span class="mono">{{.FileServer.SMBAddress}}</span>{{if not .FileServer.SMBEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.SMBAddress}}">{{t "Скопировать"}}</button></div>
-      <div class="addr-box"><span><span class="muted">SFTP:</span> <span class="mono">{{.FileServer.UserSFTPAddress .Info.User.Username}}</span>{{if not .FileServer.SFTPEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.UserSFTPAddress .Info.User.Username}}">{{t "Скопировать"}}</button></div>
+    {{if $hasFS}}
+    <div class="acc-col account-fs-card">
+      <div class="acc-col-body">
+        <div class="acc-col-head">
+          <h2>{{t "Доступ к хранилищу ISO (SMB / SFTP)"}}</h2>
+          <button type="button" class="sys-head-link" data-account-fs-password-open>{{t "Сменить пароль…"}}</button>
+        </div>
+        <dl class="kv kv-compact acc-kv">
+          <dt>{{t "Режим доступа"}}</dt><dd><span class="chip {{if eq .Info.User.FSAccessMode "rw"}}chip-ok{{else}}chip-ro{{end}}">{{if eq .Info.User.FSAccessMode "rw"}}{{t "Чтение и запись"}}{{else}}{{t "Только чтение"}}{{end}}</span></dd>
+          <dt>{{t "Логин"}}</dt><dd class="mono">{{.Info.User.Username}}</dd>
+          <dt>{{t "Пароль SMB / SFTP"}}</dt><dd class="muted">{{if .Info.User.FSPasswordChangedAt}}{{t "Задан"}} {{formatLocalDate .Info.User.FSPasswordChangedAt}}{{else}}{{t "Не задан"}}{{end}}</dd>
+        </dl>
+        <div class="acc-fs-addrs">
+          <div class="addr-box"><span><span class="muted">SMB:</span> <span class="mono">{{.FileServer.SMBAddress}}</span>{{if not .FileServer.SMBEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.SMBAddress}}">{{t "Скопировать"}}</button></div>
+          <div class="addr-box"><span><span class="muted">SFTP:</span> <span class="mono">{{.FileServer.UserSFTPAddress .Info.User.Username}}</span>{{if not .FileServer.SFTPEnabled}} <span class="chip chip-off">{{t "Выключен"}}</span>{{end}}</span><button type="button" class="btn btn-sm" data-copy="{{.FileServer.UserSFTPAddress .Info.User.Username}}">{{t "Скопировать"}}</button></div>
+        </div>
+      </div>
+      <div class="acc-col-foot acc-col-foot-plain">
+        <a class="acc-wiki-link" href="/wiki/storages-and-file-server#{{if eq lang "en"}}local-file-server-smb-iso-os-drivers-software-and-sftpv3{{else}}lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3{{end}}">{{t "Как подключиться: протоколы, каталоги и порты (Wiki)"}} →</a>
+      </div>
     </div>
-    <p class="account-fs-wiki"><a href="/wiki/storages-and-file-server#{{if eq lang "en"}}local-file-server-smb-iso-os-drivers-software-and-sftpv3{{else}}lokalnyy-faylovyy-server-smb-iso-os-drivers-software-i-sftpv3{{end}}">{{t "Как подключиться: протоколы, каталоги и порты (Wiki)"}} →</a></p>
-  </section>
-  {{end}}
-</div>
+    {{end}}
+  </div>
+</section>
 
 {{if .Info.User.IsLocal}}
 <dialog id="account-password-dialog" class="user-dialog"{{if and .Error (eq .Info.Path "/account/password")}} data-auto-open="true"{{end}}>

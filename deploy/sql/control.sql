@@ -305,7 +305,6 @@ CREATE TABLE IF NOT EXISTS menu_draft_items (
  installation_id BIGINT NOT NULL UNIQUE REFERENCES installations(id) ON DELETE RESTRICT,
  folder TEXT NOT NULL DEFAULT '',
  title TEXT NOT NULL DEFAULT '',
- title_override TEXT,
  components JSONB
 );
 

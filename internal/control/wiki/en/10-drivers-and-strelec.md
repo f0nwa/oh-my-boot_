@@ -102,16 +102,38 @@ os-drivers/
 ```
 
 - **Top-level folder names (`slug`):** only ASCII letters, digits, `_`, `-`, and `.` are allowed (up to 120 characters; names starting with `.` are rejected). Folders containing spaces, non-ASCII characters, or symlinks are skipped during rescanning.
-- **Subfolder layout:** drivers and `.inf` files may be nested in any subfolder structure (including non-ASCII subfolder names) — everything is indexed recursively.
+- **Subfolder names and non-ASCII paths:** the semantic name of a category subfolder (`Video`, `Audio`, `01_gpu`, etc.) does not matter to Windows Setup or `DISM` — they scan recursively for `.inf` files and resolve referenced files from inside each `.inf`, while pack matching uses SMBIOS model patterns. However, **characters and path length do matter**:
+  - subfolders containing non-ASCII characters (in the folder name itself or in nested paths) are marked with an **amber dot** in the UI;
+  - in English WinPE, `dism.exe` and `cmd.exe` may skip non-ASCII paths — especially when some subfolders are toggled off, causing OMB to pass explicit `Y:\os-drivers\<pack>\<subfolder>` paths to `X:\omb-drv.cmd` and `<DriverPaths>` instead of the pack root;
+  - long non-ASCII names combined with deep nesting can push paths close to the Windows `MAX_PATH` limit (259–260 characters).
+  - **Recommendation:** use short ASCII subfolder names without spaces (`video`, `audio`, `chipset`, `wlan`, `usb`, `firmware`, etc.). You can rename an existing top-level subfolder directly on the pack page via `☰ → Rename…` without breaking drivers. If the amber dot remains after renaming, nested subfolders inside still contain non-ASCII names.
 - **Contents:** upload **unpacked** drivers (`.inf`, `.sys`, `.cat`, `.dll`). `.zip` archives and `.exe`/`.msi` installers are not extracted during `offlineServicing`. Verify unpacked `.inf` count on the server with:
   ```bash
   find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l
   ```
 - **Defaults on first discovery:**
   - the `_common` folder is automatically marked as **For all models (`_common`)**;
-  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Intel` → `ThinkPad T14 Intel`), and `*<Title>*` is added as the initial SMBIOS model pattern (you can refine it later via **Models & properties**).
-  - **Tip for same-series Intel/AMD variants:** on some vendors (such as Lenovo ThinkPad), SMBIOS `Version` is identical across Intel and AMD variants while the 4-character model prefix in `Product` differs (e.g., `21HD*` vs `21J3*`). Open **Models & properties** and match against the actual `Product` value seen under Machines.
+  - for all other folders, `_` and `-` are replaced with spaces for the display title (for example, `ThinkPad_T14_Intel` → `ThinkPad T14 Intel`), and `*<Title>*` is added as the initial SMBIOS model pattern (refine it via **Models & properties**).
 - **Subsequent rescans:** refresh `.inf` counts, file counts, and sizes (keeping your custom title, description, and model patterns), while folders deleted over SMB or SFTP are automatically removed from the Web UI list.
+
+### How to Write SMBIOS Model Patterns
+
+During automatic matching, `omb-boot` compares each pattern line against the **entire string** (case-insensitive; `*` matches any sequence of characters) across these SMBIOS candidates from the machine:
+
+1. `Product` (for example, `Latitude 5440`);
+2. `Version` (when present in SMBIOS);
+3. `Manufacturer` + space + `Product` (for example, `Dell Inc. Latitude 5440`);
+4. `Manufacturer` + space + `Version`;
+5. `Manufacturer` (for example, `Dell Inc.`).
+
+Practical guidelines (using `Dell Inc. Latitude 5440` as an example):
+
+- **Recommended — match `Product`:** `Latitude 5440` (or `Latitude 5440*` if suffixed variants like `Latitude 5440 Rugged` exist). This matches the exact model without catching neighboring models (`5450`, `5420`, `5521`) and does not depend on whether BIOS reports `Dell Inc.` or `Dell`.
+- **A bare number without wildcards will not match:** `5440` does not match `Latitude 5440` because patterns match the full candidate string.
+- **Avoid overly broad wildcards:** `*5440*` works, but may accidentally match an unrelated model or vendor that contains `5440`.
+- **Same-series Intel/AMD variants:** on some vendors (such as Lenovo ThinkPad), SMBIOS `Version` is identical across Intel and AMD variants while the 4-character model prefix in `Product` differs (e.g., `21HD*` vs `21J3*`). Match against the actual `Product` value seen under Machines.
+
+Below the pattern field, you can click suggestions from Machines and verify the live **Matches patterns: …** summary immediately.
 
 ### Fast Local Copy from a Mounted SMB Share
 

@@ -7,36 +7,35 @@ import (
 	"testing"
 )
 
-func TestMenuTitleInheritanceAndOverrideWhenRenamingDownload(t *testing.T) {
-	for _, override := range []bool{false, true} {
-		t.Run(map[bool]string{false: "inherits", true: "override"}[override], func(t *testing.T) {
-			s, store, _ := downloadsServer(t)
-			if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"51"}, "title": {"Original"}}); res.Code != http.StatusSeeOther {
-				t.Fatalf("create %d", res.Code)
-			}
-			if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
-				t.Fatalf("add %d", res.Code)
-			}
-			if override {
-				if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Special"}}); res.Code != http.StatusSeeOther {
-					t.Fatalf("override %d", res.Code)
-				}
-			}
-			if res := menuPost(t, s, "/installations/100", url.Values{"boot_profile_id": {"51"}, "title": {"Renamed"}}); res.Code != http.StatusSeeOther {
-				t.Fatalf("edit %d", res.Code)
-			}
-			want := "Renamed"
-			if override {
-				want = "Special"
-			}
-			if store.draft.Items[0].Title != want {
-				t.Fatalf("title=%q want=%q", store.draft.Items[0].Title, want)
-			}
-		})
+func TestUnifiedTitleRenameFromMenuAndDownload(t *testing.T) {
+	s, store, _ := downloadsServer(t)
+	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"51"}, "title": {"Original"}}); res.Code != http.StatusSeeOther {
+		t.Fatalf("create %d", res.Code)
+	}
+	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
+		t.Fatalf("add %d", res.Code)
+	}
+	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Special"}}); res.Code != http.StatusSeeOther {
+		t.Fatalf("menu rename %d", res.Code)
+	}
+	if store.draft.Items[0].Title != "Special" || store.installations[0].Title != "Special" {
+		t.Fatalf("after menu rename: draft=%q inst=%q", store.draft.Items[0].Title, store.installations[0].Title)
+	}
+	if res := menuPost(t, s, "/installations/100", url.Values{"boot_profile_id": {"51"}, "title": {"Renamed"}}); res.Code != http.StatusSeeOther {
+		t.Fatalf("download rename %d", res.Code)
+	}
+	if store.draft.Items[0].Title != "Renamed" || store.installations[0].Title != "Renamed" {
+		t.Fatalf("after download rename: draft=%q inst=%q", store.draft.Items[0].Title, store.installations[0].Title)
+	}
+	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {""}}); res.Code != http.StatusBadRequest {
+		t.Fatalf("empty title status=%d want=400", res.Code)
+	}
+	if store.draft.Items[0].Title != "Renamed" || store.installations[0].Title != "Renamed" {
+		t.Fatalf("empty title mutated state: draft=%q inst=%q", store.draft.Items[0].Title, store.installations[0].Title)
 	}
 }
 
-func TestMenuTitleResetAndPublishedSnapshot(t *testing.T) {
+func TestUnifiedTitlePublishedSnapshotUnchangedUntilPublish(t *testing.T) {
 	s, store, _ := downloadsServer(t)
 	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"51"}, "title": {"Original"}}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
@@ -44,22 +43,13 @@ func TestMenuTitleResetAndPublishedSnapshot(t *testing.T) {
 	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
-	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Special"}}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Special"}, "inherit_title": {"yes"}}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if !store.draft.Items[0].InheritsTitle || store.draft.Items[0].Title != "Original" {
-		t.Fatalf("draft=%+v", store.draft)
-	}
 	if res := menuPost(t, s, "/menu/publish", url.Values{}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
-	if !store.draft.Items[0].InheritsTitle || store.versions[len(store.versions)-1].Items[0].Title != "Original" {
-		t.Fatalf("draft=%+v versions=%+v", store.draft, store.versions)
+	if store.versions[len(store.versions)-1].Items[0].Title != "Original" {
+		t.Fatalf("versions=%+v", store.versions)
 	}
-	if res := menuPost(t, s, "/installations/100", url.Values{"boot_profile_id": {"51"}, "title": {"Renamed"}}); res.Code != http.StatusSeeOther {
+	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Renamed"}}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
 	draft, active, err := s.currentDraft(context.Background())
@@ -68,15 +58,12 @@ func TestMenuTitleResetAndPublishedSnapshot(t *testing.T) {
 	}
 }
 
-func TestMenuTitleOverrideSurvivesRemovalAndDownloadRename(t *testing.T) {
+func TestUnifiedTitleSurvivesRemovalAndDownloadRename(t *testing.T) {
 	s, store, _ := downloadsServer(t)
 	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"51"}, "title": {"Original"}}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
 	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Special"}}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
 	if res := menuPost(t, s, "/menu/publish", url.Values{}); res.Code != http.StatusSeeOther {
@@ -91,30 +78,8 @@ func TestMenuTitleOverrideSurvivesRemovalAndDownloadRename(t *testing.T) {
 	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
-	if len(store.draft.Items) != 1 || store.draft.Items[0].Title != "Special" || store.draft.Items[0].InheritsTitle {
+	if len(store.draft.Items) != 1 || store.draft.Items[0].Title != "Renamed" {
 		t.Fatalf("draft=%+v", store.draft)
-	}
-}
-
-func TestEditingMenuFolderKeepsTitleInheritance(t *testing.T) {
-	s, store, _ := downloadsServer(t)
-	if res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"51"}, "title": {"Original"}}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if res := menuPost(t, s, "/installations/100/add", url.Values{}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if res := menuPost(t, s, "/menu/items/install_100/title", url.Values{"title": {"Original"}, "folder": {"Lab"}}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if !store.draft.Items[0].InheritsTitle {
-		t.Fatal("saving only the folder disabled title inheritance")
-	}
-	if res := menuPost(t, s, "/installations/100", url.Values{"boot_profile_id": {"51"}, "title": {"Renamed"}}); res.Code != http.StatusSeeOther {
-		t.Fatal(res.Code)
-	}
-	if store.draft.Items[0].Title != "Renamed" {
-		t.Fatalf("title=%q", store.draft.Items[0].Title)
 	}
 }
 
@@ -132,7 +97,7 @@ func TestDownloadRenamePreservesMenuFolderOverride(t *testing.T) {
 	if res := menuPost(t, s, "/installations/100", url.Values{"boot_profile_id": {"51"}, "title": {"Renamed"}, "folder": {"Windows"}}); res.Code != http.StatusSeeOther {
 		t.Fatal(res.Code)
 	}
-	if store.draft.Items[0].Folder != "Lab" {
-		t.Fatalf("menu folder overwritten: %+v", store.draft.Items[0])
+	if store.draft.Items[0].Folder != "Lab" || store.draft.Items[0].Title != "Renamed" {
+		t.Fatalf("menu item=%+v", store.draft.Items[0])
 	}
 }

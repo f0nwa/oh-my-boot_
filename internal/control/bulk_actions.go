@@ -386,7 +386,6 @@ func (s *Server) installationsMenuBatch(w http.ResponseWriter, r *http.Request) 
 					Title:          inst.Title,
 					Folder:         inst.Folder,
 					Components:     installationComponents(inst),
-					InheritsTitle:  true,
 				})
 				changed++
 			}

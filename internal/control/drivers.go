@@ -84,15 +84,22 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	sortBy := r.URL.Query().Get("sort")
 	dir := r.URL.Query().Get("dir")
-	if query != "" {
-		configs = filterDriverConfigs(configs, usage, query)
-	}
-	if sortBy != "" {
-		sortDriverConfigs(configs, usage, sortBy, dir)
-	}
+	pkgSort := r.URL.Query().Get("pkg_sort")
+	pkgDir := r.URL.Query().Get("pkg_dir")
 	activeTab := r.URL.Query().Get("tab")
 	if activeTab != "os" {
 		activeTab = "winpe"
+	}
+	if query != "" {
+		configs = filterDriverConfigs(configs, usage, query)
+	}
+	if activeTab == "winpe" {
+		if pkgSort != "" {
+			sortDriverPackages(packages, usage, authors.DriverPackageEdited, pkgSort, pkgDir)
+		}
+		if sortBy != "" {
+			sortDriverConfigs(configs, usage, sortBy, dir)
+		}
 	}
 	var osPacks []OSDriverPack
 	var osUsage map[int64]OSDriverPackUsage
@@ -104,6 +111,9 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		if activeTab == "os" && len(osPacks) > 0 {
 			if installations, err := s.Store.Installations(r.Context()); err == nil {
 				osUsage = buildOSDriverPackUsage(osPacks, installations)
+			}
+			if sortBy != "" {
+				sortOSDriverPacks(osPacks, osUsage, authors.OSDriverPackEdited, sortBy, dir)
 			}
 		}
 		if models, err := osStore.KnownMachineModels(r.Context()); err == nil {
@@ -136,6 +146,8 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		Query:                  query,
 		Sort:                   sortBy,
 		Dir:                    dir,
+		PkgSort:                pkgSort,
+		PkgDir:                 pkgDir,
 	})
 }
 
@@ -216,6 +228,26 @@ func sortDriverConfigs(configs []DriverConfig, usage driverUsage, sortBy, dir st
 			}
 			return configs[i].ID < configs[j].ID
 		})
+	case "drivers":
+		driversKey := func(c DriverConfig) string {
+			if len(c.PackageINFs) == 0 {
+				return ""
+			}
+			parts := make([]string, 0, len(c.PackageINFs))
+			for _, inf := range c.PackageINFs {
+				parts = append(parts, inf.INFPath)
+			}
+			return strings.Join(parts, ", ")
+		}
+		sort.SliceStable(configs, func(i, j int) bool {
+			if c := compareStrings(driversKey(configs[i]), driversKey(configs[j]), desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(len(configs[i].PackageINFs), len(configs[j].PackageINFs), desc); c != 0 {
+				return c < 0
+			}
+			return configs[i].ID < configs[j].ID
+		})
 	case "uses":
 		sort.SliceStable(configs, func(i, j int) bool {
 			uI := len(usage.Configs[configs[i].ID])
@@ -224,6 +256,169 @@ func sortDriverConfigs(configs []DriverConfig, usage driverUsage, sortBy, dir st
 				return c < 0
 			}
 			return configs[i].ID < configs[j].ID
+		})
+	}
+}
+
+func sortDriverPackages(packages []DriverPackage, usage driverUsage, edited map[string]ResourceEdit, sortBy, dir string) {
+	desc := dir == "desc"
+	nameOf := func(p DriverPackage) string {
+		if p.Title != "" {
+			return p.Title
+		}
+		if len(p.Inventory.INFs) > 0 {
+			return p.Inventory.INFs[0].Path
+		}
+		return p.SHA256
+	}
+	switch sortBy {
+	case "package":
+		sort.SliceStable(packages, func(i, j int) bool {
+			if c := compareStrings(nameOf(packages[i]), nameOf(packages[j]), desc); c != 0 {
+				return c < 0
+			}
+			return packages[i].SHA256 < packages[j].SHA256
+		})
+	case "size":
+		sort.SliceStable(packages, func(i, j int) bool {
+			if c := compareInt64s(packages[i].TotalSize(), packages[j].TotalSize(), desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(len(packages[i].Inventory.INFs), len(packages[j].Inventory.INFs), desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(len(packages[i].Inventory.Files), len(packages[j].Inventory.Files), desc); c != 0 {
+				return c < 0
+			}
+			return packages[i].SHA256 < packages[j].SHA256
+		})
+	case "configs":
+		sort.SliceStable(packages, func(i, j int) bool {
+			uI := usage.Packages[packages[i].SHA256]
+			uJ := usage.Packages[packages[j].SHA256]
+			if c := compareInts(len(uI), len(uJ), desc); c != 0 {
+				return c < 0
+			}
+			if len(uI) > 0 && len(uJ) > 0 {
+				if c := compareInt64s(uI[0], uJ[0], desc); c != 0 {
+					return c < 0
+				}
+			}
+			return packages[i].SHA256 < packages[j].SHA256
+		})
+	case "sha":
+		sort.SliceStable(packages, func(i, j int) bool {
+			return compareStrings(packages[i].SHA256, packages[j].SHA256, desc) < 0
+		})
+	case "created":
+		sort.SliceStable(packages, func(i, j int) bool {
+			if c := compareTimes(packages[i].CreatedAt, packages[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(packages[i].Author, packages[j].Author, desc); c != 0 {
+				return c < 0
+			}
+			return packages[i].SHA256 < packages[j].SHA256
+		})
+	case "updated":
+		sort.SliceStable(packages, func(i, j int) bool {
+			edI := edited[packages[i].SHA256]
+			edJ := edited[packages[j].SHA256]
+			if c := compareTimes(edI.At, edJ.At, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(edI.Actor, edJ.Actor, desc); c != 0 {
+				return c < 0
+			}
+			return packages[i].SHA256 < packages[j].SHA256
+		})
+	}
+}
+
+func sortOSDriverPacks(packs []OSDriverPack, usage map[int64]OSDriverPackUsage, edited map[int64]ResourceEdit, sortBy, dir string) {
+	desc := dir == "desc"
+	nameOf := func(p OSDriverPack) string {
+		if p.Title != "" {
+			return p.Title
+		}
+		return p.Slug
+	}
+	modelsKey := func(p OSDriverPack) string {
+		if p.IsCommon {
+			return "_common"
+		}
+		return strings.Join(p.ModelPatterns, ", ")
+	}
+	switch sortBy {
+	case "package":
+		sort.SliceStable(packs, func(i, j int) bool {
+			if c := compareStrings(nameOf(packs[i]), nameOf(packs[j]), desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "models":
+		sort.SliceStable(packs, func(i, j int) bool {
+			if c := compareStrings(modelsKey(packs[i]), modelsKey(packs[j]), desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "size":
+		sort.SliceStable(packs, func(i, j int) bool {
+			if c := compareInt64s(packs[i].SizeBytes, packs[j].SizeBytes, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(packs[i].INFCount, packs[j].INFCount, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(packs[i].FileCount, packs[j].FileCount, desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "source":
+		sort.SliceStable(packs, func(i, j int) bool {
+			if c := compareStrings(packs[i].SourceKind, packs[j].SourceKind, desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "uses":
+		sort.SliceStable(packs, func(i, j int) bool {
+			uI := usage[packs[i].ID]
+			uJ := usage[packs[j].ID]
+			totI := len(uI.Manual) + len(uI.Auto)
+			totJ := len(uJ.Manual) + len(uJ.Auto)
+			if c := compareInts(totI, totJ, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(len(uI.Manual), len(uJ.Manual), desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "created":
+		sort.SliceStable(packs, func(i, j int) bool {
+			if c := compareTimes(packs[i].CreatedAt, packs[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(packs[i].Author, packs[j].Author, desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "updated":
+		sort.SliceStable(packs, func(i, j int) bool {
+			edI := edited[packs[i].ID]
+			edJ := edited[packs[j].ID]
+			if c := compareTimes(edI.At, edJ.At, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareStrings(edI.Actor, edJ.Actor, desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
 		})
 	}
 }

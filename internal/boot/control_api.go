@@ -294,6 +294,25 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 	mux.HandleFunc("DELETE /after-install/marks/{mac}", func(w http.ResponseWriter, r *http.Request) {
 		deleteLocalBootMark(w, r, r.PathValue("mac"))
 	})
+	mux.HandleFunc("GET /os-drivers/stats", func(w http.ResponseWriter, r *http.Request) {
+		statsReader, ok := events.(OSDriverStatsReader)
+		if !ok || statsReader == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := statsReader.OSDriverPackStats(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load os driver stats", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []OSDriverPackStats{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
 	mux.HandleFunc("GET /install-reports/summary", func(w http.ResponseWriter, r *http.Request) {
 		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
 		if !ok || dataStore == nil {

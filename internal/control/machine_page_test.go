@@ -1,11 +1,13 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -684,5 +686,305 @@ func TestMachineBootHistorySwitchesInPlace(t *testing.T) {
 		if !strings.Contains(js, want) {
 			t.Fatalf("/assets/machine-page.js missing %q", want)
 		}
+	}
+}
+
+func TestMachinePageMergesMACFallbackMenuAndAssetEvents(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 21, 37, 0, time.UTC)
+	mac := "52:54:00:aa:bb:cc"
+	hwKey := "uuid:11111111-2222-3333-4444-555555555555"
+
+	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("machine_key") {
+		case hwKey:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 10, At: t0.Add(time.Second), Kind: "hello", Path: "/boot/hello?mac=" + mac + "&manufacturer=LENOVO&product=21M3&uuid=11111111-2222-3333-4444-555555555555", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: hwKey},
+				{ID: 11, At: t0.Add(4 * time.Second), Kind: "choice", Path: "/boot/choice?id=11", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: hwKey},
+			})
+		case "mac:" + mac:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 9, At: t0, Kind: "menu", Path: "/boot/menu.ipxe", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200},
+				{ID: 12, At: t0.Add(5 * time.Second), Kind: "asset", Path: "/assets/windows/wimboot", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 76000, Size: 76000},
+				{ID: 13, At: t0.Add(65 * time.Second), Kind: "asset", Path: "/assets/windows-driver-wims/abc/boot.wim", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 5242880, Size: 524288000},
+			})
+		default:
+			_, _ = w.Write([]byte("[]\n"))
+		}
+	}))
+
+	st := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		machines: map[string]MachineInfo{
+			hwKey: {
+				ID:         22,
+				MachineKey: hwKey,
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+		},
+	}
+	s := &Server{Store: st, Boot: bootSrv}
+
+	body := libraryGet(t, s, "/events/machines/22")
+	for _, want := range []string{
+		`загрузок меню: <strong class="mono boots-count">1</strong>`,
+		"Показано меню",
+		"/assets/windows/wimboot",
+		"/assets/windows-driver-wims/abc/boot.wim",
+		"Передача прервалась",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Установка выбрана, загрузка файлов не началась") {
+		t.Fatalf("machine page still shows choice-only outcome despite boot.wim failure")
+	}
+}
+
+func TestMachinePageSharedMACFallbackFiltersUnrelatedBoots(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 21, 37, 0, time.UTC)
+	mac := "52:54:00:aa:bb:dd"
+	hwKey := "uuid:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("machine_key") {
+		case hwKey:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 20, At: t0.Add(time.Second), Kind: "hello", Path: "/boot/hello?mac=" + mac + "&uuid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", RemoteAddr: "192.0.2.71:50001", MAC: mac, MachineKey: hwKey},
+			})
+		case "mac:" + mac:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 19, At: t0, Kind: "menu", Path: "/boot/menu.ipxe", RemoteAddr: "192.0.2.71:50001", MAC: mac, MachineKey: "mac:" + mac, Status: 200},
+				{ID: 1, At: t0.Add(-2 * time.Hour), Kind: "asset", Path: "/assets/windows-driver-wims/other/boot.wim", RemoteAddr: "192.0.2.72:40000", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 100, Size: 100},
+			})
+		default:
+			_, _ = w.Write([]byte("[]\n"))
+		}
+	}))
+
+	st := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		machines: map[string]MachineInfo{
+			hwKey: {
+				ID:         23,
+				MachineKey: hwKey,
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+			"uuid:bbbbbbbb-cccc-dddd-eeee-ffffffffffff": {
+				ID:         24,
+				MachineKey: "uuid:bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+		},
+	}
+	s := &Server{Store: st, Boot: bootSrv}
+
+	body := libraryGet(t, s, "/events/machines/23")
+	if !strings.Contains(body, "Показано меню") {
+		t.Fatalf("shared-MAC machine page missing its own nearby menu event")
+	}
+	if strings.Contains(body, "/assets/windows-driver-wims/other/boot.wim") {
+		t.Fatalf("shared-MAC machine page leaked unrelated asset event from 2 hours earlier")
+	}
+}
+
+type adapterTestStore struct {
+	*bookStore
+	rules []MacRule
+}
+
+func (a *adapterTestStore) MacRules(context.Context) ([]MacRule, error) {
+	return append([]MacRule(nil), a.rules...), nil
+}
+
+func (a *adapterTestStore) AddMacRule(_ context.Context, r MacRule) (int64, error) {
+	r.ID = int64(len(a.rules) + 1)
+	a.rules = append(a.rules, r)
+	return r.ID, nil
+}
+
+func (a *adapterTestStore) EditMacRule(_ context.Context, r MacRule) error {
+	for i := range a.rules {
+		if a.rules[i].ID == r.ID {
+			a.rules[i] = r
+			return nil
+		}
+	}
+	return errMacRuleNotFound
+}
+
+func (a *adapterTestStore) DeleteMacRule(_ context.Context, id int64) error {
+	for i := range a.rules {
+		if a.rules[i].ID == id {
+			a.rules = append(a.rules[:i], a.rules[i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
+
+func (a *adapterTestStore) SetMachineNetworkDriver(_ context.Context, mac, driver string) error {
+	for k, m := range a.machines {
+		if m.MAC == mac {
+			m.NetworkDriver = driver
+			a.machines[k] = m
+		}
+	}
+	return nil
+}
+
+func TestMachinePageSharedAdapterFiltersForeignTFTPAndLocksDriver(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	mac := "00:1b:21:44:88:aa"
+	hwKey := "uuid:11111111-2222-3333-4444-555555555555"
+
+	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/journal/settings" {
+			_, _ = w.Write([]byte("{}\n"))
+			return
+		}
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("machine_key") == hwKey {
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 10, At: t0, Kind: "hello", Path: "/boot/hello?mac=" + mac + "&uuid=11111111-2222-3333-4444-555555555555", RemoteAddr: "192.0.2.57:50001", MAC: mac, MachineKey: hwKey},
+			})
+			return
+		}
+		_, _ = w.Write([]byte("[]\n"))
+	}))
+	agentSock := filepath.Join(t.TempDir(), "agent.sock")
+	agentLn, err := net.Listen("unix", agentSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentHTTP := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dhcp-events":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]agent.DHCPEvent{
+				{At: t0.Add(-5 * time.Second), Kind: "tftp-sent", MAC: mac, IP: "192.0.2.57", Detail: "ipxeboot/x86_64-sb/snponly-shim.efi"},
+				// Foreign laptop booted 3 hours later through the same shared adapter and hung before /boot/hello.
+				{At: t0.Add(3 * time.Hour), Kind: "tftp-sent", MAC: mac, IP: "192.0.2.99", Detail: "ipxeboot/x86_64-sb/ipxe-shim.efi"},
+			})
+		case "/config":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"default_driver":"ipxe"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = agentHTTP.Serve(agentLn) }()
+	t.Cleanup(func() { _ = agentHTTP.Close() })
+	agentSrv := NewAgentClient(agentSock)
+
+	st := &adapterTestStore{
+		bookStore: &bookStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+			machines: map[string]MachineInfo{
+				hwKey: {
+					ID:         25,
+					MachineKey: hwKey,
+					MAC:        mac,
+					MACs:       []MachineMAC{{MAC: mac}},
+				},
+			},
+		},
+		rules: []MacRule{{
+			ID:            7,
+			Title:         "Адаптер Belkin #1",
+			Prefixes:      []string{mac},
+			Prefix:        mac,
+			NetworkDriver: "snp",
+			SharedAdapter: true,
+		}},
+	}
+	s := &Server{Store: st, Boot: bootSrv, Agent: agentSrv}
+
+	body := libraryGet(t, s, "/events/machines/25")
+	for _, want := range []string{
+		"общий адаптер",
+		"adapter-notice",
+		"/machine-rules#rule-7",
+		"/events?tab=dhcp&mac=00%3a1b%3a21%3a44%3a88%3aaa",
+		"snponly-shim.efi",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("shared-adapter machine page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `id="m-network-driver"`) {
+		t.Fatalf("shared-adapter machine page should not render editable driver select")
+	}
+	if strings.Contains(body, "ipxeboot/x86_64-sb/ipxe-shim.efi") || strings.Contains(body, "192.0.2.99") {
+		t.Fatalf("shared-adapter machine page leaked foreign TFTP attempt from 3 hours later")
+	}
+
+	// Direct POST to /network-driver must be rejected with 409.
+	form := url.Values{"csrf": {CSRFToken("test-token")}, "network_driver": {"ipxe"}}
+	req := httptest.NewRequest(http.MethodPost, "/events/machines/25/network-driver", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("POST /network-driver on shared adapter status=%d, want 409", res.Code)
+	}
+}
+
+func TestMachineMarkSharedAdapterCreatesRuleAndClearsOverride(t *testing.T) {
+	mac := "00:1b:21:44:88:bb"
+	hwKey := "uuid:22222222-3333-4444-5555-666666666666"
+	st := &adapterTestStore{
+		bookStore: &bookStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+			machines: map[string]MachineInfo{
+				hwKey: {
+					ID:            26,
+					MachineKey:    hwKey,
+					MAC:           mac,
+					NetworkDriver: "ipxe",
+					MACs:          []MachineMAC{{MAC: mac}},
+				},
+			},
+		},
+	}
+	s := &Server{Store: st}
+
+	form := url.Values{
+		"csrf":           {CSRFToken("test-token")},
+		"title":          {"Адаптер Belkin #2"},
+		"network_driver": {"snp"},
+		"note":           {"Стол инженера"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/events/machines/26/mark-adapter", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("POST /mark-adapter status=%d, want 303: %s", res.Code, res.Body.String())
+	}
+	if len(st.rules) != 1 || !st.rules[0].SharedAdapter || st.rules[0].NetworkDriver != "snp" || st.rules[0].SingleFullMAC() != mac {
+		t.Fatalf("created rule = %+v", st.rules)
+	}
+	if st.machines[hwKey].NetworkDriver != "" {
+		t.Fatalf("expected machine personal NetworkDriver to be cleared, got %q", st.machines[hwKey].NetworkDriver)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -103,6 +104,7 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var osPacks []OSDriverPack
 	var osUsage map[int64]OSDriverPackUsage
+	var osStats map[string]OSDriverPackStatView
 	var knownModels []KnownMachineModel
 	if osStore := s.osDriverStore(); osStore != nil {
 		if list, err := osStore.ListOSDriverPacks(r.Context()); err == nil {
@@ -112,8 +114,9 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 			if installations, err := s.Store.Installations(r.Context()); err == nil {
 				osUsage = buildOSDriverPackUsage(osPacks, installations)
 			}
+			osStats = s.loadOSDriverStatsMap(r.Context(), false)
 			if sortBy != "" {
-				sortOSDriverPacks(osPacks, osUsage, authors.OSDriverPackEdited, sortBy, dir)
+				sortOSDriverPacks(osPacks, osUsage, osStats, authors.OSDriverPackEdited, sortBy, dir)
 			}
 		}
 		if models, err := osStore.KnownMachineModels(r.Context()); err == nil {
@@ -139,6 +142,7 @@ func (s *Server) driversPage(w http.ResponseWriter, r *http.Request) {
 		ActiveTab:              activeTab,
 		OSDriverPacks:          osPacks,
 		OSDriverUsage:          osUsage,
+		OSDriverStats:          osStats,
 		OSDriverEdited:         authors.OSDriverPackEdited,
 		OSDriversHasFiles:      osHasFiles,
 		KnownMachineModels:     knownModels,
@@ -335,7 +339,7 @@ func sortDriverPackages(packages []DriverPackage, usage driverUsage, edited map[
 	}
 }
 
-func sortOSDriverPacks(packs []OSDriverPack, usage map[int64]OSDriverPackUsage, edited map[int64]ResourceEdit, sortBy, dir string) {
+func sortOSDriverPacks(packs []OSDriverPack, usage map[int64]OSDriverPackUsage, stats map[string]OSDriverPackStatView, edited map[int64]ResourceEdit, sortBy, dir string) {
 	desc := dir == "desc"
 	nameOf := func(p OSDriverPack) string {
 		if p.Title != "" {
@@ -394,6 +398,25 @@ func sortOSDriverPacks(packs []OSDriverPack, usage map[int64]OSDriverPackUsage, 
 				return c < 0
 			}
 			if c := compareInts(len(uI.Manual), len(uJ.Manual), desc); c != 0 {
+				return c < 0
+			}
+			return packs[i].ID < packs[j].ID
+		})
+	case "applied":
+		sort.SliceStable(packs, func(i, j int) bool {
+			sI := stats[packs[i].Slug]
+			sJ := stats[packs[j].Slug]
+			if c := compareInt64s(sI.AppliedCount, sJ.AppliedCount, desc); c != 0 {
+				return c < 0
+			}
+			var tI, tJ time.Time
+			if sI.LastAppliedAt != nil {
+				tI = *sI.LastAppliedAt
+			}
+			if sJ.LastAppliedAt != nil {
+				tJ = *sJ.LastAppliedAt
+			}
+			if c := compareTimes(tI, tJ, desc); c != 0 {
 				return c < 0
 			}
 			return packs[i].ID < packs[j].ID

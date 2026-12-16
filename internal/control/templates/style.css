@@ -1986,6 +1986,18 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-pack-usage-group{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0}
 .os-pack-usage-links{display:inline;min-width:0;overflow-wrap:anywhere}
 .os-pack-usage-off-note{font-size:12px}
+.os-stat-cell{font-variant-numeric:tabular-nums}
+.os-stat-total{font-size:13px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.os-stat-split{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-top:2px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.os-stat-ok{display:inline-flex;align-items:center;gap:4px;color:var(--ok)}
+.os-stat-bad{display:inline-flex;align-items:center;gap:4px;color:var(--bad)}
+.os-stat-split .dot,.os-pack-stats-summary .dot,.os-pack-recent-item .dot{margin-right:0}
+.os-pack-stats-bar{align-items:flex-start}
+.os-pack-stats-body{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1}
+.os-pack-stats-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.os-pack-recent-list{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px}
+.os-pack-recent-item{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.os-pack-recent-time{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .os-pack-actions{display:flex;justify-content:flex-end;gap:8px;align-items:center;flex-shrink:0}
 .os-pack-actions .btn{margin-top:0}
 .os-pack-crumb{margin-bottom:8px}
@@ -2588,3 +2600,13 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
   .acc-col { border-left: 0; border-top: 1px solid var(--line); }
   .acc-col:first-child { border-top: 0; }
 }
+
+.rule-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.adapter-check-box { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--draft-line); background: var(--draft-bg); margin-top: 8px; cursor: pointer; }
+.adapter-check-box input[type="checkbox"] { margin: 2px 0 0; flex: none; }
+.adapter-check-box > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adapter-check-box .hint { margin: 0; }
+.adapter-notice { margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--draft-line); background: var(--draft-bg); }
+.adapter-notice-text { font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.adapter-notice-text strong { color: var(--accent-ink); font-weight: 600; }
+.adapter-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }

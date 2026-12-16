@@ -1345,7 +1345,7 @@ VALUES ($1,$2,$3,now(),now(),$4,$5,$6,$7,true,now()) ON CONFLICT (machine_key) D
 
 // MacRules returns the MAC prefix rules with all of their prefixes.
 func (s Store) MacRules(ctx context.Context) ([]MacRule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,title,manufacturer,note,network_driver FROM mac_prefix_rules ORDER BY title,id`)
+	rows, err := s.Pool.Query(ctx, `SELECT id,title,manufacturer,note,network_driver,shared_adapter FROM mac_prefix_rules ORDER BY title,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1354,7 +1354,7 @@ func (s Store) MacRules(ctx context.Context) ([]MacRule, error) {
 	indexByID := make(map[int64]int)
 	for rows.Next() {
 		var r MacRule
-		if err := rows.Scan(&r.ID, &r.Title, &r.Manufacturer, &r.Note, &r.NetworkDriver); err != nil {
+		if err := rows.Scan(&r.ID, &r.Title, &r.Manufacturer, &r.Note, &r.NetworkDriver, &r.SharedAdapter); err != nil {
 			return nil, err
 		}
 		indexByID[r.ID] = len(out)
@@ -1428,12 +1428,17 @@ func (s Store) AddMacRule(ctx context.Context, r MacRule) (int64, error) {
 		return 0, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO mac_prefix_rules (title,manufacturer,note,network_driver) VALUES ($1,$2,$3,$4) RETURNING id`, r.Title, r.Manufacturer, r.Note, r.NetworkDriver).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO mac_prefix_rules (title,manufacturer,note,network_driver,shared_adapter) VALUES ($1,$2,$3,$4,$5) RETURNING id`, r.Title, r.Manufacturer, r.Note, r.NetworkDriver, r.SharedAdapter).Scan(&id); err != nil {
 		return 0, err
 	}
 	for _, p := range prefixes {
 		if _, err := tx.Exec(ctx, `INSERT INTO mac_prefix_rule_prefixes (prefix,rule_id) VALUES ($1,$2)`, p, id); err != nil {
 			return 0, mapPrefixUniqueViolation(err)
+		}
+		if r.SharedAdapter && len(p) == 17 {
+			if err := clearMacOverrideDriverTx(ctx, tx, p); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1456,7 +1461,7 @@ func (s Store) EditMacRule(ctx context.Context, r MacRule) error {
 	if err := checkMacRulePrefixConflict(ctx, tx, prefixes, r.ID); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE mac_prefix_rules SET title=$2,manufacturer=$3,note=$4,network_driver=$5,updated_at=now() WHERE id=$1`, r.ID, r.Title, r.Manufacturer, r.Note, r.NetworkDriver)
+	tag, err := tx.Exec(ctx, `UPDATE mac_prefix_rules SET title=$2,manufacturer=$3,note=$4,network_driver=$5,shared_adapter=$6,updated_at=now() WHERE id=$1`, r.ID, r.Title, r.Manufacturer, r.Note, r.NetworkDriver, r.SharedAdapter)
 	if err != nil {
 		return err
 	}
@@ -1470,8 +1475,21 @@ func (s Store) EditMacRule(ctx context.Context, r MacRule) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO mac_prefix_rule_prefixes (prefix,rule_id) VALUES ($1,$2)`, p, r.ID); err != nil {
 			return mapPrefixUniqueViolation(err)
 		}
+		if r.SharedAdapter && len(p) == 17 {
+			if err := clearMacOverrideDriverTx(ctx, tx, p); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit(ctx)
+}
+
+func clearMacOverrideDriverTx(ctx context.Context, tx pgx.Tx, mac string) error {
+	if _, err := tx.Exec(ctx, `UPDATE mac_overrides SET network_driver='', updated_at=now() WHERE mac=$1 AND network_driver<>''`, mac); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM mac_overrides WHERE mac=$1 AND network_driver='' AND NOT dhcp_ignored`, mac)
+	return err
 }
 
 // DeleteMacRule removes a rule and its prefixes (via ON DELETE CASCADE).
@@ -1520,7 +1538,25 @@ ON CONFLICT (mac) DO UPDATE SET dhcp_ignored=true, updated_at=now()`, mac)
 
 // BootDriverRules reads one consistent snapshot of all explicit selections.
 func (s Store) BootDriverRules(ctx context.Context) ([]network.BootDriverRule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END FROM mac_overrides WHERE dhcp_ignored OR network_driver<>'' UNION ALL SELECT p.prefix, r.network_driver FROM mac_prefix_rule_prefixes p JOIN mac_prefix_rules r ON r.id = p.rule_id WHERE r.network_driver<>''`)
+	rows, err := s.Pool.Query(ctx, `
+		SELECT mac, CASE WHEN dhcp_ignored THEN 'ignore' ELSE network_driver END
+		FROM mac_overrides
+		WHERE dhcp_ignored OR (
+			network_driver <> '' AND NOT EXISTS (
+				SELECT 1 FROM mac_prefix_rule_prefixes p
+				JOIN mac_prefix_rules r ON r.id = p.rule_id
+				WHERE p.prefix = mac_overrides.mac AND r.network_driver <> ''
+			)
+		)
+		UNION ALL
+		SELECT p.prefix, r.network_driver
+		FROM mac_prefix_rule_prefixes p
+		JOIN mac_prefix_rules r ON r.id = p.rule_id
+		WHERE r.network_driver <> ''
+		  AND NOT EXISTS (
+			  SELECT 1 FROM mac_overrides o
+			  WHERE o.mac = p.prefix AND o.dhcp_ignored
+		  )`)
 	if err != nil {
 		return nil, err
 	}

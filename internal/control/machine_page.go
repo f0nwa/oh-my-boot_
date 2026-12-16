@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -777,6 +778,103 @@ func filterDHCPNearHTTPEvents(dhcp []agent.DHCPEvent, httpEvents []boot.Event) [
 	return out
 }
 
+// mergeMachineMACFallbackEvents folds in boot_events stored under "mac:<mac>"
+// (such as /boot/menu.ipxe requested before /boot/hello and historical asset
+// downloads recorded before hardware-key propagation in omb-boot) into the
+// machine's hardware-keyed HTTP events. When the MAC is shared across multiple
+// physical machines, only fallback events near this machine's own hardware
+// events are included so another machine's boots do not leak into the timeline.
+func (s *Server) mergeMachineMACFallbackEvents(ctx context.Context, hwEvents []boot.Event, known *MachineInfo, primaryMAC string, sharedMAC bool) []boot.Event {
+	if s.Boot == nil {
+		return hwEvents
+	}
+	var macs []string
+	seenMAC := map[string]bool{}
+	addMAC := func(raw string) {
+		if norm, ok := boot.NormalizeMAC(raw); ok && !seenMAC[norm] {
+			seenMAC[norm] = true
+			macs = append(macs, norm)
+		}
+	}
+	addMAC(primaryMAC)
+	if known != nil {
+		for _, mm := range known.MACs {
+			addMAC(mm.MAC)
+		}
+	}
+	if len(macs) == 0 {
+		return hwEvents
+	}
+	if sharedMAC && len(hwEvents) == 0 {
+		return hwEvents
+	}
+	type eventSig struct {
+		atNS   int64
+		kind   string
+		path   string
+		remote string
+	}
+	seenID := make(map[int64]bool, len(hwEvents))
+	seenSig := make(map[eventSig]bool, len(hwEvents))
+	merged := make([]boot.Event, 0, len(hwEvents))
+	appendUnique := func(ev boot.Event) {
+		if ev.ID > 0 {
+			if seenID[ev.ID] {
+				return
+			}
+			seenID[ev.ID] = true
+		} else {
+			sig := eventSig{atNS: ev.At.UnixNano(), kind: ev.Kind, path: ev.Path, remote: ev.RemoteAddr}
+			if seenSig[sig] {
+				return
+			}
+			seenSig[sig] = true
+		}
+		merged = append(merged, ev)
+	}
+	for _, ev := range hwEvents {
+		appendUnique(ev)
+	}
+	for _, m := range macs {
+		fallback, err := s.Boot.EventsPagedByKey(ctx, 500, nil, 0, "mac:"+m)
+		if err != nil || len(fallback) == 0 {
+			continue
+		}
+		if sharedMAC {
+			fallback = filterMACEventsNearHardware(fallback, hwEvents)
+		}
+		for _, ev := range fallback {
+			appendUnique(ev)
+		}
+	}
+	return merged
+}
+
+// filterMACEventsNearHardware keeps only mac-keyed fallback events that occur
+// shortly before (up to 2 min, e.g. /boot/menu.ipxe before /boot/hello) or
+// after (up to 10 min, e.g. wimboot/boot.wim after /boot/choice) one of this
+// machine's own hardware-keyed events.
+func filterMACEventsNearHardware(fallback, hwEvents []boot.Event) []boot.Event {
+	if len(hwEvents) == 0 || len(fallback) == 0 {
+		return nil
+	}
+	const (
+		beforeWindow = 2 * time.Minute
+		afterWindow  = 10 * time.Minute
+	)
+	var out []boot.Event
+	for _, f := range fallback {
+		for _, h := range hwEvents {
+			delta := f.At.Sub(h.At)
+			if delta >= -beforeWindow && delta <= afterWindow {
+				out = append(out, f)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // machineByMACPage resolves a MAC link (from DHCP logs or /now) to the matching
 // machine card, a filtered /machines list when the MAC is shared, or a
 // temporary MAC-only view when the MAC is not yet in the book.
@@ -830,7 +928,7 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	sharedMAC := false
 	if knownMachine != nil {
 		machineKey = knownMachine.EffectiveKey()
-		sharedMAC = knownMachine.SharedMACCount > 1
+		sharedMAC = knownMachine.SharedMACCount > 1 || knownMachine.SharedAdapterRule != nil
 	}
 	marks, aiPolicy, localBootOK := s.loadLocalBootContext(r.Context())
 	if localBootOK {
@@ -844,10 +942,8 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 		data.EventError = "Журнал временно недоступен"
 	} else {
 		httpEvents = v
-		if len(httpEvents) == 0 && boot.IsHardwareMachineKey(machineKey) && !sharedMAC && mac != "" {
-			if legacy, err := s.Boot.EventsPaged(r.Context(), 500, nil, 0, mac); err == nil {
-				httpEvents = legacy
-			}
+		if boot.IsHardwareMachineKey(machineKey) {
+			httpEvents = s.mergeMachineMACFallbackEvents(r.Context(), httpEvents, knownMachine, mac, sharedMAC)
 		}
 	}
 	var dhcp []agent.DHCPEvent
@@ -923,7 +1019,11 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 				}
 			}
 		} else {
-			info = MachineInfo{MAC: mac, Rule: rules.match(mac)}
+			matchedRule := rules.match(mac)
+			info = MachineInfo{MAC: mac, Rule: matchedRule}
+			if matchedRule != nil && matchedRule.SharedAdapter {
+				info.SharedAdapterRule = matchedRule
+			}
 		}
 		defaultDriver := ""
 		if s.Agent != nil {
@@ -1292,7 +1392,7 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	)
 	if clearBoots {
 		legacyMAC := ""
-		if boot.IsHardwareMachineKey(machineKey) && machine.SharedMACCount <= 1 && machine.MAC != "" {
+		if boot.IsHardwareMachineKey(machineKey) && machine.SharedMACCount <= 1 && machine.SharedAdapterRule == nil && machine.MAC != "" {
 			legacyMAC = machine.MAC
 		}
 		n, err := s.Boot.ClearMachineEvents(r.Context(), machineKey, legacyMAC)

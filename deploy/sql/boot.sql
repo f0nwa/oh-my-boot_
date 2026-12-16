@@ -58,6 +58,15 @@ ALTER TABLE install_reports ADD COLUMN IF NOT EXISTS machine_key TEXT NOT NULL D
 CREATE INDEX IF NOT EXISTS install_reports_mac_created_at_idx ON install_reports (mac, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS install_reports_machine_key_created_at_idx ON install_reports (machine_key, created_at DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS os_driver_pack_stats (
+    pack_slug TEXT PRIMARY KEY CHECK (pack_slug <> ''),
+    applied_count BIGINT NOT NULL DEFAULT 0,
+    ok_count BIGINT NOT NULL DEFAULT 0,
+    error_count BIGINT NOT NULL DEFAULT 0,
+    last_applied_at TIMESTAMPTZ,
+    recent_json JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),

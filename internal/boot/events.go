@@ -12,17 +12,29 @@ type EventStore interface {
 	Insert(context.Context, Event) error
 }
 
+const (
+	recentMachineKeyTTL     = 30 * time.Minute
+	maxRecentMachineKeySize = 4096
+)
+
+type recentMachineKey struct {
+	key    string
+	seenAt time.Time
+}
+
 // Recorder keeps database work outside the HTTP request path.
 type Recorder struct {
-	mu        sync.Mutex
-	queue     chan Event
-	telemetry chan Event
-	done      chan struct{}
-	closed    bool
-	store     EventStore
+	mu          sync.Mutex
+	queue       chan Event
+	telemetry   chan Event
+	done        chan struct{}
+	closed      bool
+	store       EventStore
 	// lookupMAC finds a client hardware address by IP; tests replace it.
-	lookupMAC func(string) string
-	fallback  *log.Logger
+	lookupMAC   func(string) string
+	recentByMAC map[string]recentMachineKey
+	recentByIP  map[string]recentMachineKey
+	fallback    *log.Logger
 }
 
 func isTelemetryEvent(kind string) bool {
@@ -34,12 +46,14 @@ func NewRecorder(store EventStore, fallback *log.Logger) *Recorder {
 		fallback = log.Default()
 	}
 	r := &Recorder{
-		queue:     make(chan Event, 256),
-		telemetry: make(chan Event, 256),
-		done:      make(chan struct{}),
-		store:     store,
-		lookupMAC: readNeighborMAC,
-		fallback:  fallback,
+		queue:       make(chan Event, 256),
+		telemetry:   make(chan Event, 256),
+		done:        make(chan struct{}),
+		store:       store,
+		lookupMAC:   readNeighborMAC,
+		recentByMAC: make(map[string]recentMachineKey),
+		recentByIP:  make(map[string]recentMachineKey),
+		fallback:    fallback,
 	}
 	go r.run()
 	return r
@@ -50,6 +64,15 @@ func (r *Recorder) Record(event Event) {
 	if r.closed {
 		r.mu.Unlock()
 		return
+	}
+	normMAC, _ := NormalizeMAC(event.MAC)
+	ip := remoteIP(event.RemoteAddr)
+	if IsHardwareMachineKey(event.MachineKey) {
+		r.rememberHardwareKeyLocked(normMAC, ip, event.MachineKey, event.At)
+	} else if event.MachineKey == "" {
+		if hk := r.lookupHardwareKeyLocked(normMAC, ip, event.At); hk != "" {
+			event.MachineKey = hk
+		}
 	}
 	ch := r.queue
 	if isTelemetryEvent(event.Kind) {
@@ -115,13 +138,80 @@ func (r *Recorder) run() {
 	}
 }
 
+func (r *Recorder) rememberHardwareKeyLocked(mac, ip, key string, at time.Time) {
+	if !IsHardwareMachineKey(key) {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	if mac != "" {
+		if len(r.recentByMAC) >= maxRecentMachineKeySize {
+			pruneRecentMachineKeys(r.recentByMAC, at)
+		}
+		r.recentByMAC[mac] = recentMachineKey{key: key, seenAt: at}
+	}
+	if ip != "" {
+		if len(r.recentByIP) >= maxRecentMachineKeySize {
+			pruneRecentMachineKeys(r.recentByIP, at)
+		}
+		r.recentByIP[ip] = recentMachineKey{key: key, seenAt: at}
+	}
+}
+
+func pruneRecentMachineKeys(m map[string]recentMachineKey, now time.Time) {
+	for k, v := range m {
+		if now.Sub(v.seenAt) > recentMachineKeyTTL || v.seenAt.Sub(now) > recentMachineKeyTTL {
+			delete(m, k)
+		}
+	}
+}
+
+func (r *Recorder) lookupHardwareKeyLocked(mac, ip string, at time.Time) string {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	if mac != "" {
+		if entry, ok := r.recentByMAC[mac]; ok && recentKeyFresh(entry.seenAt, at) {
+			return entry.key
+		}
+	}
+	if ip != "" {
+		if entry, ok := r.recentByIP[ip]; ok && recentKeyFresh(entry.seenAt, at) {
+			return entry.key
+		}
+	}
+	return ""
+}
+
+func (r *Recorder) lookupHardwareKey(mac, ip string, at time.Time) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lookupHardwareKeyLocked(mac, ip, at)
+}
+
+func recentKeyFresh(seenAt, at time.Time) bool {
+	if at.Before(seenAt) {
+		return false
+	}
+	return at.Sub(seenAt) <= recentMachineKeyTTL
+}
+
 func (r *Recorder) persist(event Event) {
 	if event.MAC == "" && r.lookupMAC != nil {
 		event.MAC = r.lookupMAC(remoteIP(event.RemoteAddr))
 	}
-	if event.MachineKey == "" && event.MAC != "" {
-		if m, ok := NormalizeMAC(event.MAC); ok {
-			event.MachineKey = "mac:" + m
+	normMAC, hasMAC := NormalizeMAC(event.MAC)
+	ip := remoteIP(event.RemoteAddr)
+	if IsHardwareMachineKey(event.MachineKey) {
+		r.mu.Lock()
+		r.rememberHardwareKeyLocked(normMAC, ip, event.MachineKey, event.At)
+		r.mu.Unlock()
+	} else if event.MachineKey == "" {
+		if hk := r.lookupHardwareKey(normMAC, ip, event.At); hk != "" {
+			event.MachineKey = hk
+		} else if hasMAC {
+			event.MachineKey = "mac:" + normMAC
 		}
 	}
 	if r.store == nil {

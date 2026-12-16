@@ -744,3 +744,71 @@ func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
 		t.Fatalf("disabled os_driver_pack missing disabled usage note")
 	}
 }
+
+func TestOSDriversStatsTableAndPackPage(t *testing.T) {
+	now := time.Date(2026, 12, 16, 14, 20, 0, 0, time.UTC)
+	pack := OSDriverPack{
+		ID:         11,
+		Slug:       "Lenovo_E14_intel",
+		Title:      "Lenovo E14 intel",
+		SourceKind: "smb",
+		Enabled:    true,
+		INFCount:   88,
+		FileCount:  1918,
+		SizeBytes:  3600 * 1024 * 1024,
+	}
+	stat := OSDriverPackStatView{
+		AppliedCount:  18,
+		OKCount:       16,
+		ErrorCount:    2,
+		LastAppliedAt: &now,
+		Recent: []OSDriverPackRecentMachineView{
+			{MachineID: 42, Label: "NB-LENOVO-041", Model: "21M7001FRT", Status: "ok", At: now},
+			{MachineID: 43, Label: "NB-LENOVO-039", Model: "21M8000ART", Status: "error", Code: 2, At: now.Add(-time.Hour)},
+		},
+	}
+
+	// Table (Variant 1B): Applications column with total, ok/error dots, and tooltip.
+	recTable := httptest.NewRecorder()
+	render(recTable, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{pack},
+		OSDriverStats: map[string]OSDriverPackStatView{pack.Slug: stat},
+	})
+	tableHTML := recTable.Body.String()
+	for _, want := range []string{
+		`Применения`,
+		`os-stat-total">18</div>`,
+		`os-stat-ok mono"><span class="dot dot-ok" aria-hidden="true"></span>16</span>`,
+		`os-stat-bad mono"><span class="dot dot-error" aria-hidden="true"></span>2</span>`,
+		`Последнее применение:`,
+	} {
+		if !strings.Contains(tableHTML, want) {
+			t.Fatalf("drivers table stats missing %q", want)
+		}
+	}
+
+	// Pack page (Variant 2A): stats bar inside props card + clickable recent machines.
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:             requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/11"},
+		OSDriverPack:     pack,
+		OSDriverPackStat: stat,
+	})
+	packHTML := recPack.Body.String()
+	for _, want := range []string{
+		`os-pack-stats-bar`,
+		`Применения`,
+		`<strong class="mono">18</strong>`,
+		`16</span> успешно`,
+		`2</span> с ошибкой`,
+		`href="/events/machines/42">NB-LENOVO-041</a>`,
+		`(21M7001FRT)`,
+		`href="/events/machines/43">NB-LENOVO-039</a>`,
+	} {
+		if !strings.Contains(packHTML, want) {
+			t.Fatalf("pack page stats missing %q", want)
+		}
+	}
+}

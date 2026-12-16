@@ -619,3 +619,43 @@ func TestPruneInstallReportsAndClearMachineEventsAPI(t *testing.T) {
 		t.Fatalf("unexpected event clear: body=%s remaining=%+v", resEv.Body.String(), evStore.events)
 	}
 }
+
+func TestSanitizeHardwareRAMPartNumberAndSerial(t *testing.T) {
+	raw := []byte(`{
+		"ram": {
+			"total_bytes": 34359738368,
+			"type": "DDR5",
+			"modules": [
+				{
+					"slot": "P0 CHANNEL A / DIMM 0",
+					"capacity_bytes": 17179869184,
+					"type": "DDR5",
+					"speed_mhz": 4800,
+					"manufacturer": "Samsung",
+					"part_number": "M425R2GA3BB0-CQKOL",
+					"serial": "1234ABCD"
+				},
+				{
+					"slot": "P0 CHANNEL B / DIMM 0",
+					"capacity_bytes": 17179869184,
+					"type": "DDR5",
+					"speed_mhz": 4800,
+					"manufacturer": "0000",
+					"part_number": "Not Specified",
+					"serial": "00000000"
+				}
+			]
+		}
+	}`)
+	hw := sanitizeHardware(raw)
+	if hw == nil || hw.RAM == nil || len(hw.RAM.Modules) != 2 {
+		t.Fatalf("unexpected sanitized RAM: %+v", hw)
+	}
+	m0, m1 := hw.RAM.Modules[0], hw.RAM.Modules[1]
+	if m0.Slot != "P0 CHANNEL A / DIMM 0" || m0.PartNumber != "M425R2GA3BB0-CQKOL" || m0.Serial != "1234ABCD" {
+		t.Fatalf("unexpected module 0: %+v", m0)
+	}
+	if m1.Manufacturer != "" || m1.PartNumber != "" || m1.Serial != "" {
+		t.Fatalf("expected placeholders stripped in module 1, got: %+v", m1)
+	}
+}

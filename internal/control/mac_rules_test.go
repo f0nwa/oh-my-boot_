@@ -98,18 +98,54 @@ func newRulesBook(role string) *rulesBook {
 
 func TestParseMACPrefix(t *testing.T) {
 	for in, want := range map[string]string{
-		"BC:24:11":          "bc:24:11",
-		"bc-24-11-52":       "bc:24:11:52",
-		"bc2411520":         "", // odd digits
-		"bc24115202":        "bc:24:11:52:02",
-		"bc:24":             "",
-		"bc:24:11:52:02:37": "", // a whole MAC is not a prefix
-		"01:00:5e":          "", // multicast
-		"zz:24:11":          "",
+		"BC:24:11":             "bc:24:11",
+		"bc-24-11-52":          "bc:24:11:52",
+		"bc2411520":            "", // odd digits
+		"bc24115202":           "bc:24:11:52:02",
+		"bc:24":                "",
+		"bc:24:11:52:02:37":    "bc:24:11:52:02:37", // full 6-byte MAC for specific adapter
+		"bc:24:11:52:02:37:01": "",                  // 7 bytes invalid
+		"01:00:5e":             "",                  // multicast
+		"zz:24:11":             "",
 	} {
 		got, ok := parseMACPrefix(in)
 		if got != want || ok != (want != "") {
 			t.Errorf("parseMACPrefix(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}
+
+func TestSharedAdapterRuleMatchingAndUI(t *testing.T) {
+	rules := macRules{
+		{ID: 1, Prefixes: []string{"00:1b:21"}, Title: "Intel OUI", NetworkDriver: "ipxe"},
+		{ID: 2, Prefixes: []string{"00:1b:21:44:88:aa"}, Title: "Адаптер Belkin #1", NetworkDriver: "snp", SharedAdapter: true},
+	}
+	got := rules.match("00:1b:21:44:88:aa")
+	if got == nil || got.ID != 2 || !got.SharedAdapter || got.SingleFullMAC() != "00:1b:21:44:88:aa" {
+		t.Fatalf("match full MAC = %+v, want rule #2 shared adapter", got)
+	}
+	if !macRuleMatches(rules[1], "общий адаптер") || !macRuleMatches(rules[1], "shared adapter") {
+		t.Fatalf("macRuleMatches should match shared adapter keywords")
+	}
+
+	data := samplePageData(langRU)
+	data.MacRuleList = &macRuleList{
+		Available: true,
+		Rules:     rules,
+		Total:     len(rules),
+		CanEdit:   true,
+		CanDelete: true,
+		CSRF:      "csrf-token",
+	}
+	body := renderPage("machine_rules", data)
+	for _, want := range []string{
+		`общий адаптер`,
+		`/events?tab=dhcp&mac=00%3a1b%3a21%3a44%3a88%3aaa`,
+		`name="shared_adapter"`,
+		`data-shared-adapter="1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine_rules page missing %q", want)
 		}
 	}
 }

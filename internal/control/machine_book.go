@@ -73,6 +73,9 @@ type MachineInfo struct {
 	// Rule is the longest MAC prefix rule that fits; not stored with the
 	// machine.
 	Rule *MacRule
+	// SharedAdapterRule is set when Rule marks the machine's primary MAC as a
+	// portable shared adapter (USB-Ethernet / dock).
+	SharedAdapterRule *MacRule
 }
 
 // EffectiveKey returns the machine's canonical key (uuid:/serial:/mac:).

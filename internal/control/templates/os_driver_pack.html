@@ -63,6 +63,24 @@
 {{if $u.HasAny}}{{if $u.Manual}}<div class="os-pack-usage-group"><span class="os-use-mode-tag is-manual">{{t "вручную"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Manual}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if $u.Auto}}<div class="os-pack-usage-group"><span class="os-use-mode-tag">{{t "авто"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Auto}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if not .OSDriverPack.Enabled}}<span class="muted os-pack-usage-off-note">({{t "пакет отключён, привязки не применяются"}})</span>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
 </div>
 </div>
+{{$st := .OSDriverPackStat}}
+<div class="os-pack-usage-bar os-pack-stats-bar">
+<span class="os-pack-usage-label">{{t "Применения"}}</span>
+<div class="os-pack-stats-body">
+{{if gt $st.AppliedCount 0}}
+<div class="os-pack-stats-summary">
+<strong class="mono">{{$st.AppliedCount}}</strong> <span class="muted">{{t "всего"}}</span>{{if gt $st.OKCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-ok"><span class="dot dot-ok" aria-hidden="true"></span><span class="mono">{{$st.OKCount}}</span> {{t "успешно"}}</span>{{end}}{{if gt $st.ErrorCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-bad"><span class="dot dot-error" aria-hidden="true"></span><span class="mono">{{$st.ErrorCount}}</span> {{t "с ошибкой"}}</span>{{end}}{{if $st.LastAppliedAt}}<span class="muted" aria-hidden="true">·</span><span class="muted">{{t "последнее"}}: <time class="mono" datetime="{{$st.LastAppliedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{$st.LastAppliedAt.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}
+</div>
+{{if $st.Recent}}
+<div class="os-pack-recent-list">
+{{range $st.Recent}}<span class="os-pack-recent-item"><span class="dot {{if eq .Status "ok"}}dot-ok{{else if or (eq .Status "error") (eq .Status "missing")}}dot-error{{else}}dot-muted{{end}}" aria-hidden="true"></span>{{if gt .MachineID 0}}<a class="os-use-link" href="/events/machines/{{.MachineID}}">{{.Label}}</a>{{else}}<span>{{.Label}}</span>{{end}}{{if .Model}} <span class="muted">({{.Model}})</span>{{end}} <time class="os-pack-recent-time mono" datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Local.Format "02.01 15:04"}}</time></span>{{end}}
+</div>
+{{end}}
+{{else}}
+<span class="muted">{{t "Пока не применялся"}}</span>
+{{end}}
+</div>
+</div>
 </section>
 
 <section class="os-pack-contents-section" id="os-pack-contents-root"

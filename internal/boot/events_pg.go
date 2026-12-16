@@ -104,6 +104,9 @@ func (s PostgresStore) Insert(ctx context.Context, event Event) error {
 		"INSERT INTO boot_events (occurred_at, kind, path, remote_addr, mac, machine_key, status, bytes, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
 		event.At, event.Kind, event.Path, event.RemoteAddr, event.MAC, mk, event.Status, event.Bytes, event.Size,
 	)
+	if err == nil && (event.Kind == "os_drivers" || event.Kind == "os_drivers_run") {
+		s.recordOSDriverEventStats(ctx, event, mk)
+	}
 	return err
 }
 
@@ -127,8 +130,8 @@ func (s PostgresStore) DeleteMachineEvents(ctx context.Context, machineKey, lega
 	defer cancel()
 	if mac, ok := NormalizeMAC(legacyMAC); ok {
 		tag, err := s.Pool.Exec(ctx,
-			"DELETE FROM boot_events WHERE machine_key = $1 OR (machine_key = '' AND mac = $2)",
-			normKey, mac,
+			"DELETE FROM boot_events WHERE machine_key = $1 OR ((machine_key = '' OR machine_key = $3) AND mac = $2)",
+			normKey, mac, "mac:"+mac,
 		)
 		if err != nil {
 			return 0, err

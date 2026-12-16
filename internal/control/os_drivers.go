@@ -86,6 +86,113 @@ func (u OSDriverPackUsage) AutoExtra() int {
 	return len(u.Auto) - osDriverUsagePreviewLimit
 }
 
+// OSDriverPackRecentMachineView describes one recent machine application of an OS driver pack.
+type OSDriverPackRecentMachineView struct {
+	MachineID int64
+	Label     string
+	Model     string
+	Status    string
+	Code      int
+	At        time.Time
+}
+
+// OSDriverPackStatView holds cumulative application counters and recent machines for one pack.
+type OSDriverPackStatView struct {
+	AppliedCount  int64
+	OKCount       int64
+	ErrorCount    int64
+	LastAppliedAt *time.Time
+	Recent        []OSDriverPackRecentMachineView
+}
+
+func (s *Server) loadOSDriverStatsMap(ctx context.Context, withMachines bool) map[string]OSDriverPackStatView {
+	var raw []boot.OSDriverPackStats
+	if s.OSDriverStats != nil {
+		if items, err := s.OSDriverStats.OSDriverPackStats(ctx); err == nil {
+			raw = items
+		}
+	} else if s.Boot != nil {
+		if items, err := s.Boot.OSDriverStats(ctx); err == nil {
+			raw = items
+		}
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	var byKey map[string]MachineInfo
+	var byMAC map[string]MachineInfo
+	if withMachines && s.Store != nil {
+		if book, ok := s.Store.(MachineBook); ok {
+			if machines, err := book.Machines(ctx); err == nil {
+				byKey = make(map[string]MachineInfo, len(machines))
+				byMAC = make(map[string]MachineInfo, len(machines))
+				for _, m := range machines {
+					if k := m.EffectiveKey(); k != "" {
+						byKey[strings.ToLower(k)] = m
+					}
+					if m.MAC != "" {
+						byMAC[strings.ToLower(m.MAC)] = m
+					}
+					for _, extra := range m.MACs {
+						if extra.MAC != "" {
+							if _, exists := byMAC[strings.ToLower(extra.MAC)]; !exists {
+								byMAC[strings.ToLower(extra.MAC)] = m
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	out := make(map[string]OSDriverPackStatView, len(raw))
+	for _, st := range raw {
+		v := OSDriverPackStatView{
+			AppliedCount:  st.AppliedCount,
+			OKCount:       st.OKCount,
+			ErrorCount:    st.ErrorCount,
+			LastAppliedAt: st.LastAppliedAt,
+		}
+		if withMachines && len(st.Recent) > 0 {
+			v.Recent = make([]OSDriverPackRecentMachineView, 0, len(st.Recent))
+			for _, rec := range st.Recent {
+				rv := OSDriverPackRecentMachineView{
+					Status: rec.Status,
+					Code:   rec.Code,
+					At:     rec.At,
+				}
+				var matched MachineInfo
+				found := false
+				if rec.MachineKey != "" && byKey != nil {
+					matched, found = byKey[strings.ToLower(rec.MachineKey)]
+				}
+				if !found && rec.MAC != "" && byMAC != nil {
+					matched, found = byMAC[strings.ToLower(rec.MAC)]
+				}
+				if found {
+					rv.MachineID = matched.ID
+					rv.Label = matched.DisplayLabel()
+					rv.Model = matched.Model()
+					if rv.Label == "" {
+						rv.Label = matched.MAC
+					}
+					if strings.EqualFold(rv.Model, rv.Label) {
+						rv.Model = ""
+					}
+				} else if rec.MAC != "" {
+					rv.Label = rec.MAC
+				} else {
+					rv.Label = rec.MachineKey
+				}
+				if rv.Label != "" {
+					v.Recent = append(v.Recent, rv)
+				}
+			}
+		}
+		out[st.PackSlug] = v
+	}
+	return out
+}
+
 func buildOSDriverPackUsage(packs []OSDriverPack, installations []Installation) map[int64]OSDriverPackUsage {
 	out := make(map[int64]OSDriverPackUsage, len(packs))
 	manualByPack := make(map[int64][]OSDriverUseRef)
@@ -443,12 +550,14 @@ func (s *Server) osDriverPackPage(w http.ResponseWriter, r *http.Request) {
 			osUsage = buildOSDriverPackUsage([]OSDriverPack{pack}, installations)
 		}
 	}
+	osStats := s.loadOSDriverStatsMap(r.Context(), true)
 	render(w, "os_driver_pack", pageData{
 		Info:                   info,
 		Message:                r.URL.Query().Get("message"),
 		Error:                  r.URL.Query().Get("error"),
 		OSDriverPack:           pack,
 		OSDriverUsage:          osUsage,
+		OSDriverPackStat:       osStats[pack.Slug],
 		OSDriverEdited:         authors.OSDriverPackEdited,
 		KnownMachineModels:     models,
 		KnownMachineModelsJSON: marshalKnownMachineModels(models),

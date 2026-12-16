@@ -997,6 +997,31 @@ func (c *BootClient) SetOSDriversPolicy(ctx context.Context, policy boot.OSDrive
 	return localCall(ctx, c.http, http.MethodPut, "/os-drivers/policy", body, nil)
 }
 
+// OSDriverStats fetches cumulative OS driver pack application statistics from omb-boot.
+func (c *BootClient) OSDriverStats(ctx context.Context) ([]boot.OSDriverPackStats, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/os-drivers/stats", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /os-drivers/stats: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.OSDriverPackStats
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 // SetSoftwarePolicy pushes the post-install software packages and per-installation bindings to omb-boot.
 func (c *BootClient) SetSoftwarePolicy(ctx context.Context, policy boot.SoftwarePolicy) error {
 	body, err := json.Marshal(policy)

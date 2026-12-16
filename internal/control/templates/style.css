@@ -2588,3 +2588,13 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
   .acc-col { border-left: 0; border-top: 1px solid var(--line); }
   .acc-col:first-child { border-top: 0; }
 }
+
+.rule-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.adapter-check-box { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--draft-line); background: var(--draft-bg); margin-top: 8px; cursor: pointer; }
+.adapter-check-box input[type="checkbox"] { margin: 2px 0 0; flex: none; }
+.adapter-check-box > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adapter-check-box .hint { margin: 0; }
+.adapter-notice { margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--draft-line); background: var(--draft-bg); }
+.adapter-notice-text { font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.adapter-notice-text strong { color: var(--accent-ink); font-weight: 600; }
+.adapter-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }

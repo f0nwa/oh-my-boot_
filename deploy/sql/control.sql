@@ -190,11 +190,12 @@ CREATE TABLE IF NOT EXISTS mac_prefix_rules (
     manufacturer TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     network_driver TEXT NOT NULL DEFAULT '' CHECK (network_driver IN ('', 'ipxe', 'snp')),
+    shared_adapter BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS mac_prefix_rule_prefixes (
-    prefix TEXT PRIMARY KEY CHECK (prefix ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){2,4}$'),
+    prefix TEXT PRIMARY KEY CHECK (prefix ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){2,5}$'),
     rule_id BIGINT NOT NULL REFERENCES mac_prefix_rules(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS mac_prefix_rule_prefixes_rule_idx ON mac_prefix_rule_prefixes (rule_id);

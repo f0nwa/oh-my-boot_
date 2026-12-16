@@ -928,7 +928,7 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	sharedMAC := false
 	if knownMachine != nil {
 		machineKey = knownMachine.EffectiveKey()
-		sharedMAC = knownMachine.SharedMACCount > 1
+		sharedMAC = knownMachine.SharedMACCount > 1 || knownMachine.SharedAdapterRule != nil
 	}
 	marks, aiPolicy, localBootOK := s.loadLocalBootContext(r.Context())
 	if localBootOK {
@@ -1019,7 +1019,11 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 				}
 			}
 		} else {
-			info = MachineInfo{MAC: mac, Rule: rules.match(mac)}
+			matchedRule := rules.match(mac)
+			info = MachineInfo{MAC: mac, Rule: matchedRule}
+			if matchedRule != nil && matchedRule.SharedAdapter {
+				info.SharedAdapterRule = matchedRule
+			}
 		}
 		defaultDriver := ""
 		if s.Agent != nil {
@@ -1388,7 +1392,7 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	)
 	if clearBoots {
 		legacyMAC := ""
-		if boot.IsHardwareMachineKey(machineKey) && machine.SharedMACCount <= 1 && machine.MAC != "" {
+		if boot.IsHardwareMachineKey(machineKey) && machine.SharedMACCount <= 1 && machine.SharedAdapterRule == nil && machine.MAC != "" {
 			legacyMAC = machine.MAC
 		}
 		n, err := s.Boot.ClearMachineEvents(r.Context(), machineKey, legacyMAC)

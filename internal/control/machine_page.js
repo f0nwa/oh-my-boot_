@@ -17,6 +17,7 @@
     });
   }
   setupDialog('[data-machine-edit-open]', 'machine-edit-dialog');
+  setupDialog('[data-machine-mark-adapter-open]', 'machine-mark-adapter-dialog');
   setupDialog('[data-machine-delete-open]', 'machine-delete-dialog');
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');

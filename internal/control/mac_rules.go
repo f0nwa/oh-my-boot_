@@ -19,16 +19,27 @@ import (
 
 const maxMacRulePrefixes = 64
 
-// MacRule is one multi-prefix rule.
+// MacRule is one multi-prefix rule (3–5 byte prefixes and/or 6-byte full MACs).
 type MacRule struct {
 	ID            int64
 	NetworkDriver string
-	Prefix        string   // matched prefix (when attached to a machine) or first prefix
-	Prefixes      []string // sorted normalized 3–5 byte prefixes (aa:bb:cc … aa:bb:cc:dd:ee)
+	SharedAdapter bool
+	Prefix        string   // matched prefix/MAC (when attached to a machine) or first entry
+	Prefixes      []string // sorted normalized 3–6 byte prefixes/MACs (aa:bb:cc … aa:bb:cc:dd:ee:ff)
 	Title         string
 	Manufacturer  string // the network card's maker, instead of the IEEE entry
 	Note          string
 	Machines      int // machines in the list that fit any prefix of this rule
+}
+
+// SingleFullMAC returns the 6-byte MAC address if this rule targets exactly one
+// full MAC (used for direct DHCP/TFTP diagnostics links on shared adapters).
+func (r MacRule) SingleFullMAC() string {
+	ps := r.NormalizedPrefixes()
+	if len(ps) == 1 && len(ps[0]) == 17 {
+		return ps[0]
+	}
+	return ""
 }
 
 // NormalizedPrefixes returns the rule's prefixes, falling back to Prefix when
@@ -51,12 +62,12 @@ func (r MacRule) FilterValue() string {
 // Link opens the machine list narrowed to this rule.
 func (r MacRule) Link() string { return "/machines?rule=" + r.FilterValue() }
 
-// MatchesMAC reports whether mac matches any prefix in the rule and returns
-// the longest matching prefix.
+// MatchesMAC reports whether mac matches any prefix or full MAC in the rule and
+// returns the longest matching entry.
 func (r MacRule) MatchesMAC(mac string) (string, bool) {
 	var best string
 	for _, p := range r.NormalizedPrefixes() {
-		if strings.HasPrefix(mac, p+":") && len(p) > len(best) {
+		if (mac == p || strings.HasPrefix(mac, p+":")) && len(p) > len(best) {
 			best = p
 		}
 	}
@@ -178,15 +189,22 @@ func (s *Server) macRules(ctx context.Context) macRules {
 	return rules
 }
 
-// attachRules gives each machine the rule that fits it.
+// attachRules gives each machine the rule that fits it and marks whether its
+// primary MAC belongs to a shared adapter rule.
 func attachRules(machines []MachineInfo, rules macRules) {
 	for i := range machines {
 		machines[i].Rule = rules.match(machines[i].MAC)
+		if machines[i].Rule != nil && machines[i].Rule.SharedAdapter {
+			machines[i].SharedAdapterRule = machines[i].Rule
+		} else {
+			machines[i].SharedAdapterRule = nil
+		}
 	}
 }
 
-// parseMACPrefix reads the first 3, 4 or 5 bytes of a MAC typed in any common
-// form. A whole MAC is not a prefix; a multicast first byte is not a card.
+// parseMACPrefix reads 3, 4, 5 or 6 bytes of a MAC typed in any common form
+// (a 3–5 byte OUI prefix or a full 6-byte MAC for a specific adapter).
+// A multicast first byte is not a card.
 func parseMACPrefix(v string) (string, bool) {
 	var digits strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(v)) {
@@ -199,7 +217,7 @@ func parseMACPrefix(v string) (string, bool) {
 		}
 	}
 	d := digits.String()
-	if n := len(d); n != 6 && n != 8 && n != 10 {
+	if n := len(d); n != 6 && n != 8 && n != 10 && n != 12 {
 		return "", false
 	}
 	if strings.IndexByte("0123456789abcdef", d[1])&1 == 1 {
@@ -226,7 +244,7 @@ func parseMACPrefixes(raw string) ([]string, string) {
 	for _, tok := range tokens {
 		p, valid := parseMACPrefix(tok)
 		if !valid {
-			return nil, "Неверный префикс: нужны первые 3, 4 или 5 байт MAC, например bc:24:11"
+			return nil, "Неверный MAC или префикс: нужны 3–6 байт MAC, например bc:24:11 или 00:1b:21:44:88:aa"
 		}
 		if seen[p] {
 			continue
@@ -258,6 +276,8 @@ func parseMacRule(r *http.Request) (MacRule, string) {
 	if rule.NetworkDriver != "" && rule.NetworkDriver != "ipxe" && rule.NetworkDriver != "snp" {
 		return rule, "Недопустимый сетевой драйвер"
 	}
+	rawShared := strings.ToLower(strings.TrimSpace(r.PostFormValue("shared_adapter")))
+	rule.SharedAdapter = rawShared == "1" || rawShared == "true" || rawShared == "on" || rawShared == "yes"
 	for _, p := range rule.Prefixes {
 		if !validNetworkDriverSelection(p, rule.NetworkDriver) {
 			return rule, "Недопустимый сетевой драйвер"
@@ -309,6 +329,9 @@ func macRuleMatches(rule MacRule, query string) bool {
 	case "ipxe":
 		fields = append(fields, "ipxe")
 	}
+	if rule.SharedAdapter {
+		fields = append(fields, "общий адаптер", "адаптер", "shared adapter", "adapter")
+	}
 	return matchQueryTokensWith(query, nil, prefixes, fields...)
 }
 
@@ -333,7 +356,18 @@ func (s *Server) macRulesData(r *http.Request) pageData {
 		if machines, ok := s.refreshedBook(r.Context()); ok {
 			for i := range rules {
 				for _, info := range machines {
-					if _, matched := rules[i].MatchesMAC(info.MAC); matched {
+					matched := false
+					if _, ok := rules[i].MatchesMAC(info.MAC); ok {
+						matched = true
+					} else {
+						for _, mm := range info.MACs {
+							if _, ok := rules[i].MatchesMAC(mm.MAC); ok {
+								matched = true
+								break
+							}
+						}
+					}
+					if matched {
 						rules[i].Machines++
 					}
 				}

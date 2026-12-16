@@ -44,10 +44,14 @@
   var ruleEditFields = ruleEditForm ? Array.from(ruleEditForm.querySelectorAll('input:not([type="hidden"]), textarea, select')) : [];
   var ruleEditInitial = null;
 
+  function ruleFieldValue(field) {
+    return field.type === 'checkbox' ? (field.checked ? '1' : '0') : field.value.trim();
+  }
+
   function syncRuleEditSave() {
     if (!ruleSaveBtn || !ruleEditInitial) return;
     ruleSaveBtn.disabled = ruleEditFields.every(function (field, index) {
-      return field.value.trim() === ruleEditInitial[index];
+      return ruleFieldValue(field) === ruleEditInitial[index];
     });
   }
 
@@ -182,9 +186,10 @@
       var ruleNoteInput = document.getElementById('edit-rule-note');
       if (ruleNoteInput) ruleNoteInput.value = ruleNote;
 
-      ruleEditInitial = ruleEditFields.map(function (field) {
-        return field.value.trim();
-      });
+      var sharedAdapterInput = document.getElementById('edit-rule-shared-adapter');
+      if (sharedAdapterInput) sharedAdapterInput.checked = (ruleEditBtn.getAttribute('data-shared-adapter') === '1');
+
+      ruleEditInitial = ruleEditFields.map(ruleFieldValue);
       syncRuleEditSave();
 
       ruleEditDialog.showModal();

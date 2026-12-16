@@ -932,7 +932,7 @@ func TestMachinePageSharedAdapterFiltersForeignTFTPAndLocksDriver(t *testing.T) 
 	if strings.Contains(body, `id="m-network-driver"`) {
 		t.Fatalf("shared-adapter machine page should not render editable driver select")
 	}
-	if strings.Contains(body, "ipxe-shim.efi") {
+	if strings.Contains(body, "ipxeboot/x86_64-sb/ipxe-shim.efi") || strings.Contains(body, "192.0.2.99") {
 		t.Fatalf("shared-adapter machine page leaked foreign TFTP attempt from 3 hours later")
 	}
 

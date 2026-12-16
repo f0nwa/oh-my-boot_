@@ -435,6 +435,8 @@ type pageData struct {
 	SelectedSoftware       []SoftwarePackage
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
+	OSDriverStats          map[string]OSDriverPackStatView
+	OSDriverPackStat       OSDriverPackStatView
 	DriverPackageEdited    map[string]ResourceEdit
 	OSDriverEdited         map[int64]ResourceEdit
 	OSDriversHasFiles      bool

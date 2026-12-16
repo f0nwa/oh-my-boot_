@@ -162,15 +162,23 @@ func TestDriversAndSoftwareTableSortAndAlignment(t *testing.T) {
 		2: {Auto: []OSDriverUseRef{{ID: 3, Title: "W3"}}},
 	}
 	osEdited := map[int64]ResourceEdit{1: {At: t2}, 2: {At: t1}}
-	sortOSDriverPacks(osPacks, osUsage, osEdited, "package", "asc")
+	osStats := map[string]OSDriverPackStatView{
+		"pack_b": {AppliedCount: 3, LastAppliedAt: &t1},
+		"pack_a": {AppliedCount: 12, OKCount: 10, ErrorCount: 2, LastAppliedAt: &t2},
+	}
+	sortOSDriverPacks(osPacks, osUsage, osStats, osEdited, "package", "asc")
 	if osPacks[0].ID != 2 {
 		t.Fatalf("os package asc: got ID=%d", osPacks[0].ID)
 	}
-	sortOSDriverPacks(osPacks, osUsage, osEdited, "uses", "desc")
+	sortOSDriverPacks(osPacks, osUsage, osStats, osEdited, "uses", "desc")
 	if osPacks[0].ID != 1 {
 		t.Fatalf("os uses desc: got ID=%d", osPacks[0].ID)
 	}
-	sortOSDriverPacks(osPacks, osUsage, osEdited, "models", "asc")
+	sortOSDriverPacks(osPacks, osUsage, osStats, osEdited, "applied", "desc")
+	if osPacks[0].ID != 2 {
+		t.Fatalf("os applied desc: got ID=%d", osPacks[0].ID)
+	}
+	sortOSDriverPacks(osPacks, osUsage, osStats, osEdited, "models", "asc")
 	if osPacks[0].ID != 2 {
 		t.Fatalf("os models asc: got ID=%d", osPacks[0].ID)
 	}

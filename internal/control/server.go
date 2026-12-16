@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"omb/internal/agent"
+	"omb/internal/boot"
 	"omb/internal/drivers"
 	"omb/internal/images"
 	"omb/internal/update"
@@ -211,6 +212,7 @@ type Server struct {
 	DriverExport      DriverPackageExportAPI
 	DriverConfigs     DriverConfigAPI
 	OSDrivers         OSDriverAPI
+	OSDriverStats     boot.OSDriverStatsReader
 	Software          SoftwareAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI

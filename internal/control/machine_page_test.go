@@ -686,3 +686,115 @@ func TestMachineBootHistorySwitchesInPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestMachinePageMergesMACFallbackMenuAndAssetEvents(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 21, 37, 0, time.UTC)
+	mac := "52:54:00:aa:bb:cc"
+	hwKey := "uuid:11111111-2222-3333-4444-555555555555"
+
+	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("machine_key") {
+		case hwKey:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 10, At: t0.Add(time.Second), Kind: "hello", Path: "/boot/hello?mac=" + mac + "&manufacturer=LENOVO&product=21M3&uuid=11111111-2222-3333-4444-555555555555", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: hwKey},
+				{ID: 11, At: t0.Add(4 * time.Second), Kind: "choice", Path: "/boot/choice?id=11", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: hwKey},
+			})
+		case "mac:" + mac:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 9, At: t0, Kind: "menu", Path: "/boot/menu.ipxe", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200},
+				{ID: 12, At: t0.Add(5 * time.Second), Kind: "asset", Path: "/assets/windows/wimboot", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 76000, Size: 76000},
+				{ID: 13, At: t0.Add(65 * time.Second), Kind: "asset", Path: "/assets/windows-driver-wims/abc/boot.wim", RemoteAddr: "192.0.2.70:54853", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 5242880, Size: 524288000},
+			})
+		default:
+			_, _ = w.Write([]byte("[]\n"))
+		}
+	}))
+
+	st := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		machines: map[string]MachineInfo{
+			hwKey: {
+				ID:         22,
+				MachineKey: hwKey,
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+		},
+	}
+	s := &Server{Store: st, Boot: bootSrv}
+
+	body := libraryGet(t, s, "/events/machines/22")
+	for _, want := range []string{
+		`загрузок меню: <strong class="mono boots-count">1</strong>`,
+		"Показано меню",
+		"/assets/windows/wimboot",
+		"/assets/windows-driver-wims/abc/boot.wim",
+		"Передача прервалась",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Установка выбрана, загрузка файлов не началась") {
+		t.Fatalf("machine page still shows choice-only outcome despite boot.wim failure")
+	}
+}
+
+func TestMachinePageSharedMACFallbackFiltersUnrelatedBoots(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 21, 37, 0, time.UTC)
+	mac := "52:54:00:aa:bb:dd"
+	hwKey := "uuid:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+	bootSrv := testBootClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("machine_key") {
+		case hwKey:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 20, At: t0.Add(time.Second), Kind: "hello", Path: "/boot/hello?mac=" + mac + "&uuid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", RemoteAddr: "192.0.2.71:50001", MAC: mac, MachineKey: hwKey},
+			})
+		case "mac:" + mac:
+			_ = json.NewEncoder(w).Encode([]boot.Event{
+				{ID: 19, At: t0, Kind: "menu", Path: "/boot/menu.ipxe", RemoteAddr: "192.0.2.71:50001", MAC: mac, MachineKey: "mac:" + mac, Status: 200},
+				{ID: 1, At: t0.Add(-2 * time.Hour), Kind: "asset", Path: "/assets/windows-driver-wims/other/boot.wim", RemoteAddr: "192.0.2.72:40000", MAC: mac, MachineKey: "mac:" + mac, Status: 200, Bytes: 100, Size: 100},
+			})
+		default:
+			_, _ = w.Write([]byte("[]\n"))
+		}
+	}))
+
+	st := &bookStore{
+		authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "admin", Enabled: true}},
+		machines: map[string]MachineInfo{
+			hwKey: {
+				ID:         23,
+				MachineKey: hwKey,
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+			"uuid:bbbbbbbb-cccc-dddd-eeee-ffffffffffff": {
+				ID:         24,
+				MachineKey: "uuid:bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+				MAC:        mac,
+				MACs:       []MachineMAC{{MAC: mac}},
+			},
+		},
+	}
+	s := &Server{Store: st, Boot: bootSrv}
+
+	body := libraryGet(t, s, "/events/machines/23")
+	if !strings.Contains(body, "Показано меню") {
+		t.Fatalf("shared-MAC machine page missing its own nearby menu event")
+	}
+	if strings.Contains(body, "/assets/windows-driver-wims/other/boot.wim") {
+		t.Fatalf("shared-MAC machine page leaked unrelated asset event from 2 hours earlier")
+	}
+}

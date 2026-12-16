@@ -127,8 +127,8 @@ func (s PostgresStore) DeleteMachineEvents(ctx context.Context, machineKey, lega
 	defer cancel()
 	if mac, ok := NormalizeMAC(legacyMAC); ok {
 		tag, err := s.Pool.Exec(ctx,
-			"DELETE FROM boot_events WHERE machine_key = $1 OR (machine_key = '' AND mac = $2)",
-			normKey, mac,
+			"DELETE FROM boot_events WHERE machine_key = $1 OR ((machine_key = '' OR machine_key = $3) AND mac = $2)",
+			normKey, mac, "mac:"+mac,
 		)
 		if err != nil {
 			return 0, err

@@ -249,22 +249,124 @@ try {
 } catch {}
 
 $batObj = $null
+$getBattery = {
+  $batXml = Join-Path $env:WINDIR 'Temp\omb-bat.xml'
+  try {
+    Remove-Item -LiteralPath $batXml -Force -EA 0
+    & powercfg.exe /batteryreport /xml /output $batXml 2>$null | Out-Null
+    if (Test-Path -LiteralPath $batXml) {
+      [xml]$bx = Get-Content -LiteralPath $batXml -Raw -EA 0
+      $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''
+      foreach ($b in @($bx.BatteryReport.Batteries.Battery)) {
+        if (-not $b) { continue }
+        [int64]$dv = 0; [int64]$fv = 0
+        if ([int64]::TryParse(([string]$b.DesignCapacity).Trim(), [ref]$dv) -and [int64]::TryParse(([string]$b.FullChargeCapacity).Trim(), [ref]$fv) -and $dv -gt 0 -and $fv -gt 0) {
+          $sumDes += $dv
+          $sumFul += $fv
+          [int]$cv = 0
+          if ([int]::TryParse(([string]$b.CycleCount).Trim(), [ref]$cv) -and $cv -gt $maxCyc) { $maxCyc = $cv }
+          if (-not $bName) {
+            $id = ([string]$b.Id).Trim()
+            $mk = ([string]$b.Manufacturer).Trim()
+            if ($id) { $bName = $id } elseif ($mk) { $bName = $mk }
+          }
+        }
+      }
+      if ($sumDes -gt 0 -and $sumFul -gt 0) {
+        $pct = [int][math]::Round(($sumFul * 100.0) / $sumDes)
+        if ($pct -gt 100) { $pct = 100 }
+        return @{
+          name        = $bName
+          design_mwh  = $sumDes
+          full_mwh    = $sumFul
+          health_pct  = $pct
+          cycle_count = $maxCyc
+        }
+      }
+    }
+  } catch {} finally {
+    Remove-Item -LiteralPath $batXml -Force -EA 0
+  }
+  try {
+    $bsdList = @(Get-WmiObject -Namespace 'root\wmi' -Class BatteryStaticData -EA 0)
+    if ($bsdList.Count -eq 0) { $bsdList = @(Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -EA 0) }
+    $bfcList = @(Get-WmiObject -Namespace 'root\wmi' -Class BatteryFullChargedCapacity -EA 0)
+    if ($bfcList.Count -eq 0) { $bfcList = @(Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -EA 0) }
+    $bccList = @(Get-WmiObject -Namespace 'root\wmi' -Class BatteryCycleCount -EA 0)
+    if ($bccList.Count -eq 0) { $bccList = @(Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryCycleCount -EA 0) }
+    $bfcMap = @{}
+    foreach ($x in $bfcList) {
+      if ($x -and $x.InstanceName) { $bfcMap[[string]$x.InstanceName] = $x }
+    }
+    $bccMap = @{}
+    foreach ($x in $bccList) {
+      if ($x -and $x.InstanceName) { $bccMap[[string]$x.InstanceName] = $x }
+    }
+    $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''
+    foreach ($sd in $bsdList) {
+      if (-not $sd) { continue }
+      $des = [int64]$sd.DesignedCapacity
+      if ($des -le 0) { continue }
+      $inst = [string]$sd.InstanceName
+      $fc = $null
+      if ($inst -and $bfcMap.ContainsKey($inst)) { $fc = $bfcMap[$inst] }
+      elseif ($bfcList.Count -eq 1) { $fc = $bfcList[0] }
+      if (-not $fc) { continue }
+      $ful = [int64]$fc.FullChargedCapacity
+      if ($ful -le 0) { continue }
+      $sumDes += $des
+      $sumFul += $ful
+      if (-not $bName -and $sd.DeviceName) { $bName = ([string]$sd.DeviceName).Trim() }
+      $cc = $null
+      if ($inst -and $bccMap.ContainsKey($inst)) { $cc = $bccMap[$inst] }
+      elseif ($bccList.Count -eq 1) { $cc = $bccList[0] }
+      if ($cc -and $cc.CycleCount -and [int]$cc.CycleCount -gt $maxCyc) { $maxCyc = [int]$cc.CycleCount }
+    }
+    if ($sumDes -gt 0 -and $sumFul -gt 0) {
+      $pct = [int][math]::Round(($sumFul * 100.0) / $sumDes)
+      if ($pct -gt 100) { $pct = 100 }
+      return @{
+        name        = $bName
+        design_mwh  = $sumDes
+        full_mwh    = $sumFul
+        health_pct  = $pct
+        cycle_count = $maxCyc
+      }
+    }
+  } catch {}
+  try {
+    $sumDes = [int64]0; $sumFul = [int64]0; $bName = ''
+    foreach ($wb in @(Get-CimInstance Win32_Battery -EA 0)) {
+      if (-not $wb) { continue }
+      $des = [int64]$wb.DesignCapacity
+      $ful = [int64]$wb.FullChargeCapacity
+      if ($des -gt 0 -and $ful -gt 0) {
+        $sumDes += $des
+        $sumFul += $ful
+        if (-not $bName -and $wb.Name) { $bName = ([string]$wb.Name).Trim() }
+      }
+    }
+    if ($sumDes -gt 0 -and $sumFul -gt 0) {
+      $pct = [int][math]::Round(($sumFul * 100.0) / $sumDes)
+      if ($pct -gt 100) { $pct = 100 }
+      return @{
+        name        = $bName
+        design_mwh  = $sumDes
+        full_mwh    = $sumFul
+        health_pct  = $pct
+        cycle_count = 0
+      }
+    }
+  } catch {}
+  return $null
+}
 try {
-  $bsd = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -EA 0 | Select-Object -First 1
-  $bfc = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -EA 0 | Select-Object -First 1
-  $bcc = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryCycleCount -EA 0 | Select-Object -First 1
-  if ($bsd -and $bfc -and [int64]$bsd.DesignedCapacity -gt 0 -and [int64]$bfc.FullChargedCapacity -gt 0) {
-    $des = [int64]$bsd.DesignedCapacity
-    $ful = [int64]$bfc.FullChargedCapacity
-    $pct = [int][math]::Round(($ful * 100.0) / $des)
-    if ($pct -gt 100) { $pct = 100 }
-    $cyc = if ($bcc -and $bcc.CycleCount) { [int]$bcc.CycleCount } else { 0 }
-    $batObj = @{
-      name        = ([string]$bsd.DeviceName).Trim()
-      design_mwh  = $des
-      full_mwh    = $ful
-      health_pct  = $pct
-      cycle_count = $cyc
+  $batObj = & $getBattery
+  if (-not $batObj) {
+    $wbPresent = @(Get-CimInstance Win32_Battery -EA 0)
+    if ($wbPresent.Count -gt 0) {
+      Start-Sleep -Seconds 3
+      $batObj = & $getBattery
     }
   }
 } catch {}
@@ -747,7 +849,12 @@ def collect_security():
     return None
 
 def collect_battery():
-    for bp in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+    sum_des, sum_ful, max_cyc, bname = 0, 0, 0, ""
+    for bp in sorted(glob.glob("/sys/class/power_supply/*")):
+        if read_text(os.path.join(bp, "type")) != "Battery":
+            continue
+        if read_text(os.path.join(bp, "scope")).lower() == "device":
+            continue
         des = read_text(os.path.join(bp, "energy_full_design"))
         ful = read_text(os.path.join(bp, "energy_full"))
         des_mwh = int(des) // 1000 if des.isdigit() else 0
@@ -760,11 +867,16 @@ def collect_battery():
                 des_mwh = (int(cd) * int(vn)) // 10**9
                 ful_mwh = (int(cf) * int(vn)) // 10**9
         if des_mwh > 0 and ful_mwh > 0:
-            pct = min(100, int(round(ful_mwh * 100.0 / des_mwh)))
+            sum_des += des_mwh
+            sum_ful += ful_mwh
             cyc_s = read_text(os.path.join(bp, "cycle_count"))
-            cyc = int(cyc_s) if cyc_s.isdigit() else 0
-            bname = read_text(os.path.join(bp, "model_name")) or os.path.basename(bp)
-            return {"name": bname, "design_mwh": des_mwh, "full_mwh": ful_mwh, "health_pct": pct, "cycle_count": cyc}
+            if cyc_s.isdigit() and int(cyc_s) > max_cyc:
+                max_cyc = int(cyc_s)
+            if not bname:
+                bname = read_text(os.path.join(bp, "model_name")) or os.path.basename(bp)
+    if sum_des > 0 and sum_ful > 0:
+        pct = min(100, int(round(sum_ful * 100.0 / sum_des)))
+        return {"name": bname, "design_mwh": sum_des, "full_mwh": sum_ful, "health_pct": pct, "cycle_count": max_cyc}
     return None
 
 def collect_nics():

@@ -73,11 +73,18 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 		`New-Object Text.UTF8Encoding($false, $true)`,
 		`OEMCP`,
 		`OEMCodePage`,
+		`powercfg.exe /batteryreport /xml /output $batXml`,
+		`omb-bat.xml`,
+		`Get-WmiObject -Namespace 'root\wmi' -Class BatteryStaticData`,
+		`Get-CimInstance Win32_Battery`,
 		"[Text.Encoding]::UTF8.GetBytes",
 	} {
 		if !strings.Contains(WindowsInstallReportScript, want) {
 			t.Fatalf("WindowsInstallReportScript missing %q", want)
 		}
+	}
+	if strings.Contains(WindowsInstallReportScript, "BatteryStaticData -EA 0 | Select-Object -First 1") {
+		t.Fatal("WindowsInstallReportScript must not truncate BatteryStaticData with Select-Object -First 1")
 	}
 	if strings.Contains(WindowsInstallReportScript, "Get-Content $df") {
 		t.Fatal("WindowsInstallReportScript must not read omb-drivers.log with ANSI-default Get-Content")
@@ -131,7 +138,7 @@ func TestInjectUbuntuInstallReportAddsSystemdUnit(t *testing.T) {
 		t.Fatalf("decode script: %v", err)
 	}
 	sh := string(decoded)
-	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "dmidecode", "lsblk", "lspci", "mem_info_vram_total", "nvidia-smi", "curl", "python3", "systemctl disable omb-install-report.service"} {
+	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "dmidecode", "lsblk", "lspci", "mem_info_vram_total", "nvidia-smi", "/sys/class/power_supply/*", `!= "Battery"`, `== "device"`, "curl", "python3", "systemctl disable omb-install-report.service"} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("ubuntu script missing %q:\n%s", want, sh)
 		}

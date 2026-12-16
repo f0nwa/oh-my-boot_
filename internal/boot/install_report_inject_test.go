@@ -77,6 +77,9 @@ func TestInjectWindowsInstallReportAlongsideUEFIBootOrder(t *testing.T) {
 		`omb-bat.xml`,
 		`Get-WmiObject -Namespace 'root\wmi' -Class BatteryStaticData`,
 		`Get-CimInstance Win32_Battery`,
+		`PartNumber`,
+		`SerialNumber`,
+		`"$bank / $dev"`,
 		"[Text.Encoding]::UTF8.GetBytes",
 	} {
 		if !strings.Contains(WindowsInstallReportScript, want) {
@@ -138,7 +141,7 @@ func TestInjectUbuntuInstallReportAddsSystemdUnit(t *testing.T) {
 		t.Fatalf("decode script: %v", err)
 	}
 	sh := string(decoded)
-	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "dmidecode", "lsblk", "lspci", "mem_info_vram_total", "nvidia-smi", "/sys/class/power_supply/*", `!= "Battery"`, `== "device"`, "curl", "python3", "systemctl disable omb-install-report.service"} {
+	for _, want := range []string{"http://10.30.0.10:8080/boot/install-report", "tok_ubu_12345678901234567890123456789012", "/sys/class/dmi/id/product_serial", `"serial"`, "dmidecode", "Part Number", "Serial Number", "lsblk", "lspci", "mem_info_vram_total", "nvidia-smi", "/sys/class/power_supply/*", `!= "Battery"`, `== "device"`, "curl", "python3", "systemctl disable omb-install-report.service"} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("ubuntu script missing %q:\n%s", want, sh)
 		}

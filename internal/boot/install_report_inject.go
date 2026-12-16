@@ -135,6 +135,8 @@ try {
   $sumBytes = [int64]0
   $ramType = ''
   $ramSpeed = 0
+  $rawMods = @()
+  $devCounts = @{}
   foreach ($m in @(Get-CimInstance Win32_PhysicalMemory -EA 0)) {
     $cap = [int64]$m.Capacity
     if ($cap -le 0) { continue }
@@ -148,17 +150,45 @@ try {
     $sp = 0
     if ($m.ConfiguredClockSpeed -gt 0) { $sp = [int]$m.ConfiguredClockSpeed }
     elseif ($m.Speed -gt 0) { $sp = [int]$m.Speed }
-    $slot = ([string]$m.DeviceLocator).Trim()
-    if (-not $slot) { $slot = ([string]$m.BankLabel).Trim() }
+    $dev = ([string]$m.DeviceLocator).Trim()
+    $bank = ([string]$m.BankLabel).Trim()
+    if ($dev) {
+      $dk = $dev.ToLowerInvariant()
+      $devCounts[$dk] = ([int]$devCounts[$dk]) + 1
+    }
     $maker = ([string]$m.Manufacturer).Trim()
+    $part = ([string]$m.PartNumber).Trim()
+    $ser = ([string]$m.SerialNumber).Trim()
     if (-not $ramType -and $mt) { $ramType = $mt }
     if (-not $ramSpeed -and $sp -gt 0) { $ramSpeed = $sp }
-    $mods += @{
-      slot           = $slot
+    $rawMods += @{
+      dev            = $dev
+      bank           = $bank
       capacity_bytes = $cap
       type           = $mt
       speed_mhz      = $sp
       manufacturer   = $maker
+      part_number    = $part
+      serial         = $ser
+    }
+  }
+  foreach ($rm in $rawMods) {
+    $dev = $rm.dev
+    $bank = $rm.bank
+    $slot = $dev
+    if ($dev -and $devCounts[$dev.ToLowerInvariant()] -gt 1 -and $bank -and $bank -ine $dev -and $dev.ToLowerInvariant().IndexOf($bank.ToLowerInvariant()) -lt 0) {
+      $slot = "$bank / $dev"
+    } elseif (-not $slot) {
+      $slot = $bank
+    }
+    $mods += @{
+      slot           = $slot
+      capacity_bytes = $rm.capacity_bytes
+      type           = $rm.type
+      speed_mhz      = $rm.speed_mhz
+      manufacturer   = $rm.manufacturer
+      part_number    = $rm.part_number
+      serial         = $rm.serial
     }
   }
   $totalBytes = $sumBytes
@@ -711,11 +741,31 @@ def collect_ram():
                 if m:
                     speed = int(m.group(1))
                     break
-            slot = kv.get("Locator") or kv.get("Bank Locator") or ""
+            dev = kv.get("Locator", "")
+            bank = kv.get("Bank Locator", "")
+            if bank.lower() in ("not specified", "unknown", "no dimm", "none"):
+                bank = ""
             maker = kv.get("Manufacturer", "")
             if maker.lower() in ("not specified", "unknown", "no dimm", "none", "manufacturer"):
                 maker = ""
-            modules.append({"slot": slot, "capacity_bytes": sz, "type": mtype, "speed_mhz": speed, "manufacturer": maker})
+            part = kv.get("Part Number", "")
+            if part.lower() in ("not specified", "unknown", "no dimm", "none", "part number", "[empty]"):
+                part = ""
+            ser = kv.get("Serial Number", "")
+            if ser.lower() in ("not specified", "unknown", "no dimm", "none", "serial number", "[empty]"):
+                ser = ""
+            modules.append({"_dev": dev, "_bank": bank, "slot": dev or bank, "capacity_bytes": sz, "type": mtype, "speed_mhz": speed, "manufacturer": maker, "part_number": part, "serial": ser})
+        dev_counts = {}
+        for m in modules:
+            dk = m["_dev"].lower()
+            if dk:
+                dev_counts[dk] = dev_counts.get(dk, 0) + 1
+        for m in modules:
+            dev, bank = m.pop("_dev"), m.pop("_bank")
+            if dev and dev_counts.get(dev.lower(), 0) > 1 and bank and bank.lower() != dev.lower() and bank.lower() not in dev.lower():
+                m["slot"] = bank + " / " + dev
+            else:
+                m["slot"] = dev or bank
     total = sum(m["capacity_bytes"] for m in modules)
     if total <= 0:
         try:

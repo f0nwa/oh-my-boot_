@@ -63,6 +63,8 @@ type rawInstallReportRAMModule struct {
 	Type          string `json:"type"`
 	SpeedMHz      int    `json:"speed_mhz"`
 	Manufacturer  string `json:"manufacturer"`
+	PartNumber    string `json:"part_number"`
+	Serial        string `json:"serial"`
 }
 
 type rawInstallReportRAM struct {
@@ -331,6 +333,23 @@ func normalizeNICMedia(raw string) string {
 	return ""
 }
 
+func cleanRAMModuleField(raw string, maxLen int) string {
+	v := cleanSMBIOSValue(sanitizeReportField(raw, maxLen))
+	if v == "" {
+		return ""
+	}
+	lower := strings.ToLower(v)
+	switch lower {
+	case "no dimm", "part number", "serial number", "manufacturer", "[empty]", "empty", "sernum", "partnum", "assettag":
+		return ""
+	}
+	// Reject placeholder strings made solely of zeros, F's, or spaces (e.g. "0000", "FFFFFFFF").
+	if strings.Trim(lower, "0 ") == "" || strings.Trim(lower, "f ") == "" {
+		return ""
+	}
+	return v
+}
+
 func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -398,10 +417,12 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 				break
 			}
 			capBytes := max(int64(0), m.CapacityBytes)
-			slot := sanitizeReportField(m.Slot, 48)
+			slot := sanitizeReportField(m.Slot, 64)
 			mtype := sanitizeReportField(m.Type, 24)
 			speed := max(0, min(m.SpeedMHz, 100000))
-			maker := cleanSMBIOSValue(sanitizeReportField(m.Manufacturer, 64))
+			maker := cleanRAMModuleField(m.Manufacturer, 64)
+			partNum := cleanRAMModuleField(m.PartNumber, 64)
+			serial := cleanRAMModuleField(m.Serial, 64)
 			if capBytes <= 0 && slot == "" && maker == "" {
 				continue
 			}
@@ -418,6 +439,8 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 				Type:          mtype,
 				SpeedMHz:      speed,
 				Manufacturer:  maker,
+				PartNumber:    partNum,
+				Serial:        serial,
 			})
 		}
 		if modSum > 0 && (ram.TotalBytes == 0 || modSum > ram.TotalBytes) {

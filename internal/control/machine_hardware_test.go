@@ -23,8 +23,8 @@ func sampleTestHardware() *boot.InstallReportHardware {
 			Type:       "DDR5",
 			SpeedMHz:   4800,
 			Modules: []boot.InstallReportRAMModule{
-				{Slot: "DIMM A1", CapacityBytes: 16 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung"},
-				{Slot: "DIMM B1", CapacityBytes: 16 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung"},
+				{Slot: "P0 CHANNEL A / DIMM 0", CapacityBytes: 16 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung", PartNumber: "M425R2GA3BB0-CQKOL", Serial: "1234ABCD"},
+				{Slot: "P0 CHANNEL B / DIMM 0", CapacityBytes: 16 << 30, Type: "DDR5", SpeedMHz: 4800, Manufacturer: "Samsung"},
 			},
 		},
 		Disks: []boot.InstallReportDisk{
@@ -90,7 +90,7 @@ func TestMachineHardwareSearchAndCSV(t *testing.T) {
 
 	// 1. Multi-token search on /machines finds by CPU, DDR, RAM, disk, GPU, BIOS, motherboard, OS, TPM, Secure Boot, battery, and NIC.
 	for _, q := range []string{
-		"i7-12700", "DDR5", "32 ГБ", "32 GB", "MZVL21T0HCLR", "RTX A2000", "NVMe Samsung",
+		"i7-12700", "DDR5", "32 ГБ", "32 GB", "M425R2GA3BB0-CQKOL", "1234ABCD", "MZVL21T0HCLR", "RTX A2000", "NVMe Samsung",
 		"N3XET55W", "21HM002CRT", "26100.2894", "TPM 2.0", "Secure Boot", "AX211", "aa:bb:cc:dd:ee:ff",
 	} {
 		list := buildMachineList([]MachineInfo{store.machines[mac]}, q, "last", nil, "", 0, 50)
@@ -124,7 +124,7 @@ func TestMachineHardwareSearchAndCSV(t *testing.T) {
 		"CPU;RAM;Накопители;Видеокарта",
 		"Intel Core i7-12700",
 		"32 ГБ DDR5",
-		"DIMM A1: 16 ГБ · 4800 МГц · Samsung",
+		"P0 CHANNEL A / DIMM 0: 16 ГБ · 4800 МГц · Samsung · M425R2GA3BB0-CQKOL · S/N 1234ABCD",
 		"Samsung MZVL21T0HCLR 1 ТБ NVMe SSD",
 		"NVIDIA RTX A2000 12GB (12 ГБ VRAM)",
 	} {
@@ -194,7 +194,8 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 		"12 яд. / 20 пот.",
 		"32 ГБ",
 		"DDR5",
-		"DIMM A1: 16 ГБ · 4800 МГц · Samsung",
+		"P0 CHANNEL A / DIMM 0: 16 ГБ · 4800 МГц · Samsung · M425R2GA3BB0-CQKOL · S/N 1234ABCD",
+		"P0 CHANNEL B / DIMM 0: 16 ГБ · 4800 МГц · Samsung",
 		"Samsung MZVL21T0HCLR",
 		"NVMe SSD",
 		"NVIDIA RTX A2000 12GB",

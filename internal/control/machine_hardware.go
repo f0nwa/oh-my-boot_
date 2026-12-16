@@ -101,6 +101,12 @@ func formatRAMModuleLabel(m boot.InstallReportRAMModule, lang string) string {
 	if m.Manufacturer != "" {
 		parts = append(parts, m.Manufacturer)
 	}
+	if m.PartNumber != "" {
+		parts = append(parts, m.PartNumber)
+	}
+	if m.Serial != "" {
+		parts = append(parts, "S/N "+m.Serial)
+	}
 	body := strings.Join(parts, " · ")
 	if m.Slot != "" && body != "" {
 		return m.Slot + ": " + body

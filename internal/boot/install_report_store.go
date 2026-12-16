@@ -62,6 +62,8 @@ type InstallReportRAMModule struct {
 	Type          string `json:"type,omitempty"`
 	SpeedMHz      int    `json:"speed_mhz,omitempty"`
 	Manufacturer  string `json:"manufacturer,omitempty"`
+	PartNumber    string `json:"part_number,omitempty"`
+	Serial        string `json:"serial,omitempty"`
 }
 
 // InstallReportRAM describes system memory collected on first OS boot.

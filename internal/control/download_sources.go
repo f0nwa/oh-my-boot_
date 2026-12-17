@@ -25,6 +25,8 @@ func applyCatalogStorageStatesToChoices(choices []bootProfileChoice, windows []W
 		switch choices[i].Kind {
 		case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
 			storageID = choices[i].UbuntuStorageID
+		case BootProfileMemtestISO:
+			storageID = choices[i].MemtestStorageID
 		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID = w.StorageID
@@ -65,6 +67,8 @@ func applyMaintenanceLocksToChoices(choices []bootProfileChoice, windows []Windo
 		switch choices[i].Kind {
 		case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
 			storageID, imgPath = choices[i].UbuntuStorageID, choices[i].UbuntuPath
+		case BootProfileMemtestISO:
+			storageID, imgPath = choices[i].MemtestStorageID, choices[i].MemtestPath
 		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID, imgPath = w.StorageID, w.Path
@@ -110,6 +114,12 @@ func (s *Server) downloadSourceChoices(ctx context.Context, shared []BootProfile
 		}
 		if (choice.Kind == BootProfileUbuntuISO || choice.Kind == BootProfileUbuntuBuiltin) && choice.UbuntuStorageID > 0 && choice.UbuntuPath != "" {
 			existing[fmt.Sprintf("%d:%s", choice.UbuntuStorageID, choice.UbuntuPath)] = true
+		}
+		if choice.Kind == BootProfileMemtestISO && choice.MemtestStorageID > 0 && choice.MemtestPath != "" {
+			existing[fmt.Sprintf("%d:%s", choice.MemtestStorageID, choice.MemtestPath)] = true
+			if name := names[imageAuthorKey(choice.MemtestStorageID, choice.MemtestPath)]; name != "" {
+				choice.Title = name
+			}
 		}
 		for _, w := range windows {
 			if w.ID == choice.WindowsProfileID && isISOBootKind(choice.Kind) {

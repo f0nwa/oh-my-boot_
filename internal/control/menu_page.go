@@ -398,7 +398,10 @@ func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) err
 	if err != nil {
 		return err
 	}
-	return s.stageMenuAutoinstalls(ctx, entries)
+	if err := s.stageMenuAutoinstalls(ctx, entries); err != nil {
+		return err
+	}
+	return s.stageMenuMemtests(ctx, entries)
 }
 
 // checkMenuVersion can be repeated by the worker without staging seeds twice.
@@ -626,6 +629,109 @@ func (s *Server) stageMenuAutoinstalls(ctx context.Context, entries []menuProfil
 	return nil
 }
 
+type memtestSourceReader interface {
+	MemtestSourceByBootProfile(context.Context, int64) (MemtestSourceRecord, error)
+}
+
+func (s *Server) activeSecureBootCertForSign(ctx context.Context) (*SecureBootCert, error) {
+	certStore, ok := s.Store.(interface {
+		ActiveSecureBootCert(context.Context) (*SecureBootCert, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return certStore.ActiveSecureBootCert(ctx)
+}
+
+func (s *Server) populateMemtestAssetDigests(ctx context.Context, sources *InstallationMenuSources) error {
+	reader, ok := s.Store.(memtestSourceReader)
+	if !ok {
+		return nil
+	}
+	var cert *SecureBootCert
+	certLoaded := false
+	for _, bp := range sources.BootProfiles {
+		if bp.Kind != BootProfileMemtestISO || bp.MemtestState != "ready" {
+			continue
+		}
+		if !certLoaded {
+			var err error
+			cert, err = s.activeSecureBootCertForSign(ctx)
+			if err != nil {
+				return fmt.Errorf("не удалось прочитать сертификат Secure Boot: %w", err)
+			}
+			certLoaded = true
+		}
+		rec, err := reader.MemtestSourceByBootProfile(ctx, bp.ID)
+		if err != nil {
+			return fmt.Errorf("Memtest86+ source %d is unavailable", bp.MemtestSourceID)
+		}
+		_, digest, _, err := PrepareMemtestAssetsForPublish(rec.BinaryData, cert, s.Secrets)
+		if err != nil {
+			return err
+		}
+		if sources.MemtestAssetDigests == nil {
+			sources.MemtestAssetDigests = map[int64]string{}
+		}
+		sources.MemtestAssetDigests[bp.ID] = digest
+	}
+	return nil
+}
+
+func (s *Server) stageMenuMemtests(ctx context.Context, entries []menuProfile) error {
+	staged := map[int64]bool{}
+	var cert *SecureBootCert
+	certLoaded := false
+	reader, canRead := s.Store.(memtestSourceReader)
+	for _, entry := range entries {
+		if entry.kind != BootProfileMemtestISO || entry.memtestSourceID <= 0 || staged[entry.memtestSourceID] {
+			continue
+		}
+		if s.Boot == nil {
+			return fmt.Errorf("Boot unavailable for Memtest86+")
+		}
+		if !canRead {
+			return fmt.Errorf("Memtest86+ store unavailable")
+		}
+		if !certLoaded {
+			var err error
+			cert, err = s.activeSecureBootCertForSign(ctx)
+			if err != nil {
+				return fmt.Errorf("не удалось прочитать сертификат Secure Boot: %w", err)
+			}
+			certLoaded = true
+		}
+		// Find boot_profile_id for this memtest source.
+		profiles, err := s.Store.BootProfiles(ctx)
+		if err != nil {
+			return err
+		}
+		var bootProfileID int64
+		for _, p := range profiles {
+			if p.Kind == BootProfileMemtestISO && p.MemtestSourceID == entry.memtestSourceID {
+				bootProfileID = p.ID
+				break
+			}
+		}
+		if bootProfileID <= 0 {
+			return fmt.Errorf("Memtest86+ source %d not found", entry.memtestSourceID)
+		}
+		rec, err := reader.MemtestSourceByBootProfile(ctx, bootProfileID)
+		if err != nil {
+			return fmt.Errorf("Memtest86+ source %d is unavailable", entry.memtestSourceID)
+		}
+		efiBytes, digest, _, err := PrepareMemtestAssetsForPublish(rec.BinaryData, cert, s.Secrets)
+		if err != nil {
+			return err
+		}
+		if _, err := s.Boot.StageMemtestAsset(ctx, rec.ID, digest, rec.BinaryData, efiBytes); err != nil {
+			return fmt.Errorf("Memtest86+ assets for %s could not be staged: %w", entry.id, err)
+		}
+		staged[entry.memtestSourceID] = true
+	}
+	return nil
+}
+
 const errMenuPublishing = draftError("Дождитесь завершения публикации меню")
 const menuWinPEPreparingMessage = "WinPE для «%s» ещё готовится. Дождитесь окончания сборки и повторите публикацию."
 
@@ -737,6 +843,9 @@ func (s *Server) menuPublicationFromDraft(ctx context.Context) (MenuVersion, Men
 	sources, err := s.installationMenuSources(ctx)
 	if err != nil {
 		return MenuVersion{}, MenuDraft{}, http.StatusServiceUnavailable, err
+	}
+	if err := s.populateMemtestAssetDigests(ctx, &sources); err != nil {
+		return MenuVersion{}, MenuDraft{}, http.StatusInternalServerError, fmt.Errorf("Меню не собрано: %w", err)
 	}
 	script, err := BuildMenuFromDraft(draft, s.BootBaseURL, profiles, answers, configs, sources)
 	if err != nil {

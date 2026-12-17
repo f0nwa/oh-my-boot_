@@ -488,6 +488,16 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		return retErr
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE memtest_sources
+		SET storage_id=$1
+		WHERE storage_id=$2 AND path=$3`,
+		job.TargetStorageID, job.SourceStorageID, job.Path); err != nil {
+		retErr := fmt.Errorf("не удалось обновить memtest_sources: %w", err)
+		c.markRebindFailed(ctx, jobID, retErr.Error())
+		return retErr
+	}
+
 	if hasTargetStat {
 		if _, err := tx.Exec(ctx, `
 			UPDATE windows_boot_images

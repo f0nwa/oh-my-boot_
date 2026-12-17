@@ -90,6 +90,8 @@ func inspectionLabel(kind string) (label, problem, arch string) {
 		return "WinPE · как есть", "", "x64"
 	case "ubuntu":
 		return "Ubuntu", "", "x64"
+	case "memtest":
+		return "Memtest86+", "", "x64"
 	case "unsupported":
 		return "Не поддерживается", "Поддерживаемая структура ISO не найдена", "—"
 	case "error":

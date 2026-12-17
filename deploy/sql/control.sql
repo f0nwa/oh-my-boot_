@@ -230,7 +230,7 @@ CREATE INDEX IF NOT EXISTS winpe_driver_configs_profile_idx ON winpe_driver_conf
 
 CREATE TABLE IF NOT EXISTS boot_profiles (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim','memtest_iso')),
  title TEXT NOT NULL CHECK (btrim(title) <> '')
 );
 CREATE UNIQUE INDEX IF NOT EXISTS boot_profiles_one_ubuntu_idx ON boot_profiles (kind) WHERE kind='ubuntu_builtin';
@@ -301,6 +301,24 @@ CREATE TABLE IF NOT EXISTS windows_installation_options (
  CHECK (answer_id IS NULL OR driver_config_id IS NULL)
 );
 
+CREATE TABLE IF NOT EXISTS memtest_sources (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ boot_profile_id BIGINT NOT NULL UNIQUE REFERENCES boot_profiles(id) ON DELETE RESTRICT,
+ storage_id BIGINT NOT NULL CHECK (storage_id > 0),
+ path TEXT NOT NULL CHECK (path <> ''),
+ bin_sha256 TEXT NOT NULL CHECK (bin_sha256 ~ '^[0-9a-f]{64}$'),
+ version TEXT NOT NULL DEFAULT '',
+ binary_data BYTEA NOT NULL CHECK (octet_length(binary_data) BETWEEN 32768 AND 2097152),
+ state TEXT NOT NULL CHECK (state IN ('ready','error')),
+ error TEXT NOT NULL DEFAULT '',
+ UNIQUE (storage_id, path, bin_sha256)
+);
+
+CREATE TABLE IF NOT EXISTS memtest_installation_options (
+ installation_id BIGINT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,
+ kernel_cmdline TEXT NOT NULL DEFAULT '' CHECK (octet_length(kernel_cmdline) <= 512)
+);
+
 CREATE TABLE IF NOT EXISTS menu_draft_items (
  position INT PRIMARY KEY CHECK (position >= 0),
  installation_id BIGINT NOT NULL UNIQUE REFERENCES installations(id) ON DELETE RESTRICT,
@@ -364,7 +382,7 @@ CREATE TABLE IF NOT EXISTS image_inspections (
  storage_root TEXT NOT NULL,
  size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
  modified_at TIMESTAMPTZ NOT NULL,
- kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','unsupported','error')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','memtest','unsupported','error')),
  version TEXT NOT NULL DEFAULT '',
  arch TEXT NOT NULL DEFAULT '',
  summary TEXT NOT NULL DEFAULT '',

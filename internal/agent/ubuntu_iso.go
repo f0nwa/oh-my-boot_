@@ -61,12 +61,13 @@ type UbuntuISOInspection struct {
 }
 
 type ISOInspection struct {
-	Kind    string              `json:"kind"`
-	Version string              `json:"version,omitempty"`
-	Arch    string              `json:"arch,omitempty"`
-	Summary string              `json:"summary,omitempty"`
-	WIMInfo WindowsWIMInfo      `json:"wim_info,omitempty"`
-	Ubuntu  UbuntuISOInspection `json:"ubuntu"`
+	Kind    string               `json:"kind"`
+	Version string               `json:"version,omitempty"`
+	Arch    string               `json:"arch,omitempty"`
+	Summary string               `json:"summary,omitempty"`
+	WIMInfo WindowsWIMInfo       `json:"wim_info,omitempty"`
+	Ubuntu  UbuntuISOInspection  `json:"ubuntu"`
+	Memtest MemtestISOInspection `json:"memtest,omitempty"`
 }
 
 func (m *UbuntuISOManager) Inspect(ctx context.Context, req WindowsISORequest) (UbuntuISOInspection, error) {
@@ -164,6 +165,19 @@ func (m *UbuntuISOManager) inspect(ctx context.Context, req WindowsISORequest, d
 			}
 			return result, nil
 		} else if !errors.Is(err, errUnsupportedISO) {
+			return result, err
+		}
+		if mt, err := inspectMountedMemtestISO(mountRoot); err == nil {
+			result.Kind = "memtest"
+			result.Arch = "x64"
+			result.Version = mt.Version
+			result.Summary = formatMemtestSummary(mt.Version)
+			result.Memtest = MemtestISOInspection{
+				SHA256: mt.SHA256,
+				Binary: mt.Binary,
+			}
+			return result, nil
+		} else if !isUnsupportedErr(err) {
 			return result, err
 		}
 	}

@@ -36,6 +36,7 @@ const (
 	InstallationFieldSoftwarePackage    = "software_package"
 	InstallationFieldAfterInstallServer = "after_install_server"
 	InstallationFieldAfterInstallClient = "after_install_client"
+	InstallationFieldKernelCmdline      = "kernel_cmdline"
 
 	installationHistoryPageLimit = 50
 )
@@ -71,6 +72,7 @@ type InstallationRevisionSnapshot struct {
 	AfterInstallServer string  `json:"after_install_server,omitempty"`
 	AfterInstallClient string  `json:"after_install_client,omitempty"`
 	SoftwarePackageIDs []int64 `json:"software_package_ids,omitempty"`
+	KernelCmdline      string  `json:"kernel_cmdline,omitempty"`
 }
 
 // InstallationRevision is a persisted version record for a single installation.
@@ -162,6 +164,7 @@ type installationSnapshot struct {
 	SoftwarePackages   []InstallationChangeValue
 	AfterInstallServer string
 	AfterInstallClient string
+	KernelCmdline      string
 	Raw                InstallationRevisionSnapshot
 }
 
@@ -354,6 +357,14 @@ func diffInstallationSnapshots(before, after installationSnapshot) []Installatio
 			New:   &InstallationChangeValue{Key: a.AfterInstallClient, Label: a.AfterInstallClient},
 		})
 	}
+	if b.KernelCmdline != a.KernelCmdline {
+		changes = append(changes, InstallationChange{
+			Field: InstallationFieldKernelCmdline,
+			Op:    InstallationChangeChanged,
+			Old:   &InstallationChangeValue{Key: b.KernelCmdline, Label: b.KernelCmdline},
+			New:   &InstallationChangeValue{Key: a.KernelCmdline, Label: a.KernelCmdline},
+		})
+	}
 	return changes
 }
 
@@ -371,6 +382,7 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		afterInstallClient string
 		osDriversMode      string
 		osDriverPackIDs    []int64
+		kernelCmdline      string
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT i.boot_profile_id, COALESCE(b.title, ''),
@@ -379,10 +391,12 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		       COALESCE(w.boot_image_id, 0), COALESCE(w.install_image_id, 0),
 		       COALESCE(i.autoinstall_id, 0),
 		       i.after_install_server, i.after_install_client,
-		       COALESCE(w.os_drivers_mode, ''), w.os_driver_pack_ids
+		       COALESCE(w.os_drivers_mode, ''), w.os_driver_pack_ids,
+		       COALESCE(mo.kernel_cmdline, '')
 		FROM installations i
 		LEFT JOIN boot_profiles b ON b.id = i.boot_profile_id
 		LEFT JOIN windows_installation_options w ON w.installation_id = i.id
+		LEFT JOIN memtest_installation_options mo ON mo.installation_id = i.id
 		WHERE i.id = $1`, installationID).Scan(
 		&bootProfileID, &bpTitle,
 		&title, &folder,
@@ -391,6 +405,7 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		&autoinstallID,
 		&afterInstallServer, &afterInstallClient,
 		&osDriversMode, &osDriverPackIDs,
+		&kernelCmdline,
 	)
 	if err != nil {
 		return installationSnapshot{}, err
@@ -407,6 +422,7 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		OSDriversMode:      osDriversMode,
 		AfterInstallServer: afterInstallServer,
 		AfterInstallClient: afterInstallClient,
+		KernelCmdline:      kernelCmdline,
 	}
 
 	if bootImageID > 0 {
@@ -559,6 +575,7 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		AfterInstallServer: afterInstallServer,
 		AfterInstallClient: afterInstallClient,
 		SoftwarePackageIDs: swIDs,
+		KernelCmdline:      kernelCmdline,
 	}
 
 	return normalizeSnapshot(snap), nil
@@ -883,6 +900,20 @@ func buildInstallationChangeView(lang string, ch InstallationChange) installatio
 		return installationChangeView{
 			Op:      InstallationChangeChanged,
 			Prefix:  translate(lang, "После установки (UEFI) изменено с"),
+			OldText: oldText,
+			NewText: newText,
+			Glue:    glue,
+		}
+	case InstallationFieldKernelCmdline:
+		if oldText == "" {
+			oldText = translate(lang, "по умолчанию")
+		}
+		if newText == "" {
+			newText = translate(lang, "по умолчанию")
+		}
+		return installationChangeView{
+			Op:      InstallationChangeChanged,
+			Prefix:  translate(lang, "Параметры запуска изменены с"),
 			OldText: oldText,
 			NewText: newText,
 			Glue:    glue,

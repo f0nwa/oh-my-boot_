@@ -320,6 +320,15 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 	for _, profile := range shared {
 		choice := bootProfileChoice{BootProfile: profile, State: "unavailable", Error: "Профиль загрузки недоступен"}
 		switch profile.Kind {
+		case BootProfileMemtestISO:
+			choice.Path = profile.MemtestPath
+			if profile.MemtestSourceID > 0 && profile.MemtestStorageID > 0 && profile.MemtestPath != "" && ubuntuSourceDigest.MatchString(profile.MemtestSHA256) {
+				if profile.MemtestState == "ready" {
+					choice.State, choice.Error = "ready", ""
+				} else {
+					choice.Error = "Образ Memtest86+ недоступен"
+				}
+			}
 		case BootProfileUbuntuISO:
 			choice.Path = profile.UbuntuPath
 			if profile.UbuntuSourceID > 0 && profile.UbuntuStorageID > 0 && profile.UbuntuPath != "" && ubuntuSourceDigest.MatchString(profile.UbuntuSHA256) {
@@ -457,7 +466,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}, "kernel_cmdline": {item.KernelCmdline}}
 				for _, pid := range item.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
 				}
@@ -522,6 +531,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 					"after_install_server": {src.AfterInstallServer},
 					"after_install_client": {src.AfterInstallClient},
 					"os_drivers_mode":      {src.OSDriversMode},
+					"kernel_cmdline":       {src.KernelCmdline},
 				}
 				for _, pid := range src.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
@@ -646,6 +656,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 				data.Form.Set("install_image_id", strconv.FormatInt(profile.InstallImageID, 10))
 			}
 		}
+	}
+	if cert, certErr := s.activeSecureBootCertForSign(r.Context()); certErr == nil && cert != nil && len(cert.CertDER) > 0 {
+		data.MemtestSecureBootActive = true
+		data.MemtestSecureBootSubject = cert.Subject
 	}
 	if selectedInstallImgID > 0 {
 		for _, img := range data.WindowsInstallOptions {
@@ -1076,8 +1090,13 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	kernelCmdline, err := ValidateMemtestCmdline(r.FormValue("kernel_cmdline"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs, KernelCmdline: kernelCmdline}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}

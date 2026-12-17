@@ -1272,9 +1272,10 @@
     var isBareWim = sourceMode === "wim" || kind === "windows_wim";
     var isCustomWim = sourceMode === "custom_winpe" || kind === "custom_winpe_wim";
     var isCustomWinPE = isCustomWim || kind === "custom_winpe_iso";
-    var windows = !isCustomWinPE && (kind === "windows_iso" || isBareWim);
-    var winpe = !isCustomWinPE && (windows || kind === "winpe_iso");
-    var isUbuntu = !isBareWim && !isCustomWinPE && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
+    var isMemtest = !isBareWim && !isCustomWinPE && kind === "memtest_iso";
+    var windows = !isCustomWinPE && !isMemtest && (kind === "windows_iso" || isBareWim);
+    var winpe = !isCustomWinPE && !isMemtest && (windows || kind === "winpe_iso");
+    var isUbuntu = !isBareWim && !isCustomWinPE && !isMemtest && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
 
     ["windows-drivers", "windows-answers"].forEach(function (id) {
       var group = document.getElementById(id);
@@ -1288,6 +1289,20 @@
     if (ubuntu) {
       ubuntu.hidden = !isUbuntu;
       ubuntu.disabled = !isUbuntu;
+    }
+    var memtestStep = document.getElementById("memtest-options-step");
+    if (memtestStep) {
+      memtestStep.hidden = !isMemtest;
+      memtestStep.disabled = !isMemtest;
+    }
+    ["summary-memtest-mode-label", "summary-memtest-mode", "summary-memtest-sb-label", "summary-memtest-sb", "summary-memtest-cmd-label", "summary-memtest-cmd", "summary-memtest-after-label", "summary-memtest-after"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !isMemtest;
+    });
+    if (isMemtest) {
+      var cmdInput = document.getElementById("i-kernel-cmdline");
+      var cmdVal = cmdInput ? cmdInput.value.trim() : "";
+      text("summary-memtest-cmd", cmdVal || (en ? "default" : "по умолчанию"));
     }
     ["summary-build-label", "summary-build"].forEach(function (id) {
       var el = document.getElementById(id);
@@ -1346,7 +1361,7 @@
     updateStepVisibility("windows-answers", "windows-answer-search");
     updateStepVisibility("ubuntu-autoinstall", "ubuntu-answer-search");
 
-    text("menu-step-no", windows ? "4" : winpe ? "3" : isUbuntu ? "3" : "2");
+    text("menu-step-no", windows ? "4" : winpe ? "3" : isUbuntu ? "3" : isMemtest ? "3" : "2");
     var answer = windows ? checked("answer_id") : null;
     var autoinstall = isUbuntu ? checked("autoinstall_id") : null;
 
@@ -1403,7 +1418,7 @@
 
     var aiStep = document.getElementById("after-install-step");
     if (aiStep) {
-      var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE;
+      var isServiceWinPE = kind === "winpe_iso" || isCustomWinPE || isMemtest;
       aiStep.hidden = isServiceWinPE;
       aiStep.disabled = isServiceWinPE;
       text("after-install-step-no", windows ? "7" : isUbuntu ? "5" : "3");
@@ -1567,15 +1582,40 @@
       return;
     }
     var moreBtn = e.target.closest("[data-step-more]");
-    if (!moreBtn) return;
-    e.preventDefault();
-    var stepKey = moreBtn.dataset.stepMore;
-    expandedSteps[stepKey] = !expandedSteps[stepKey];
-    update();
+    var moreBtn = e.target.closest("[data-step-more]");
+    if (moreBtn) {
+      e.preventDefault();
+      var stepKey = moreBtn.dataset.stepMore;
+      expandedSteps[stepKey] = !expandedSteps[stepKey];
+      update();
+      return;
+    }
+    var flagBtn = e.target.closest("[data-memtest-flag]");
+    if (flagBtn) {
+      e.preventDefault();
+      var cmdInput = document.getElementById("i-kernel-cmdline");
+      if (!cmdInput) return;
+      var flag = flagBtn.dataset.memtestFlag;
+      var tokens = cmdInput.value.trim().split(/\s+/).filter(Boolean);
+      var idx = tokens.indexOf(flag);
+      if (idx >= 0) tokens.splice(idx, 1); else tokens.push(flag);
+      cmdInput.value = tokens.join(" ");
+      update();
+    }
   });
 
-  form.addEventListener("change", update);
-  form.addEventListener("input", update);
+  function syncMemtestFlagButtons() {
+    var cmdInput = document.getElementById("i-kernel-cmdline");
+    if (!cmdInput) return;
+    var tokens = cmdInput.value.trim().split(/\s+/).filter(Boolean);
+    form.querySelectorAll("[data-memtest-flag]").forEach(function (btn) {
+      btn.classList.toggle("is-active", tokens.indexOf(btn.dataset.memtestFlag) >= 0);
+    });
+  }
+
+  form.addEventListener("change", function () { syncMemtestFlagButtons(); update(); });
+  form.addEventListener("input", function () { syncMemtestFlagButtons(); update(); });
+  syncMemtestFlagButtons();
   form.addEventListener("submit", function (e) {
     var titleValid = applyFieldValidation(title, titleError, false);
     var folderValid = applyFieldValidation(folder, folderError, true);

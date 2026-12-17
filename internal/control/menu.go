@@ -35,7 +35,7 @@ func safeMenuText(value string, max int) bool {
 		return false
 	}
 	for _, r := range value {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,!?:-_()", r) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,!?:-_()+", r) {
 			continue
 		}
 		return false

@@ -517,6 +517,10 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			notFound()
 			return
 		}
+		if (name == "memtest" || strings.HasPrefix(name, "memtest/")) && !validMemtestAsset(name) {
+			notFound()
+			return
+		}
 		private := privateWinPEScript(name) || validWindowsAnswerAsset(name) || autoinstall
 		if private {
 			if !publisher.Access().Allows(r.RemoteAddr) {
@@ -748,6 +752,12 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		cleanName := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
 		if name == "ubuntu-autoinstall" || strings.HasPrefix(name, "ubuntu-autoinstall/") || cleanName == "ubuntu-autoinstall" || strings.HasPrefix(cleanName, "ubuntu-autoinstall/") {
 			if !validUbuntuAutoinstallAsset(name) {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		if name == "memtest" || strings.HasPrefix(name, "memtest/") || cleanName == "memtest" || strings.HasPrefix(cleanName, "memtest/") {
+			if !validMemtestAsset(name) {
 				http.NotFound(w, r)
 				return
 			}

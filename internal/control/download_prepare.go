@@ -45,6 +45,12 @@ func (s *Server) prepareDownloadWithStage(requestCtx context.Context, item Insta
 				report("ubuntu_check")
 				return s.checkUbuntuReadiness(ctx)
 			}
+			if source.Kind == BootProfileMemtestISO {
+				if source.MemtestState != "ready" {
+					return fmt.Errorf("Образ Memtest86+ недоступен")
+				}
+				return nil
+			}
 			sourceID = source.WindowsProfileID
 		}
 	}

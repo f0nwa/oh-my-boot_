@@ -181,8 +181,9 @@ type InstallationMenuSources struct {
 	Installations []Installation
 	BootProfiles  []BootProfile
 	Autoinstalls  []UbuntuAutoinstallSummary
-	BootImages    []WindowsBootImage
-	InstallImages []WindowsInstallImage
+	BootImages          []WindowsBootImage
+	InstallImages       []WindowsInstallImage
+	MemtestAssetDigests map[int64]string
 }
 
 func findWindowsBootImage(list []WindowsBootImage, id int64) (WindowsBootImage, bool) {
@@ -317,6 +318,26 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 			}
 			var entry menuProfile
 			switch profile.Kind {
+			case BootProfileMemtestISO:
+				if profile.MemtestState != "ready" {
+					return menuProfile{}, "", fmt.Errorf("Memtest86+ source %d is not ready", profile.MemtestSourceID)
+				}
+				cmdline, err := ValidateMemtestCmdline(installation.KernelCmdline)
+				if err != nil {
+					return menuProfile{}, "", err
+				}
+				digest := profile.MemtestSHA256
+				if sources.MemtestAssetDigests != nil && sources.MemtestAssetDigests[profile.ID] != "" {
+					digest = sources.MemtestAssetDigests[profile.ID]
+				}
+				entry = menuProfile{
+					id:                 key,
+					kind:               BootProfileMemtestISO,
+					base:               base,
+					memtestSourceID:    profile.MemtestSourceID,
+					memtestAssetDigest: digest,
+					memtestCmdline:     cmdline,
+				}
 			case BootProfileUbuntuBuiltin, BootProfileUbuntuISO:
 				entry = menuProfile{id: key, kind: profile.Kind, base: base}
 				if profile.Kind == BootProfileUbuntuISO || profile.UbuntuSourceID > 0 {

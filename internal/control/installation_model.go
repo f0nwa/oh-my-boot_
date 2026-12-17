@@ -10,6 +10,7 @@ const (
 	BootProfileWindowsWIM     = "windows_wim"
 	BootProfileUbuntuBuiltin  = "ubuntu_builtin"
 	BootProfileUbuntuISO      = "ubuntu_iso"
+	BootProfileMemtestISO     = "memtest_iso"
 
 	AfterInstallInherit = "inherit"
 	AfterInstallOn      = "on"
@@ -32,6 +33,12 @@ type BootProfile struct {
 	UbuntuPath       string
 	UbuntuSHA256     string
 	UbuntuState      string
+	MemtestSourceID  int64
+	MemtestStorageID int64
+	MemtestPath      string
+	MemtestSHA256    string
+	MemtestVersion   string
+	MemtestState     string
 }
 
 // Installation is a persistent choice using one shared profile. Zero optional
@@ -53,6 +60,7 @@ type Installation struct {
 	AfterInstallClient string
 	OSDriversMode      string
 	OSDriverPackIDs    []int64
+	KernelCmdline      string
 }
 
 // InstallationComponents freezes the optional components of a published entry.
@@ -68,6 +76,7 @@ type InstallationComponents struct {
 	AutoinstallID   int64   `json:"autoinstall_id"`
 	OSDriversMode   string  `json:"os_drivers_mode,omitempty"`
 	OSDriverPackIDs []int64 `json:"os_driver_pack_ids,omitempty"`
+	KernelCmdline   string  `json:"kernel_cmdline,omitempty"`
 }
 
 func installationComponents(item Installation) *InstallationComponents {
@@ -89,6 +98,7 @@ func installationComponents(item Installation) *InstallationComponents {
 		AutoinstallID:   item.AutoinstallID,
 		OSDriversMode:   mode,
 		OSDriverPackIDs: packIDs,
+		KernelCmdline:   item.KernelCmdline,
 	}
 }
 func (c *InstallationComponents) apply(item Installation) Installation {
@@ -99,6 +109,7 @@ func (c *InstallationComponents) apply(item Installation) Installation {
 			item.OSDriversMode = c.OSDriversMode
 		}
 		item.OSDriverPackIDs = append([]int64(nil), c.OSDriverPackIDs...)
+		item.KernelCmdline = c.KernelCmdline
 	}
 	return item
 }
@@ -110,7 +121,8 @@ func sameInstallationComponents(a, b *InstallationComponents) bool {
 		a.DriverConfigID != b.DriverConfigID ||
 		a.BootImageID != b.BootImageID ||
 		a.InstallImageID != b.InstallImageID ||
-		a.AutoinstallID != b.AutoinstallID {
+		a.AutoinstallID != b.AutoinstallID ||
+		a.KernelCmdline != b.KernelCmdline {
 		return false
 	}
 	am, bm := a.OSDriversMode, b.OSDriversMode
@@ -245,6 +257,19 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 		}
 		if item.BootImageID > 0 && item.BootImageID != profile.BootImageID {
 			return fmt.Errorf("custom WinPE WIM installation requires matching boot_image_id")
+		}
+	case BootProfileMemtestISO:
+		if profile.MemtestSourceID <= 0 || profile.MemtestStorageID <= 0 || profile.MemtestPath == "" || !ubuntuSourceDigest.MatchString(profile.MemtestSHA256) {
+			return fmt.Errorf("Memtest86+ source identity is invalid")
+		}
+		if item.AutoinstallID != 0 || item.AnswerID != 0 || item.DriverConfigID != 0 || item.BootImageID != 0 || item.InstallImageID != 0 {
+			return fmt.Errorf("Memtest86+ does not support answers, drivers, or WIM options")
+		}
+		if item.OSDriversMode != "" && item.OSDriversMode != OSDriversModeOff {
+			return fmt.Errorf("Memtest86+ does not support OS drivers")
+		}
+		if _, err := ValidateMemtestCmdline(item.KernelCmdline); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unsupported boot profile kind %q", profile.Kind)

@@ -741,6 +741,24 @@ func (c *BootClient) CheckAutoinstall(ctx context.Context, id int64, digest stri
 	return info, err
 }
 
+// StageMemtestAsset sends a BIOS+UEFI Memtest86+ pair through Boot's private socket API.
+func (c *BootClient) StageMemtestAsset(ctx context.Context, sourceID int64, digest string, bin, efi []byte) (boot.MemtestAssetInfo, error) {
+	var info boot.MemtestAssetInfo
+	payload, err := json.Marshal(struct {
+		Bin []byte `json:"bin"`
+		EFI []byte `json:"efi"`
+	}{Bin: bin, EFI: efi})
+	if err != nil {
+		return info, err
+	}
+	if len(payload) > boot.MaxMemtestPutBody {
+		return info, fmt.Errorf("memtest payload too large")
+	}
+	path := "/memtest/" + strconv.FormatInt(sourceID, 10) + "/" + url.PathEscape(digest)
+	err = localCall(ctx, c.http, http.MethodPut, path, payload, &info)
+	return info, err
+}
+
 func (c *BootClient) Status(ctx context.Context) (BootStatus, error) {
 	var v BootStatus
 	err := localCall(ctx, c.http, "GET", "/status", nil, &v)

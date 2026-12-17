@@ -59,3 +59,10 @@ keywords: [конвейер, pxe, ipxe, dhcp, tftp, wimboot, casper, strelec, з
 1. На UEFI с Secure Boot iPXE передаёт управление подписанному Ubuntu `shim` (`ubuntu/bootx64.efi`), который запускает ядро `vmlinuz` и `initrd` из `/srv/omb/tftp/ubuntu-sources/`.
 2. `casper` скачивает ISO по HTTP в оперативную память клиента (для образа около 6,5 ГБ требуется более 4 ГБ ОЗУ).
 3. Если подключён сценарий Autoinstall, установщик получает пару NoCloud `user-data` и `meta-data` с `/assets/ubuntu-autoinstall/...` и выполняет автоматическую установку.
+
+### Диагностика памяти Memtest86+ (x64)
+
+1. Используется официальный 64-битный ISO с `memtest.org` (`mt86plus_*_x86_64.iso` или `mt86plus_*_x86_64.grub.iso`). При проверке ISO `omb-agent` один раз извлекает гибридный бинарник (~200 КБ), постоянное монтирование ISO не требуется.
+2. При публикации меню `omb-control` подписывает `memtest64.efi` активным сертификатом UEFI CA (если он настроен в [Система → Сертификаты](/certificates)) и выкладывает пару `memtest64.efi` / `memtest64.bin` в `/srv/omb/tftp/memtest/<id>/<digest>/`.
+3. В iPXE клиент автоматически выбирает `memtest64.efi` в UEFI или `memtest64.bin` в Legacy BIOS с опциональными параметрами командной строки (`cmdline`), заданными на загрузке. Пометка `local_boot` для Memtest86+ не выставляется — после перезагрузки машина снова попадёт в PXE-меню.
+4. Для запуска на виртуальных машинах (Proxmox/QEMU) при проблемах с опросом виртуального контроллера памяти или USB используйте fail-safe параметры запуска `nosmp nosm nomch keyboard=legacy` (для отладки графики UEFI доступен флаг `efidebug`).

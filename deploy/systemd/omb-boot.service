@@ -20,7 +20,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadOnlyPaths=/srv/omb/tftp -/var/lib/omb/windows-driver-configs -/var/lib/omb/software
-ReadWritePaths=/srv/omb/tftp/ubuntu-autoinstall
+ReadWritePaths=/srv/omb/tftp/ubuntu-autoinstall -/srv/omb/tftp/memtest
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]

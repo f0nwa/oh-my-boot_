@@ -379,7 +379,9 @@ type pageData struct {
 	Installations         []installationRow
 	PackageChoices        []packageChoice
 	BootProfileChoices    []bootProfileChoice
-	SelectedBootKind      string
+	SelectedBootKind         string
+	MemtestSecureBootActive  bool
+	MemtestSecureBootSubject string
 	EditInstallationID    int64
 	EditInstallation      *installationEditorActions
 	DuplicateFrom         *installationDuplicateSource

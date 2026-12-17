@@ -28,7 +28,7 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | `/var/lib/omb/deployment/` | Package deployment state: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` (`root:root 0755`) | `offline-deploy.sh` |
 | `/var/lib/omb/ubuntu-registry/` | Verified Ubuntu source registry (`root:root 0755`) | `omb-agent` |
 | `/var/lib/omb/update/` | Staging directory for web-triggered offline updates (`root:root 0700`) | `omb-update` |
-| `/srv/omb/tftp/` | TFTP and HTTP asset root (`root:root 0755`): `ipxeboot/` (incl. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/` | `omb-agent`, `omb-boot` |
+| `/srv/omb/tftp/` | TFTP and HTTP asset root (`root:root 0755`): `ipxeboot/` (incl. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/`, `memtest/` | `omb-agent`, `omb-boot` |
 | `/var/lib/omb/windows-driver-configs/` | WinPE configurations for Windows and Strelec (`root:omb-control 0750`). `omb-boot` serves `omb-setup.cmd` over HTTP on the PXE subnet | `omb-agent` |
 | `/mnt/omb-smb/<key>`, `/mnt/omb-nfs/<key>`, `/mnt/omb-local/<key>` | Mount points for network storages (`*-upload/<key>` for write access) and local host folders | `omb-agent` |
 | `/mnt/omb-iso/profiles/<id>` and `/mnt/omb-iso/profiles/os-drivers` | Read-only loopback mounts of Windows/Strelec ISOs (`omb-winiso@`) and RO bind-mount of OS drivers (`systemd`) for `[ombwinpe]` | `omb-winiso@`, `systemd` |

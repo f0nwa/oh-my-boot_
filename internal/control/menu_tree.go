@@ -26,6 +26,9 @@ type menuProfile struct {
 	autoinstallSHA256  string
 	ubuntuSourceID     int64
 	ubuntuSourceSHA256 string
+	memtestSourceID    int64
+	memtestAssetDigest string
+	memtestCmdline     string
 	windowsISOID       int64
 	bootImageID        int64
 	bootImageSource    string
@@ -533,6 +536,23 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			"initrd " + bootWIM + " boot.wim || goto " + profile.id + "_failed\n" +
 			"boot || goto " + profile.id + "_failed\n" +
 			":" + profile.id + "_failed\necho Windows boot failed\nsleep 5\ngoto local\n")
+		return
+	}
+	if profile.kind == BootProfileMemtestISO {
+		prefix := base + "/assets/memtest/" + fmt.Sprintf("%d/%s/", profile.memtestSourceID, profile.memtestAssetDigest)
+		args := ""
+		if profile.memtestCmdline != "" {
+			args = " " + profile.memtestCmdline
+		}
+		out.WriteString(":" + profile.id + "\n" + choiceReport +
+			"iseq ${platform} efi && goto " + profile.id + "_efi || goto " + profile.id + "_bios\n" +
+			":" + profile.id + "_efi\n" +
+			"kernel " + prefix + "memtest64.efi" + args + " || goto " + profile.id + "_failed\n" +
+			"boot || goto " + profile.id + "_failed\n" +
+			":" + profile.id + "_bios\n" +
+			"kernel " + prefix + "memtest64.bin" + args + " || goto " + profile.id + "_failed\n" +
+			"boot || goto " + profile.id + "_failed\n" +
+			":" + profile.id + "_failed\necho Memtest86+ boot failed\nsleep 5\ngoto local\n")
 		return
 	}
 	if profile.kind == BootProfileUbuntuBuiltin || profile.kind == BootProfileUbuntuISO {

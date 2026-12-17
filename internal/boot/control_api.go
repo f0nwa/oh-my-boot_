@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -83,6 +84,45 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 				status = http.StatusNotFound
 			}
 			http.Error(w, "autoinstall assets unavailable or invalid", status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(info)
+	})
+	mux.HandleFunc("/memtest/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", "PUT")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if assets == nil {
+			http.Error(w, "memtest assets unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/memtest/"), "/")
+		if len(parts) != 2 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) {
+			http.Error(w, "invalid memtest path", http.StatusBadRequest)
+			return
+		}
+		id, _ := strconv.ParseInt(parts[0], 10, 64)
+		body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxMemtestPutBody))
+		if readErr != nil {
+			http.Error(w, "memtest payload too large or unreadable", http.StatusRequestEntityTooLarge)
+			return
+		}
+		var payload struct {
+			Bin []byte `json:"bin"`
+			EFI []byte `json:"efi"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			http.Error(w, "invalid memtest payload", http.StatusBadRequest)
+			return
+		}
+		info, err := assets.StageMemtest(id, parts[1], payload.Bin, payload.EFI)
+		if err != nil {
+			log.Printf("stage memtest %d/%s: %v", id, parts[1], err)
+			http.Error(w, "memtest assets unavailable or invalid", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

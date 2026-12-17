@@ -32,6 +32,7 @@ func (s *Server) buildInstallationSnapshotFromData(ctx context.Context, raw Inst
 		OSDriversMode:      raw.OSDriversMode,
 		AfterInstallServer: raw.AfterInstallServer,
 		AfterInstallClient: raw.AfterInstallClient,
+		KernelCmdline:      raw.KernelCmdline,
 		Raw:                raw,
 	}
 	if raw.BootImageID > 0 {
@@ -248,6 +249,7 @@ func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang str
 		OSDriverPackIDs:    cur.OSDriverPackIDs,
 		AfterInstallServer: cur.AfterInstallServer,
 		AfterInstallClient: cur.AfterInstallClient,
+		KernelCmdline:      cur.KernelCmdline,
 		SoftwarePackageIDs: curSwIDs,
 	}
 	curSnap := s.buildInstallationSnapshotFromData(ctx, curRaw)
@@ -383,6 +385,7 @@ func (s *Server) installationRevisionRestore(w http.ResponseWriter, r *http.Requ
 		OSDriverPackIDs:    append([]int64(nil), snap.OSDriverPackIDs...),
 		AfterInstallServer: snap.AfterInstallServer,
 		AfterInstallClient: snap.AfterInstallClient,
+		KernelCmdline:      snap.KernelCmdline,
 	}
 	opts := InstallationSaveOptions{
 		Actor:               info.User,

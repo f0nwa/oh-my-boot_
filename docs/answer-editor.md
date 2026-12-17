@@ -39,6 +39,21 @@
 
 Из-за запуска `pe.cmd` через `<RunSynchronous>` графический мастер `setup.exe` не открывается, поэтому весь ход разметки (`DiskPart`) и применения образа (`DISM: Применение образа [ ... % ]`) отображается в консольном окне `cmd.exe` до первой перезагрузки; последующие этапы (`specialize`, OOBE) идут уже в обычном графическом интерфейсе Windows. Если нужна автоматическая разметка именно с графическим прогрессом `setup.exe`, секции `<DiskConfiguration>` и `<ImageInstall>` можно добавить вручную в готовый XML и загрузить его как внешний файл.
 
+## Этапы выполнения пост-скриптов Windows
+
+Скрипты с шага 11 («Скрипты») и из библиотеки `/scripts` встраиваются в секцию `<Extensions>` файла `autounattend.xml`. На этапе `specialize` скрипт `ExtractScript` распаковывает их в `C:\Windows\Setup\Scripts\unattend-01.ps1` (или `.cmd` / `.reg` / `.vbs`) и создаёт до четырёх обёрток, которые выполняют скрипты и пишут вывод в `*.log`:
+
+| Этап (`phase`) | Когда запускается | Учётная запись | Сколько раз | Обёртка и лог |
+| --- | --- | --- | --- | --- |
+| **При установке, от системы** (`System`) | `specialize` (`RunSynchronous`), до OOBE и создания пользователей | `NT AUTHORITY\SYSTEM` | 1 раз | `Specialize.ps1` → `C:\Windows\Setup\Scripts\Specialize.log` |
+| **В профиль по умолчанию** (`DefaultUser`) | `specialize`, с монтированием `C:\Users\Default\NTUSER.DAT` в `HKU\DefaultUser` (`.vbs` не поддерживается) | `NT AUTHORITY\SYSTEM` | 1 раз | `DefaultUser.ps1` → `C:\Windows\Setup\Scripts\DefaultUser.log` |
+| **При первом входе** (`FirstLogon`) | `oobeSystem` (`FirstLogonCommands`), первый вход после OOBE | Первый администратор (повышенные права) | 1 раз | `FirstLogon.ps1` → `C:\Windows\Setup\Scripts\FirstLogon.log` |
+| **При первом входе каждого пользователя** (`UserOnce`) | `HKU\DefaultUser\...\RunOnce\UnattendedSetup` при первом входе каждого нового пользователя | Сам пользователь (обычные права) | 1 раз на профиль | `UserOnce.ps1` → `%TEMP%\UserOnce.log` |
+
+- По умолчанию файлы пост-скриптов **не удаляются** из `C:\Windows\Setup\Scripts\` и доступны на чтение обычным пользователям.
+- В `FirstLogon.ps1` (если настроен автовход администратора и не включено `KeepSensitiveFiles`) автоматически удаляются только `C:\Windows\Panther\unattend.xml`, `C:\Windows\Panther\unattend-original.xml` и `C:\Windows\Setup\Scripts\Wifi.xml`. Без автовхода `unattend.xml` остаётся в `C:\Windows\Panther\`.
+- Для самоудаления одноразового `.ps1` с чувствительными данными (только в `System` или `FirstLogon`) добавьте в конец `Remove-Item -LiteralPath $PSCommandPath -Force` и не выводите секреты в `stdout`/`stderr`.
+
 ## Как открываются файлы
 
 - **Файл, сохранённый редактором,** хранит свои настройки внутри XML: элемент `<Editor xmlns="urn:omb:unattend-editor" version="1">` с JSON в CDATA (при скрытых паролях — в base64). Windows Setup элементы чужого пространства имён пропускает. Такой файл открывается точно. Если его потом правили руками, редактор предупредит: при сохранении ручные правки пропадут.

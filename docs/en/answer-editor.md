@@ -39,6 +39,21 @@ The editor (`internal/unattend`, a Go port of `cschneegans/unattend-generator`) 
 
 Because `pe.cmd` runs via `<RunSynchronous>`, the `setup.exe` GUI wizard is bypassed and all partitioning (`DiskPart`) and image application (`DISM`) progress is shown in the `cmd.exe` console until the first reboot; subsequent passes (`specialize`, OOBE) run in the standard Windows GUI. If you specifically need unattended partitioning with the `setup.exe` GUI progress screen, add `<DiskConfiguration>` and `<ImageInstall>` manually to the XML and upload it as an external file.
 
+## Windows post-script execution phases
+
+Scripts from step 11 (“Scripts”) and the `/scripts` library are embedded in the `<Extensions>` section of `autounattend.xml`. During the `specialize` pass, `ExtractScript` unpacks them to `C:\Windows\Setup\Scripts\unattend-01.ps1` (or `.cmd` / `.reg` / `.vbs`) and generates up to four wrapper scripts that execute your files and capture output to `*.log`:
+
+| Phase (`phase`) | When it runs | Account | Frequency | Wrapper and log |
+| --- | --- | --- | --- | --- |
+| **During setup, as the system** (`System`) | `specialize` (`RunSynchronous`), before OOBE and user creation | `NT AUTHORITY\SYSTEM` | Once | `Specialize.ps1` → `C:\Windows\Setup\Scripts\Specialize.log` |
+| **Default user profile** (`DefaultUser`) | `specialize`, with `C:\Users\Default\NTUSER.DAT` mounted at `HKU\DefaultUser` (`.vbs` is unsupported) | `NT AUTHORITY\SYSTEM` | Once | `DefaultUser.ps1` → `C:\Windows\Setup\Scripts\DefaultUser.log` |
+| **On first sign-in** (`FirstLogon`) | `oobeSystem` (`FirstLogonCommands`), first sign-in after OOBE | First administrator (elevated) | Once | `FirstLogon.ps1` → `C:\Windows\Setup\Scripts\FirstLogon.log` |
+| **On first sign-in of each user** (`UserOnce`) | `HKU\DefaultUser\...\RunOnce\UnattendedSetup` on each new user’s first sign-in | That user (standard privileges) | Once per profile | `UserOnce.ps1` → `%TEMP%\UserOnce.log` |
+
+- By default, post-script files are **not deleted** from `C:\Windows\Setup\Scripts\` and remain readable by standard users.
+- In `FirstLogon.ps1` (when administrator auto-logon is enabled and `KeepSensitiveFiles` is off), only `C:\Windows\Panther\unattend.xml`, `C:\Windows\Panther\unattend-original.xml`, and `C:\Windows\Setup\Scripts\Wifi.xml` are removed automatically. Without auto-logon, `unattend.xml` stays in `C:\Windows\Panther\`.
+- To make a one-shot `.ps1` script with sensitive data delete itself (`System` or `FirstLogon` only), append `Remove-Item -LiteralPath $PSCommandPath -Force` at the end and do not print secrets to `stdout`/`stderr`.
+
 ## How files open
 
 - **A file saved by the editor** keeps its settings inside the XML: an `<Editor xmlns="urn:omb:unattend-editor" version="1">` element with JSON in CDATA (base64 when passwords are obscured). Windows Setup skips elements of foreign namespaces. Such a file opens exactly. If it was edited by hand since, the editor warns that saving drops the manual edits.

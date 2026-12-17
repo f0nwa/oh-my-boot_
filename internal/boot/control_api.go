@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -120,6 +121,7 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		}
 		info, err := assets.StageMemtest(id, parts[1], payload.Bin, payload.EFI)
 		if err != nil {
+			log.Printf("stage memtest %d/%s: %v", id, parts[1], err)
 			http.Error(w, "memtest assets unavailable or invalid", http.StatusBadRequest)
 			return
 		}

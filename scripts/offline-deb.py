@@ -532,6 +532,9 @@ case "$1" in
                 fi
             fi
         fi
+        if [ -d /srv/omb/tftp ] && id omb-boot >/dev/null 2>&1; then
+            install -d -m 0755 -o omb-boot -g omb-control /srv/omb/tftp/memtest 2>/dev/null || true
+        fi
         ;;
 esac
 exit 0

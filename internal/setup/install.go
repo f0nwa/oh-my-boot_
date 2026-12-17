@@ -480,6 +480,9 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 	if err := in.ensureDir("/srv/omb/tftp/ubuntu-autoinstall", 0o750, "omb-boot", "omb-control"); err != nil {
 		return err
 	}
+	if err := in.ensureDir("/srv/omb/tftp/memtest", 0o755, "omb-boot", "omb-control"); err != nil {
+		return err
+	}
 	if err := copyFile(in.resolve("/usr/share/omb/assets/wimboot"), in.resolve("/srv/omb/tftp/windows/wimboot"), 0o644); err != nil {
 		return fmt.Errorf("install wimboot: %w", err)
 	}

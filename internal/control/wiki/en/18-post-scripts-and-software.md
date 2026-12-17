@@ -4,7 +4,7 @@ section: os-scenarios
 order: 50
 title: Post-Scripts and Software Repository
 summary: Shared post-install script library for Windows and Ubuntu (/scripts) and centralized post-install software & file deployment (/software).
-keywords: [post-scripts, scripts, software, packages, active setup, xdg, autostart, deployment, files]
+keywords: [post-scripts, scripts, software, packages, active setup, xdg, autostart, deployment, files, specialize, firstlogon, useronce, defaultuser, system, runonce]
 ---
 
 OMB separates two post-install automation mechanisms: **Post-scripts** (`/scripts`) for reusable code embedded in answer files, and **Software & files** (`/software`) for delivering installers, archives, and configuration files over HTTP after the first OS boot.
@@ -16,6 +16,28 @@ OMB separates two post-install automation mechanisms: **Post-scripts** (`/script
 1. **Create a script:** click “+ New script” on `/scripts`, choose the platform (**Windows** or **Ubuntu**), set a title, stage/type, and edit the code in the fullscreen **CodeMirror 6** editor.
 2. **Insert into an answer file:** in the Windows editor (step 11 “Scripts”) or Ubuntu editor (“Post-install script” section), click **“+ From post-scripts”** and pick an entry. Conversely, save any script from an answer file to the shared library with **“To post-scripts”**.
 3. **Controlled updates:** when you edit a script on `/scripts`, an **“Updates available”** indicator appears (with a matching toolbar filter). Click **“Update in answer files”**: OMB lists every linked answer file and leaves files with local edits unchecked by default so custom tweaks are not overwritten. Republish the menu draft after updating answer files.
+
+### Windows post-script execution phases
+
+All Windows scripts in an answer file are embedded in the `<Extensions>` section of `autounattend.xml`. During the `specialize` pass, the built-in `ExtractScript` unpacks them to `C:\Windows\Setup\Scripts\unattend-01.ps1` (or `.cmd` / `.reg` / `.vbs`) and generates up to four wrapper scripts that run your files and redirect all output (`stdout`/`stderr`) to `*.log` files.
+
+| Phase in UI (`phase`) | When it runs | Security context | Frequency | Wrapper and log |
+| --- | --- | --- | --- | --- |
+| **During setup, as the system** (`System`) | `specialize` pass (`Microsoft-Windows-Deployment / RunSynchronous`), before OOBE and user creation | `NT AUTHORITY\SYSTEM` | Once during setup | `C:\Windows\Setup\Scripts\Specialize.ps1` → `Specialize.log` |
+| **Default user profile** (`DefaultUser`) | `specialize` pass, right after `System`; mounts `C:\Users\Default\NTUSER.DAT` at `HKU\DefaultUser` around execution | `NT AUTHORITY\SYSTEM` | Once during setup | `C:\Windows\Setup\Scripts\DefaultUser.ps1` → `DefaultUser.log` |
+| **On first sign-in** (`FirstLogon`) | `oobeSystem` pass (`FirstLogonCommands`), on the first sign-in after OOBE | First signed-in administrator (elevated) | Once per OS install | `C:\Windows\Setup\Scripts\FirstLogon.ps1` → `FirstLogon.log` |
+| **On first sign-in of each user** (`UserOnce`) | Via `HKU\DefaultUser\...\RunOnce\UnattendedSetup` when each new user signs in for the first time | That user’s own account (standard privileges, no UAC elevation) | Once per new user profile | `C:\Windows\Setup\Scripts\UserOnce.ps1` → `%TEMP%\UserOnce.log` |
+
+- **`System`** fits machine-wide configuration (`HKLM`, services, networking, certificates, policies). No desktop or user profiles exist yet (`HKCU` points to the `SYSTEM` profile).
+- **`DefaultUser`** writes registry settings inherited by every future user — target **`HKU\DefaultUser\...`** (`Registry::HKU\DefaultUser\...` in PowerShell), not `HKCU`. `.vbs` scripts are not supported in this phase.
+- **`FirstLogon`** fits tasks that require a fully booted Windows session, networking, and an interactive administrator desktop.
+- **`UserOnce`** fits per-user customization (`HKCU`, desktop shortcuts, app settings). After execution, Windows deletes the `RunOnce` entry from that user’s hive only; the entry in `Default` stays for subsequent users.
+
+### File retention, cleanup, and secrets
+
+- By default, **none of the `autounattend.xml` post-scripts are deleted from disk** after execution — `unattend-*.ps1` and the wrapper scripts remain in `C:\Windows\Setup\Scripts\` together with their `*.log` files and are readable by standard users.
+- When administrator auto-logon is configured and **Keep sensitive files** (`KeepSensitiveFiles`) is disabled, `FirstLogon.ps1` automatically deletes only `C:\Windows\Panther\unattend.xml`, `C:\Windows\Panther\unattend-original.xml`, and `C:\Windows\Setup\Scripts\Wifi.xml`. Without auto-logon, `unattend.xml` (which embeds the raw text of all post-scripts) remains in `C:\Windows\Panther\`.
+- If a one-shot script (`System` or `FirstLogon`) contains sensitive values, append `Remove-Item -LiteralPath $PSCommandPath -Force` at the end so it deletes itself after running, and avoid printing secrets to stdout/stderr (they are captured in `Specialize.log` / `FirstLogon.log`). Do not use self-deletion in `UserOnce`: standard users lack write permissions to `C:\Windows\Setup\Scripts\`, and the file must stay for future users.
 
 ## Software & files repository (`/software`)
 
@@ -34,7 +56,7 @@ OMB separates two post-install automation mechanisms: **Post-scripts** (`/script
 | --- | --- |
 | **Mode** | `copy` (copy files to the target directory only), `install` (download to a temporary folder, run the command, then clean up), `copy_and_install` (copy to the target directory and run the command). |
 | **`system` context** | Runs once immediately on first OS boot as `SYSTEM` (Windows) or `root` (Ubuntu) inside the `OMBReport` task. |
-| **`user` context** | Runs in the user session at sign-in: via **Active Setup** (or `RunOnce`) on Windows, or **XDG autostart** on Ubuntu. The **“First user only” (`first_user_only`)** option restricts execution to the first user sign-in. |
+| **`user` context** | Runs in the user session at sign-in: via **Active Setup** (or `HKLM\...\RunOnce`) on Windows, or **XDG autostart** on Ubuntu. The **“First user only” (`first_user_only`)** option restricts execution to the first user sign-in and automatically removes the temporary runner script (`omb-run.ps1`) and package staging folder afterward. |
 
 ### Attaching to a boot entry and checking results
 

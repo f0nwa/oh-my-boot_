@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"strings"
 	"testing"
 
@@ -169,6 +170,21 @@ func TestPrepareMemtestAssetsForPublishSigned(t *testing.T) {
 	sigs, err := secureboot.VerifyPESignatures(efi)
 	if err != nil || len(sigs) == 0 {
 		t.Fatalf("VerifyPESignatures failed: sigs=%d err=%v", len(sigs), err)
+	}
+	if realPath := os.Getenv("OMB_TEST_REAL_MEMTEST"); realPath != "" {
+		realBin, rerr := os.ReadFile(realPath)
+		if rerr != nil {
+			t.Fatalf("read real memtest: %v", rerr)
+		}
+		realEFI, realDigest, realSigned, serr := PrepareMemtestAssetsForPublish(realBin, cert, box)
+		if serr != nil || !realSigned || len(realDigest) != 64 {
+			t.Fatalf("real PrepareMemtestAssetsForPublish failed: signed=%v err=%v", realSigned, serr)
+		}
+		realSigs, verr := secureboot.VerifyPESignatures(realEFI)
+		if verr != nil || len(realSigs) == 0 {
+			t.Fatalf("real VerifyPESignatures failed: sigs=%d err=%v", len(realSigs), verr)
+		}
+		t.Logf("real memtest signed OK: %d -> %d bytes, sigs=%d, subject=%s", len(realBin), len(realEFI), len(realSigs), realSigs[0].Subject)
 	}
 }
 

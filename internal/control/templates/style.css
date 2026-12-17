@@ -657,6 +657,7 @@ button[disabled]{opacity:.45;cursor:default}
 .hw-status-bad{color:var(--bad)}
 .hw-status-muted{color:var(--text-2)}
 .machine-table .col-status{width:24px;min-width:24px;max-width:24px;text-align:center;padding-left:8px;padding-right:0;vertical-align:middle}
+.machine-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px}
 .machine-attn-dot{display:block;width:8px;height:8px;margin:0 auto;vertical-align:middle;cursor:help}
 .attn-banner{background:var(--draft-bg);border:1px solid var(--draft-line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
 .attn-banner-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}

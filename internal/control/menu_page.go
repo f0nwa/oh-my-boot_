@@ -633,14 +633,22 @@ type memtestSourceReader interface {
 	MemtestSourceByBootProfile(context.Context, int64) (MemtestSourceRecord, error)
 }
 
+type activeSecureBootCertStore interface {
+	ActiveSecureBootCert(context.Context) (SecureBootCert, bool, error)
+}
+
+var _ activeSecureBootCertStore = Store{}
+
 func (s *Server) activeSecureBootCertForSign(ctx context.Context) (*SecureBootCert, error) {
-	certStore, ok := s.Store.(interface {
-		ActiveSecureBootCert(context.Context) (*SecureBootCert, error)
-	})
+	certStore, ok := s.Store.(activeSecureBootCertStore)
 	if !ok {
 		return nil, nil
 	}
-	return certStore.ActiveSecureBootCert(ctx)
+	cert, found, err := certStore.ActiveSecureBootCert(ctx)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &cert, nil
 }
 
 func (s *Server) populateMemtestAssetDigests(ctx context.Context, sources *InstallationMenuSources) error {

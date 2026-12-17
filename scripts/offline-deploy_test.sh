@@ -691,4 +691,37 @@ test "$(compute_update_scope "$work/old-boot" "$work/new-with-updater" "$work/no
     fi
 )
 
+# 20. ensure_data_bind_dir restores 2770 on iso (fixing 2755 regression) and 0750 on drivers/uefica-usb,
+#     and migrate_var_lib_omb_layout must never chmod data-dir bind targets to 0755.
+(
+    if grep -Fq 'install -d -m 0755 "$tgt"' "$repo/scripts/offline-deploy.sh"; then
+        echo 'migrate_var_lib_omb_layout still runs install -d -m 0755 on data-dir mount targets!' >&2
+        exit 1
+    fi
+    iso_dir="$work/data-bind-iso"
+    drv_dir="$work/data-bind-drivers"
+    usb_dir="$work/data-bind-usb"
+    mkdir -p "$iso_dir" "$drv_dir" "$usb_dir"
+    chmod 2755 "$iso_dir"
+    chmod 0755 "$drv_dir" "$usb_dir"
+
+    chown_calls="$work/data-bind-chown"
+    : > "$chown_calls"
+    chown() { printf '%s\n' "$*" >> "$chown_calls"; return 0; }
+
+    ensure_data_bind_dir iso "$iso_dir"
+    ensure_data_bind_dir drivers "$drv_dir"
+    ensure_data_bind_dir uefica-usb "$usb_dir"
+
+    iso_mode=$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o7777))' "$iso_dir")
+    drv_mode=$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o7777))' "$drv_dir")
+    usb_mode=$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o7777))' "$usb_dir")
+    test "$iso_mode" = '0o2770'
+    test "$drv_mode" = '0o750'
+    test "$usb_mode" = '0o750'
+    grep -Fq "root:omb-images $iso_dir" "$chown_calls"
+    grep -Fq "root:omb-control $drv_dir" "$chown_calls"
+    grep -Fq "root:omb-control $usb_dir" "$chown_calls"
+)
+
 echo 'All offline-deploy unit tests passed.'

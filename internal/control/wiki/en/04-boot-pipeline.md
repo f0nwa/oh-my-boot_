@@ -59,3 +59,10 @@ Follows the same `wimboot` flow, booting the chosen WinPE 11 or WinPE 10 edition
 1. On UEFI with Secure Boot, iPXE chains to the signed Ubuntu `shim` (`ubuntu/bootx64.efi`), which boots `vmlinuz` and `initrd` from `/srv/omb/tftp/ubuntu-sources/`.
 2. `casper` downloads the ISO over HTTP into client RAM (an image around 6.5 GB requires more than 4 GB of RAM).
 3. If an Autoinstall scenario is attached, the installer fetches the NoCloud `user-data` and `meta-data` pair from `/assets/ubuntu-autoinstall/...` and runs unattended installation.
+
+### Memtest86+ memory diagnostics (x64)
+
+1. Uses an official 64-bit ISO from `memtest.org` (`mt86plus_*_x86_64.iso` or `mt86plus_*_x86_64.grub.iso`). During ISO inspection `omb-agent` extracts the ~200 KB hybrid binary once; no persistent ISO mount is kept.
+2. When publishing the menu, `omb-control` signs `memtest64.efi` with the active UEFI CA certificate (if configured under [System → Certificates](/certificates)) and stages both `memtest64.efi` and `memtest64.bin` under `/srv/omb/tftp/memtest/<id>/<digest>/`.
+3. In iPXE, clients automatically load `memtest64.efi` on UEFI or `memtest64.bin` on Legacy BIOS with any optional `cmdline` arguments configured on the boot entry. `local_boot` is never set for Memtest86+, so the machine returns to the PXE menu on reboot.
+4. On virtual machines (Proxmox/QEMU), if virtual memory-controller or USB probing stops the VM, set fail-safe boot parameters `nosmp nosm nomch keyboard=legacy` (and `efidebug` to trace UEFI GOP initialization).

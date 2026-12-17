@@ -12,7 +12,7 @@ oh my boot_ (OMB) is a self-contained network boot and operating system deployme
 ## What OMB does
 
 - **Network boot:** serves an iPXE menu over Full DHCP or Proxy DHCP (`dnsmasq`) and HTTP (`omb-boot`), supporting UEFI network driver selection (`ipxe.efi` or `snponly.efi`) globally, by MAC prefix, and per machine.
-- **OS installation and maintenance:** deploys Windows 10 and 11 via WinPE with `autounattend.xml` answer files, WinPE and OS driver injection, a reusable post-scripts library (`/scripts`), and centralized software deployment (`/software`), boots the Strelec service image (`SSTR`) or custom WinPE, and installs Ubuntu Desktop with NoCloud Autoinstall.
+- **OS installation and maintenance:** deploys Windows 10 and 11 via WinPE with `autounattend.xml` answer files, WinPE and OS driver injection, a reusable post-scripts library (`/scripts`), and centralized software deployment (`/software`), boots the Strelec service image (`SSTR`), custom WinPE, and Memtest86+ memory diagnostics (x64, BIOS + UEFI), and installs Ubuntu Desktop with NoCloud Autoinstall.
 - **Library management.** OMB indexes ISO, WIM, and ESD files on local and network storage. Add ISOs from your computer, from a URL, or over SMB `[iso]` and SFTP. [Storage and image uploads](/wiki/storages-and-file-server).
 - **Control and security:** enforces role-based access, supports local passwords with expiration policies and 2FA (TOTP), external sign-in via Active Directory (LDAP) and Keycloak (OIDC), and keeps a machine inventory, event logs, and an audit trail.
 

@@ -636,6 +636,8 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	imgNames, _ := s.imageNames(r.Context())
 	lang := requestLang(r)
+	data.WindowsBootOptions = []bootWIMOption{}
+	data.WindowsInstallOptions = []installWIMOption{}
 	for _, img := range sources.BootImages {
 		if img.State == "ready" || (selectedBootImgID > 0 && img.ID == selectedBootImgID) {
 			enriched := enrichISOBootImageWIMInfo(img, profiles)
@@ -690,6 +692,8 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 				}
 			} else if data.EditInstallationID > 0 {
 				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.EditInstallationID)
+			} else if data.DuplicateFrom != nil && data.DuplicateFrom.ID > 0 {
+				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.DuplicateFrom.ID)
 			}
 			for _, pid := range selIDs {
 				if p, ok := byID[pid]; ok {

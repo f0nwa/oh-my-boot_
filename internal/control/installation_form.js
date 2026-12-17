@@ -109,7 +109,12 @@
   function text(id, value) { var el = document.getElementById(id); if (el) el.textContent = value; }
   function parseJSON(str, fallback) {
     if (!str) return fallback;
-    try { return JSON.parse(str); } catch (_) { return fallback; }
+    try {
+      var val = JSON.parse(str);
+      return val === null || val === undefined ? fallback : val;
+    } catch (_) {
+      return fallback;
+    }
   }
   function containsFold(list, val) {
     var want = (val || "").trim().toLowerCase();
@@ -340,8 +345,10 @@
   var instInput = document.getElementById("install-image-input");
   var isoSection = document.getElementById("iso-source-section");
   var wimRadiosWrap = document.getElementById("wim-profile-radios");
-  var bootCatalog = wimPanel ? parseJSON(wimPanel.dataset.bootImages, []) : [];
-  var installCatalog = wimPanel ? parseJSON(wimPanel.dataset.installImages, []) : [];
+  var bootCatalogRaw = wimPanel ? parseJSON(wimPanel.dataset.bootImages, []) : [];
+  var installCatalogRaw = wimPanel ? parseJSON(wimPanel.dataset.installImages, []) : [];
+  var bootCatalog = Array.isArray(bootCatalogRaw) ? bootCatalogRaw : [];
+  var installCatalog = Array.isArray(installCatalogRaw) ? installCatalogRaw : [];
   var isEditPage = !!(wimPanel && wimPanel.dataset.editMode === "1");
   var initialCheckedProfile = checked("boot_profile_id");
   var sourceMode = (initialCheckedProfile && initialCheckedProfile.dataset.kind === "windows_wim")
@@ -1581,7 +1588,6 @@
       }
       return;
     }
-    var moreBtn = e.target.closest("[data-step-more]");
     var moreBtn = e.target.closest("[data-step-more]");
     if (moreBtn) {
       e.preventDefault();

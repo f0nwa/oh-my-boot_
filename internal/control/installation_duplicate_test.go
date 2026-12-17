@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -211,5 +212,100 @@ func TestWIMModeSwitchButtonResetsGlobalMarginAndMinHeight(t *testing.T) {
 	want := ".wim-mode-btn{height:28px;min-height:0;margin:0;"
 	if !strings.Contains(string(cssBytes), want) {
 		t.Fatalf("style.css missing %q (global button margin-top/min-height would break .wim-mode-switch)", want)
+	}
+}
+
+func TestInstallationFormEmptyWIMCatalogsRenderEmptyArrayNotNull(t *testing.T) {
+	s, _ := newDuplicateServerWithRole(t, "operator")
+	for _, target := range []string{"/installations/new", "/installations/new?from=5"} {
+		rec := authedGet(t, s, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d", target, rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, `data-boot-images="null"`) {
+			t.Errorf("GET %s rendered data-boot-images=\"null\"; expected []", target)
+		}
+		if strings.Contains(body, `data-install-images="null"`) {
+			t.Errorf("GET %s rendered data-install-images=\"null\"; expected []", target)
+		}
+		if !strings.Contains(body, `data-boot-images="[]"`) {
+			t.Errorf("GET %s missing data-boot-images=\"[]\"", target)
+		}
+		if !strings.Contains(body, `data-install-images="[]"`) {
+			t.Errorf("GET %s missing data-install-images=\"[]\"", target)
+		}
+	}
+	if !strings.Contains(string(installationFormJS), "val === null || val === undefined ? fallback : val") {
+		t.Errorf("installation_form.js parseJSON must treat JSON null as fallback")
+	}
+}
+
+type duplicateSoftwareStore struct {
+	*newInstallStore
+	packages []SoftwarePackage
+	bindings map[int64][]int64
+}
+
+func (s *duplicateSoftwareStore) ListSoftwarePackages(context.Context) ([]SoftwarePackage, error) {
+	return s.packages, nil
+}
+func (s *duplicateSoftwareStore) GetSoftwarePackage(_ context.Context, id int64) (SoftwarePackage, bool, error) {
+	for _, p := range s.packages {
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	return SoftwarePackage{}, false, nil
+}
+func (s *duplicateSoftwareStore) GetSoftwarePackageBySlug(context.Context, string) (SoftwarePackage, bool, error) {
+	return SoftwarePackage{}, false, nil
+}
+func (s *duplicateSoftwareStore) CreateSoftwarePackage(_ context.Context, p SoftwarePackage) (SoftwarePackage, error) {
+	return p, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwarePackage(_ context.Context, p SoftwarePackage) (SoftwarePackage, error) {
+	return p, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwarePackageFiles(context.Context, int64, []SoftwarePackageFile, int64, string) (SoftwarePackage, error) {
+	return SoftwarePackage{}, nil
+}
+func (s *duplicateSoftwareStore) DeleteSoftwarePackage(context.Context, int64) error { return nil }
+func (s *duplicateSoftwareStore) ListInstallationSoftwarePackages(_ context.Context, installationID int64) ([]int64, error) {
+	return append([]int64(nil), s.bindings[installationID]...), nil
+}
+func (s *duplicateSoftwareStore) ListAllInstallationSoftwareBindings(context.Context) (map[int64][]int64, error) {
+	return s.bindings, nil
+}
+func (s *duplicateSoftwareStore) SetInstallationSoftwarePackages(_ context.Context, installationID int64, packageIDs []int64) error {
+	s.bindings[installationID] = append([]int64(nil), packageIDs...)
+	return nil
+}
+
+func TestInstallationDuplicateCopiesSoftwarePackagesInOrder(t *testing.T) {
+	s, baseStore := newDuplicateServerWithRole(t, "operator")
+	s.Store = &duplicateSoftwareStore{
+		newInstallStore: baseStore,
+		packages: []SoftwarePackage{
+			{ID: 11, Name: "7-Zip", Slug: "7zip", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 1024},
+			{ID: 22, Name: "Office", Slug: "office", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 2048},
+		},
+		bindings: map[int64][]int64{
+			5: {22, 11},
+		},
+	}
+
+	rec := authedGet(t, s, "/installations/new?from=5")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /installations/new?from=5: status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	idx22 := strings.Index(body, `data-sw-row="22"`)
+	idx11 := strings.Index(body, `data-sw-row="11"`)
+	if idx22 < 0 || idx11 < 0 {
+		t.Fatalf("duplicate page missing copied software packages: idx22=%d idx11=%d", idx22, idx11)
+	}
+	if idx22 > idx11 {
+		t.Errorf("software package order not preserved: 22 at %d, 11 at %d", idx22, idx11)
 	}
 }

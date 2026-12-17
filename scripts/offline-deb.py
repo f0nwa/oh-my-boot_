@@ -535,6 +535,19 @@ case "$1" in
         if [ -d /srv/omb/tftp ] && id omb-boot >/dev/null 2>&1; then
             install -d -m 0755 -o omb-boot -g omb-control /srv/omb/tftp/memtest 2>/dev/null || true
         fi
+        # Heal data-dir bind-mount permissions even when upgrading from pre-0.2.25 offline-deploy.sh.
+        if [ -d /var/lib/omb/images/iso ] && getent group omb-images >/dev/null 2>&1; then
+            chown root:omb-images /var/lib/omb/images/iso 2>/dev/null || true
+            chmod 2770 /var/lib/omb/images/iso 2>/dev/null || true
+        fi
+        if getent group omb-control >/dev/null 2>&1; then
+            for dir in /var/lib/omb/agent/drivers /var/lib/omb/agent/uefica-usb; do
+                if [ -d "$dir" ]; then
+                    chown root:omb-control "$dir" 2>/dev/null || true
+                    chmod 0750 "$dir" 2>/dev/null || true
+                fi
+            done
+        fi
         ;;
 esac
 exit 0

@@ -391,6 +391,21 @@ running_inside_omb_update() {
     [[ -r /proc/self/cgroup ]] && grep -q 'omb-update\.service' /proc/self/cgroup 2>/dev/null
 }
 
+ensure_data_bind_dir() {
+    local key=$1 tgt=$2
+    [[ -d "$tgt" ]] || mkdir -p "$tgt"
+    case "$key" in
+        iso)
+            chown root:omb-images "$tgt" 2>/dev/null || true
+            chmod 2770 "$tgt" 2>/dev/null || true
+            ;;
+        drivers|uefica-usb)
+            chown root:omb-control "$tgt" 2>/dev/null || true
+            chmod 0750 "$tgt" 2>/dev/null || true
+            ;;
+    esac
+}
+
 migrate_var_lib_omb_layout() {
     # Never stop omb-update.service when invoked from inside omb-update.service (web UI updates),
     # because systemd will SIGTERM this script's own cgroup mid-upgrade. Only stop it from CLI
@@ -449,7 +464,7 @@ migrate_var_lib_omb_layout() {
             for pair in "iso:/var/lib/omb/images/iso" "drivers:/var/lib/omb/agent/drivers" "uefica-usb:/var/lib/omb/agent/uefica-usb"; do
                 key=${pair%%:*}
                 tgt=${pair#*:}
-                install -d -m 0755 "$tgt"
+                [[ -d "$tgt" ]] || mkdir -p "$tgt"
                 unit=$(systemd-escape --path --suffix=mount "$tgt")
                 cat > "/etc/systemd/system/$unit" <<EOF
 [Unit]
@@ -478,6 +493,11 @@ EOF
             done
             systemctl daemon-reload
             systemctl enable --now var-lib-omb-images-iso.mount var-lib-omb-agent-drivers.mount 'var-lib-omb-agent-uefica\x2dusb.mount' 2>/dev/null || true
+            for pair in "iso:/var/lib/omb/images/iso" "drivers:/var/lib/omb/agent/drivers" "uefica-usb:/var/lib/omb/agent/uefica-usb"; do
+                key=${pair%%:*}
+                tgt=${pair#*:}
+                ensure_data_bind_dir "$key" "$tgt"
+            done
         fi
     fi
 }

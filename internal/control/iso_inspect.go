@@ -23,6 +23,11 @@ type memtestSourceCreator interface {
 	CreateMemtestSource(context.Context, int64, string, string, string, string, []byte) (BootProfile, error)
 }
 
+type linuxSourceCreator interface {
+	CreateLinuxSource(context.Context, int64, string, string, string, string, string, string, string, string, string, agent.LinuxSourceMeta) (BootProfile, error)
+	SetLinuxSourceState(context.Context, int64, string, string) error
+}
+
 // Browsers submit catalog identities; only Agent determines the content type.
 func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 	store, ok := s.Store.(imageInspectionStore)
@@ -107,6 +112,21 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 							}
 						}
 					}
+				case "linux":
+					if bootProfiles, bpErr := s.Store.BootProfiles(r.Context()); bpErr == nil {
+						for _, profile := range bootProfiles {
+							if profile.Kind == BootProfileLinuxISO && profile.LinuxStorageID == storageID && profile.LinuxPath == selected.Path && profile.LinuxFamily == "debian_netboot" && (profile.LinuxState == "verified" || profile.LinuxState == "ready") {
+								target := "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
+								if acceptsJSON(r) {
+									w.Header().Set("Content-Type", "application/json; charset=utf-8")
+									_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "redirect": target})
+									return
+								}
+								http.Redirect(w, r, target, http.StatusSeeOther)
+								return
+							}
+						}
+					}
 				}
 			}
 		}
@@ -130,9 +150,10 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 		})
 		kind := result.Kind
 		if probeErr != nil ||
-			(kind != "windows" && kind != "strelec" && kind != "custom_winpe" && kind != "ubuntu" && kind != "memtest" && kind != "unsupported") ||
+			(kind != "windows" && kind != "strelec" && kind != "custom_winpe" && kind != "ubuntu" && kind != "memtest" && kind != "linux" && kind != "unsupported") ||
 			(kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) ||
-			(kind == "memtest" && (!ubuntuSourceDigest.MatchString(result.Memtest.SHA256) || len(result.Memtest.Binary) < 32<<10)) {
+			(kind == "memtest" && (!ubuntuSourceDigest.MatchString(result.Memtest.SHA256) || len(result.Memtest.Binary) < 32<<10)) ||
+			(kind == "linux" && (!ubuntuSourceDigest.MatchString(result.Linux.SHA256) || (result.Linux.Family != "debian_netboot" && result.Linux.Family != "debian_repo"))) {
 			kind = "error"
 		}
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -193,6 +214,36 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 				ResultKind: "memtest",
 				ResultURL:  target,
 				Summary:    title,
+			}, nil
+		case "linux":
+			target := ""
+			title := linuxSourceDisplayTitle(result.Linux.Distro, result.Linux.Version, result.Linux.Codename, result.Linux.Edition)
+			if writer, canLinux := s.Store.(linuxSourceCreator); canLinux {
+				profile, err := writer.CreateLinuxSource(
+					persistCtx, storageID, selected.Path, result.Linux.SHA256,
+					result.Linux.Family, result.Linux.Distro, result.Linux.Version,
+					result.Linux.Codename, result.Linux.Arch, result.Linux.Edition,
+					title, result.Linux.Meta,
+				)
+				if err != nil {
+					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник Linux ISO")
+				}
+				_ = s.Store.Audit(persistCtx, actor.ID, "linux-source.inspect", "ok", fmt.Sprintf("id=%d family=%s", profile.LinuxSourceID, result.Linux.Family))
+				if result.Linux.Family == "debian_netboot" {
+					target = "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
+				}
+			} else {
+				_ = s.Store.Audit(persistCtx, actor.ID, "iso.inspect", "ok", fmt.Sprintf("storage=%d path=%s kind=linux", storageID, selected.Path))
+			}
+			s.resolveSystemEventsByKey(persistCtx, fmt.Sprintf("inspect:iso:%d:%s", storageID, selected.Path))
+			summary := result.Summary
+			if summary == "" {
+				summary = title
+			}
+			return ImageInspectResult{
+				ResultKind: "linux",
+				ResultURL:  target,
+				Summary:    summary,
 			}, nil
 		default: // ubuntu
 			target := ""

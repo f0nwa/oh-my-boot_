@@ -329,6 +329,21 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 					choice.Error = "Образ Memtest86+ недоступен"
 				}
 			}
+		case BootProfileLinuxISO:
+			if profile.LinuxFamily != "debian_netboot" {
+				continue
+			}
+			choice.Path = profile.LinuxPath
+			if profile.LinuxSourceID > 0 && profile.LinuxStorageID > 0 && profile.LinuxPath != "" && ubuntuSourceDigest.MatchString(profile.LinuxSHA256) {
+				switch profile.LinuxState {
+				case "verified", "ready":
+					choice.State, choice.Error = profile.LinuxState, ""
+				case "error":
+					choice.State, choice.Error = "error", profile.LinuxError
+				default:
+					choice.Error = "Образ ещё не проверен"
+				}
+			}
 		case BootProfileUbuntuISO:
 			choice.Path = profile.UbuntuPath
 			if profile.UbuntuSourceID > 0 && profile.UbuntuStorageID > 0 && profile.UbuntuPath != "" && ubuntuSourceDigest.MatchString(profile.UbuntuSHA256) {
@@ -425,6 +440,16 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Form = pageForm(r)
+	data.LinuxAnswers = sources.LinuxAnswers
+	hasMini := false
+	for _, ls := range sources.LinuxSources {
+		if ls.Family == "debian_repo" {
+			data.LinuxRepoSources = append(data.LinuxRepoSources, ls)
+		} else if ls.Family == "debian_netboot" {
+			hasMini = true
+		}
+	}
+	data.HasDebianRepoNoMini = len(data.LinuxRepoSources) > 0 && !hasMini
 	if data.EditInstallationID > 0 {
 		draft, active, err := s.currentDraft(r.Context())
 		if err != nil {
@@ -466,7 +491,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}, "kernel_cmdline": {item.KernelCmdline}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}, "kernel_cmdline": {item.KernelCmdline}, "linux_answer_id": {strconv.FormatInt(item.LinuxAnswerID, 10)}, "linux_repo_mode": {item.LinuxRepoMode}, "linux_repo_source_id": {strconv.FormatInt(item.LinuxRepoSourceID, 10)}, "linux_mirror_url": {item.LinuxMirrorURL}}
 				for _, pid := range item.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
 				}
@@ -532,6 +557,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 					"after_install_client": {src.AfterInstallClient},
 					"os_drivers_mode":      {src.OSDriversMode},
 					"kernel_cmdline":       {src.KernelCmdline},
+					"linux_answer_id":      {strconv.FormatInt(src.LinuxAnswerID, 10)},
+					"linux_repo_mode":      {src.LinuxRepoMode},
+					"linux_repo_source_id": {strconv.FormatInt(src.LinuxRepoSourceID, 10)},
+					"linux_mirror_url":     {src.LinuxMirrorURL},
 				}
 				for _, pid := range src.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
@@ -1094,13 +1123,56 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	kernelCmdline, err := ValidateMemtestCmdline(r.FormValue("kernel_cmdline"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	var kernelCmdline string
+	if shared.Kind == BootProfileLinuxISO {
+		var kerr error
+		kernelCmdline, kerr = ValidateLinuxCmdline(r.FormValue("linux_kernel_cmdline"))
+		if kerr != nil {
+			http.Error(w, kerr.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		var kerr error
+		kernelCmdline, kerr = ValidateMemtestCmdline(r.FormValue("kernel_cmdline"))
+		if kerr != nil {
+			http.Error(w, kerr.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var linuxAnswerID, linuxRepoSourceID int64
+	var linuxRepoMode, linuxMirrorURL string
+	if shared.Kind == BootProfileLinuxISO {
+		if raw := strings.TrimSpace(r.FormValue("linux_answer_id")); raw != "" && raw != "0" {
+			v, perr := strconv.ParseInt(raw, 10, 64)
+			if perr != nil || v <= 0 {
+				http.Error(w, "Неверный скрипт Preseed", http.StatusBadRequest)
+				return
+			}
+			linuxAnswerID = v
+		}
+		linuxRepoMode = strings.TrimSpace(r.FormValue("linux_repo_mode"))
+		if linuxRepoMode == "" {
+			linuxRepoMode = "mirror"
+		}
+		if linuxRepoMode == "iso" {
+			raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
+			v, perr := strconv.ParseInt(raw, 10, 64)
+			if perr != nil || v <= 0 {
+				http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
+				return
+			}
+			linuxRepoSourceID = v
+		} else if linuxRepoMode == "mirror" {
+			var merr error
+			linuxMirrorURL, merr = ValidateLinuxMirrorURL(r.FormValue("linux_mirror_url"))
+			if merr != nil {
+				http.Error(w, merr.Error(), http.StatusBadRequest)
+				return
+			}
+		}
 	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs, KernelCmdline: kernelCmdline}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs, KernelCmdline: kernelCmdline, LinuxAnswerID: linuxAnswerID, LinuxRepoMode: linuxRepoMode, LinuxRepoSourceID: linuxRepoSourceID, LinuxMirrorURL: linuxMirrorURL}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}

@@ -184,6 +184,8 @@ type InstallationMenuSources struct {
 	BootImages          []WindowsBootImage
 	InstallImages       []WindowsInstallImage
 	MemtestAssetDigests map[int64]string
+	LinuxAnswers        []LinuxAnswerRecord
+	LinuxSources        []LinuxSourceRecord
 }
 
 func findWindowsBootImage(list []WindowsBootImage, id int64) (WindowsBootImage, bool) {
@@ -337,6 +339,71 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 					memtestSourceID:    profile.MemtestSourceID,
 					memtestAssetDigest: digest,
 					memtestCmdline:     cmdline,
+				}
+			case BootProfileLinuxISO:
+				if profile.LinuxState != "ready" && profile.LinuxState != "verified" {
+					return menuProfile{}, "", fmt.Errorf("Linux source %d is not ready", profile.LinuxSourceID)
+				}
+				cmdline, err := ValidateLinuxCmdline(installation.KernelCmdline)
+				if err != nil {
+					return menuProfile{}, "", err
+				}
+				repoMode := installation.LinuxRepoMode
+				if repoMode == "" {
+					repoMode = "mirror"
+				}
+				var repoSHA string
+				var repoHasShim bool
+				if repoMode == "iso" {
+					foundRepo := false
+					for _, ls := range sources.LinuxSources {
+						if ls.ID == installation.LinuxRepoSourceID && ls.Family == "debian_repo" {
+							foundRepo = true
+							repoSHA = ls.ISOSha256
+							repoHasShim = ls.Meta.ShimPath != ""
+							break
+						}
+					}
+					if !foundRepo {
+						return menuProfile{}, "", fmt.Errorf("Linux repository ISO %d is missing", installation.LinuxRepoSourceID)
+					}
+				}
+				var ansSHA string
+				var hint string
+				if installation.LinuxAnswerID > 0 {
+					foundAns := false
+					for _, la := range sources.LinuxAnswers {
+						if la.ID == installation.LinuxAnswerID {
+							foundAns = true
+							ansSHA = la.SHA256
+							if la.WipesDisk {
+								hint = "!! WIPES DISK"
+							}
+							break
+						}
+					}
+					if !foundAns {
+						return menuProfile{}, "", fmt.Errorf("Linux Preseed answer %d is missing", installation.LinuxAnswerID)
+					}
+				}
+				hasShim := profile.LinuxMeta.ShimPath != "" || profile.LinuxMeta.ShimInEFIImg || repoHasShim
+				entry = menuProfile{
+					id:                key,
+					kind:              BootProfileLinuxISO,
+					hint:              hint,
+					base:              base,
+					linuxSourceID:     profile.LinuxSourceID,
+					linuxSourceSHA256: profile.LinuxSHA256,
+					linuxFamily:       profile.LinuxFamily,
+					linuxInstallID:    installation.ID,
+					linuxAnswerID:     installation.LinuxAnswerID,
+					linuxAnswerSHA256: ansSHA,
+					linuxRepoMode:     repoMode,
+					linuxRepoSourceID: installation.LinuxRepoSourceID,
+					linuxRepoSHA256:   repoSHA,
+					linuxMirrorURL:    installation.LinuxMirrorURL,
+					linuxCmdline:      cmdline,
+					linuxHasShim:      hasShim,
 				}
 			case BootProfileUbuntuBuiltin, BootProfileUbuntuISO:
 				entry = menuProfile{id: key, kind: profile.Kind, base: base}

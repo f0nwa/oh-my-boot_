@@ -1280,9 +1280,10 @@
     var isCustomWim = sourceMode === "custom_winpe" || kind === "custom_winpe_wim";
     var isCustomWinPE = isCustomWim || kind === "custom_winpe_iso";
     var isMemtest = !isBareWim && !isCustomWinPE && kind === "memtest_iso";
-    var windows = !isCustomWinPE && !isMemtest && (kind === "windows_iso" || isBareWim);
-    var winpe = !isCustomWinPE && !isMemtest && (windows || kind === "winpe_iso");
-    var isUbuntu = !isBareWim && !isCustomWinPE && !isMemtest && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
+    var isLinux = !isBareWim && !isCustomWinPE && !isMemtest && kind === "linux_iso";
+    var windows = !isCustomWinPE && !isMemtest && !isLinux && (kind === "windows_iso" || isBareWim);
+    var winpe = !isCustomWinPE && !isMemtest && !isLinux && (windows || kind === "winpe_iso");
+    var isUbuntu = !isBareWim && !isCustomWinPE && !isMemtest && !isLinux && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
 
     ["windows-drivers", "windows-answers"].forEach(function (id) {
       var group = document.getElementById(id);
@@ -1301,6 +1302,21 @@
     if (memtestStep) {
       memtestStep.hidden = !isMemtest;
       memtestStep.disabled = !isMemtest;
+    }
+    ["linux-repo-step", "linux-answers-step", "linux-options-step"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.hidden = !isLinux;
+        el.disabled = !isLinux;
+      }
+    });
+    if (isLinux) {
+      var repoModeEl = checked("linux_repo_mode");
+      var isISO = repoModeEl && repoModeEl.value === "iso";
+      var isoPanel = document.getElementById("linux-repo-iso-panel");
+      var mirPanel = document.getElementById("linux-repo-mirror-panel");
+      if (isoPanel) isoPanel.hidden = !isISO;
+      if (mirPanel) mirPanel.hidden = isISO;
     }
     ["summary-memtest-mode-label", "summary-memtest-mode", "summary-memtest-sb-label", "summary-memtest-sb", "summary-memtest-cmd-label", "summary-memtest-cmd", "summary-memtest-after-label", "summary-memtest-after"].forEach(function (id) {
       var el = document.getElementById(id);
@@ -1385,13 +1401,13 @@
 
     var swStep = document.getElementById("software-packages-step");
     if (swStep) {
-      var showSW = !!(windows || isUbuntu);
+      var showSW = !!(windows || isUbuntu || isLinux);
       swStep.hidden = !showSW;
       swStep.disabled = !showSW;
-      text("software-packages-step-no", windows ? "6" : "4");
+      text("software-packages-step-no", windows ? "6" : (isLinux ? "6" : "4"));
       var swSelect = document.getElementById("sw-picker-select");
       var swList = document.getElementById("sw-order-list");
-      var targetOS = windows ? "windows" : (isUbuntu ? "ubuntu" : "");
+      var targetOS = windows ? "windows" : ((isUbuntu || isLinux) ? "ubuntu" : "");
       if (swSelect && targetOS) {
         var selectedSet = {};
         if (swList) {
@@ -1608,15 +1624,36 @@
       cmdInput.value = tokens.join(" ");
       update();
     }
+    var linuxFlagBtn = e.target.closest("[data-linux-flag]");
+    if (linuxFlagBtn) {
+      e.preventDefault();
+      var lCmdInput = document.getElementById("i-linux-kernel-cmdline");
+      if (!lCmdInput) return;
+      var lFlag = linuxFlagBtn.dataset.linuxFlag;
+      var lTokens = lCmdInput.value.trim().split(/\s+/).filter(Boolean);
+      var lIdx = lTokens.indexOf(lFlag);
+      if (lIdx >= 0) lTokens.splice(lIdx, 1); else lTokens.push(lFlag);
+      lCmdInput.value = lTokens.join(" ");
+      syncMemtestFlagButtons();
+      update();
+    }
   });
 
   function syncMemtestFlagButtons() {
     var cmdInput = document.getElementById("i-kernel-cmdline");
-    if (!cmdInput) return;
-    var tokens = cmdInput.value.trim().split(/\s+/).filter(Boolean);
-    form.querySelectorAll("[data-memtest-flag]").forEach(function (btn) {
-      btn.classList.toggle("is-active", tokens.indexOf(btn.dataset.memtestFlag) >= 0);
-    });
+    if (cmdInput) {
+      var tokens = cmdInput.value.trim().split(/\s+/).filter(Boolean);
+      form.querySelectorAll("[data-memtest-flag]").forEach(function (btn) {
+        btn.classList.toggle("is-active", tokens.indexOf(btn.dataset.memtestFlag) >= 0);
+      });
+    }
+    var lCmdInput = document.getElementById("i-linux-kernel-cmdline");
+    if (lCmdInput) {
+      var lTokens = lCmdInput.value.trim().split(/\s+/).filter(Boolean);
+      form.querySelectorAll("[data-linux-flag]").forEach(function (btn) {
+        btn.classList.toggle("is-active", lTokens.indexOf(btn.dataset.linuxFlag) >= 0);
+      });
+    }
   }
 
   form.addEventListener("change", function () { syncMemtestFlagButtons(); update(); });

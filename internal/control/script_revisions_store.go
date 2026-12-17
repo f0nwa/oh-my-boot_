@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	ScriptEntityWindows    = "windows_answer"
-	ScriptEntityUbuntu     = "ubuntu_autoinstall"
-	ScriptEntityPostScript = "post_script"
+	ScriptEntityWindows     = "windows_answer"
+	ScriptEntityUbuntu      = "ubuntu_autoinstall"
+	ScriptEntityPostScript  = "post_script"
+	ScriptEntityLinuxAnswer = "linux_answer"
 
 	ScriptRevCreated  = "created"
 	ScriptRevEdited   = "edited"
@@ -84,7 +85,7 @@ func (s *Server) scriptRevisionStore() (ScriptRevisionStore, bool) {
 
 func validScriptEntityKind(kind string) bool {
 	switch kind {
-	case ScriptEntityWindows, ScriptEntityUbuntu, ScriptEntityPostScript:
+	case ScriptEntityWindows, ScriptEntityUbuntu, ScriptEntityPostScript, ScriptEntityLinuxAnswer:
 		return true
 	default:
 		return false

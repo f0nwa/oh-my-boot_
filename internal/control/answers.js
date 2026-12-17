@@ -168,6 +168,19 @@
       if (ubuntuUploadTitle) ubuntuUploadTitle.focus();
       return;
     }
+    var linuxUploadBtn = event.target.closest('[data-linux-upload-open]');
+    var linuxUploadDialog = document.getElementById('linux-answer-upload-dialog');
+    if (linuxUploadBtn && linuxUploadDialog && typeof linuxUploadDialog.showModal === 'function') {
+      event.preventDefault();
+      var lForm = linuxUploadDialog.querySelector('form');
+      if (lForm) lForm.reset();
+      var lPopover = linuxUploadBtn.closest('[popover]');
+      if (lPopover && typeof lPopover.hidePopover === 'function') lPopover.hidePopover();
+      linuxUploadDialog.showModal();
+      var lTitle = linuxUploadDialog.querySelector('#linux-upload-title-input');
+      if (lTitle) lTitle.focus();
+      return;
+    }
     var metaBtn = event.target.closest('[data-answer-metadata-open]');
     if (metaBtn && metaDialog && metaForm && metaTitleInput && typeof metaDialog.showModal === 'function') {
       var metaMenu = metaBtn.closest('[popover]');

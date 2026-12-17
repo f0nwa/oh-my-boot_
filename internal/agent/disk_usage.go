@@ -36,6 +36,7 @@ type DiskUsageReport struct {
 	WindowsDriverConfigs map[int64]int64   `json:"windows_driver_configs"`
 	WindowsAnswersBytes  int64             `json:"windows_answers_bytes"`
 	UbuntuSources        map[int64]int64   `json:"ubuntu_sources"`
+	LinuxSources         map[int64]int64   `json:"linux_sources,omitempty"`
 	DriverPackagesBytes  int64             `json:"driver_packages_bytes"`
 	SoftwareBytes        int64             `json:"software_bytes"`
 	CollectedAt          time.Time         `json:"collected_at"`
@@ -49,6 +50,7 @@ type DiskUsageRoots struct {
 	WindowsDriverConfigs string
 	WindowsAnswers       string
 	UbuntuSources        string
+	LinuxSources         string
 	Drivers              string
 	Software             string
 }
@@ -106,6 +108,7 @@ func (c *DiskUsageCollector) Collect(ctx context.Context) (DiskUsageReport, erro
 		WindowsDriverConfigs: collectNumericChildBytes(ctx, c.Roots.WindowsDriverConfigs),
 		WindowsAnswersBytes:  collectDirBytes(ctx, c.Roots.WindowsAnswers),
 		UbuntuSources:        collectNumericChildBytes(ctx, c.Roots.UbuntuSources),
+		LinuxSources:         collectNumericChildBytes(ctx, c.Roots.LinuxSources),
 		DriverPackagesBytes:  collectDirBytes(ctx, c.Roots.Drivers),
 		SoftwareBytes:        collectDirBytes(ctx, c.Roots.Software),
 		CollectedAt:          now,
@@ -131,6 +134,7 @@ func (c *DiskUsageCollector) collectFilesystems() []LocalFilesystem {
 		c.Roots.WindowsBootImages,
 		c.Roots.WindowsDriverWIMs,
 		c.Roots.UbuntuSources,
+		c.Roots.LinuxSources,
 		c.Roots.Drivers,
 		c.Roots.Software,
 		c.Roots.WindowsDriverConfigs,
@@ -299,6 +303,10 @@ func cloneDiskUsageReport(r DiskUsageReport) DiskUsageReport {
 	for k, v := range r.UbuntuSources {
 		out.UbuntuSources[k] = v
 	}
+	out.LinuxSources = make(map[int64]int64, len(r.LinuxSources))
+	for k, v := range r.LinuxSources {
+		out.LinuxSources[k] = v
+	}
 	return out
 }
 
@@ -315,6 +323,7 @@ func (w *statusCaptureWriter) WriteHeader(code int) {
 func isArtifactMutationPath(path string) bool {
 	for _, prefix := range []string{
 		"/windows-iso/",
+		"/linux-iso/",
 		"/windows/boot-image/",
 		"/windows/install-image/",
 		"/winpe-drivers/",

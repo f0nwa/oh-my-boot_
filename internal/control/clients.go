@@ -759,6 +759,63 @@ func (c *BootClient) StageMemtestAsset(ctx context.Context, sourceID int64, dige
 	return info, err
 }
 
+// StageLinuxShim uploads a signed UEFI bootx64.efi for a Linux source to omb-boot.
+func (c *BootClient) StageLinuxShim(ctx context.Context, sourceID int64, isoSha string, shim []byte) (boot.LinuxShimInfo, error) {
+	var info boot.LinuxShimInfo
+	path := "/linux/shim/" + strconv.FormatInt(sourceID, 10) + "/" + url.PathEscape(isoSha)
+	err := localCall(ctx, c.http, http.MethodPut, path, shim, &info)
+	return info, err
+}
+
+// SyncLinuxInstallations pushes the published linux_iso configurations (Preseed + repo settings) to omb-boot.
+func (c *BootClient) SyncLinuxInstallations(ctx context.Context, configs map[int64]boot.LinuxInstallationConfig) error {
+	if configs == nil {
+		configs = map[int64]boot.LinuxInstallationConfig{}
+	}
+	payload, err := json.Marshal(configs)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/linux/installations", payload, nil)
+}
+
+// PrepareLinuxISO asks omb-agent to extract kernel/initrd/shim or mount a Linux repo ISO.
+func (c *AgentClient) PrepareLinuxISO(ctx context.Context, req agent.LinuxISOPrepareRequest) error {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPost, "/linux-iso/prepare", payload, nil)
+}
+
+// UnmountLinuxISO asks omb-agent to unmount and clean up extracted assets for a Linux source.
+func (c *AgentClient) UnmountLinuxISO(ctx context.Context, sourceID int64) error {
+	payload, err := json.Marshal(struct {
+		ID int64 `json:"id"`
+	}{ID: sourceID})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPost, "/linux-iso/unmount", payload, nil)
+}
+
+// ReadLinuxShim fetches the raw extracted bootx64.efi from omb-agent so omb-control can sign it.
+func (c *AgentClient) ReadLinuxShim(ctx context.Context, sourceID int64, isoSha string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local/linux-iso/shim/"+strconv.FormatInt(sourceID, 10)+"/"+url.PathEscape(isoSha), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("agent read linux shim status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, boot.MaxLinuxShimBytes+1))
+}
+
 func (c *BootClient) Status(ctx context.Context) (BootStatus, error) {
 	var v BootStatus
 	err := localCall(ctx, c.http, "GET", "/status", nil, &v)

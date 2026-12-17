@@ -250,6 +250,10 @@ func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang str
 		AfterInstallServer: cur.AfterInstallServer,
 		AfterInstallClient: cur.AfterInstallClient,
 		KernelCmdline:      cur.KernelCmdline,
+		LinuxAnswerID:      cur.LinuxAnswerID,
+		LinuxRepoMode:      cur.LinuxRepoMode,
+		LinuxRepoSourceID:  cur.LinuxRepoSourceID,
+		LinuxMirrorURL:     cur.LinuxMirrorURL,
 		SoftwarePackageIDs: curSwIDs,
 	}
 	curSnap := s.buildInstallationSnapshotFromData(ctx, curRaw)
@@ -386,6 +390,10 @@ func (s *Server) installationRevisionRestore(w http.ResponseWriter, r *http.Requ
 		AfterInstallServer: snap.AfterInstallServer,
 		AfterInstallClient: snap.AfterInstallClient,
 		KernelCmdline:      snap.KernelCmdline,
+		LinuxAnswerID:      snap.LinuxAnswerID,
+		LinuxRepoMode:      snap.LinuxRepoMode,
+		LinuxRepoSourceID:  snap.LinuxRepoSourceID,
+		LinuxMirrorURL:     snap.LinuxMirrorURL,
 	}
 	opts := InstallationSaveOptions{
 		Actor:               info.User,

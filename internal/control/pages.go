@@ -305,6 +305,11 @@ type pageData struct {
 	EventsAsync           bool
 	UbuntuEditor          *ubuntuAutoinstallEditorView
 	UbuntuAutoinstalls    []UbuntuAutoinstallSummary
+	LinuxAnswerEditor     *linuxAnswerEditorData
+	LinuxAnswers          []LinuxAnswerRecord
+	LinuxRepoSources      []LinuxSourceRecord
+	HasDebianRepoNoMini   bool
+	AnswerTab             string
 	MaintenanceStorages   map[int64]bool
 	SystemEvents          []SystemEvent
 	SystemErrorCount      int
@@ -545,6 +550,7 @@ func parsePages(lang string) *template.Template {
 			}
 			return m
 		},
+		"add":             func(a, b int) int { return a + b },
 		"add1":            func(i int) int { return i + 1 },
 		"list":            func(s ...string) []string { return s },
 		"joinLines":       func(s []string) string { return strings.Join(s, "\n") },
@@ -576,6 +582,7 @@ func parsePages(lang string) *template.Template {
 		"answerCheckMap":         answerCheckProfileMap,
 		"readyWindowsAnswers":    filterReadyWindowsAnswers,
 		"validatedUbuntuAnswers": filterValidatedUbuntuAutoinstalls,
+		"linuxTemplatesJSON":     linuxTemplatesJSON,
 		"bootChoicesForPage":     filterBootChoicesForPage,
 		"isoBootChoices":         filterISOBootChoices,
 		"wimBootChoices":         filterWIMBootChoices,

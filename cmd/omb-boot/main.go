@@ -41,6 +41,7 @@ func main() {
 	publisher.SetAfterInstall(boot.NewAfterInstallManager(filepath.Join(filepath.Dir(*snapshot), "after-install.json")))
 	publisher.SetOSDrivers(boot.NewOSDriversManager(filepath.Join(filepath.Dir(*snapshot), "os-drivers-policy.json")))
 	publisher.SetSoftware(boot.NewSoftwareManager(filepath.Join(filepath.Dir(*snapshot), "software-policy.json"), boot.DefaultSoftwareRoot))
+	publisher.SetLinuxConfig(boot.NewLinuxConfigManager(filepath.Join(filepath.Dir(*snapshot), "linux-installations.json"), boot.DefaultLinuxRepoRoot))
 	var store boot.EventStore
 	var reader boot.EventReader
 	journal := &boot.Journal{Path: filepath.Join(filepath.Dir(*snapshot), "journal.json")}

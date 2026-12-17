@@ -68,6 +68,7 @@ type ISOInspection struct {
 	WIMInfo WindowsWIMInfo       `json:"wim_info,omitempty"`
 	Ubuntu  UbuntuISOInspection  `json:"ubuntu"`
 	Memtest MemtestISOInspection `json:"memtest,omitempty"`
+	Linux   LinuxISOInspection   `json:"linux,omitempty"`
 }
 
 func (m *UbuntuISOManager) Inspect(ctx context.Context, req WindowsISORequest) (UbuntuISOInspection, error) {
@@ -184,6 +185,21 @@ func (m *UbuntuISOManager) inspect(ctx context.Context, req WindowsISORequest, d
 	sources, err := inspectMountedUbuntuISO(mountRoot)
 	if err != nil {
 		if detect && errors.Is(err, errUnsupportedISO) {
+			if linuxDet, linuxErr := inspectMountedLinuxISO(mountRoot); linuxErr == nil {
+				hash := sha256.New()
+				if _, copyErr := io.Copy(hash, ubuntuContextReader{ctx: ctx, reader: iso}); copyErr != nil {
+					return result, copyErr
+				}
+				linuxDet.SHA256 = hex.EncodeToString(hash.Sum(nil))
+				result.Kind = "linux"
+				result.Version = linuxDet.Version
+				result.Arch = "x64"
+				result.Summary = formatLinuxISOSummary(linuxDet)
+				result.Linux = linuxDet
+				return result, nil
+			} else if !errors.Is(linuxErr, errUnsupportedISO) {
+				return result, linuxErr
+			}
 			result.Kind = "unsupported"
 			return result, nil
 		}

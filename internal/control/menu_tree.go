@@ -29,6 +29,18 @@ type menuProfile struct {
 	memtestSourceID    int64
 	memtestAssetDigest string
 	memtestCmdline     string
+	linuxSourceID      int64
+	linuxSourceSHA256  string
+	linuxFamily        string
+	linuxInstallID     int64
+	linuxAnswerID      int64
+	linuxAnswerSHA256  string
+	linuxRepoMode      string
+	linuxRepoSourceID  int64
+	linuxRepoSHA256    string
+	linuxMirrorURL     string
+	linuxCmdline       string
+	linuxHasShim       bool
 	windowsISOID       int64
 	bootImageID        int64
 	bootImageSource    string
@@ -553,6 +565,46 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			"kernel " + prefix + "memtest64.bin" + args + " || goto " + profile.id + "_failed\n" +
 			"boot || goto " + profile.id + "_failed\n" +
 			":" + profile.id + "_failed\necho Memtest86+ boot failed\nsleep 5\ngoto local\n")
+		return
+	}
+	if profile.kind == BootProfileLinuxISO {
+		prefix := base + fmt.Sprintf("/assets/linux/%d/%s/", profile.linuxSourceID, profile.linuxSourceSHA256)
+		var args []string
+		args = append(args, "initrd=initrd")
+		if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+			args = append(args,
+				"auto=true",
+				"priority=critical",
+				"interface=auto",
+				fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+			)
+		} else if profile.linuxRepoMode == "iso" && profile.linuxRepoSourceID > 0 && validAnswerHash(profile.linuxRepoSHA256) {
+			args = append(args,
+				"mirror/country=manual",
+				"mirror/protocol=http",
+				"mirror/http/hostname="+menuBaseHostPort(base),
+				fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxRepoSourceID, profile.linuxRepoSHA256),
+				"mirror/http/proxy=",
+				"apt-setup/cdrom/set-first=false",
+				"debian-installer/allow_unauthenticated=true",
+			)
+		}
+		if profile.linuxCmdline != "" {
+			args = append(args, profile.linuxCmdline)
+		}
+		var body strings.Builder
+		body.WriteString(":" + profile.id + "\n" + choiceReport)
+		body.WriteString("kernel " + prefix + "vmlinuz " + strings.Join(args, " ") + " --- || goto " + profile.id + "_failed\n")
+		body.WriteString("initrd " + prefix + "initrd || goto " + profile.id + "_failed\n")
+		if profile.linuxHasShim {
+			body.WriteString("iseq ${platform} efi && goto " + profile.id + "_efi || goto " + profile.id + "_boot\n")
+			body.WriteString(":" + profile.id + "_efi\n")
+			body.WriteString("shim " + prefix + "bootx64.efi || goto " + profile.id + "_failed\n")
+			body.WriteString(":" + profile.id + "_boot\n")
+		}
+		body.WriteString("boot || goto " + profile.id + "_failed\n")
+		body.WriteString(":" + profile.id + "_failed\necho Debian boot failed\nsleep 5\ngoto local\n")
+		out.WriteString(body.String())
 		return
 	}
 	if profile.kind == BootProfileUbuntuBuiltin || profile.kind == BootProfileUbuntuISO {

@@ -73,6 +73,10 @@ type InstallationRevisionSnapshot struct {
 	AfterInstallClient string  `json:"after_install_client,omitempty"`
 	SoftwarePackageIDs []int64 `json:"software_package_ids,omitempty"`
 	KernelCmdline      string  `json:"kernel_cmdline,omitempty"`
+	LinuxAnswerID      int64   `json:"linux_answer_id,omitempty"`
+	LinuxRepoMode      string  `json:"linux_repo_mode,omitempty"`
+	LinuxRepoSourceID  int64   `json:"linux_repo_source_id,omitempty"`
+	LinuxMirrorURL     string  `json:"linux_mirror_url,omitempty"`
 }
 
 // InstallationRevision is a persisted version record for a single installation.
@@ -383,6 +387,10 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		osDriversMode      string
 		osDriverPackIDs    []int64
 		kernelCmdline      string
+		linuxAnswerID      int64
+		linuxRepoMode      string
+		linuxRepoSourceID  int64
+		linuxMirrorURL     string
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT i.boot_profile_id, COALESCE(b.title, ''),
@@ -392,11 +400,14 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		       COALESCE(i.autoinstall_id, 0),
 		       i.after_install_server, i.after_install_client,
 		       COALESCE(w.os_drivers_mode, ''), w.os_driver_pack_ids,
-		       COALESCE(mo.kernel_cmdline, '')
+		       COALESCE(NULLIF(mo.kernel_cmdline, ''), COALESCE(lo.kernel_cmdline, '')),
+		       COALESCE(lo.answer_id, 0), COALESCE(lo.repo_mode, ''),
+		       COALESCE(lo.repo_source_id, 0), COALESCE(lo.mirror_url, '')
 		FROM installations i
 		LEFT JOIN boot_profiles b ON b.id = i.boot_profile_id
 		LEFT JOIN windows_installation_options w ON w.installation_id = i.id
 		LEFT JOIN memtest_installation_options mo ON mo.installation_id = i.id
+		LEFT JOIN linux_installation_options lo ON lo.installation_id = i.id
 		WHERE i.id = $1`, installationID).Scan(
 		&bootProfileID, &bpTitle,
 		&title, &folder,
@@ -406,6 +417,8 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		&afterInstallServer, &afterInstallClient,
 		&osDriversMode, &osDriverPackIDs,
 		&kernelCmdline,
+		&linuxAnswerID, &linuxRepoMode,
+		&linuxRepoSourceID, &linuxMirrorURL,
 	)
 	if err != nil {
 		return installationSnapshot{}, err
@@ -576,6 +589,10 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		AfterInstallClient: afterInstallClient,
 		SoftwarePackageIDs: swIDs,
 		KernelCmdline:      kernelCmdline,
+		LinuxAnswerID:      linuxAnswerID,
+		LinuxRepoMode:      linuxRepoMode,
+		LinuxRepoSourceID:  linuxRepoSourceID,
+		LinuxMirrorURL:     linuxMirrorURL,
 	}
 
 	return normalizeSnapshot(snap), nil

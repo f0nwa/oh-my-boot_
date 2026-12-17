@@ -534,7 +534,10 @@ case "$1" in
         fi
         if [ -d /srv/omb/tftp ] && id omb-boot >/dev/null 2>&1; then
             install -d -m 0755 -o omb-boot -g omb-control /srv/omb/tftp/memtest 2>/dev/null || true
+            install -d -m 0755 -o omb-boot -g omb-control /srv/omb/tftp/linux-shim 2>/dev/null || true
+            install -d -m 0755 -o root -g root /srv/omb/tftp/linux-sources 2>/dev/null || true
         fi
+        install -d -m 0755 -o root -g root /mnt/omb-linux 2>/dev/null || true
         # Heal data-dir bind-mount permissions even when upgrading from pre-0.2.25 offline-deploy.sh.
         if [ -d /var/lib/omb/images/iso ] && getent group omb-images >/dev/null 2>&1; then
             chown root:omb-images /var/lib/omb/images/iso 2>/dev/null || true

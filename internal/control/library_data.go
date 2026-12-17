@@ -105,6 +105,18 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 	data.AnswerFileUsage = s.loadAnswerFileUsage(r.Context())
 	s.loadAnswerChecks(r.Context(), &data)
 
+	if laStore, ok := s.linuxAnswerStore(); ok {
+		if list, lerr := laStore.ListLinuxAnswers(r.Context()); lerr == nil {
+			data.LinuxAnswers = list
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab"))) {
+	case "windows", "ubuntu", "linux":
+		data.AnswerTab = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	default:
+		data.AnswerTab = "all"
+	}
+
 	data.Query = strings.TrimSpace(r.URL.Query().Get("q"))
 	data.Sort = r.URL.Query().Get("sort")
 	data.Dir = r.URL.Query().Get("dir")
@@ -148,6 +160,14 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 			}
 		}
 		data.UbuntuAutoinstalls = filteredUbuntu
+
+		filteredLinux := []LinuxAnswerRecord{}
+		for _, la := range data.LinuxAnswers {
+			if matchQueryTokensWith(data.Query, []string{la.SHA256}, nil, la.Title, la.Description, la.Format, fmt.Sprintf("№ %d", la.ID), strconv.FormatInt(la.ID, 10)) {
+				filteredLinux = append(filteredLinux, la)
+			}
+		}
+		data.LinuxAnswers = filteredLinux
 	}
 	if data.Sort != "" {
 		sortWindowsAnswers(data.WindowsAnswerVariants, data.AnswerFileUsage, data.Sort, data.Dir)

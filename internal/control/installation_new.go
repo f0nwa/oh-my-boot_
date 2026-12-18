@@ -1158,13 +1158,15 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 				linuxRepoMode = "mirror"
 			}
 			if linuxRepoMode == "iso" {
-				raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
-				v, perr := strconv.ParseInt(raw, 10, 64)
-				if perr != nil || v <= 0 {
-					http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
-					return
+				if !IsLinuxRHELFamily(shared.LinuxFamily) {
+					raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
+					v, perr := strconv.ParseInt(raw, 10, 64)
+					if perr != nil || v <= 0 {
+						http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
+						return
+					}
+					linuxRepoSourceID = v
 				}
-				linuxRepoSourceID = v
 			} else if linuxRepoMode == "mirror" {
 				var merr error
 				linuxMirrorURL, merr = ValidateLinuxMirrorURL(r.FormValue("linux_mirror_url"))

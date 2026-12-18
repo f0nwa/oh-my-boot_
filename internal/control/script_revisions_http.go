@@ -150,7 +150,11 @@ func (s *Server) loadScriptEntityHeader(ctx context.Context, kind string, id int
 		if err != nil {
 			return "", "", "", time.Time{}, "", nil, err
 		}
-		return la.Title, "Debian Preseed", la.SHA256, la.CreatedAt, la.Content, marshalRevMeta(map[string]any{
+		badgeLabel := "Debian Preseed"
+		if la.Format == "kickstart" {
+			badgeLabel = "RHEL Kickstart"
+		}
+		return la.Title, badgeLabel, la.SHA256, la.CreatedAt, la.Content, marshalRevMeta(map[string]any{
 			"format":     la.Format,
 			"wipes_disk": la.WipesDisk,
 		}), nil

@@ -262,6 +262,83 @@ exit 0
 `, scriptB64, unitB64, instID, host)
 }
 
+// RenderKickstart dynamically injects Anaconda url --url= (if not already set)
+// and a %post block that installs OMBReport + /software and signals stage=done.
+func RenderKickstart(cfg LinuxInstallationConfig, host, token string) []byte {
+	host = sanitizeReportEndpointHost(host)
+	base := strings.ReplaceAll(cfg.PreseedContent, "\r\n", "\n")
+	base = strings.ReplaceAll(base, "\r", "\n")
+
+	var header strings.Builder
+	if !kickstartSetsSource(base) {
+		switch cfg.RepoMode {
+		case "iso":
+			if host != "" && cfg.RepoSourceID > 0 && validSHA256(cfg.RepoSourceSHA) {
+				header.WriteString("# OMB local HTTP ISO repository\n")
+				header.WriteString(fmt.Sprintf("url --url=\"http://%s/assets/linux-repo/%d/%s\"\n\n", host, cfg.RepoSourceID, cfg.RepoSourceSHA))
+			}
+		case "mirror":
+			if cfg.MirrorURL != "" {
+				m := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(cfg.MirrorURL), "http://"), "https://")
+				if m != "" {
+					header.WriteString("# OMB configured repository mirror\n")
+					header.WriteString(fmt.Sprintf("url --url=\"http://%s\"\n\n", m))
+				}
+			}
+		}
+	}
+
+	out := header.String() + base
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+
+	if host != "" && token != "" {
+		endpoint := "http://" + host + "/boot/install-report"
+		reportScript := buildUbuntuInstallReportScript(endpoint, token)
+		scriptB64 := base64.StdEncoding.EncodeToString([]byte(reportScript))
+		unitB64 := base64.StdEncoding.EncodeToString([]byte(ubuntuInstallReportUnit))
+		out += fmt.Sprintf(`
+# OMB post-install bootstrap (OMBReport + software + local_boot)
+%%post --log=/root/omb-post.log
+mkdir -p /usr/local/sbin /etc/systemd/system
+printf '%%s' '%s' | base64 -d > /usr/local/sbin/omb-install-report.sh
+chmod 0700 /usr/local/sbin/omb-install-report.sh
+printf '%%s' '%s' | base64 -d > /etc/systemd/system/omb-install-report.service
+systemctl enable omb-install-report.service >/dev/null 2>&1 || \
+  (mkdir -p /etc/systemd/system/multi-user.target.wants && ln -sf /etc/systemd/system/omb-install-report.service /etc/systemd/system/multi-user.target.wants/omb-install-report.service) || true
+MAC=""
+for p in /sys/class/net/*/address; do
+  iface=$(basename "$(dirname "$p")")
+  [ "$iface" = "lo" ] && continue
+  a=$(cat "$p" 2>/dev/null || true)
+  if [ -n "$a" ] && [ "$a" != "00:00:00:00:00:00" ]; then MAC="$a"; break; fi
+done
+(curl -fsS -X POST -d "installation=%d&mac=${MAC}&stage=done" "http://%s/boot/linux-stage" || wget -qO- --post-data="installation=%d&mac=${MAC}&stage=done" "http://%s/boot/linux-stage") >/dev/null 2>&1 || true
+%%end
+`, scriptB64, unitB64, cfg.InstallationID, host, cfg.InstallationID, host)
+	}
+	return []byte(out)
+}
+
+func kickstartSetsSource(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "url", "nfs", "cdrom", "harddrive", "ostreesetup", "liveimg":
+			return true
+		}
+	}
+	return false
+}
+
 func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -273,16 +350,17 @@ func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFu
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		// Path: /boot/linux/{inst_id}/{ans_sha}/mac/{mac}/preseed.cfg
+		// Path: /boot/linux/{inst_id}/{ans_sha}/mac/{mac}/{preseed.cfg|ks.cfg}
 		rest := strings.TrimPrefix(r.URL.Path, "/boot/linux/")
 		parts := strings.Split(rest, "/")
-		if len(parts) != 5 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) || parts[2] != "mac" || parts[4] != "preseed.cfg" {
+		if len(parts) != 5 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) || parts[2] != "mac" || (parts[4] != "preseed.cfg" && parts[4] != "ks.cfg") {
 			http.NotFound(w, r)
 			return
 		}
 		instID, _ := strconv.ParseInt(parts[0], 10, 64)
 		ansSHA := parts[1]
 		rawMAC := parts[3]
+		isKS := parts[4] == "ks.cfg"
 
 		cfg, ok := publisher.LinuxConfig().Get(instID)
 		if !ok || cfg.AnswerSHA256 != ansSHA {
@@ -294,7 +372,12 @@ func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFu
 		if r.Method == http.MethodGet {
 			token, _ = issueInstallReportToken(r.Context(), publisher, rawMAC, r.RemoteAddr, instID, InstallReportOSUbuntu)
 		}
-		body := RenderPreseed(cfg, r.Host, token)
+		var body []byte
+		if isKS {
+			body = RenderKickstart(cfg, r.Host, token)
+		} else {
+			body = RenderPreseed(cfg, r.Host, token)
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method == http.MethodGet {

@@ -170,3 +170,74 @@ func TestBuildMenuFromDraftLinuxLiveFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectKickstartWipesDiskAndMenu(t *testing.T) {
+	tpls := LinuxKickstartTemplates()
+	if len(tpls) != 3 {
+		t.Fatalf("expected 3 kickstart templates, got %d", len(tpls))
+	}
+	for _, tpl := range tpls {
+		if got := DetectKickstartWipesDisk(tpl.Content); got != tpl.WipesDisk {
+			t.Fatalf("template %s: DetectKickstartWipesDisk=%v, want %v", tpl.ID, got, tpl.WipesDisk)
+		}
+	}
+
+	isoSHA := strings.Repeat("f", 64)
+	ksSHA := sha256HexString(tpls[0].Content)
+	sources := InstallationMenuSources{
+		BootProfiles: []BootProfile{{
+			ID:             91,
+			Kind:           BootProfileLinuxISO,
+			Title:          "Rocky Linux 9.5 DVD",
+			LinuxSourceID:  21,
+			LinuxStorageID: 1,
+			LinuxPath:      "Rocky-9.5-x86_64-dvd.iso",
+			LinuxSHA256:    isoSHA,
+			LinuxFamily:    "rhel_anaconda",
+			LinuxDistro:    "rocky",
+			LinuxVersion:   "9.5",
+			LinuxState:     "ready",
+			LinuxMeta:      agent.LinuxSourceMeta{ShimPath: "EFI/BOOT/BOOTX64.EFI", HasLocalRepo: true},
+		}},
+		LinuxAnswers: []LinuxAnswerRecord{{
+			ID:        19,
+			Format:    "kickstart",
+			Title:     "Rocky 9 Minimal",
+			Content:   tpls[0].Content,
+			SHA256:    ksSHA,
+			WipesDisk: true,
+		}},
+		Installations: []Installation{{
+			ID:            401,
+			BootProfileID: 91,
+			Title:         "Rocky 9 Auto",
+			Folder:        "Linux",
+			LinuxAnswerID: 19,
+			LinuxRepoMode: "iso",
+			KernelCmdline: "inst.text",
+		}},
+	}
+	draft := MenuDraft{
+		Title:        "oh my boot_",
+		Label:        "pxe",
+		Message:      "Select OS",
+		LocalTimeout: 10,
+		Items:        []MenuDraftItem{{InstallationID: 401, Title: "Rocky 9 Auto", Folder: "Linux"}},
+	}
+	script, err := BuildMenuFromDraft(draft, "http://192.0.2.10:8080", nil, nil, nil, sources)
+	if err != nil {
+		t.Fatalf("BuildMenuFromDraft: %v", err)
+	}
+	text := string(script)
+	for _, want := range []string{
+		"inst.repo=http://192.0.2.10:8080/assets/linux-repo/21/" + isoSHA + "/",
+		"inst.ks=http://192.0.2.10:8080/boot/linux/401/" + ksSHA + "/mac/${netX/mac:hexraw}/ks.cfg",
+		"inst.text",
+		"shim http://192.0.2.10:8080/assets/linux/21/" + isoSHA + "/bootx64.efi",
+		"!! WIPES DISK",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in RHEL menu.ipxe:\n%s", want, text)
+		}
+	}
+}

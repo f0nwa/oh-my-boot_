@@ -624,6 +624,17 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 				"splash",
 				"fetch="+repoURL+"live/filesystem.squashfs",
 			)
+		case "rhel_anaconda":
+			failMsg = "Linux Anaconda boot failed"
+			args = append(args, "ip=dhcp")
+			if profile.linuxRepoMode == "mirror" && profile.linuxMirrorURL != "" {
+				args = append(args, "inst.repo=http://"+profile.linuxMirrorURL)
+			} else {
+				args = append(args, "inst.repo="+repoURL)
+			}
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args, fmt.Sprintf("inst.ks=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/ks.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256))
+			}
 		default: // debian_netboot
 			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
 				args = append(args,

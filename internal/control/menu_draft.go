@@ -351,12 +351,16 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 				repoMode := installation.LinuxRepoMode
 				if IsLinuxLiveFamily(profile.LinuxFamily) {
 					repoMode = "none"
+				} else if IsLinuxRHELFamily(profile.LinuxFamily) {
+					if repoMode == "" {
+						repoMode = "iso"
+					}
 				} else if repoMode == "" {
 					repoMode = "mirror"
 				}
 				var repoSHA string
 				var repoHasShim bool
-				if repoMode == "iso" {
+				if repoMode == "iso" && !IsLinuxRHELFamily(profile.LinuxFamily) {
 					foundRepo := false
 					for _, ls := range sources.LinuxSources {
 						if ls.ID == installation.LinuxRepoSourceID && ls.Family == "debian_repo" {

@@ -174,6 +174,15 @@
       event.preventDefault();
       var lForm = linuxUploadDialog.querySelector('form');
       if (lForm) lForm.reset();
+      var fmt = linuxUploadBtn.getAttribute('data-linux-format') || 'preseed';
+      var fmtInput = linuxUploadDialog.querySelector('#linux-upload-format-input');
+      if (fmtInput) fmtInput.value = fmt;
+      var dlgTitle = linuxUploadDialog.querySelector('#linux-upload-title');
+      if (dlgTitle) {
+        dlgTitle.textContent = fmt === 'kickstart'
+          ? (linuxUploadDialog.getAttribute('data-title-kickstart') || 'Загрузить Kickstart')
+          : (linuxUploadDialog.getAttribute('data-title-preseed') || 'Загрузить Preseed');
+      }
       var lPopover = linuxUploadBtn.closest('[popover]');
       if (lPopover && typeof lPopover.hidePopover === 'function') lPopover.hidePopover();
       linuxUploadDialog.showModal();

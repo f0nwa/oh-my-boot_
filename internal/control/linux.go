@@ -193,12 +193,16 @@ func IsLinuxLiveFamily(family string) bool {
 	}
 }
 
+func IsLinuxRHELFamily(family string) bool {
+	return family == "rhel_anaconda"
+}
+
 func IsLinuxBootableFamily(family string) bool {
-	return family == "debian_netboot" || IsLinuxLiveFamily(family)
+	return family == "debian_netboot" || IsLinuxLiveFamily(family) || IsLinuxRHELFamily(family)
 }
 
 func IsSupportedLinuxFamily(family string) bool {
-	return family == "debian_netboot" || family == "debian_repo" || IsLinuxLiveFamily(family)
+	return family == "debian_netboot" || family == "debian_repo" || IsLinuxLiveFamily(family) || IsLinuxRHELFamily(family)
 }
 
 func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
@@ -212,6 +216,16 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 		name = "Clonezilla Live"
 	case "gparted":
 		name = "GParted Live"
+	case "rocky":
+		name = "Rocky Linux"
+	case "almalinux":
+		name = "AlmaLinux"
+	case "fedora":
+		name = "Fedora"
+	case "centos":
+		name = "CentOS Stream"
+	case "rhel":
+		name = "RHEL"
 	}
 	if version != "" {
 		name += " " + version
@@ -223,7 +237,11 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 	case "mini":
 		return name + " netboot"
 	case "dvd":
-		return name + " DVD-1"
+		return name + " DVD"
+	case "minimal":
+		return name + " Minimal"
+	case "boot":
+		return name + " Boot"
 	case "netinst":
 		return name + " netinst"
 	case "live":
@@ -233,6 +251,137 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 		return name
 	default:
 		return name
+	}
+}
+
+// DetectKickstartWipesDisk reports whether a Kickstart script automatically wipes partitions or disks.
+func DetectKickstartWipesDisk(content string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "zerombr") {
+			return true
+		}
+		if strings.HasPrefix(lower, "clearpart") && (strings.Contains(lower, "--all") || strings.Contains(lower, "--linux")) {
+			return true
+		}
+	}
+	return false
+}
+
+// LinuxKickstartTemplates returns 3 starter Kickstart templates for Rocky/AlmaLinux/Fedora/CentOS Stream.
+func LinuxKickstartTemplates() []LinuxPreseedTemplate {
+	return []LinuxPreseedTemplate{
+		{
+			ID:        "rhel-minimal-ssh",
+			TitleRU:   "Rocky / AlmaLinux — минимальный сервер с OpenSSH",
+			TitleEN:   "Rocky / AlmaLinux — minimal server with OpenSSH",
+			SummaryRU: "Авторазметка диска (стирает диск), минимальное окружение, пользователь admin, OpenSSH.",
+			SummaryEN: "Automatic disk partitioning (wipes disk), minimal environment, admin user, OpenSSH.",
+			WipesDisk: true,
+			Content: `# Rocky Linux / AlmaLinux / CentOS Stream Kickstart - minimal server
+# WARNING: clearpart --all wipes the disk! Replace passwords before use.
+
+text
+lang en_US.UTF-8
+keyboard --vckeymap=us --xlayouts='us'
+timezone UTC --utc
+network --bootproto=dhcp --device=link --activate --onboot=on
+firewall --enabled --service=ssh
+selinux --enforcing
+
+# Accounts (replace plaintext password with --iscrypted hash for production)
+rootpw --lock
+user --name=admin --groups=wheel --plaintext --password=ChangeMe123!
+
+# Automatic partitioning (wipes all partitions)
+zerombr
+clearpart --all --initlabel
+autopart --type=lvm
+
+%packages
+@^minimal-environment
+openssh-server
+curl
+python3
+dmidecode
+%end
+
+reboot --eject
+`,
+		},
+		{
+			ID:        "rhel-server-gui",
+			TitleRU:   "Rocky / AlmaLinux / Fedora — сервер с графикой (GUI)",
+			TitleEN:   "Rocky / AlmaLinux / Fedora — server with GUI",
+			SummaryRU: "Авторазметка диска (стирает диск), графическое окружение, OpenSSH.",
+			SummaryEN: "Automatic disk partitioning (wipes disk), graphical desktop environment, OpenSSH.",
+			WipesDisk: true,
+			Content: `# Rocky Linux / AlmaLinux / Fedora Kickstart - Server with GUI
+# WARNING: clearpart --all wipes the disk! Replace passwords before use.
+
+graphical
+lang ru_RU.UTF-8
+keyboard --vckeymap=us --xlayouts='us'
+timezone Europe/Moscow --utc
+network --bootproto=dhcp --device=link --activate --onboot=on
+firewall --enabled --service=ssh
+selinux --enforcing
+
+rootpw --lock
+user --name=user --groups=wheel --plaintext --password=ChangeMe123!
+
+zerombr
+clearpart --all --initlabel
+autopart --type=lvm
+
+%packages
+@^graphical-server-environment
+openssh-server
+curl
+python3
+dmidecode
+%end
+
+reboot --eject
+`,
+		},
+		{
+			ID:        "rhel-manual-part",
+			TitleRU:   "RHEL-семейство — базовая автоматизация (ручная разметка диска)",
+			TitleEN:   "RHEL-family — basic automation (manual disk partitioning)",
+			SummaryRU: "Автоматизирует язык, сеть и пакеты, но останавливается на ручном выборе диска.",
+			SummaryEN: "Automates locale, network, and packages while pausing for manual disk partitioning.",
+			WipesDisk: false,
+			Content: `# RHEL / Rocky / AlmaLinux / Fedora Kickstart - manual disk partitioning
+
+graphical
+lang en_US.UTF-8
+keyboard --vckeymap=us --xlayouts='us'
+timezone UTC --utc
+network --bootproto=dhcp --device=link --activate --onboot=on
+firewall --enabled --service=ssh
+selinux --enforcing
+
+rootpw --lock
+user --name=admin --groups=wheel --plaintext --password=ChangeMe123!
+
+# Disk partitioning is performed interactively in Anaconda
+
+%packages
+@^minimal-environment
+openssh-server
+curl
+python3
+dmidecode
+%end
+
+reboot --eject
+`,
+		},
 	}
 }
 

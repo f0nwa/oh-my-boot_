@@ -34,6 +34,7 @@ type LinuxSourceMeta struct {
 	EFIImgPath   string `json:"efi_img_path,omitempty"`
 	HasPool      bool   `json:"has_pool,omitempty"`
 	HasDists     bool   `json:"has_dists,omitempty"`
+	HasLocalRepo bool   `json:"has_local_repo,omitempty"`
 }
 
 // LinuxISOInspection holds metadata returned by InspectISO when kind == "linux".
@@ -100,6 +101,9 @@ func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
 	if det, ok := inspectMountedDebianLiveFamilyISO(mountRoot); ok {
 		return det, nil
 	}
+	if det, ok := inspectMountedRHELAnacondaISO(mountRoot); ok {
+		return det, nil
+	}
 	if det, ok := inspectMountedDebianRepoISO(mountRoot); ok {
 		return det, nil
 	}
@@ -107,6 +111,113 @@ func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
 		return det, nil
 	}
 	return LinuxISOInspection{}, errUnsupportedISO
+}
+
+func inspectMountedRHELAnacondaISO(mountRoot string) (LinuxISOInspection, bool) {
+	kAbs, okK := findMountedISOFile(mountRoot, "images/pxeboot/vmlinuz")
+	iAbs, okI := findMountedISOFile(mountRoot, "images/pxeboot/initrd.img")
+	if !okK || !okI {
+		return LinuxISOInspection{}, false
+	}
+
+	var combined strings.Builder
+	for _, mf := range []string{".treeinfo", ".discinfo", "EFI/BOOT/grub.cfg", "isolinux/isolinux.cfg"} {
+		if abs, ok := findMountedISOFile(mountRoot, mf); ok {
+			if raw, err := readLimitedRegularFile(abs, 16384); err == nil {
+				combined.WriteString("\n")
+				combined.Write(raw)
+			}
+		}
+	}
+	allText := combined.String()
+	lowerAll := strings.ToLower(allText)
+	if allText == "" {
+		return LinuxISOInspection{}, false
+	}
+
+	// Reject non-x86_64 architectures if explicitly stated.
+	if strings.Contains(lowerAll, "aarch64") && !strings.Contains(lowerAll, "x86_64") {
+		return LinuxISOInspection{}, false
+	}
+
+	distro := ""
+	switch {
+	case strings.Contains(lowerAll, "rocky"):
+		distro = "rocky"
+	case strings.Contains(lowerAll, "almalinux") || strings.Contains(lowerAll, "alma linux"):
+		distro = "almalinux"
+	case strings.Contains(lowerAll, "fedora"):
+		distro = "fedora"
+	case strings.Contains(lowerAll, "centos"):
+		distro = "centos"
+	case strings.Contains(lowerAll, "red hat enterprise linux") || strings.Contains(lowerAll, "rhel"):
+		distro = "rhel"
+	default:
+		// Require at least an Anaconda marker (.treeinfo / inst.stage2) for generic RHEL-compatible ISOs.
+		if !strings.Contains(lowerAll, "inst.stage2") && !strings.Contains(lowerAll, "[general]") {
+			return LinuxISOInspection{}, false
+		}
+		distro = "rhel"
+	}
+
+	version := parseTreeinfoField(allText, "version")
+	if version == "" {
+		if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+			version = m[1]
+		}
+	}
+
+	hasLocalRepo := hasMountedISODir(mountRoot, "BaseOS/repodata") ||
+		hasMountedISODir(mountRoot, "Packages") ||
+		hasMountedISODir(mountRoot, "repodata")
+
+	edition := "boot"
+	if hasLocalRepo {
+		if strings.Contains(lowerAll, "minimal") {
+			edition = "minimal"
+		} else {
+			edition = "dvd"
+		}
+	}
+
+	kRel, _ := filepath.Rel(mountRoot, kAbs)
+	iRel, _ := filepath.Rel(mountRoot, iAbs)
+	meta := LinuxSourceMeta{
+		KernelPath:   filepath.ToSlash(kRel),
+		InitrdPath:   filepath.ToSlash(iRel),
+		HasLocalRepo: hasLocalRepo,
+	}
+	populateLinuxShimMeta(mountRoot, &meta)
+
+	return LinuxISOInspection{
+		Family:  "rhel_anaconda",
+		Distro:  distro,
+		Version: version,
+		Arch:    "amd64",
+		Edition: edition,
+		Meta:    meta,
+	}, true
+}
+
+func parseTreeinfoField(text, key string) string {
+	prefix := strings.ToLower(key) + "="
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
+			continue
+		}
+		// Match "version = 9.5" or "version=9.5"
+		if eq := strings.IndexByte(trimmed, '='); eq > 0 {
+			k := strings.ToLower(strings.TrimSpace(trimmed[:eq]))
+			if k+"=" == prefix {
+				v := strings.TrimSpace(trimmed[eq+1:])
+				if v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func inspectMountedSysRescueISO(mountRoot string) (LinuxISOInspection, bool) {
@@ -493,6 +604,16 @@ func formatLinuxISOSummary(info LinuxISOInspection) string {
 		name = "Clonezilla Live"
 	case "gparted":
 		name = "GParted Live"
+	case "rocky":
+		name = "Rocky Linux"
+	case "almalinux":
+		name = "AlmaLinux"
+	case "fedora":
+		name = "Fedora"
+	case "centos":
+		name = "CentOS Stream"
+	case "rhel":
+		name = "RHEL"
 	}
 	if info.Version != "" {
 		name += " " + info.Version
@@ -514,6 +635,15 @@ func formatLinuxISOSummary(info LinuxISOInspection) string {
 		}
 	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
 		return name + " · Live (сервисный)"
+	case "rhel_anaconda":
+		switch info.Edition {
+		case "minimal":
+			return name + " · Minimal (Anaconda)"
+		case "boot":
+			return name + " · Boot / Netinstall (Anaconda)"
+		default:
+			return name + " · DVD (Anaconda)"
+		}
 	default:
 		return name
 	}
@@ -608,7 +738,7 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 	if !validDriverHash(req.SHA256) {
 		return fmt.Errorf("invalid linux source sha256")
 	}
-	if req.Family != "debian_netboot" && req.Family != "debian_repo" && !isLinuxLiveFamily(req.Family) {
+	if req.Family != "debian_netboot" && req.Family != "debian_repo" && req.Family != "rhel_anaconda" && !isLinuxLiveFamily(req.Family) {
 		return fmt.Errorf("unsupported linux source family %q", req.Family)
 	}
 	source, err := resolveWindowsISOSourceRoots(m.SourceRoots, req.WindowsISORequest, m.LocalRoot)
@@ -638,7 +768,7 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 		return m.prepareNetboot(ctx, req, iso)
 	case "debian_repo":
 		return m.prepareRepo(ctx, req, source, iso)
-	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian", "rhel_anaconda":
 		return m.prepareLive(ctx, req, source)
 	default:
 		return fmt.Errorf("unsupported linux source family %q", req.Family)

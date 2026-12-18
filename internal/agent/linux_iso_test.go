@@ -215,6 +215,34 @@ func TestInspectMountedLiveLinuxISOs(t *testing.T) {
 			t.Fatalf("unexpected: %+v", got)
 		}
 	})
+	t.Run("RockyLinuxDVD", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "initrd.img"), []byte("i"))
+		mustMkdirAll(t, filepath.Join(root, "BaseOS", "repodata"))
+		mustWriteFile(t, filepath.Join(root, ".treeinfo"), []byte("[general]\nfamily = Rocky Linux\nversion = 9.5\narch = x86_64\n"))
+		mustWriteFile(t, filepath.Join(root, "EFI", "BOOT", "BOOTX64.EFI"), []byte("MZ"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "rhel_anaconda" || got.Distro != "rocky" || got.Version != "9.5" || got.Edition != "dvd" || !got.Meta.HasLocalRepo || got.Meta.ShimPath == "" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("FedoraBootISO", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "initrd.img"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, ".treeinfo"), []byte("[general]\nfamily = Fedora\nversion = 41\narch = x86_64\n"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "rhel_anaconda" || got.Distro != "fedora" || got.Version != "41" || got.Edition != "boot" || got.Meta.HasLocalRepo {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
 }
 
 func mustMkdirAll(t *testing.T, p string) {

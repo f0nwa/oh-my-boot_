@@ -162,3 +162,27 @@ func TestLinuxHTTPAssetsRepoPreseedAndPostinstall(t *testing.T) {
 		t.Fatalf("postinstall status=%d body=%q", recPost.Code, recPost.Body.String())
 	}
 }
+
+func TestRenderKickstartISOAndPostHook(t *testing.T) {
+	repoSHA := strings.Repeat("e", 64)
+	cfg := LinuxInstallationConfig{
+		InstallationID: 21,
+		Family:         "rhel_anaconda",
+		RepoMode:       "iso",
+		RepoSourceID:   8,
+		RepoSourceSHA:  repoSHA,
+		PreseedContent: "lang en_US.UTF-8\nkeyboard us\nreboot\n",
+	}
+	out := string(RenderKickstart(cfg, "192.0.2.10:8080", "tok_ks_1234567890abcdef"))
+	for _, want := range []string{
+		`url --url="http://192.0.2.10:8080/assets/linux-repo/8/` + repoSHA + `"`,
+		"%post --log=/root/omb-post.log",
+		"omb-install-report.service",
+		"http://192.0.2.10:8080/boot/linux-stage",
+		"%end",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in rendered kickstart:\n%s", want, out)
+		}
+	}
+}

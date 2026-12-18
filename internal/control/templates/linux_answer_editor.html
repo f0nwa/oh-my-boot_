@@ -1,16 +1,17 @@
 {{define "linux_answer_editor"}}{{template "top" .}}
 {{$ed := .LinuxAnswerEditor}}
 {{$a := $ed.Answer}}
+{{$isKS := eq $a.Format "kickstart"}}
 {{$ro := eq .Info.User.Role "observer"}}
 <div class="page-head">
   <div>
-    <h1>{{if $ed.IsNew}}{{t "Новый скрипт Linux (Preseed)"}}{{else}}{{t "Правка скрипта Linux (Preseed)"}}{{end}}</h1>
-    <p class="lead">{{t "Текстовый файл ответов debian-installer для автоматической установки Debian 12/13. Параметры локального HTTP-репозитория, OMBReport и пакетов ПО подставляются автоматически при загрузке."}}</p>
+    <h1>{{if $isKS}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Kickstart)"}}{{else}}{{t "Правка скрипта Linux (Kickstart)"}}{{end}}{{else}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Preseed)"}}{{else}}{{t "Правка скрипта Linux (Preseed)"}}{{end}}{{end}}</h1>
+    <p class="lead">{{if $isKS}}{{t "Текстовый файл ответов Anaconda Kickstart для автоматической установки Rocky Linux, AlmaLinux, Fedora и CentOS Stream. Параметры локального HTTP-репозитория, OMBReport и пакетов ПО подставляются автоматически при загрузке."}}{{else}}{{t "Текстовый файл ответов debian-installer для автоматической установки Debian 12/13. Параметры локального HTTP-репозитория, OMBReport и пакетов ПО подставляются автоматически при загрузке."}}{{end}}</p>
   </div>
   <div class="actions">
     <a class="btn" href="/answers?tab=linux">{{t "К списку скриптов"}}</a>
     {{if not $ed.IsNew}}
-    <a class="btn" href="/linux-answers/{{$a.ID}}/download">{{t "Скачать .cfg"}}</a>
+    <a class="btn" href="/linux-answers/{{$a.ID}}/download">{{if $isKS}}{{t "Скачать .ks"}}{{else}}{{t "Скачать .cfg"}}{{end}}</a>
     <button type="button" class="btn" data-script-history-open data-sh-kind="linux" data-sh-id="{{$a.ID}}">{{t "История версий"}}</button>
     {{end}}
   </div>
@@ -24,6 +25,7 @@
 
 <form method="post" action="{{if $ed.IsNew}}/linux-answers{{else}}/linux-answers/{{$a.ID}}{{end}}" data-linux-answer-form>
   <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+  <input type="hidden" name="format" value="{{$a.Format}}">
   <div class="card">
     <div class="grid grid-2">
       <div class="field">
@@ -49,10 +51,10 @@
     {{end}}
 
     <div class="field">
-      <label for="linux-answer-content">{{t "Содержимое preseed.cfg"}}</label>
+      <label for="linux-answer-content">{{if $isKS}}{{t "Содержимое ks.cfg"}}{{else}}{{t "Содержимое preseed.cfg"}}{{end}}</label>
       <div id="linux-answer-cm" class="cm-host"></div>
       <textarea id="linux-answer-content" name="content" rows="22" class="mono" required{{if $ro}} readonly{{end}}>{{$a.Content}}</textarea>
-      <p class="hint">{{t "OMB автоматически добавит настройки локального HTTP-репозитория (если выбран ISO) и хук preseed/late_command для отчёта OMBReport и установки пакетов ПО."}}</p>
+      <p class="hint">{{if $isKS}}{{t "OMB автоматически добавит директиву url --url= (если не задана) и секцию %post для отчёта OMBReport и установки пакетов ПО."}}{{else}}{{t "OMB автоматически добавит настройки локального HTTP-репозитория (если выбран ISO) и хук preseed/late_command для отчёта OMBReport и установки пакетов ПО."}}{{end}}</p>
     </div>
 
     {{if and (not $ed.IsNew) (not $ro)}}

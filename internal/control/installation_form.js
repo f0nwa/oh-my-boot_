@@ -1283,7 +1283,8 @@
     var isLinux = !isBareWim && !isCustomWinPE && !isMemtest && kind === "linux_iso";
     var linuxFamily = (isLinux && profile && profile.dataset.linuxFamily) ? profile.dataset.linuxFamily : "";
     var isLinuxLive = isLinux && linuxFamily.indexOf("live_") === 0;
-    var isLinuxNetboot = isLinux && !isLinuxLive;
+    var isLinuxRHEL = isLinux && linuxFamily === "rhel_anaconda";
+    var isLinuxInstaller = isLinux && !isLinuxLive;
     var windows = !isCustomWinPE && !isMemtest && !isLinux && (kind === "windows_iso" || isBareWim);
     var winpe = !isCustomWinPE && !isMemtest && !isLinux && (windows || kind === "winpe_iso");
     var isUbuntu = !isBareWim && !isCustomWinPE && !isMemtest && !isLinux && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
@@ -1309,8 +1310,8 @@
     ["linux-repo-step", "linux-answers-step"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) {
-        el.hidden = !isLinuxNetboot;
-        el.disabled = !isLinuxNetboot;
+        el.hidden = !isLinuxInstaller;
+        el.disabled = !isLinuxInstaller;
       }
     });
     var linuxOptStep = document.getElementById("linux-options-step");
@@ -1318,19 +1319,30 @@
       linuxOptStep.hidden = !isLinux;
       linuxOptStep.disabled = !isLinux;
       text("linux-options-step-no", isLinuxLive ? "2" : "4");
-      var flagGroup = linuxFamily === "live_sysrescue" ? "sysrescue" : (isLinuxLive ? "live" : "netboot");
+      var flagGroup = linuxFamily === "live_sysrescue" ? "sysrescue" : (isLinuxLive ? "live" : (isLinuxRHEL ? "rhel" : "netboot"));
       linuxOptStep.querySelectorAll("[data-linux-flag-for]").forEach(function (btn) {
         var f = btn.dataset.linuxFlagFor;
         btn.hidden = !(f === "all" || f === flagGroup);
       });
     }
-    if (isLinuxNetboot) {
+    if (isLinuxInstaller) {
       var repoModeEl = checked("linux_repo_mode");
       var isISO = repoModeEl && repoModeEl.value === "iso";
       var isoPanel = document.getElementById("linux-repo-iso-panel");
       var mirPanel = document.getElementById("linux-repo-mirror-panel");
+      var debList = document.getElementById("linux-repo-debian-list");
+      var rhelNote = document.getElementById("linux-repo-rhel-note");
       if (isoPanel) isoPanel.hidden = !isISO;
       if (mirPanel) mirPanel.hidden = isISO;
+      if (debList) debList.hidden = isLinuxRHEL;
+      if (rhelNote) rhelNote.hidden = !isLinuxRHEL;
+      var wantFmt = isLinuxRHEL ? "kickstart" : "preseed";
+      document.querySelectorAll("[data-linux-answer-format]").forEach(function (lbl) {
+        var match = lbl.dataset.linuxAnswerFormat === wantFmt;
+        lbl.hidden = !match;
+        var inp = lbl.querySelector("input");
+        if (inp) inp.disabled = !match;
+      });
     }
     ["summary-memtest-mode-label", "summary-memtest-mode", "summary-memtest-sb-label", "summary-memtest-sb", "summary-memtest-cmd-label", "summary-memtest-cmd", "summary-memtest-after-label", "summary-memtest-after"].forEach(function (id) {
       var el = document.getElementById(id);
@@ -1415,13 +1427,13 @@
 
     var swStep = document.getElementById("software-packages-step");
     if (swStep) {
-      var showSW = !!(windows || isUbuntu || isLinuxNetboot);
+      var showSW = !!(windows || isUbuntu || isLinuxInstaller);
       swStep.hidden = !showSW;
       swStep.disabled = !showSW;
-      text("software-packages-step-no", windows ? "6" : (isLinuxNetboot ? "6" : "4"));
+      text("software-packages-step-no", windows ? "6" : (isLinuxInstaller ? "6" : "4"));
       var swSelect = document.getElementById("sw-picker-select");
       var swList = document.getElementById("sw-order-list");
-      var targetOS = windows ? "windows" : ((isUbuntu || isLinuxNetboot) ? "ubuntu" : "");
+      var targetOS = windows ? "windows" : ((isUbuntu || isLinuxInstaller) ? "ubuntu" : "");
       if (swSelect && targetOS) {
         var selectedSet = {};
         if (swList) {

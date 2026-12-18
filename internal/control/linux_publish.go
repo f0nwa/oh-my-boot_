@@ -195,6 +195,10 @@ func (s *Server) stageMenuLinux(ctx context.Context, entries []menuProfile) erro
 			MirrorURL:      entry.linuxMirrorURL,
 			AnswerSHA256:   entry.linuxAnswerSHA256,
 		}
+		if IsLinuxRHELFamily(entry.linuxFamily) && entry.linuxRepoMode == "iso" {
+			cfg.RepoSourceID = entry.linuxSourceID
+			cfg.RepoSourceSHA = entry.linuxSourceSHA256
+		}
 		if entry.linuxAnswerID > 0 {
 			if ans, ok := answersByID[entry.linuxAnswerID]; ok {
 				cfg.PreseedContent = ans.Content

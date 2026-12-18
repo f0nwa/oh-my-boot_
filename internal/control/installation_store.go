@@ -255,6 +255,12 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		if IsLinuxLiveFamily(profile.LinuxFamily) {
 			repoMode = "none"
 			item.LinuxAnswerID = 0
+		} else if IsLinuxRHELFamily(profile.LinuxFamily) {
+			if repoMode == "" {
+				repoMode = "iso"
+			}
+			// RHEL/Fedora uses the ISO itself as local HTTP repo (no separate repo_source_id).
+			item.LinuxRepoSourceID = 0
 		} else if repoMode == "" {
 			repoMode = "mirror"
 		}

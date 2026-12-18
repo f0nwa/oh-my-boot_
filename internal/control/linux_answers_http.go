@@ -75,7 +75,14 @@ func (s *Server) linuxAnswerNewPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format != "kickstart" {
+		format = "preseed"
+	}
 	templates := LinuxPreseedTemplates()
+	if format == "kickstart" {
+		templates = LinuxKickstartTemplates()
+	}
 	initialContent := ""
 	initialTitle := ""
 	tplID := strings.TrimSpace(r.URL.Query().Get("template"))
@@ -99,7 +106,7 @@ func (s *Server) linuxAnswerNewPage(w http.ResponseWriter, r *http.Request) {
 		LinuxAnswerEditor: &linuxAnswerEditorData{
 			IsNew: true,
 			Answer: LinuxAnswerRecord{
-				Format:  "preseed",
+				Format:  format,
 				Title:   initialTitle,
 				Content: initialContent,
 			},
@@ -138,6 +145,10 @@ func (s *Server) linuxAnswerEditPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	templates := LinuxPreseedTemplates()
+	if rec.Format == "kickstart" {
+		templates = LinuxKickstartTemplates()
+	}
 	data := pageData{
 		Info:    requestInfo(r),
 		Message: r.URL.Query().Get("message"),
@@ -145,7 +156,7 @@ func (s *Server) linuxAnswerEditPage(w http.ResponseWriter, r *http.Request) {
 		LinuxAnswerEditor: &linuxAnswerEditorData{
 			IsNew:      false,
 			Answer:     rec,
-			Templates:  LinuxPreseedTemplates(),
+			Templates:  templates,
 			InUseCount: inUse,
 		},
 	}
@@ -165,12 +176,13 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var title, desc, content string
+	var format, title, desc, content string
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			redirectWithNotice(w, r, "/answers?tab=linux", "Не удалось прочитать загруженный файл Preseed")
 			return
 		}
+		format = strings.ToLower(strings.TrimSpace(r.FormValue("format")))
 		title = strings.TrimSpace(r.FormValue("title"))
 		desc = strings.TrimSpace(r.FormValue("description"))
 		file, hdr, err := r.FormFile("file")
@@ -186,16 +198,24 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		}
 		content = string(raw)
 		if title == "" && hdr != nil {
-			title = strings.TrimSuffix(hdr.Filename, ".cfg")
+			title = strings.TrimSuffix(strings.TrimSuffix(hdr.Filename, ".cfg"), ".ks")
 		}
 	} else {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "invalid form", http.StatusBadRequest)
 			return
 		}
+		format = strings.ToLower(strings.TrimSpace(r.FormValue("format")))
 		title = strings.TrimSpace(r.FormValue("title"))
 		desc = strings.TrimSpace(r.FormValue("description"))
 		content = r.FormValue("content")
+	}
+	if format != "kickstart" {
+		format = "preseed"
+	}
+	templates := LinuxPreseedTemplates()
+	if format == "kickstart" {
+		templates = LinuxKickstartTemplates()
 	}
 
 	if title == "" || strings.TrimSpace(content) == "" {
@@ -208,12 +228,12 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 			LinuxAnswerEditor: &linuxAnswerEditorData{
 				IsNew: true,
 				Answer: LinuxAnswerRecord{
-					Format:      "preseed",
+					Format:      format,
 					Title:       title,
 					Description: desc,
 					Content:     content,
 				},
-				Templates: LinuxPreseedTemplates(),
+				Templates: templates,
 				Error:     "Укажите название и содержимое файла Preseed.",
 			},
 		}
@@ -225,7 +245,7 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 
 	uid := info.User.ID
 	saved, err := st.CreateLinuxAnswer(r.Context(), LinuxAnswerRecord{
-		Format:      "preseed",
+		Format:      format,
 		Title:       title,
 		Description: desc,
 		Content:     content,
@@ -357,8 +377,12 @@ func (s *Server) downloadLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	fname := fmt.Sprintf("preseed-%d.cfg", rec.ID)
+	if rec.Format == "kickstart" {
+		fname = fmt.Sprintf("kickstart-%d.ks", rec.ID)
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="preseed-%d.cfg"`, rec.ID))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(rec.Content))
 }

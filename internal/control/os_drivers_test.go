@@ -812,3 +812,193 @@ func TestOSDriversStatsTableAndPackPage(t *testing.T) {
 		}
 	}
 }
+
+func TestOSDriversContentsSearchFiltersINFs(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {},
+    appendChild(child) { children.push(child); return child; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function collectText(node) {
+  if (!node) return '';
+  let out = node.textContent || '';
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) out += ' ' + collectText(c);
+  }
+  return out;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+const contentsRoot = reg('os-pack-contents-root', {
+  dataset: { packId: '1', packSlug: 'qemu-vm', txtFiles: 'файлов', txtFolders: 'папок', txtNoInf: 'NO_INF' },
+  querySelector() { return null; }
+});
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+const listEl = reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+const filterInput = reg('os-contents-q');
+
+const sample = {
+  slug: 'qemu-vm',
+  inf_count: 4,
+  file_count: 10,
+  size_bytes: 2048,
+  entries: [
+    {
+      name: 'qemu-vm-qemu-vm-virtio',
+      kind: 'dir',
+      inf_count: 2,
+      file_count: 5,
+      size_bytes: 1024,
+      content_sha256: 'deadbeef12345678',
+      infs: [
+        {
+          path: 'qemu-vm-qemu-vm-virtio/Balloon/balloon.inf',
+          size_bytes: 512,
+          sha256: 'b06919cf00000000',
+          class: 'System',
+          provider: 'Red Hat, Inc.',
+          driver_date: '2026-07-22',
+          driver_version: '100.103.104.30200',
+          hardware_ids: ['PCI\\VEN_1AF4&DEV_1002', 'PCI\\VEN_1AF4&DEV_1002&SUBSYS_11001AF4']
+        },
+        {
+          path: 'qemu-vm-qemu-vm-virtio/viostor/viostor.inf',
+          size_bytes: 512,
+          sha256: 'dcf8444f00000000',
+          class: 'SCSIAdapter',
+          provider: 'Red Hat, Inc.',
+          driver_date: '2026-07-22',
+          driver_version: '100.103.104.30200',
+          hardware_ids: ['PCI\\VEN_1AF4&DEV_1001']
+        }
+      ]
+    },
+    {
+      name: 'qemu-vm-virtio',
+      kind: 'dir',
+      inf_count: 2,
+      file_count: 5,
+      size_bytes: 1024,
+      content_sha256: 'deadbeef12345678',
+      infs: [
+        {
+          path: 'qemu-vm-virtio/Balloon/balloon.inf',
+          size_bytes: 512,
+          sha256: 'b06919cf00000000',
+          class: 'System',
+          provider: 'Red Hat, Inc.',
+          driver_date: '2026-07-22',
+          driver_version: '100.103.104.30200',
+          hardware_ids: ['PCI\\VEN_1AF4&DEV_1002', 'PCI\\VEN_1AF4&DEV_1002&SUBSYS_11001AF4']
+        },
+        {
+          path: 'qemu-vm-virtio/viostor/viostor.inf',
+          size_bytes: 512,
+          sha256: 'dcf8444f00000000',
+          class: 'SCSIAdapter',
+          provider: 'Red Hat, Inc.',
+          driver_date: '2026-07-22',
+          driver_version: '100.103.104.30200',
+          hardware_ids: ['PCI\\VEN_1AF4&DEV_1001']
+        }
+      ]
+    }
+  ]
+};
+
+const sandbox = {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+  fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(sample) }),
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
+
+setImmediate(() => {
+  // Initial render shows both INFs
+  let detailTxt = collectText(detailEl);
+  assert(detailTxt.includes('balloon.inf'), 'initial render must include balloon.inf');
+  assert(detailTxt.includes('viostor.inf'), 'initial render must include viostor.inf');
+
+  // Filter by Hardware ID matching only balloon.inf
+  filterInput.value = 'PCI\\VEN_1AF4&DEV_1002';
+  filterInput.dispatch('input');
+  detailTxt = collectText(detailEl);
+  assert(detailTxt.includes('balloon.inf'), 'filtered render must include balloon.inf');
+  assert(!detailTxt.includes('viostor.inf'), 'filtered render must exclude non-matching viostor.inf');
+  assert(collectText(listEl).includes('1 / 2 INF'), 'left folder list must show matched INF count');
+  assert(detailTxt.includes('1 / 2 INF'), 'right header must show matched INF count');
+
+  // Filter by secondary Hardware ID displays that matched ID in subtitle
+  filterInput.value = 'SUBSYS_11001AF4';
+  filterInput.dispatch('input');
+  detailTxt = collectText(detailEl);
+  assert(detailTxt.includes('balloon.inf'), 'secondary HWID search must include balloon.inf');
+  assert(!detailTxt.includes('viostor.inf'), 'secondary HWID search must exclude viostor.inf');
+  assert(detailTxt.includes('SUBSYS_11001AF4'), 'secondary HWID search must show matched Hardware ID in subtitle');
+
+  // Filter by folder content SHA keeps folder and shows all its INFs
+  filterInput.value = 'deadbeef';
+  filterInput.dispatch('input');
+  detailTxt = collectText(detailEl);
+  assert(detailTxt.includes('balloon.inf') && detailTxt.includes('viostor.inf'), 'folder SHA match must display all INFs in folder');
+
+  // Clearing via search event restores everything
+  filterInput.value = '';
+  filterInput.dispatch('search');
+  detailTxt = collectText(detailEl);
+  assert(detailTxt.includes('balloon.inf') && detailTxt.includes('viostor.inf'), 'clearing search must restore all INFs');
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

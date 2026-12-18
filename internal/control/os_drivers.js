@@ -946,6 +946,21 @@
     }
     if (filterInput) {
       filterInput.addEventListener('input', renderContents);
+      filterInput.addEventListener('search', renderContents);
+    }
+
+    function infMatchesTokens(inf, tokens) {
+      if (!tokens || tokens.length === 0) return true;
+      var hay = [
+        inf.path || '',
+        inf.sha256 || '',
+        inf.driver_date || '',
+        inf.driver_version || '',
+        inf.class || '',
+        inf.provider || '',
+        (inf.hardware_ids || []).join(' ')
+      ].join(' ').toLowerCase();
+      return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
     }
 
     function updateHeaderSummary(data) {
@@ -1079,14 +1094,16 @@
       var tokens = (filterInput ? filterInput.value : '').trim().toLowerCase().split(/\s+/).filter(Boolean);
       var visible = entries.filter(function (e) {
         if (tokens.length === 0) return true;
-        var hay = [
+        var entryHay = [
           e.name || '',
           e.content_sha256 || '',
           e.driver_date || '',
           e.driver_version || ''
-        ].concat((e.infs || []).map(function (inf) {
+        ].join(' ').toLowerCase();
+        var infsHay = (e.infs || []).map(function (inf) {
           return [inf.path || '', inf.sha256 || '', inf.driver_date || '', inf.driver_version || '', inf.class || '', inf.provider || '', (inf.hardware_ids || []).join(' ')].join(' ');
-        })).join(' ').toLowerCase();
+        }).join(' ').toLowerCase();
+        var hay = entryHay + ' ' + infsHay;
         return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
       });
 
@@ -1168,7 +1185,14 @@
           }
         }
         if (isDir) {
-          sub.textContent = (entry.inf_count || 0) + ' INF · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
+          var infLabel = (entry.inf_count || 0) + ' INF';
+          if (tokens.length > 0 && entry.infs && entry.infs.length > 0) {
+            var entryMatches = entry.infs.filter(function (inf) { return infMatchesTokens(inf, tokens); }).length;
+            if (entryMatches > 0 && entryMatches < entry.infs.length) {
+              infLabel = entryMatches + ' / ' + entry.infs.length + ' INF';
+            }
+          }
+          sub.textContent = infLabel + ' · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
             (entryDateLabel ? ' · ' + entryDateLabel : '') +
             (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
         } else {
@@ -1234,10 +1258,18 @@
           : (contentsRoot.dataset.txtDirEnabled || 'Enabled');
         h3.appendChild(stChip);
       }
+      var allInfs = cur.infs || [];
+      var matchedInfs = tokens.length > 0
+        ? allInfs.filter(function (inf) { return infMatchesTokens(inf, tokens); })
+        : allInfs;
+      var infs = (tokens.length > 0 && matchedInfs.length > 0) ? matchedInfs : allInfs;
+      var curInfLabel = (tokens.length > 0 && matchedInfs.length > 0 && matchedInfs.length < allInfs.length)
+        ? (matchedInfs.length + ' / ' + allInfs.length + ' INF')
+        : ((cur.inf_count || 0) + ' INF');
       var meta = document.createElement('p');
       meta.className = 'hint';
       meta.textContent = 'Y:\\os-drivers\\' + packSlug + '\\' + cur.name + ' · ' +
-        (cur.inf_count || 0) + ' INF · ' +
+        curInfLabel + ' · ' +
         (cur.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' +
         formatSize(cur.size_bytes || 0);
       hLeft.appendChild(h3);
@@ -1358,7 +1390,6 @@
         detailEl.appendChild(bar);
       }
 
-      var infs = cur.infs || [];
       if (infs.length === 0) {
         var noInf = document.createElement('p');
         noInf.className = 'muted';
@@ -1422,7 +1453,15 @@
           if (inf.class) metaParts.push(inf.class);
           if (inf.provider) metaParts.push(inf.provider);
           if (inf.hardware_ids && inf.hardware_ids.length) {
-            metaParts.push(inf.hardware_ids[0] + (inf.hardware_ids.length > 1 ? ' (+' + (inf.hardware_ids.length - 1) + ')' : ''));
+            var displayHw = inf.hardware_ids[0];
+            if (tokens.length > 0) {
+              var matchedHw = inf.hardware_ids.find(function (id) {
+                var low = id.toLowerCase();
+                return tokens.some(function (t) { return low.indexOf(t) !== -1; });
+              });
+              if (matchedHw) displayHw = matchedHw;
+            }
+            metaParts.push(displayHw + (inf.hardware_ids.length > 1 ? ' (+' + (inf.hardware_ids.length - 1) + ')' : ''));
           }
           if (metaParts.length) {
             var metaSm = document.createElement('small');

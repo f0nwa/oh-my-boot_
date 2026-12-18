@@ -52,7 +52,7 @@ func TestCompareDriversExactSHAAndHardwareIDRanking(t *testing.T) {
 	}
 
 	g1 := res.Groups[1]
-	if g1.Kind != "sha256" || g1.SamePack {
+	if g1.Kind != "folder_duplicate" || g1.SamePack {
 		t.Fatalf("unexpected second group: %+v", g1)
 	}
 	if len(g1.Items) != 2 || g1.Items[0].PackTitle != "_common" {

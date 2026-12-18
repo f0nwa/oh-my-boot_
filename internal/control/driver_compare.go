@@ -34,8 +34,11 @@ type DriverCompareEntry struct {
 	FileModTime   time.Time `json:"file_mtime,omitempty"`
 	UploadedAt    time.Time `json:"uploaded_at,omitempty"`
 	SizeBytes     int64     `json:"size_bytes,omitempty"`
+	INFCount      int       `json:"inf_count,omitempty"`
+	INFNames      []string  `json:"inf_names,omitempty"`
 	HardwareIDs   []string  `json:"hardware_ids,omitempty"`
 	AgeStatus     string    `json:"age_status,omitempty"` // "newest", "older", "same"
+	AgeReason     string    `json:"age_reason,omitempty"` // "driver_ver", "file_mtime", "uploaded_at", "same"
 	CanDelete     bool      `json:"can_delete"`
 	InUse         bool      `json:"in_use,omitempty"`
 	DeleteReason  string    `json:"delete_reason,omitempty"`
@@ -71,23 +74,28 @@ func driverCompareItemKey(e DriverCompareEntry) string {
 	return "winpe:" + e.PkgSHA256
 }
 
-func compareEntryFreshness(a, b DriverCompareEntry) int {
+func compareEntryFreshnessReason(a, b DriverCompareEntry) (int, string) {
 	if c := drivers.CompareDriverVersions(a.DriverDate, a.DriverVersion, b.DriverDate, b.DriverVersion); c != 0 {
-		return c
+		return c, "driver_ver"
 	}
 	if !a.FileModTime.Equal(b.FileModTime) {
 		if a.FileModTime.After(b.FileModTime) {
-			return 1
+			return 1, "file_mtime"
 		}
-		return -1
+		return -1, "file_mtime"
 	}
 	if !a.UploadedAt.Equal(b.UploadedAt) {
 		if a.UploadedAt.After(b.UploadedAt) {
-			return 1
+			return 1, "uploaded_at"
 		}
-		return -1
+		return -1, "uploaded_at"
 	}
-	return 0
+	return 0, "same"
+}
+
+func compareEntryFreshness(a, b DriverCompareEntry) int {
+	c, _ := compareEntryFreshnessReason(a, b)
+	return c
 }
 
 func rankCompareGroupItems(items []DriverCompareEntry) []DriverCompareEntry {
@@ -109,14 +117,19 @@ func rankCompareGroupItems(items []DriverCompareEntry) []DriverCompareEntry {
 	}
 	first := out[0]
 	allSameFreshness := true
+	firstDiffReason := "same"
 	for i := 1; i < len(out); i++ {
-		if compareEntryFreshness(first, out[i]) != 0 {
+		if c, r := compareEntryFreshnessReason(first, out[i]); c != 0 {
 			allSameFreshness = false
+			if firstDiffReason == "same" {
+				firstDiffReason = r
+			}
 			break
 		}
 	}
 	for i := range out {
 		if allSameFreshness {
+			out[i].AgeReason = "same"
 			if i == 0 {
 				out[i].AgeStatus = "newest"
 			} else {
@@ -124,10 +137,13 @@ func rankCompareGroupItems(items []DriverCompareEntry) []DriverCompareEntry {
 			}
 			continue
 		}
-		if compareEntryFreshness(first, out[i]) == 0 {
+		c, r := compareEntryFreshnessReason(first, out[i])
+		if c == 0 {
 			out[i].AgeStatus = "newest"
+			out[i].AgeReason = firstDiffReason
 		} else {
 			out[i].AgeStatus = "older"
+			out[i].AgeReason = r
 		}
 	}
 	return out
@@ -208,7 +224,7 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 		}
 	}
 
-	addSHAGroups := func(buckets map[string]map[string]DriverCompareEntry) {
+	addSHAGroups := func(buckets map[string]map[string]DriverCompareEntry, kind string) {
 		keys := make([]string, 0, len(buckets))
 		for k := range buckets {
 			keys = append(keys, k)
@@ -232,7 +248,7 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 			seenMemberSigs[sig] = true
 			ranked := rankCompareGroupItems(items)
 			res.Groups = append(res.Groups, DriverCompareGroup{
-				Kind:     "sha256",
+				Kind:     kind,
 				Scope:    scope,
 				Key:      hash,
 				Label:    groupLabel(ranked),
@@ -242,8 +258,8 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 			res.Summary.SHAGroups++
 		}
 	}
-	addSHAGroups(byContent)
-	addSHAGroups(byINFSHA)
+	addSHAGroups(byContent, "folder_duplicate")
+	addSHAGroups(byINFSHA, "sha256")
 
 	// 2. Hardware ID overlaps (collapse identical member sets into one group).
 	byHWID := map[string]map[string]DriverCompareEntry{}
@@ -386,6 +402,10 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 					packTitle = pack.Slug
 				}
 				for _, entry := range contents.Entries {
+					infNames := make([]string, 0, len(entry.INFs))
+					for _, x := range entry.INFs {
+						infNames = append(infNames, path.Base(x.Path))
+					}
 					for _, inf := range entry.INFs {
 						id := "os:" + strconv.FormatInt(pack.ID, 10) + ":" + entry.Name + ":" + inf.Path
 						out = append(out, DriverCompareEntry{
@@ -407,6 +427,8 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 							FileModTime:   inf.ModTime,
 							UploadedAt:    pack.CreatedAt,
 							SizeBytes:     entry.SizeBytes,
+							INFCount:      len(entry.INFs),
+							INFNames:      infNames,
 							HardwareIDs:   inf.HardwareIDs,
 							CanDelete:     isAdmin,
 						})

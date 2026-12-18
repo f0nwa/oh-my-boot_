@@ -116,14 +116,21 @@
         var title = document.createElement('div');
         title.className = 'dc-group-title';
         var kindChip = document.createElement('span');
-        kindChip.className = g.kind === 'sha256' ? 'chip chip-danger' : 'chip chip-accent';
-        kindChip.textContent = g.kind === 'sha256'
-          ? tr('Дубликат · SHA-256', 'Duplicate · SHA-256')
-          : tr('Версии · Hardware ID', 'Versions · Hardware ID');
+        var infCnt = (g.items && g.items[0] && g.items[0].inf_count) || 0;
+        if (g.kind === 'folder_duplicate') {
+          kindChip.className = 'chip chip-danger';
+          kindChip.textContent = tr('Полный дубликат папки', 'Exact folder duplicate') + (infCnt > 1 ? ' · ' + infCnt + ' INF' : '');
+        } else if (g.kind === 'sha256') {
+          kindChip.className = 'chip chip-danger';
+          kindChip.textContent = tr('Одинаковый INF · SHA-256', 'Exact INF · SHA-256');
+        } else {
+          kindChip.className = 'chip chip-accent';
+          kindChip.textContent = tr('Разные версии · Hardware ID', 'Different versions · Hardware ID');
+        }
         title.appendChild(kindChip);
         var keyEl = document.createElement('span');
         keyEl.className = 'mono';
-        keyEl.textContent = g.kind === 'sha256' ? shortSHA(g.key) : g.key;
+        keyEl.textContent = (g.kind === 'sha256' || g.kind === 'folder_duplicate') ? shortSHA(g.key) : g.key;
         keyEl.title = g.key;
         title.appendChild(keyEl);
         if (g.extra_keys > 0) {
@@ -212,13 +219,19 @@
           var tdI = document.createElement('td');
           var infSpan = document.createElement('span');
           infSpan.className = 'mono';
-          infSpan.textContent = it.inf_path ? it.inf_path.split('/').pop() : '—';
-          infSpan.title = it.inf_path || '';
+          if (g.kind === 'folder_duplicate' && it.inf_names && it.inf_names.length > 1) {
+            var shown = it.inf_names.slice(0, 3).join(', ');
+            infSpan.textContent = it.inf_names.length + ' INF: ' + shown + (it.inf_names.length > 3 ? ' +' + (it.inf_names.length - 3) : '');
+            infSpan.title = it.inf_names.join('\n');
+          } else {
+            infSpan.textContent = it.inf_path ? it.inf_path.split('/').pop() : '—';
+            infSpan.title = it.inf_path || '';
+          }
           tdI.appendChild(infSpan);
           var shaSm = document.createElement('small');
           shaSm.className = 'mono';
-          shaSm.textContent = shortSHA(it.inf_sha256 || it.content_sha256) + ' · ' + fmtSize(it.size_bytes);
-          shaSm.title = it.inf_sha256 || it.content_sha256 || '';
+          shaSm.textContent = shortSHA(g.kind === 'folder_duplicate' ? it.content_sha256 : (it.inf_sha256 || it.content_sha256)) + ' · ' + fmtSize(it.size_bytes);
+          shaSm.title = it.content_sha256 || it.inf_sha256 || '';
           tdI.appendChild(shaSm);
           trEl.appendChild(tdI);
 
@@ -248,6 +261,10 @@
           var tdS = document.createElement('td');
           tdS.className = 'col-mid nowrap';
           var badge = document.createElement('span');
+          var reasonText = '';
+          if (it.age_reason === 'driver_ver') reasonText = tr('по DriverVer', 'by DriverVer');
+          else if (it.age_reason === 'file_mtime') reasonText = tr('по дате файла', 'by file date');
+          else if (it.age_reason === 'uploaded_at') reasonText = tr('по загрузке', 'by upload');
           if (it.age_status === 'newest') {
             badge.className = 'chip chip-ok';
             badge.textContent = it.in_use ? tr('новее · используется', 'newer · in use') : tr('новее', 'newer');
@@ -259,6 +276,11 @@
             badge.textContent = tr('дубликат', 'duplicate');
           }
           tdS.appendChild(badge);
+          if (reasonText) {
+            var rSm = document.createElement('small');
+            rSm.textContent = reasonText;
+            tdS.appendChild(rSm);
+          }
           trEl.appendChild(tdS);
           tbody.appendChild(trEl);
         });
@@ -495,5 +517,19 @@
           syncButtons();
         });
     });
+  }
+  var pageBtn = document.querySelector('#driver-page-actions [data-driver-compare-open]');
+  if (pageBtn) {
+    var initScope = pageBtn.dataset.compareScope || 'all';
+    fetch('/drivers/compare?scope=' + encodeURIComponent(initScope), { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        var cnt = data && data.summary ? (data.summary.total_groups || 0) : 0;
+        if (cnt > 0) {
+          pageBtn.classList.add('btn-has-dups');
+          pageBtn.textContent = pageBtn.textContent.trim() + ' · ' + cnt;
+        }
+      })
+      .catch(function () {});
   }
 })();

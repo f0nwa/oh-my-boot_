@@ -982,10 +982,90 @@
       }
     }
 
+    function analyzePackDuplicates(entries) {
+      var byContent = {};
+      var byInfSha = {};
+      var byHwid = {};
+      entries.forEach(function (e) {
+        if (e.content_sha256) {
+          if (!byContent[e.content_sha256]) byContent[e.content_sha256] = [];
+          byContent[e.content_sha256].push(e.name);
+        }
+        (e.infs || []).forEach(function (inf) {
+          if (inf.sha256) {
+            if (!byInfSha[inf.sha256]) byInfSha[inf.sha256] = [];
+            if (byInfSha[inf.sha256].indexOf(e.name) === -1) byInfSha[inf.sha256].push(e.name);
+          }
+          (inf.hardware_ids || []).forEach(function (id) {
+            var k = id.toUpperCase();
+            if (!byHwid[k]) byHwid[k] = [];
+            if (byHwid[k].indexOf(e.name) === -1) byHwid[k].push(e.name);
+          });
+        });
+      });
+      var entryDups = {};
+      var infDups = {};
+      var groupSigs = {};
+      function addEntryDup(name, kind, others) {
+        if (!entryDups[name]) entryDups[name] = { kind: kind, others: [] };
+        if (kind === 'exact') entryDups[name].kind = 'exact';
+        others.forEach(function (o) {
+          if (o !== name && entryDups[name].others.indexOf(o) === -1) entryDups[name].others.push(o);
+        });
+      }
+      Object.keys(byContent).forEach(function (sha) {
+        var list = byContent[sha];
+        if (list.length < 2) return;
+        groupSigs['c:' + list.slice().sort().join(',')] = true;
+        list.forEach(function (n) { addEntryDup(n, 'exact', list); });
+      });
+      entries.forEach(function (e) {
+        (e.infs || []).forEach(function (inf) {
+          var key = e.name + '|' + inf.path;
+          var shaList = inf.sha256 ? (byInfSha[inf.sha256] || []) : [];
+          if (shaList.length >= 2) {
+            var others = shaList.filter(function (x) { return x !== e.name; });
+            if (others.length) {
+              infDups[key] = { kind: 'exact', others: others };
+              addEntryDup(e.name, 'exact', shaList);
+              var sig = shaList.slice().sort().join(',');
+              if (!groupSigs['c:' + sig]) groupSigs['s:' + sig] = true;
+              return;
+            }
+          }
+          var hwOthers = [];
+          (inf.hardware_ids || []).forEach(function (id) {
+            var list = byHwid[id.toUpperCase()] || [];
+            if (list.length >= 2) {
+              list.forEach(function (x) {
+                if (x !== e.name && hwOthers.indexOf(x) === -1) hwOthers.push(x);
+              });
+              var sig = list.slice().sort().join(',');
+              if (!groupSigs['c:' + sig] && !groupSigs['s:' + sig]) groupSigs['h:' + sig] = true;
+            }
+          });
+          if (hwOthers.length) {
+            infDups[key] = { kind: 'overlap', others: hwOthers };
+            addEntryDup(e.name, 'overlap', hwOthers.concat([e.name]));
+          }
+        });
+      });
+      return { entryDups: entryDups, infDups: infDups, groupCount: Object.keys(groupSigs).length };
+    }
+
     function renderContents() {
       if (!contentsState) return;
       var entries = contentsState.entries || [];
       updateHeaderSummary(contentsState);
+      var dupInfo = analyzePackDuplicates(entries);
+      var cmpBtn = contentsRoot.querySelector('[data-driver-compare-open]');
+      if (cmpBtn) {
+        if (!cmpBtn.dataset.baseLabel) cmpBtn.dataset.baseLabel = cmpBtn.textContent.trim();
+        cmpBtn.classList.toggle('btn-has-dups', dupInfo.groupCount > 0);
+        cmpBtn.textContent = dupInfo.groupCount > 0
+          ? (cmpBtn.dataset.baseLabel + ' · ' + dupInfo.groupCount)
+          : cmpBtn.dataset.baseLabel;
+      }
 
       if (entries.length === 0) {
         if (splitEl) splitEl.hidden = true;
@@ -1035,10 +1115,12 @@
       visible.forEach(function (entry) {
         var isDir = entry.kind === 'dir';
         var isDisabled = isDir && !!entry.disabled;
+        var eDup = dupInfo.entryDups[entry.name];
         var row = document.createElement('div');
         row.className = 'os-contents-row' +
           (entry.name === selectedEntryName ? ' is-active' : '') +
-          (isDisabled ? ' is-off' : '');
+          (isDisabled ? ' is-off' : '') +
+          (eDup ? ' is-dup' : '');
 
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -1064,6 +1146,16 @@
         nmText.className = 'os-contents-item-label';
         nmText.textContent = isDir ? entry.name + '/' : entry.name;
         nm.appendChild(nmText);
+        if (eDup) {
+          var dupChip = document.createElement('span');
+          dupChip.className = 'chip chip-accent os-contents-dup-chip';
+          var enLang = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
+          dupChip.textContent = eDup.kind === 'exact'
+            ? (enLang ? 'duplicate' : 'дубликат')
+            : (enLang ? 'overlap' : 'версии');
+          dupChip.title = (enLang ? 'Matches: ' : 'Совпадает с: ') + eDup.others.join(', ');
+          nm.appendChild(dupChip);
+        }
         var sub = document.createElement('span');
         sub.className = 'os-contents-item-sub';
         var entryDateLabel = '';
@@ -1302,11 +1394,30 @@
         var tbody = document.createElement('tbody');
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
+          var infDup = dupInfo.infDups[cur.name + '|' + inf.path];
+          if (infDup) tr.className = 'is-dup-row';
           var td1 = document.createElement('td');
           var infName = document.createElement('span');
           infName.className = 'mono';
           infName.textContent = inf.path;
           td1.appendChild(infName);
+          if (infDup && infDup.others.length) {
+            var enLang2 = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
+            var dupBtn = document.createElement('button');
+            dupBtn.type = 'button';
+            dupBtn.className = 'os-inf-dup-chip';
+            dupBtn.textContent = (infDup.kind === 'exact'
+              ? (enLang2 ? 'duplicate in ' : 'дубликат в ')
+              : (enLang2 ? 'other version in ' : 'другая версия в ')) + infDup.others[0] + (infDup.others.length > 1 ? ' +' + (infDup.others.length - 1) : '');
+            dupBtn.title = infDup.others.join(', ');
+            dupBtn.addEventListener('click', function () {
+              selectedEntryName = infDup.others[0];
+              confirmDeleteEntry = null;
+              renderContents();
+            });
+            td1.appendChild(document.createTextNode(' '));
+            td1.appendChild(dupBtn);
+          }
           var metaParts = [];
           if (inf.class) metaParts.push(inf.class);
           if (inf.provider) metaParts.push(inf.provider);

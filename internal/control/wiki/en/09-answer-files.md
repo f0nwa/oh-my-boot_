@@ -7,7 +7,7 @@ summary: Windows and Ubuntu script library, autounattend.xml uploads and editing
 keywords: [scripts, answer files, autounattend, unattend, xml, editor, generator, pe.cmd, compatibility, save as new]
 ---
 
-[Library → Installation scripts](/answers) brings together answer files for Windows (`autounattend.xml`) and Ubuntu (`user-data`). Scripts are not locked to a single ISO — one verified answer file can be reused across multiple images.
+[Library → Installation scripts](/answers) brings together answer files for Windows (`autounattend.xml`), Ubuntu (`user-data`), and other Linux distributions (**Preseed** for Debian and Astra Linux, **Kickstart** for Rocky/AlmaLinux/Fedora/CentOS Stream/RED OS, and **Alterator** `autoinstall.scm` for ALT Linux) across `All | Windows | Ubuntu | Linux` tabs. Scripts are not locked to a single ISO — one verified answer file can be reused across multiple images.
 
 ## Built-in `autounattend.xml` editor for Windows
 
@@ -31,6 +31,8 @@ Click the title of a ready Windows script in the table. **“Save”** updates t
 The published PXE menu continues serving the previous XML. Republish the draft to serve the changes to clients. [Boot menu, draft, and publishing](/wiki/menu-and-drafts).
 
 For Ubuntu, you can open an editor-generated script for editing or view an uploaded YAML file. [Ubuntu Desktop and Autoinstall](/wiki/ubuntu-desktop).
+
+For **Linux (Preseed / Kickstart / Alterator)**, OMB provides a built-in CodeMirror 6 text editor with starter templates (3 Preseed, 3 Kickstart, and 2 Alterator templates), file uploads (`.cfg` / `.ks` / `.scm`), automatic **“wipes disk”** detection, and full version history with line-by-line diff and restore. At boot time, `omb-boot` automatically injects the local HTTP repository URL (when an ISO is selected) along with `OMBReport`, `/software`, and `local_boot` hooks.
 
 In both the Windows and Ubuntu tables, **Created** shows the account, date, and time for script creation or upload. **Changed** shows who last edited the content, name, or description and when. A dash means no edit is recorded. Click the Changed heading to sort by edit date, or search for a username to find scripts they edited. The editors and the uploaded YAML viewer also show this information.
 

@@ -19,7 +19,7 @@
   <a href="https://boosty.to/fonwa"><img src="https://img.shields.io/badge/Boosty-Support-F15F2C?logo=boosty&logoColor=white" alt="Support on Boosty"></a>
 </p>
 
-**oh my boot_ (OMB)** is a Linux network boot (PXE) server that serves a boot menu for BIOS and UEFI machines (including UEFI Secure Boot through signed `shim` + iPXE) and manages its contents from an HTTPS control panel: ISO libraries, Windows and Ubuntu installers, service WinPE images, answer files, WinPE drivers, and a log of every machine that booted. It works both on connected networks and in fully air-gapped environments.
+**oh my boot_ (OMB)** is a Linux network boot (PXE) server that serves a boot menu for BIOS and UEFI machines (including UEFI Secure Boot through signed `shim` + iPXE) and manages its contents from an HTTPS control panel: ISO libraries, Windows, Ubuntu, Debian, RHEL-family, and Russian Linux installers (RED OS, Astra Linux, ALT Linux), service WinPE and Live Linux environments, answer files, WinPE drivers, and a log of every machine that booted. It works both on connected networks and in fully air-gapped environments.
 
 ---
 
@@ -66,6 +66,11 @@ Real iPXE boot menu screenshot on a test virtual machine:
 - **Windows deployment (x64):** automatic WinPE preparation when saving a boot entry, independent `boot.wim` and `install.wim` / `.esd` overrides, `autounattend.xml` editor with fullscreen CodeMirror 6, WinPE driver packages, and automatic SMBIOS-matched Windows OS driver injection (including `X:\pe.cmd`).
 - **Post-scripts & software repository:** shared post-install script library (`/scripts`) for Windows and Ubuntu with controlled syncing into answer files, plus a centralized software & files repository (`/software`, `system` and `user` contexts via Active Setup / XDG autostart).
 - **Ubuntu Autoinstall:** an editor and `user-data` upload with manual partitioning, automatic disk wiping, or disk selection by serial number. [Control panel guide](docs/en/control-installation.md#ubuntu-autoinstall).
+- **Unified Linux pipeline (`linux_iso`):** HTTP network install and live boot for four Linux families with zero squashfs/package duplication (read-only loop-mount at `/mnt/omb-linux` + automatic `bootx64.efi` signing with the active OMB UEFI CA):
+  - **Debian 12/13 (`bookworm`/`trixie`):** `mini.iso` + local HTTP repository from `DVD-1.iso`/`netinst.iso` or an external mirror, **Preseed** editor with 3 starter templates, revision history, and automatic `OMBReport` + `/software` + `local_boot`;
+  - **Service Live Linux:** SystemRescue (`archiso_http_srv`), Clonezilla Live, GParted Live, and Debian Live (HTTP `fetch=` squashfs, `IsService = true`, distro-aware quick `cmdline` flags);
+  - **RHEL-family:** Rocky Linux, AlmaLinux, Fedora, CentOS Stream — single ISO (`inst.repo` over HTTP or external mirror), **Kickstart** (`ks.cfg`, 3 starter templates) with automatic `%post` (`OMBReport` + `/software` + `local_boot`);
+  - **Russian distributions:** **RED OS** (Anaconda + Kickstart), **Astra Linux 1.7/1.8** (single ISO + Preseed + `OMBReport`/`/software`), and **ALT Linux** (`propagator` HTTP + **Alterator** `autoinstall.scm` editor with 2 starter templates).
 - **Service & custom WinPE environments:** network boot for Strelec (`SSTR`) with WinPE drivers and Custom WinPE (as-is) mode for your own `boot.wim` / WinPE ISOs without replacing `winpeshl.ini`.
 - **Memtest86+ memory diagnostics (x64):** supports official `mt86plus_*_x86_64.iso` and `mt86plus_*_x86_64.grub.iso` images for both Legacy BIOS and UEFI, one-time extraction of the hybrid binary with no persistent ISO mount, optional kernel command-line parameters (`cmdline`), and automatic `memtest64.efi` signing with the active OMB UEFI CA certificate on menu publish.
 - **UEFI Secure Boot & network drivers:** signed `shim 16.1 → iPXE` chain (Microsoft UEFI CA 2011 and 2023), custom OMB Secure Boot certificate with multi-signing under **System → Certificates** (`/certificates`, `omb sb-sign`), and global, per-machine, and MAC-prefix UEFI driver selection (`ipxe.efi` vs `snponly.efi`) without restarting DHCP ([Secure Boot guide](docs/en/secure-boot.md)).

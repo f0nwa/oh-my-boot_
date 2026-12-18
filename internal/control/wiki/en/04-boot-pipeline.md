@@ -65,4 +65,14 @@ Follows the same `wimboot` flow, booting the chosen WinPE 11 or WinPE 10 edition
 1. Uses an official 64-bit ISO from `memtest.org` (`mt86plus_*_x86_64.iso` or `mt86plus_*_x86_64.grub.iso`). During ISO inspection `omb-agent` extracts the ~200 KB hybrid binary once; no persistent ISO mount is kept.
 2. When publishing the menu, `omb-control` signs `memtest64.efi` with the active UEFI CA certificate (if configured under [System → Certificates](/certificates)) and stages both `memtest64.efi` and `memtest64.bin` under `/srv/omb/tftp/memtest/<id>/<digest>/`.
 3. In iPXE, clients automatically load `memtest64.efi` on UEFI or `memtest64.bin` on Legacy BIOS with any optional `cmdline` arguments configured on the boot entry. `local_boot` is never set for Memtest86+, so the machine returns to the PXE menu on reboot.
+
+### Unified Linux pipeline (`linux_iso`)
+
+1. **Preparation in `omb-agent`:** on ISO check/prepare, kernel, initrd, and optional `bootx64.efi` are extracted into `/srv/omb/tftp/linux-sources/<id>/<sha256>/`, while repository ISOs and Live/Anaconda/Astra/ALT images are loop-mounted read-only at `/mnt/omb-linux/<id>` and served over HTTP (`/assets/linux-repo/<id>/<sha256>/...`) with zero disk duplication.
+2. **Secure Boot:** on menu publish, `omb-control` dual-signs `bootx64.efi` with the active UEFI CA certificate (when configured under `/certificates`) via `SignPEAppend` and stages the signed copy to `/srv/omb/tftp/linux-shim/<id>/<sha256>/`.
+3. **Boot and automation by family:**
+   - **Debian 12/13 (`debian_netboot` + `debian_repo`):** `mini.iso` boots `debian-installer` with `url=.../preseed.cfg` and a local HTTP mirror from `DVD-1.iso`/`netinst.iso` (or an external mirror); `preseed/late_command` automatically injects `/boot/linux-postinstall.sh` (`OMBReport`, `/software`, and `local_boot`).
+   - **Service Live Linux (`live_sysrescue`, `live_clonezilla`, `live_gparted`, `live_debian`):** single ISO, HTTP squashfs delivery (`archiso_http_srv=` / `fetch=`), `IsService = true` (returns to the PXE menu after reboot).
+   - **RHEL-family and RED OS (`rhel_anaconda`):** single ISO with `inst.repo=.../linux-repo/...` (or an external mirror) and `inst.ks=.../ks.cfg`; `%post` automatically injects `OMBReport`, `/software`, and `local_boot`.
+   - **Astra Linux (`astra_installer`) and ALT Linux (`alt_propagator`):** single ISO via `/assets/linux-repo/...`; Astra uses `preseed.cfg` and `astra-license/license=true`, ALT uses `automatic=method:http,... stagename=altinst` and `ai curl=.../autoinstall.scm`.
 4. On virtual machines (Proxmox/QEMU), if virtual memory-controller or USB probing stops the VM, set fail-safe boot parameters `nosmp nosm nomch keyboard=legacy` (and `efidebug` to trace UEFI GOP initialization).

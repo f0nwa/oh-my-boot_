@@ -37,7 +37,7 @@ Click **Save**, review the changes, and click **Apply**. Check the result in **O
 
 Open [System → Storages](/storages). The local storage `/var/lib/omb/images/iso` is already connected. Connect SMB or NFS network storages if needed, or enable the local file server (SMB `[iso]` / SFTP `:2022`).
 
-On [Library → Images](/images), click “Upload ISO” and add a file from your computer or from a URL. Once the file appears, select “Check ISO” in its `☰` row menu. OMB detects the image type (Windows, Ubuntu, Strelec, custom WinPE, or Memtest86+ x64) and reads any `install.wim` edition indexes. [Ways to add images](/wiki/storages-and-file-server).
+On [Library → Images](/images), click “Upload ISO” and add a file from your computer or from a URL. Once the file appears, select “Check ISO” in its `☰` row menu. OMB detects the image type (Windows, Ubuntu, Debian, RHEL/Fedora, RED OS, Astra Linux, ALT Linux, service Live Linux, Strelec, custom WinPE, or Memtest86+ x64) and reads any `install.wim` edition indexes. [Ways to add images](/wiki/storages-and-file-server).
 
 ## Step 4. Create a boot and publish the menu
 

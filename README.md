@@ -19,7 +19,7 @@
   <a href="https://boosty.to/fonwa"><img src="https://img.shields.io/badge/Boosty-Поддержать-F15F2C?logo=boosty&logoColor=white" alt="Поддержать проект на Boosty"></a>
 </p>
 
-**oh my boot_ (OMB)** — сервер сетевой загрузки (PXE) на Linux, который отдаёт загрузочное меню для BIOS и UEFI-машин (включая UEFI Secure Boot через подписанный `shim` + iPXE) и управляет его содержимым из веб-пульта по HTTPS: образами ISO, установщиками Windows и Ubuntu, сервисными WinPE, файлами ответов, драйверами и журналом машин. Работает как в обычных сетях с интернетом, так и в полностью изолированном контуре (air-gapped).
+**oh my boot_ (OMB)** — сервер сетевой загрузки (PXE) на Linux, который отдаёт загрузочное меню для BIOS и UEFI-машин (включая UEFI Secure Boot через подписанный `shim` + iPXE) и управляет его содержимым из веб-пульта по HTTPS: образами ISO, установщиками Windows, Ubuntu, Debian, RHEL-семейства и российских дистрибутивов (РЕД ОС, Astra Linux, ALT Linux), сервисными WinPE и Live Linux, файлами ответов, драйверами и журналом машин. Работает как в обычных сетях с интернетом, так и в полностью изолированном контуре (air-gapped).
 
 ---
 
@@ -66,6 +66,11 @@
 - **Установка Windows (x64):** подготовка WinPE при сохранении загрузки, независимая подмена `boot.wim` и `install.wim` / `.esd`, конструктор `autounattend.xml` с полноэкранным редактором CodeMirror 6, пакеты драйверов WinPE и автоматическая установка драйверов целевой ОС Windows по моделям SMBIOS (включая `X:\pe.cmd`).
 - **Пост-скрипты и репозиторий ПО:** общая библиотека переиспользуемых пост-скриптов (`/scripts`) для Windows и Ubuntu с управляемым обновлением в файлах ответов и централизованный репозиторий ПО и файлов (`/software`, контексты `system` и `user` через Active Setup / XDG autostart).
 - **Ubuntu Autoinstall:** конструктор сценариев и загрузка готового `user-data` с ручной разметкой, автоматической очисткой или выбором диска по серийному номеру. [Руководство по панели управления](docs/control-installation.md#ubuntu-autoinstall).
+- **Единый Linux-конвейер (`linux_iso`):** сетевая установка и запуск по HTTP четырёх семейств Linux без дублирования места на диске (`loop-mount` в `/mnt/omb-linux` + автоподпись `bootx64.efi` активным UEFI CA):
+  - **Debian 12/13 (`bookworm`/`trixie`):** `mini.iso` + локальный HTTP-репозиторий из `DVD-1.iso`/`netinst.iso` или внешнее зеркало, редактор **Preseed** с 3 стартовыми шаблонами, историей версий и автоматическим `OMBReport` + `/software` + `local_boot`;
+  - **Сервисные Live Linux:** SystemRescue (`archiso_http_srv`), Clonezilla Live, GParted Live и Debian Live (`fetch=` squashfs по HTTP, `IsService = true`, контекстные быстрые флаги `cmdline`);
+  - **RHEL-семейство:** Rocky Linux, AlmaLinux, Fedora, CentOS Stream — один ISO (`inst.repo` по HTTP или зеркало), редактор **Kickstart** (`ks.cfg`, 3 шаблона) с автоматическим `%post` (`OMBReport` + `/software` + `local_boot`);
+  - **Российские дистрибутивы:** **РЕД ОС** (Anaconda + Kickstart), **Astra Linux 1.7/1.8** (один ISO + Preseed + `OMBReport`/`/software`) и **ALT Linux** (`propagator` HTTP + редактор **Alterator** `autoinstall.scm`, 2 шаблона).
 - **Сервисные и кастомные образы WinPE:** сетевая загрузка Strelec (`SSTR`) с драйверами WinPE и режим «Кастомный WinPE (как есть)» для собственных `boot.wim` / WinPE ISO без подмены `winpeshl.ini`.
 - **Диагностика памяти Memtest86+ (x64):** поддержка официальных ISO (`mt86plus_*_x86_64.iso` и `mt86plus_*_x86_64.grub.iso`) для Legacy BIOS и UEFI, разовое извлечение гибридного бинарника без постоянного монтирования ISO, опциональные параметры запуска (`cmdline`) и автоматическая подпись `memtest64.efi` активным сертификатом UEFI CA OMB при публикации меню.
 - **UEFI Secure Boot и сетевые драйверы:** подписанная цепочка `shim 16.1 → iPXE` (Microsoft UEFI CA 2011 и 2023), собственный сертификат Secure Boot OMB с мультиподписью в «Система → Сертификаты» (`/certificates`, `omb sb-sign`) и выбор драйвера UEFI (`ipxe.efi` или `snponly.efi`) глобально, по машине и по MAC-префиксу без перезапуска DHCP ([подробнее о Secure Boot](docs/secure-boot.md)).

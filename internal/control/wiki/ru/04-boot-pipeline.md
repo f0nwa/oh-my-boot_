@@ -65,4 +65,14 @@ keywords: [конвейер, pxe, ipxe, dhcp, tftp, wimboot, casper, strelec, з
 1. Используется официальный 64-битный ISO с `memtest.org` (`mt86plus_*_x86_64.iso` или `mt86plus_*_x86_64.grub.iso`). При проверке ISO `omb-agent` один раз извлекает гибридный бинарник (~200 КБ), постоянное монтирование ISO не требуется.
 2. При публикации меню `omb-control` подписывает `memtest64.efi` активным сертификатом UEFI CA (если он настроен в [Система → Сертификаты](/certificates)) и выкладывает пару `memtest64.efi` / `memtest64.bin` в `/srv/omb/tftp/memtest/<id>/<digest>/`.
 3. В iPXE клиент автоматически выбирает `memtest64.efi` в UEFI или `memtest64.bin` в Legacy BIOS с опциональными параметрами командной строки (`cmdline`), заданными на загрузке. Пометка `local_boot` для Memtest86+ не выставляется — после перезагрузки машина снова попадёт в PXE-меню.
+
+### Единый Linux-конвейер (`linux_iso`)
+
+1. **Подготовка в `omb-agent`:** при проверке и подготовке ISO ядро, initrd и (при наличии) `bootx64.efi` извлекаются в `/srv/omb/tftp/linux-sources/<id>/<sha256>/`, а ISO-репозитории и Live/Anaconda/Astra/ALT-образы монтируются read-only в `/mnt/omb-linux/<id>` и отдаются по HTTP (`/assets/linux-repo/<id>/<sha256>/...`) без дублирования места на диске.
+2. **Secure Boot:** при публикации меню `omb-control` доподписывает `bootx64.efi` активным сертификатом UEFI CA (если он настроен в `/certificates`) через `SignPEAppend` и сохраняет подписанную копию в `/srv/omb/tftp/linux-shim/<id>/<sha256>/`.
+3. **Запуск и автоответы по семействам:**
+   - **Debian 12/13 (`debian_netboot` + `debian_repo`):** `mini.iso` загружает `debian-installer` с `url=.../preseed.cfg` и локальным HTTP-зеркалом из `DVD-1.iso`/`netinst.iso` (или внешним зеркалом); в `preseed/late_command` автоматически внедряется `/boot/linux-postinstall.sh` (`OMBReport`, `/software` и `local_boot`).
+   - **Сервисные Live Linux (`live_sysrescue`, `live_clonezilla`, `live_gparted`, `live_debian`):** один ISO, HTTP-раздача `squashfs` (`archiso_http_srv=` / `fetch=`), `IsService = true` (после перезагрузки машина возвращается в PXE-меню).
+   - **RHEL-семейство и РЕД ОС (`rhel_anaconda`):** один ISO с `inst.repo=.../linux-repo/...` (или внешним зеркалом) и `inst.ks=.../ks.cfg`; в `%post` автоматически внедряется `OMBReport`, `/software` и `local_boot`.
+   - **Astra Linux (`astra_installer`) и ALT Linux (`alt_propagator`):** один ISO через `/assets/linux-repo/...`; для Astra передаётся `preseed.cfg` и `astra-license/license=true`, для ALT — `automatic=method:http,... stagename=altinst` и `ai curl=.../autoinstall.scm`.
 4. Для запуска на виртуальных машинах (Proxmox/QEMU) при проблемах с опросом виртуального контроллера памяти или USB используйте fail-safe параметры запуска `nosmp nosm nomch keyboard=legacy` (для отладки графики UEFI доступен флаг `efidebug`).

@@ -28,10 +28,10 @@ keywords: [пути, каталоги, порты, /etc/omb, /srv/omb, /var/lib,
 | `/var/lib/omb/deployment/` | Состояние пакетного развёртывания: `COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb` (`root:root 0755`) | `offline-deploy.sh` |
 | `/var/lib/omb/ubuntu-registry/` | Реестр проверенных источников Ubuntu (`root:root 0755`) | `omb-agent` |
 | `/var/lib/omb/update/` | Рабочий каталог службы веб-обновления `omb-update` (`root:root 0700`) | `omb-update` |
-| `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов (`root:root 0755`): `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/`, `memtest/` | `omb-agent`, `omb-boot` |
+| `/srv/omb/tftp/` | Корень TFTP и HTTP-файлов (`root:root 0755`): `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, `windows-profiles/`, `windows-answers/`, `windows-driver-wims/`, `ubuntu-sources/`, `ubuntu-autoinstall/`, `memtest/`, `linux-sources/`, `linux-shim/` | `omb-agent`, `omb-boot` |
 | `/var/lib/omb/windows-driver-configs/` | Конфигурации WinPE для Windows и Strelec (`root:omb-control 0750`). Скрипты `omb-setup.cmd` выдаёт `omb-boot` по HTTP в PXE-подсети | `omb-agent` |
 | `/mnt/omb-smb/<ключ>`, `/mnt/omb-nfs/<ключ>`, `/mnt/omb-local/<ключ>` | Точки монтирования сетевых хранилищ (`*-upload/<ключ>` для записи) и локальных папок хоста | `omb-agent` |
-| `/mnt/omb-iso/profiles/<id>` и `/mnt/omb-iso/profiles/os-drivers` | Loopback RO-монтирования ISO Windows/Strelec (`omb-winiso@`) и RO bind-mount драйверов ОС (`systemd`) для шары `[ombwinpe]` | `omb-winiso@`, `systemd` |
+| `/mnt/omb-iso/profiles/<id>`, `/mnt/omb-iso/profiles/os-drivers` и `/mnt/omb-linux/<id>` | Loopback RO-монтирования ISO Windows/Strelec (`omb-winiso@`), RO bind-mount драйверов ОС (`systemd`) для шары `[ombwinpe]` и RO loop-монтирования Linux ISO для `/assets/linux-repo/` | `omb-winiso@`, `omb-agent`, `systemd` |
 | `/var/backups/omb/` | Резервные копии перед офлайн-обновлениями (бинарники, конфиги, дампы БД) | `offline-deploy.sh` |
 
 > [!WARNING]

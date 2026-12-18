@@ -252,7 +252,10 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		}
 		item.KernelCmdline = cmdline
 		repoMode := item.LinuxRepoMode
-		if repoMode == "" {
+		if IsLinuxLiveFamily(profile.LinuxFamily) {
+			repoMode = "none"
+			item.LinuxAnswerID = 0
+		} else if repoMode == "" {
 			repoMode = "mirror"
 		}
 		item.LinuxRepoMode = repoMode

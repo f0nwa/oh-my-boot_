@@ -19,7 +19,7 @@ func (s Store) CreateLinuxSource(ctx context.Context, storageID int64, isoPath, 
 	if storageID <= 0 || isoPath == "" || strings.HasPrefix(isoPath, "/") || strings.ContainsAny(isoPath, "\\\x00") || path.Clean(isoPath) != isoPath || isoPath == ".." || strings.HasPrefix(isoPath, "../") || !strings.EqualFold(path.Ext(isoPath), ".iso") || !ubuntuSourceDigest.MatchString(isoSHA256) || strings.TrimSpace(title) == "" {
 		return BootProfile{}, fmt.Errorf("invalid Linux ISO source identity")
 	}
-	if family != "debian_netboot" && family != "debian_repo" {
+	if !IsSupportedLinuxFamily(family) {
 		return BootProfile{}, fmt.Errorf("unsupported Linux source family %q", family)
 	}
 	metaJSON, err := json.Marshal(meta)

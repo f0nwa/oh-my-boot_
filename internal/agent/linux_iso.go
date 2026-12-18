@@ -28,6 +28,7 @@ const (
 type LinuxSourceMeta struct {
 	KernelPath   string `json:"kernel_path,omitempty"`
 	InitrdPath   string `json:"initrd_path,omitempty"`
+	SquashFSPath string `json:"squashfs_path,omitempty"`
 	ShimPath     string `json:"shim_path,omitempty"`
 	ShimInEFIImg bool   `json:"shim_in_efi_img,omitempty"`
 	EFIImgPath   string `json:"efi_img_path,omitempty"`
@@ -83,7 +84,22 @@ var (
 	knownDebianCodes = []string{"bookworm", "trixie", "forky", "bullseye", "sid"}
 )
 
+func isLinuxLiveFamily(family string) bool {
+	switch family {
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
+		return true
+	default:
+		return false
+	}
+}
+
 func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
+	if det, ok := inspectMountedSysRescueISO(mountRoot); ok {
+		return det, nil
+	}
+	if det, ok := inspectMountedDebianLiveFamilyISO(mountRoot); ok {
+		return det, nil
+	}
 	if det, ok := inspectMountedDebianRepoISO(mountRoot); ok {
 		return det, nil
 	}
@@ -91,6 +107,215 @@ func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
 		return det, nil
 	}
 	return LinuxISOInspection{}, errUnsupportedISO
+}
+
+func inspectMountedSysRescueISO(mountRoot string) (LinuxISOInspection, bool) {
+	kAbs, okK := findMountedISOFile(mountRoot, "sysresccd/boot/x86_64/vmlinuz")
+	iAbs, okI := findMountedISOFile(mountRoot, "sysresccd/boot/x86_64/sysresccd.img")
+	sAbs, okS := findMountedISOFile(mountRoot, "sysresccd/x86_64/airootfs.sfs")
+	if !okK || !okI || !okS {
+		return LinuxISOInspection{}, false
+	}
+	kRel, _ := filepath.Rel(mountRoot, kAbs)
+	iRel, _ := filepath.Rel(mountRoot, iAbs)
+	sRel, _ := filepath.Rel(mountRoot, sAbs)
+
+	version := ""
+	for _, vf := range []string{"sysresccd/version", "boot/grub/grub.cfg", ".disk/info"} {
+		if abs, ok := findMountedISOFile(mountRoot, vf); ok {
+			if raw, err := readLimitedRegularFile(abs, 8192); err == nil {
+				if m := debianVersionRe.FindStringSubmatch(string(raw)); len(m) == 2 {
+					version = m[1]
+					break
+				}
+			}
+		}
+	}
+
+	meta := LinuxSourceMeta{
+		KernelPath:   filepath.ToSlash(kRel),
+		InitrdPath:   filepath.ToSlash(iRel),
+		SquashFSPath: filepath.ToSlash(sRel),
+	}
+	populateLinuxShimMeta(mountRoot, &meta)
+	return LinuxISOInspection{
+		Family:  "live_sysrescue",
+		Distro:  "sysrescue",
+		Version: version,
+		Arch:    "amd64",
+		Edition: "live",
+		Meta:    meta,
+	}, true
+}
+
+func inspectMountedDebianLiveFamilyISO(mountRoot string) (LinuxISOInspection, bool) {
+	sAbs, okS := findMountedISOFile(mountRoot, "live/filesystem.squashfs")
+	if !okS {
+		return LinuxISOInspection{}, false
+	}
+	kRel, iRel, ok := findLiveKernelAndInitrd(mountRoot)
+	if !ok {
+		return LinuxISOInspection{}, false
+	}
+	sRel, _ := filepath.Rel(mountRoot, sAbs)
+
+	meta := LinuxSourceMeta{
+		KernelPath:   kRel,
+		InitrdPath:   iRel,
+		SquashFSPath: filepath.ToSlash(sRel),
+	}
+	populateLinuxShimMeta(mountRoot, &meta)
+
+	// 1. Clonezilla Live
+	if czAbs, ok := findMountedISOFile(mountRoot, "Clonezilla-Live-Version"); ok {
+		version := extractVersionFromFile(czAbs)
+		return LinuxISOInspection{
+			Family:  "live_clonezilla",
+			Distro:  "clonezilla",
+			Version: version,
+			Arch:    "amd64",
+			Edition: "live",
+			Meta:    meta,
+		}, true
+	}
+	// 2. GParted Live
+	if gpAbs, ok := findMountedISOFile(mountRoot, "GParted-Live-Version"); ok {
+		version := extractVersionFromFile(gpAbs)
+		return LinuxISOInspection{
+			Family:  "live_gparted",
+			Distro:  "gparted",
+			Version: version,
+			Arch:    "amd64",
+			Edition: "live",
+			Meta:    meta,
+		}, true
+	}
+
+	// Fallback marker scan in grub/syslinux/.disk/info
+	var combined strings.Builder
+	for _, mf := range []string{".disk/info", "boot/grub/grub.cfg", "syslinux/isolinux.cfg", "isolinux/isolinux.cfg"} {
+		if abs, ok := findMountedISOFile(mountRoot, mf); ok {
+			if raw, err := readLimitedRegularFile(abs, 16384); err == nil {
+				combined.WriteString("\n")
+				combined.Write(raw)
+			}
+		}
+	}
+	allText := combined.String()
+	lowerAll := strings.ToLower(allText)
+
+	if strings.Contains(lowerAll, "clonezilla") {
+		ver := ""
+		if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+			ver = m[1]
+		}
+		return LinuxISOInspection{
+			Family:  "live_clonezilla",
+			Distro:  "clonezilla",
+			Version: ver,
+			Arch:    "amd64",
+			Edition: "live",
+			Meta:    meta,
+		}, true
+	}
+	if strings.Contains(lowerAll, "gparted") {
+		ver := ""
+		if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+			ver = m[1]
+		}
+		return LinuxISOInspection{
+			Family:  "live_gparted",
+			Distro:  "gparted",
+			Version: ver,
+			Arch:    "amd64",
+			Edition: "live",
+			Meta:    meta,
+		}, true
+	}
+	if strings.Contains(lowerAll, "debian") {
+		ver := ""
+		if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+			ver = m[1]
+		}
+		codename := ""
+		for _, code := range knownDebianCodes {
+			if strings.Contains(lowerAll, code) {
+				codename = code
+				break
+			}
+		}
+		return LinuxISOInspection{
+			Family:   "live_debian",
+			Distro:   "debian",
+			Version:  ver,
+			Codename: codename,
+			Arch:     "amd64",
+			Edition:  "live",
+			Meta:     meta,
+		}, true
+	}
+	return LinuxISOInspection{}, false
+}
+
+func findLiveKernelAndInitrd(mountRoot string) (kernelRel, initrdRel string, ok bool) {
+	// Fast exact paths (Clonezilla, GParted, standard Debian Live)
+	if kAbs, okK := findMountedISOFile(mountRoot, "live/vmlinuz"); okK {
+		if iAbs, okI := findMountedISOFile(mountRoot, "live/initrd.img"); okI {
+			kr, _ := filepath.Rel(mountRoot, kAbs)
+			ir, _ := filepath.Rel(mountRoot, iAbs)
+			return filepath.ToSlash(kr), filepath.ToSlash(ir), true
+		}
+	}
+	// Versioned paths (official Debian Live: live/vmlinuz-6.1.* and live/initrd.img-6.1.*)
+	liveDir := filepath.Join(mountRoot, "live")
+	entries, err := os.ReadDir(liveDir)
+	if err != nil {
+		return "", "", false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		lower := strings.ToLower(name)
+		if kernelRel == "" && strings.HasPrefix(lower, "vmlinuz") {
+			if info, err := os.Lstat(filepath.Join(liveDir, name)); err == nil && info.Mode().IsRegular() {
+				kernelRel = "live/" + name
+			}
+		}
+		if initrdRel == "" && strings.HasPrefix(lower, "initrd") {
+			if info, err := os.Lstat(filepath.Join(liveDir, name)); err == nil && info.Mode().IsRegular() {
+				initrdRel = "live/" + name
+			}
+		}
+	}
+	return kernelRel, initrdRel, kernelRel != "" && initrdRel != ""
+}
+
+func populateLinuxShimMeta(mountRoot string, meta *LinuxSourceMeta) {
+	if shimAbs, ok := findMountedISOFile(mountRoot, "EFI/boot/bootx64.efi"); ok {
+		if rel, err := filepath.Rel(mountRoot, shimAbs); err == nil {
+			meta.ShimPath = filepath.ToSlash(rel)
+			return
+		}
+	}
+	for _, efiCandidate := range []string{"boot/grub/efi.img", "efi.img"} {
+		if efiAbs, ok := findMountedISOFile(mountRoot, efiCandidate); ok {
+			if rel, err := filepath.Rel(mountRoot, efiAbs); err == nil {
+				meta.ShimInEFIImg = true
+				meta.EFIImgPath = filepath.ToSlash(rel)
+			}
+			return
+		}
+	}
+}
+
+func extractVersionFromFile(absPath string) string {
+	raw, err := readLimitedRegularFile(absPath, 4096)
+	if err != nil {
+		return ""
+	}
+	if m := debianVersionRe.FindStringSubmatch(string(raw)); len(m) == 2 {
+		return m[1]
+	}
+	return ""
 }
 
 func inspectMountedDebianRepoISO(mountRoot string) (LinuxISOInspection, bool) {
@@ -259,8 +484,15 @@ func inspectMountedDebianNetbootISO(mountRoot string) (LinuxISOInspection, bool)
 
 func formatLinuxISOSummary(info LinuxISOInspection) string {
 	name := "Linux"
-	if strings.EqualFold(info.Distro, "debian") {
+	switch strings.ToLower(info.Distro) {
+	case "debian":
 		name = "Debian"
+	case "sysrescue":
+		name = "SystemRescue"
+	case "clonezilla":
+		name = "Clonezilla Live"
+	case "gparted":
+		name = "GParted Live"
 	}
 	if info.Version != "" {
 		name += " " + info.Version
@@ -280,6 +512,8 @@ func formatLinuxISOSummary(info LinuxISOInspection) string {
 		default:
 			return name + " · netinst (apt-репозиторий)"
 		}
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
+		return name + " · Live (сервисный)"
 	default:
 		return name
 	}
@@ -374,7 +608,7 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 	if !validDriverHash(req.SHA256) {
 		return fmt.Errorf("invalid linux source sha256")
 	}
-	if req.Family != "debian_netboot" && req.Family != "debian_repo" {
+	if req.Family != "debian_netboot" && req.Family != "debian_repo" && !isLinuxLiveFamily(req.Family) {
 		return fmt.Errorf("unsupported linux source family %q", req.Family)
 	}
 	source, err := resolveWindowsISOSourceRoots(m.SourceRoots, req.WindowsISORequest, m.LocalRoot)
@@ -404,9 +638,115 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 		return m.prepareNetboot(ctx, req, iso)
 	case "debian_repo":
 		return m.prepareRepo(ctx, req, source, iso)
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
+		return m.prepareLive(ctx, req, source)
 	default:
 		return fmt.Errorf("unsupported linux source family %q", req.Family)
 	}
+}
+
+func (m *LinuxISOManager) prepareLive(ctx context.Context, req LinuxISOPrepareRequest, sourcePath string) error {
+	// 1. Mount ISO read-only to /mnt/omb-linux/<id> so /assets/linux-repo/<id>/<sha>/ serves squashfs without copying.
+	mountTarget := filepath.Join(m.mountRoot(), strconv.FormatInt(req.ID, 10))
+	if err := os.MkdirAll(mountTarget, 0o755); err != nil {
+		return err
+	}
+	mounter := m.mounter()
+	_ = mounter.Unmount(ctx, mountTarget)
+	if err := mounter.Mount(ctx, sourcePath, mountTarget); err != nil {
+		return fmt.Errorf("mount live linux iso: %w", err)
+	}
+
+	// 2. Extract kernel, initrd, and optional bootx64.efi into /srv/omb/tftp/linux-sources/<id>/<sha>/.
+	sourceDir := filepath.Join(m.assetRoot(), strconv.FormatInt(req.ID, 10))
+	targetDir := filepath.Join(sourceDir, req.SHA256)
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		return err
+	}
+
+	kernelRel := req.Meta.KernelPath
+	initrdRel := req.Meta.InitrdPath
+	if kernelRel == "" || initrdRel == "" {
+		det, err := inspectMountedLinuxISO(mountTarget)
+		if err != nil {
+			return fmt.Errorf("mounted ISO is not a valid Live Linux image")
+		}
+		kernelRel = det.Meta.KernelPath
+		initrdRel = det.Meta.InitrdPath
+		if req.Meta.ShimPath == "" {
+			req.Meta.ShimPath = det.Meta.ShimPath
+		}
+		if !req.Meta.ShimInEFIImg {
+			req.Meta.ShimInEFIImg = det.Meta.ShimInEFIImg
+			req.Meta.EFIImgPath = det.Meta.EFIImgPath
+		}
+	}
+	kernelAbs, ok := findMountedISOFile(mountTarget, kernelRel)
+	if !ok {
+		return fmt.Errorf("kernel %q not found in Live ISO", kernelRel)
+	}
+	initrdAbs, ok := findMountedISOFile(mountTarget, initrdRel)
+	if !ok {
+		return fmt.Errorf("initrd %q not found in Live ISO", initrdRel)
+	}
+
+	stageDir, err := os.MkdirTemp(sourceDir, ".stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stageDir)
+
+	vmlinuzSha, err := copyFileAndHash(kernelAbs, filepath.Join(stageDir, "vmlinuz"), 0o644)
+	if err != nil {
+		return fmt.Errorf("extract vmlinuz: %w", err)
+	}
+	initrdSha, err := copyFileAndHash(initrdAbs, filepath.Join(stageDir, "initrd"), 0o644)
+	if err != nil {
+		return fmt.Errorf("extract initrd: %w", err)
+	}
+
+	shimSha := ""
+	hasShim := false
+	if req.Meta.ShimPath != "" {
+		if shimAbs, ok := findMountedISOFile(mountTarget, req.Meta.ShimPath); ok {
+			if s, err := copyFileAndHash(shimAbs, filepath.Join(stageDir, "bootx64.efi"), 0o644); err == nil {
+				shimSha = s
+				hasShim = true
+			}
+		}
+	} else if req.Meta.ShimInEFIImg && req.Meta.EFIImgPath != "" {
+		if efiAbs, ok := findMountedISOFile(mountTarget, req.Meta.EFIImgPath); ok {
+			if s, err := extractShimFromEFIImage(ctx, mounter, efiAbs, filepath.Join(stageDir, "bootx64.efi")); err == nil {
+				shimSha = s
+				hasShim = true
+			}
+		}
+	}
+
+	manifest := linuxSourceManifest{
+		ISOSha256:  req.SHA256,
+		Family:     req.Family,
+		HasShim:    hasShim,
+		VmlinuzSha: vmlinuzSha,
+		InitrdSha:  initrdSha,
+		ShimSha:    shimSha,
+		MountPoint: mountTarget,
+	}
+	if err := writeJSONAtomic(filepath.Join(stageDir, "manifest.json"), manifest, 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(stageDir, 0o755); err != nil {
+		return err
+	}
+	_ = os.RemoveAll(targetDir)
+	if err := os.Rename(stageDir, targetDir); err != nil {
+		return err
+	}
+	cleanupOldHashDirs(sourceDir, req.SHA256)
+	if m.OnMutation != nil {
+		m.OnMutation()
+	}
+	return nil
 }
 
 func (m *LinuxISOManager) prepareNetboot(ctx context.Context, req LinuxISOPrepareRequest, iso *os.File) error {

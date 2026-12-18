@@ -313,8 +313,8 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 		if profile.LinuxSourceID <= 0 || profile.LinuxStorageID <= 0 || profile.LinuxPath == "" || !ubuntuSourceDigest.MatchString(profile.LinuxSHA256) {
 			return fmt.Errorf("Linux ISO source identity is invalid")
 		}
-		if profile.LinuxFamily != "debian_netboot" {
-			return fmt.Errorf("Linux boot source must be a bootable netboot image")
+		if !IsLinuxBootableFamily(profile.LinuxFamily) {
+			return fmt.Errorf("Linux boot source must be a bootable netboot or Live image")
 		}
 		if item.AutoinstallID != 0 || item.AnswerID != 0 || item.DriverConfigID != 0 || item.BootImageID != 0 || item.InstallImageID != 0 {
 			return fmt.Errorf("Linux ISO does not support Windows or Ubuntu Autoinstall options")
@@ -322,22 +322,28 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 		if item.OSDriversMode != "" && item.OSDriversMode != OSDriversModeOff {
 			return fmt.Errorf("Linux ISO does not support Windows OS drivers")
 		}
-		mode := item.LinuxRepoMode
-		if mode == "" {
-			mode = "mirror"
-		}
-		switch mode {
-		case "iso":
-			if item.LinuxRepoSourceID <= 0 {
-				return fmt.Errorf("choose a local Debian repository ISO")
+		if IsLinuxLiveFamily(profile.LinuxFamily) {
+			if item.LinuxAnswerID != 0 || item.LinuxRepoSourceID != 0 {
+				return fmt.Errorf("service Live Linux does not support answer scripts or apt repository ISOs")
 			}
-		case "mirror":
-			if _, err := ValidateLinuxMirrorURL(item.LinuxMirrorURL); err != nil {
-				return err
+		} else {
+			mode := item.LinuxRepoMode
+			if mode == "" {
+				mode = "mirror"
 			}
-		case "none":
-		default:
-			return fmt.Errorf("invalid Linux repository mode %q", mode)
+			switch mode {
+			case "iso":
+				if item.LinuxRepoSourceID <= 0 {
+					return fmt.Errorf("choose a local Debian repository ISO")
+				}
+			case "mirror":
+				if _, err := ValidateLinuxMirrorURL(item.LinuxMirrorURL); err != nil {
+					return err
+				}
+			case "none":
+			default:
+				return fmt.Errorf("invalid Linux repository mode %q", mode)
+			}
 		}
 		if _, err := ValidateLinuxCmdline(item.KernelCmdline); err != nil {
 			return err

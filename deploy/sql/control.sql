@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS linux_sources (
  storage_id BIGINT NOT NULL CHECK (storage_id > 0),
  path TEXT NOT NULL CHECK (path <> ''),
  iso_sha256 TEXT NOT NULL CHECK (iso_sha256 ~ '^[0-9a-f]{64}$'),
- family TEXT NOT NULL CHECK (family IN ('debian_netboot', 'debian_repo')),
+ family TEXT NOT NULL CHECK (family IN ('debian_netboot', 'debian_repo', 'live_sysrescue', 'live_clonezilla', 'live_gparted', 'live_debian')),
  distro TEXT NOT NULL DEFAULT '',
  version TEXT NOT NULL DEFAULT '',
  codename TEXT NOT NULL DEFAULT '',

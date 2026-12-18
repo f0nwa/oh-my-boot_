@@ -120,3 +120,53 @@ func TestBuildMenuFromDraftLinuxDebian(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMenuFromDraftLinuxLiveFamilies(t *testing.T) {
+	sha1 := strings.Repeat("a", 64)
+	sha2 := strings.Repeat("b", 64)
+	sha3 := strings.Repeat("c", 64)
+	sha4 := strings.Repeat("d", 64)
+	sources := InstallationMenuSources{
+		BootProfiles: []BootProfile{
+			{ID: 81, Kind: BootProfileLinuxISO, Title: "SystemRescue 11.02", LinuxSourceID: 11, LinuxStorageID: 1, LinuxPath: "sysrescue.iso", LinuxSHA256: sha1, LinuxFamily: "live_sysrescue", LinuxState: "ready", LinuxMeta: agent.LinuxSourceMeta{ShimPath: "EFI/boot/bootx64.efi"}},
+			{ID: 82, Kind: BootProfileLinuxISO, Title: "Clonezilla Live 3.2.0", LinuxSourceID: 12, LinuxStorageID: 1, LinuxPath: "clonezilla.iso", LinuxSHA256: sha2, LinuxFamily: "live_clonezilla", LinuxState: "ready"},
+			{ID: 83, Kind: BootProfileLinuxISO, Title: "GParted Live 1.6.0", LinuxSourceID: 13, LinuxStorageID: 1, LinuxPath: "gparted.iso", LinuxSHA256: sha3, LinuxFamily: "live_gparted", LinuxState: "ready"},
+			{ID: 84, Kind: BootProfileLinuxISO, Title: "Debian 12.10 Live", LinuxSourceID: 14, LinuxStorageID: 1, LinuxPath: "debian-live.iso", LinuxSHA256: sha4, LinuxFamily: "live_debian", LinuxState: "ready"},
+		},
+		Installations: []Installation{
+			{ID: 301, BootProfileID: 81, Title: "SystemRescue", Folder: "Rescue", KernelCmdline: "copytoram"},
+			{ID: 302, BootProfileID: 82, Title: "Clonezilla", Folder: "Rescue"},
+			{ID: 303, BootProfileID: 83, Title: "GParted", Folder: "Rescue"},
+			{ID: 304, BootProfileID: 84, Title: "Debian Live", Folder: "Rescue", KernelCmdline: "toram"},
+		},
+	}
+	draft := MenuDraft{
+		Title:        "oh my boot_",
+		Label:        "pxe",
+		Message:      "Select OS",
+		LocalTimeout: 10,
+		Items: []MenuDraftItem{
+			{InstallationID: 301, Title: "SystemRescue", Folder: "Rescue"},
+			{InstallationID: 302, Title: "Clonezilla", Folder: "Rescue"},
+			{InstallationID: 303, Title: "GParted", Folder: "Rescue"},
+			{InstallationID: 304, Title: "Debian Live", Folder: "Rescue"},
+		},
+	}
+	script, err := BuildMenuFromDraft(draft, "http://192.0.2.10:8080", nil, nil, nil, sources)
+	if err != nil {
+		t.Fatalf("BuildMenuFromDraft: %v", err)
+	}
+	text := string(script)
+	for _, want := range []string{
+		"archisobasedir=sysresccd archiso_http_srv=http://192.0.2.10:8080/assets/linux-repo/11/" + sha1 + "/ checksum copytoram",
+		"shim http://192.0.2.10:8080/assets/linux/11/" + sha1 + "/bootx64.efi",
+		`ocs_live_run="ocs-live-general"`,
+		"fetch=http://192.0.2.10:8080/assets/linux-repo/12/" + sha2 + "/live/filesystem.squashfs",
+		"fetch=http://192.0.2.10:8080/assets/linux-repo/13/" + sha3 + "/live/filesystem.squashfs",
+		"fetch=http://192.0.2.10:8080/assets/linux-repo/14/" + sha4 + "/live/filesystem.squashfs toram",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in Live menu.ipxe:\n%s", want, text)
+		}
+	}
+}

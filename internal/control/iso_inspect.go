@@ -115,7 +115,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 				case "linux":
 					if bootProfiles, bpErr := s.Store.BootProfiles(r.Context()); bpErr == nil {
 						for _, profile := range bootProfiles {
-							if profile.Kind == BootProfileLinuxISO && profile.LinuxStorageID == storageID && profile.LinuxPath == selected.Path && profile.LinuxFamily == "debian_netboot" && (profile.LinuxState == "verified" || profile.LinuxState == "ready") {
+							if profile.Kind == BootProfileLinuxISO && profile.LinuxStorageID == storageID && profile.LinuxPath == selected.Path && IsLinuxBootableFamily(profile.LinuxFamily) && (profile.LinuxState == "verified" || profile.LinuxState == "ready") {
 								target := "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
 								if acceptsJSON(r) {
 									w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -153,7 +153,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			(kind != "windows" && kind != "strelec" && kind != "custom_winpe" && kind != "ubuntu" && kind != "memtest" && kind != "linux" && kind != "unsupported") ||
 			(kind == "ubuntu" && (!ubuntuSourceDigest.MatchString(result.Ubuntu.SHA256) || len(result.Ubuntu.Sources) == 0)) ||
 			(kind == "memtest" && (!ubuntuSourceDigest.MatchString(result.Memtest.SHA256) || len(result.Memtest.Binary) < 32<<10)) ||
-			(kind == "linux" && (!ubuntuSourceDigest.MatchString(result.Linux.SHA256) || (result.Linux.Family != "debian_netboot" && result.Linux.Family != "debian_repo"))) {
+			(kind == "linux" && (!ubuntuSourceDigest.MatchString(result.Linux.SHA256) || !IsSupportedLinuxFamily(result.Linux.Family))) {
 			kind = "error"
 		}
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -229,7 +229,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник Linux ISO")
 				}
 				_ = s.Store.Audit(persistCtx, actor.ID, "linux-source.inspect", "ok", fmt.Sprintf("id=%d family=%s", profile.LinuxSourceID, result.Linux.Family))
-				if result.Linux.Family == "debian_netboot" {
+				if IsLinuxBootableFamily(result.Linux.Family) {
 					target = "/installations/new?" + url.Values{"boot_profile_id": {strconv.FormatInt(profile.ID, 10)}}.Encode()
 				}
 			} else {

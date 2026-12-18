@@ -349,7 +349,9 @@ func menuProfileForInstallation(id int64, base string, sources InstallationMenuS
 					return menuProfile{}, "", err
 				}
 				repoMode := installation.LinuxRepoMode
-				if repoMode == "" {
+				if IsLinuxLiveFamily(profile.LinuxFamily) {
+					repoMode = "none"
+				} else if repoMode == "" {
 					repoMode = "mirror"
 				}
 				var repoSHA string

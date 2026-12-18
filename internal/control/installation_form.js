@@ -1281,6 +1281,9 @@
     var isCustomWinPE = isCustomWim || kind === "custom_winpe_iso";
     var isMemtest = !isBareWim && !isCustomWinPE && kind === "memtest_iso";
     var isLinux = !isBareWim && !isCustomWinPE && !isMemtest && kind === "linux_iso";
+    var linuxFamily = (isLinux && profile && profile.dataset.linuxFamily) ? profile.dataset.linuxFamily : "";
+    var isLinuxLive = isLinux && linuxFamily.indexOf("live_") === 0;
+    var isLinuxNetboot = isLinux && !isLinuxLive;
     var windows = !isCustomWinPE && !isMemtest && !isLinux && (kind === "windows_iso" || isBareWim);
     var winpe = !isCustomWinPE && !isMemtest && !isLinux && (windows || kind === "winpe_iso");
     var isUbuntu = !isBareWim && !isCustomWinPE && !isMemtest && !isLinux && (kind === "ubuntu_builtin" || kind === "ubuntu_iso");
@@ -1303,14 +1306,25 @@
       memtestStep.hidden = !isMemtest;
       memtestStep.disabled = !isMemtest;
     }
-    ["linux-repo-step", "linux-answers-step", "linux-options-step"].forEach(function (id) {
+    ["linux-repo-step", "linux-answers-step"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) {
-        el.hidden = !isLinux;
-        el.disabled = !isLinux;
+        el.hidden = !isLinuxNetboot;
+        el.disabled = !isLinuxNetboot;
       }
     });
-    if (isLinux) {
+    var linuxOptStep = document.getElementById("linux-options-step");
+    if (linuxOptStep) {
+      linuxOptStep.hidden = !isLinux;
+      linuxOptStep.disabled = !isLinux;
+      text("linux-options-step-no", isLinuxLive ? "2" : "4");
+      var flagGroup = linuxFamily === "live_sysrescue" ? "sysrescue" : (isLinuxLive ? "live" : "netboot");
+      linuxOptStep.querySelectorAll("[data-linux-flag-for]").forEach(function (btn) {
+        var f = btn.dataset.linuxFlagFor;
+        btn.hidden = !(f === "all" || f === flagGroup);
+      });
+    }
+    if (isLinuxNetboot) {
       var repoModeEl = checked("linux_repo_mode");
       var isISO = repoModeEl && repoModeEl.value === "iso";
       var isoPanel = document.getElementById("linux-repo-iso-panel");
@@ -1401,13 +1415,13 @@
 
     var swStep = document.getElementById("software-packages-step");
     if (swStep) {
-      var showSW = !!(windows || isUbuntu || isLinux);
+      var showSW = !!(windows || isUbuntu || isLinuxNetboot);
       swStep.hidden = !showSW;
       swStep.disabled = !showSW;
-      text("software-packages-step-no", windows ? "6" : (isLinux ? "6" : "4"));
+      text("software-packages-step-no", windows ? "6" : (isLinuxNetboot ? "6" : "4"));
       var swSelect = document.getElementById("sw-picker-select");
       var swList = document.getElementById("sw-order-list");
-      var targetOS = windows ? "windows" : ((isUbuntu || isLinux) ? "ubuntu" : "");
+      var targetOS = windows ? "windows" : ((isUbuntu || isLinuxNetboot) ? "ubuntu" : "");
       if (swSelect && targetOS) {
         var selectedSet = {};
         if (swList) {

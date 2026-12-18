@@ -569,25 +569,80 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 	}
 	if profile.kind == BootProfileLinuxISO {
 		prefix := base + fmt.Sprintf("/assets/linux/%d/%s/", profile.linuxSourceID, profile.linuxSourceSHA256)
+		repoURL := base + fmt.Sprintf("/assets/linux-repo/%d/%s/", profile.linuxSourceID, profile.linuxSourceSHA256)
 		var args []string
 		args = append(args, "initrd=initrd")
-		if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+		failMsg := "Debian boot failed"
+		switch profile.linuxFamily {
+		case "live_sysrescue":
+			failMsg = "SystemRescue boot failed"
 			args = append(args,
-				"auto=true",
-				"priority=critical",
-				"interface=auto",
-				fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				"archisobasedir=sysresccd",
+				"archiso_http_srv="+repoURL,
+				"checksum",
 			)
-		} else if profile.linuxRepoMode == "iso" && profile.linuxRepoSourceID > 0 && validAnswerHash(profile.linuxRepoSHA256) {
+		case "live_clonezilla":
+			failMsg = "Clonezilla Live boot failed"
 			args = append(args,
-				"mirror/country=manual",
-				"mirror/protocol=http",
-				"mirror/http/hostname="+menuBaseHostPort(base),
-				fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxRepoSourceID, profile.linuxRepoSHA256),
-				"mirror/http/proxy=",
-				"apt-setup/cdrom/set-first=false",
-				"debian-installer/allow_unauthenticated=true",
+				"boot=live",
+				"union=overlay",
+				"username=user",
+				"config",
+				"components",
+				"quiet",
+				"noswap",
+				"edd=on",
+				"nomodeset",
+				`ocs_live_run="ocs-live-general"`,
+				`ocs_live_extra_param=""`,
+				`ocs_live_batch="no"`,
+				"net.ifnames=0",
+				"nosplash",
+				"noprompt",
+				"fetch="+repoURL+"live/filesystem.squashfs",
 			)
+		case "live_gparted":
+			failMsg = "GParted Live boot failed"
+			args = append(args,
+				"boot=live",
+				"union=overlay",
+				"username=user",
+				"config",
+				"components",
+				"quiet",
+				"noswap",
+				"noeject",
+				"vga=788",
+				"fetch="+repoURL+"live/filesystem.squashfs",
+			)
+		case "live_debian":
+			failMsg = "Debian Live boot failed"
+			args = append(args,
+				"boot=live",
+				"components",
+				"quiet",
+				"splash",
+				"fetch="+repoURL+"live/filesystem.squashfs",
+			)
+		default: // debian_netboot
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"auto=true",
+					"priority=critical",
+					"interface=auto",
+					fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			} else if profile.linuxRepoMode == "iso" && profile.linuxRepoSourceID > 0 && validAnswerHash(profile.linuxRepoSHA256) {
+				args = append(args,
+					"mirror/country=manual",
+					"mirror/protocol=http",
+					"mirror/http/hostname="+menuBaseHostPort(base),
+					fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxRepoSourceID, profile.linuxRepoSHA256),
+					"mirror/http/proxy=",
+					"apt-setup/cdrom/set-first=false",
+					"debian-installer/allow_unauthenticated=true",
+				)
+			}
 		}
 		if profile.linuxCmdline != "" {
 			args = append(args, profile.linuxCmdline)
@@ -603,7 +658,7 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			body.WriteString(":" + profile.id + "_boot\n")
 		}
 		body.WriteString("boot || goto " + profile.id + "_failed\n")
-		body.WriteString(":" + profile.id + "_failed\necho Debian boot failed\nsleep 5\ngoto local\n")
+		body.WriteString(":" + profile.id + "_failed\necho " + failMsg + "\nsleep 5\ngoto local\n")
 		out.WriteString(body.String())
 		return
 	}

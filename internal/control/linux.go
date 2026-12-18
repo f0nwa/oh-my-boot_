@@ -184,10 +184,34 @@ func PrepareLinuxShimForPublish(rawShim []byte, cert *SecureBootCert, box *Secre
 	return append([]byte(nil), rawShim...), false, nil
 }
 
+func IsLinuxLiveFamily(family string) bool {
+	switch family {
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian":
+		return true
+	default:
+		return false
+	}
+}
+
+func IsLinuxBootableFamily(family string) bool {
+	return family == "debian_netboot" || IsLinuxLiveFamily(family)
+}
+
+func IsSupportedLinuxFamily(family string) bool {
+	return family == "debian_netboot" || family == "debian_repo" || IsLinuxLiveFamily(family)
+}
+
 func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 	name := "Linux"
-	if strings.EqualFold(distro, "debian") {
+	switch strings.ToLower(distro) {
+	case "debian":
 		name = "Debian"
+	case "sysrescue":
+		name = "SystemRescue"
+	case "clonezilla":
+		name = "Clonezilla Live"
+	case "gparted":
+		name = "GParted Live"
 	}
 	if version != "" {
 		name += " " + version
@@ -202,6 +226,11 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 		return name + " DVD-1"
 	case "netinst":
 		return name + " netinst"
+	case "live":
+		if strings.EqualFold(distro, "debian") {
+			return name + " Live"
+		}
+		return name
 	default:
 		return name
 	}

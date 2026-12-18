@@ -330,7 +330,7 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 				}
 			}
 		case BootProfileLinuxISO:
-			if profile.LinuxFamily != "debian_netboot" {
+			if !IsLinuxBootableFamily(profile.LinuxFamily) {
 				continue
 			}
 			choice.Path = profile.LinuxPath
@@ -1142,32 +1142,36 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	var linuxAnswerID, linuxRepoSourceID int64
 	var linuxRepoMode, linuxMirrorURL string
 	if shared.Kind == BootProfileLinuxISO {
-		if raw := strings.TrimSpace(r.FormValue("linux_answer_id")); raw != "" && raw != "0" {
-			v, perr := strconv.ParseInt(raw, 10, 64)
-			if perr != nil || v <= 0 {
-				http.Error(w, "Неверный скрипт Preseed", http.StatusBadRequest)
-				return
+		if IsLinuxLiveFamily(shared.LinuxFamily) {
+			linuxRepoMode = "none"
+		} else {
+			if raw := strings.TrimSpace(r.FormValue("linux_answer_id")); raw != "" && raw != "0" {
+				v, perr := strconv.ParseInt(raw, 10, 64)
+				if perr != nil || v <= 0 {
+					http.Error(w, "Неверный скрипт Preseed", http.StatusBadRequest)
+					return
+				}
+				linuxAnswerID = v
 			}
-			linuxAnswerID = v
-		}
-		linuxRepoMode = strings.TrimSpace(r.FormValue("linux_repo_mode"))
-		if linuxRepoMode == "" {
-			linuxRepoMode = "mirror"
-		}
-		if linuxRepoMode == "iso" {
-			raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
-			v, perr := strconv.ParseInt(raw, 10, 64)
-			if perr != nil || v <= 0 {
-				http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
-				return
+			linuxRepoMode = strings.TrimSpace(r.FormValue("linux_repo_mode"))
+			if linuxRepoMode == "" {
+				linuxRepoMode = "mirror"
 			}
-			linuxRepoSourceID = v
-		} else if linuxRepoMode == "mirror" {
-			var merr error
-			linuxMirrorURL, merr = ValidateLinuxMirrorURL(r.FormValue("linux_mirror_url"))
-			if merr != nil {
-				http.Error(w, merr.Error(), http.StatusBadRequest)
-				return
+			if linuxRepoMode == "iso" {
+				raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
+				v, perr := strconv.ParseInt(raw, 10, 64)
+				if perr != nil || v <= 0 {
+					http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
+					return
+				}
+				linuxRepoSourceID = v
+			} else if linuxRepoMode == "mirror" {
+				var merr error
+				linuxMirrorURL, merr = ValidateLinuxMirrorURL(r.FormValue("linux_mirror_url"))
+				if merr != nil {
+					http.Error(w, merr.Error(), http.StatusBadRequest)
+					return
+				}
 			}
 		}
 	}

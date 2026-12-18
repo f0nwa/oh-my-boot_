@@ -157,6 +157,66 @@ func TestLinuxISOManagerPrepareAndReadShim(t *testing.T) {
 	}
 }
 
+func TestInspectMountedLiveLinuxISOs(t *testing.T) {
+	t.Run("SystemRescue", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "sysresccd", "boot", "x86_64", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "sysresccd", "boot", "x86_64", "sysresccd.img"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, "sysresccd", "x86_64", "airootfs.sfs"), []byte("sfs"))
+		mustWriteFile(t, filepath.Join(root, "sysresccd", "version"), []byte("11.02\n"))
+		mustWriteFile(t, filepath.Join(root, "EFI", "boot", "bootx64.efi"), []byte("MZ"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "live_sysrescue" || got.Distro != "sysrescue" || got.Version != "11.02" || got.Meta.SquashFSPath != "sysresccd/x86_64/airootfs.sfs" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("Clonezilla", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "live", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "live", "initrd.img"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, "live", "filesystem.squashfs"), []byte("sq"))
+		mustWriteFile(t, filepath.Join(root, "Clonezilla-Live-Version"), []byte("clonezilla-live-3.2.0-5-amd64\n"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "live_clonezilla" || got.Distro != "clonezilla" || got.Version != "3.2.0" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("GParted", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "live", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "live", "initrd.img"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, "live", "filesystem.squashfs"), []byte("sq"))
+		mustWriteFile(t, filepath.Join(root, "GParted-Live-Version"), []byte("gparted-live-1.6.0-10-amd64\n"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "live_gparted" || got.Distro != "gparted" || got.Version != "1.6.0" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("DebianLive", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "live", "vmlinuz-6.1.0-31-amd64"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "live", "initrd.img-6.1.0-31-amd64"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, "live", "filesystem.squashfs"), []byte("sq"))
+		mustWriteFile(t, filepath.Join(root, ".disk", "info"), []byte(`Official Debian GNU/Linux Live 12.10.0 standard 2025-03-15 (bookworm)`))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "live_debian" || got.Distro != "debian" || got.Version != "12.10.0" || got.Codename != "bookworm" || got.Meta.KernelPath != "live/vmlinuz-6.1.0-31-amd64" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+}
+
 func mustMkdirAll(t *testing.T, p string) {
 	t.Helper()
 	if err := os.MkdirAll(p, 0o755); err != nil {

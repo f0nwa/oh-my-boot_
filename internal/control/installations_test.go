@@ -509,18 +509,18 @@ func TestInstallationsShowsKeyOnlyForDuplicateTitles(t *testing.T) {
 	store.versions = []MenuVersion{{Active: true, Title: productMenuTitle, Items: []MenuVersionItem{{InstallationID: 100}}}}
 
 	body := libraryGet(t, s, "/installations")
-	for _, want := range []string{`<small class="mono">install_100</small>`, `<small class="mono">install_101</small>`} {
+	for _, want := range []string{`title="Ключ: install_100"`, `title="Ключ: install_101"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected duplicate title key %s in /installations:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `<small class="mono">install_102</small>`) {
+	if strings.Contains(body, `title="Ключ: install_102"`) {
 		t.Fatalf("did not expect unique title key install_102 in /installations:\n%s", body)
 	}
 
 	// Filtering to a single tab must still keep the key when a duplicate exists outside the filter.
 	filtered := libraryGet(t, s, "/installations?show=draft")
-	if !strings.Contains(filtered, `<small class="mono">install_100</small>`) {
+	if !strings.Contains(filtered, `title="Ключ: install_100"`) {
 		t.Fatalf("expected duplicate title key install_100 to remain visible under ?show=draft:\n%s", filtered)
 	}
 }

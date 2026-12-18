@@ -812,8 +812,6 @@ td .mono.muted{color:var(--muted)}
 .installs td.col-name{min-width:160px}
 .installs td.col-parts{min-width:240px}
 .installs td.col-status>small{display:block;max-width:28ch;overflow-wrap:anywhere}
-.installs .download-source{display:block;margin-top:6px;color:var(--muted);overflow-wrap:anywhere;white-space:normal;max-width:60ch}
-.installs .download-source .mono{color:var(--muted)}
 .download-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px}
 .download-row-actions{text-align:right;white-space:nowrap;vertical-align:middle}
 .download-actions .secondary:not(.row-menu-btn){min-height:28px;margin:0;padding:0 8px;font-size:12px;line-height:26px}
@@ -2126,7 +2124,6 @@ button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--
 .install-report-subhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 8px}
 .install-report-subhead h3{margin:0;font-size:12.5px;font-weight:600}
 .install-report-section-gap{margin-top:14px}
-.install-report-foot{margin:14px 0 0}
 .lib-table th,.lib-table td{vertical-align:middle}
 .lib-table .col-check{text-align:center}
 .lib-table .col-check input[type=checkbox]{margin:0 auto;display:block}

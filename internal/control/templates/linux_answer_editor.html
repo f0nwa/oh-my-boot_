@@ -7,7 +7,6 @@
 <div class="page-head">
   <div>
     <h1>{{if $isKS}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Kickstart)"}}{{else}}{{t "Правка скрипта Linux (Kickstart)"}}{{end}}{{else if $isAlt}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Alterator)"}}{{else}}{{t "Правка скрипта Linux (Alterator)"}}{{end}}{{else}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Preseed)"}}{{else}}{{t "Правка скрипта Linux (Preseed)"}}{{end}}{{end}}</h1>
-    <p class="lead">{{if $isKS}}{{t "Текстовый файл ответов Anaconda Kickstart для автоматической установки Rocky Linux, AlmaLinux, Fedora, CentOS Stream и РЕД ОС. Параметры локального HTTP-репозитория, OMBReport и пакетов ПО подставляются автоматически при загрузке."}}{{else if $isAlt}}{{t "Файл автоответов Alterator (autoinstall.scm) для автоматической установки ALT Linux (Сервер, Рабочая станция, Образование) по HTTP (propagator)."}}{{else}}{{t "Текстовый файл ответов debian-installer для автоматической установки Debian 12/13 и Astra Linux. Параметры локального HTTP-репозитория, OMBReport и пакетов ПО подставляются автоматически при загрузке."}}{{end}}</p>
   </div>
   <div class="actions">
     <a class="btn" href="/answers?tab=linux">{{t "К списку скриптов"}}</a>

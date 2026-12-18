@@ -299,7 +299,6 @@ func TestNewInstallationFormListsChoices(t *testing.T) {
 		`Скрипт установки`,
 		`Добавить скрипт…`,
 		`Без скрипта — по умолчанию`,
-		`Установщик задаёт вопросы на экране машины`,
 		`name="package" value="` + shaA + `"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:NetKVM/netkvm.inf"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:vioscsi/vioscsi.inf"`,

@@ -868,6 +868,25 @@ CREATE TABLE IF NOT EXISTS network_config_revisions (
 CREATE INDEX IF NOT EXISTS network_config_revisions_applied_idx
     ON network_config_revisions (version DESC);
 
+CREATE TABLE IF NOT EXISTS machine_hardware_changes (
+    id                 BIGSERIAL PRIMARY KEY,
+    machine_id         BIGINT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    report_id          BIGINT NOT NULL DEFAULT 0,
+    observed_at        TIMESTAMPTZ NOT NULL,
+    os_kind            TEXT NOT NULL DEFAULT '',
+    diff_json          JSONB NOT NULL,
+    prev_hardware_json JSONB,
+    new_hardware_json  JSONB,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS machine_hardware_changes_machine_report_uidx
+    ON machine_hardware_changes (machine_id, report_id)
+    WHERE report_id > 0;
+
+CREATE INDEX IF NOT EXISTS machine_hardware_changes_machine_observed_idx
+    ON machine_hardware_changes (machine_id, observed_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),

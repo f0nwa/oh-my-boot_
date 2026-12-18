@@ -183,6 +183,14 @@ func hardwareDiffFieldLabel(field, lang string) string {
 		return translate(lang, "Накопители")
 	case "gpus":
 		return translate(lang, "Видеокарта")
+	case "bios":
+		return "BIOS"
+	case "motherboard":
+		return translate(lang, "Материнская плата")
+	case "nics":
+		return translate(lang, "Сетевые адаптеры")
+	case "security":
+		return translate(lang, "Безопасность")
 	default:
 		return field
 	}

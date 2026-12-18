@@ -964,7 +964,7 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 			continue
 		}
 		probPreview := strings.Join(sum.ProblemPreview, ", ")
-		var newHWJSON, prevHWJSON, diffJSON []byte
+		var newHWJSON, prevHWJSON, diffJSON, histDiffJSON []byte
 		var prevHWAt *time.Time
 		var biosVer string
 		if !sum.Hardware.IsEmpty() {
@@ -983,6 +983,11 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 						prevHWAt = curHWAt
 						if b, err := json.Marshal(diff); err == nil {
 							diffJSON = b
+						}
+					}
+					if histDiff := ComputeHardwareHistoryDiff(&curHW, sum.Hardware, langRU); len(histDiff) > 0 {
+						if b, err := json.Marshal(histDiff); err == nil {
+							histDiffJSON = b
 						}
 					}
 				}
@@ -1035,6 +1040,16 @@ func (s Store) SyncMachineReports(ctx context.Context, summaries []boot.InstallR
 		if err != nil {
 			return err
 		}
+		if len(histDiffJSON) > 0 && len(newHWJSON) > 0 {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO machine_hardware_changes (machine_id, report_id, observed_at, os_kind, diff_json, prev_hardware_json, new_hardware_json)
+				 VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb)
+				 ON CONFLICT DO NOTHING`,
+				machineID, sum.ReportID, sum.CreatedAt, sum.OSKind, histDiffJSON, curHWBytes, newHWJSON,
+			); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -1069,11 +1084,74 @@ func (s Store) AckMachineAttention(ctx context.Context, id int64, reportID int64
 	return err
 }
 
-func (s Store) ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports bool) (time.Time, error) {
+func (s Store) ListMachineHardwareChanges(ctx context.Context, machineID int64, limit int) ([]MachineHardwareChange, error) {
+	if machineID <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > defaultHardwareHistoryLimit {
+		limit = defaultHardwareHistoryLimit
+	}
+	rows, err := s.Pool.Query(ctx,
+		`SELECT id, machine_id, report_id, observed_at, os_kind, diff_json, prev_hardware_json, new_hardware_json
+		   FROM machine_hardware_changes
+		  WHERE machine_id=$1
+		  ORDER BY observed_at DESC, id DESC
+		  LIMIT $2`,
+		machineID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MachineHardwareChange
+	for rows.Next() {
+		var (
+			ch                             MachineHardwareChange
+			diffBytes, prevBytes, newBytes []byte
+		)
+		if err := rows.Scan(&ch.ID, &ch.MachineID, &ch.ReportID, &ch.ObservedAt, &ch.OSKind, &diffBytes, &prevBytes, &newBytes); err != nil {
+			return nil, err
+		}
+		if len(diffBytes) > 0 {
+			_ = json.Unmarshal(diffBytes, &ch.Diff)
+		}
+		if len(prevBytes) > 0 {
+			var prevHW boot.InstallReportHardware
+			if err := json.Unmarshal(prevBytes, &prevHW); err == nil && !prevHW.IsEmpty() {
+				ch.PrevHardware = &prevHW
+			}
+		}
+		if len(newBytes) > 0 {
+			var newHW boot.InstallReportHardware
+			if err := json.Unmarshal(newBytes, &newHW); err == nil && !newHW.IsEmpty() {
+				ch.NewHardware = &newHW
+			}
+		}
+		out = append(out, ch)
+	}
+	return out, rows.Err()
+}
+
+func (s Store) ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports, clearHardware bool) (time.Time, error) {
+	if !clearBoots && !clearReports && !clearHardware {
+		return time.Time{}, nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if clearHardware {
+		if _, err := tx.Exec(ctx, `DELETE FROM machine_hardware_changes WHERE machine_id=$1`, id); err != nil {
+			return time.Time{}, err
+		}
+	}
+
+	var clearedAt time.Time
 	switch {
 	case clearBoots && clearReports:
-		var clearedAt time.Time
-		err := s.Pool.QueryRow(ctx,
+		err = tx.QueryRow(ctx,
 			`UPDATE machines
 			    SET history_cleared_at=now(),
 			        hardware_prev_json=NULL,
@@ -1083,16 +1161,13 @@ func (s Store) ClearMachineHistory(ctx context.Context, id int64, clearBoots, cl
 			  RETURNING history_cleared_at`,
 			id,
 		).Scan(&clearedAt)
-		return clearedAt, err
 	case clearBoots:
-		var clearedAt time.Time
-		err := s.Pool.QueryRow(ctx,
+		err = tx.QueryRow(ctx,
 			`UPDATE machines SET history_cleared_at=now() WHERE id=$1 RETURNING history_cleared_at`,
 			id,
 		).Scan(&clearedAt)
-		return clearedAt, err
 	case clearReports:
-		_, err := s.Pool.Exec(ctx,
+		_, err = tx.Exec(ctx,
 			`UPDATE machines
 			    SET hardware_prev_json=NULL,
 			        hardware_prev_at=NULL,
@@ -1100,10 +1175,14 @@ func (s Store) ClearMachineHistory(ctx context.Context, id int64, clearBoots, cl
 			  WHERE id=$1`,
 			id,
 		)
-		return time.Time{}, err
-	default:
-		return time.Time{}, nil
 	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return time.Time{}, err
+	}
+	return clearedAt, nil
 }
 
 // SeeMachines adds machines to the book and moves their last-seen data on.

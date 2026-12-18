@@ -15,20 +15,34 @@ import (
 
 type historyClearBook struct {
 	*bookStore
-	clearedCalls []struct {
-		id           int64
-		clearBoots   bool
-		clearReports bool
+	hardwareChanges map[int64][]MachineHardwareChange
+	clearedCalls    []struct {
+		id            int64
+		clearBoots    bool
+		clearReports  bool
+		clearHardware bool
 	}
 }
 
-func (b *historyClearBook) ClearMachineHistory(_ context.Context, id int64, clearBoots, clearReports bool) (time.Time, error) {
+func (b *historyClearBook) ListMachineHardwareChanges(_ context.Context, machineID int64, limit int) ([]MachineHardwareChange, error) {
+	items := b.hardwareChanges[machineID]
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return append([]MachineHardwareChange(nil), items...), nil
+}
+
+func (b *historyClearBook) ClearMachineHistory(_ context.Context, id int64, clearBoots, clearReports, clearHardware bool) (time.Time, error) {
 	b.clearedCalls = append(b.clearedCalls, struct {
-		id           int64
-		clearBoots   bool
-		clearReports bool
-	}{id: id, clearBoots: clearBoots, clearReports: clearReports})
+		id            int64
+		clearBoots    bool
+		clearReports  bool
+		clearHardware bool
+	}{id: id, clearBoots: clearBoots, clearReports: clearReports, clearHardware: clearHardware})
 	now := time.Now().UTC()
+	if clearHardware && b.hardwareChanges != nil {
+		delete(b.hardwareChanges, id)
+	}
 	for mac, m := range b.machines {
 		if m.ID == id {
 			if clearBoots {
@@ -161,6 +175,25 @@ func TestMachineHistoryClearPermissionsConfirmAndAudit(t *testing.T) {
 	if !strings.Contains(lastAudit, "запуски: удалено 17 соб. Boot") || !strings.Contains(lastAudit, "отчёты: удалено 3, оставлен #99") {
 		t.Fatalf("unexpected combined audit entry: %q", lastAudit)
 	}
+
+	// 6. Hardware history only -> works even without Boot calls, redirects to ?tab=hardware.
+	resHW := menuPost(t, adminSrv, "/events/machines/42/history/clear", url.Values{
+		"clear_hardware": {"1"},
+		"admin_password": {testAdminConfirmPassword},
+	})
+	if resHW.Code != http.StatusSeeOther {
+		t.Fatalf("clear hardware expected 303, got %d body=%s", resHW.Code, resHW.Body.String())
+	}
+	if loc := resHW.Header().Get("Location"); !strings.Contains(loc, "/events/machines/42?") || !strings.Contains(loc, "tab=hardware") {
+		t.Fatalf("unexpected hardware redirect location: %q", loc)
+	}
+	if pruneCalls != 2 || clearEventCalls != 1 || len(book.clearedCalls) != 3 || !book.clearedCalls[2].clearHardware {
+		t.Fatalf("unexpected calls after hardware clear: prune=%d events=%d store=%+v", pruneCalls, clearEventCalls, book.clearedCalls)
+	}
+	lastAudit = book.audits[len(book.audits)-1]
+	if !strings.Contains(lastAudit, "история оборудования очищена") {
+		t.Fatalf("unexpected hardware clear audit entry: %q", lastAudit)
+	}
 }
 
 func TestMachineHistoryClearFiltersAfterTimestamp(t *testing.T) {
@@ -213,12 +246,15 @@ func TestMachinePageHistoryClearVisibilityByRoleAndCount(t *testing.T) {
 		return d
 	}
 
-	// Admin with sessions + 3 reports sees button & dialog.
+	// Admin with sessions + 3 reports sees button & dialog including unchecked clear_hardware.
 	adminHTML := renderPage("machine", baseData("admin", 2, 3))
-	for _, want := range []string{`data-machine-history-clear-open`, `id="machine-history-clear-dialog"`, `action="/events/machines/7/history/clear"`, `name="clear_boots"`, `name="clear_reports"`} {
+	for _, want := range []string{`data-machine-history-clear-open`, `id="machine-history-clear-dialog"`, `action="/events/machines/7/history/clear"`, `name="clear_boots"`, `name="clear_reports"`, `name="clear_hardware"`} {
 		if !strings.Contains(adminHTML, want) {
 			t.Fatalf("admin HTML missing %q", want)
 		}
+	}
+	if strings.Contains(adminHTML, `name="clear_hardware" value="1" data-admin-confirm-any data-clear-hardware checked`) {
+		t.Fatalf("clear_hardware checkbox must not be pre-checked")
 	}
 
 	// Operator & observer do not see button or dialog.

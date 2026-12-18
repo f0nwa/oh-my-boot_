@@ -322,11 +322,16 @@ type pageData struct {
 	Wiki                  *wikiView
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
-	MachineInstallReport  *boot.InstallReportRecord
-	MachineInstallReports []boot.InstallReportSummary
-	PrevInstallReportsCount int
-	AttentionPolicy       MachineAttentionPolicy
-	MachineTab            string
+	MachineInstallReport     *boot.InstallReportRecord
+	MachineInstallReports    []boot.InstallReportSummary
+	PrevInstallReportsCount  int
+	HardwareChanges          []MachineHardwareChange
+	HardwareChangeCategories []hardwareHistoryCategoryFilter
+	HasHardwareHistoryTab    bool
+	HardwareBaselineAt       *time.Time
+	HardwareBaselineOS       string
+	AttentionPolicy          MachineAttentionPolicy
+	MachineTab               string
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan

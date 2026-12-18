@@ -1062,9 +1062,28 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	}
 	attnPolicy := s.machineAttentionPolicy(r.Context())
 	data.AttentionPolicy = attnPolicy
+	lang := normalizeLanguage(data.Info.User.Language)
 	if data.Machine != nil {
-		lang := normalizeLanguage(data.Info.User.Language)
 		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, attnPolicy, lang)
+		if data.Machine.ID > 0 {
+			if hwStore, ok := s.Store.(MachineHardwareHistoryStore); ok {
+				if list, err := hwStore.ListMachineHardwareChanges(r.Context(), data.Machine.ID, defaultHardwareHistoryLimit); err == nil {
+					data.HardwareChanges, data.HardwareChangeCategories = prepareHardwareChangesForView(list, data.MachineInstallReports, lang)
+				}
+			}
+		}
+		if len(data.HardwareChanges) > 0 || !data.Machine.Hardware.IsEmpty() {
+			data.HasHardwareHistoryTab = true
+		}
+		if len(data.HardwareChanges) > 0 && len(data.MachineInstallReports) > 0 && len(data.MachineInstallReports) < 20 {
+			oldest := data.MachineInstallReports[len(data.MachineInstallReports)-1]
+			oldestChange := data.HardwareChanges[len(data.HardwareChanges)-1]
+			if !oldest.CreatedAt.After(oldestChange.ObservedAt) {
+				t := oldest.CreatedAt
+				data.HardwareBaselineAt = &t
+				data.HardwareBaselineOS = oldest.OSKind
+			}
+		}
 	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
@@ -1073,10 +1092,28 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	if n, err := strconv.Atoi(r.URL.Query().Get("boot")); err == nil && n >= 0 && n < len(data.Sessions) {
 		data.SessionIndex = n
 	}
-	if data.MachineInstallReport != nil && (r.URL.Query().Get("tab") == "reports" || len(data.Sessions) == 0) {
-		data.MachineTab = "reports"
-	} else {
-		data.MachineTab = "boots"
+	switch r.URL.Query().Get("tab") {
+	case "hardware":
+		if data.HasHardwareHistoryTab {
+			data.MachineTab = "hardware"
+		}
+	case "reports":
+		if data.MachineInstallReport != nil {
+			data.MachineTab = "reports"
+		}
+	}
+	if data.MachineTab == "" {
+		if data.MachineInstallReport != nil && len(data.Sessions) == 0 {
+			data.MachineTab = "reports"
+		} else if len(data.Sessions) > 0 {
+			data.MachineTab = "boots"
+		} else if data.MachineInstallReport != nil {
+			data.MachineTab = "reports"
+		} else if data.HasHardwareHistoryTab {
+			data.MachineTab = "hardware"
+		} else {
+			data.MachineTab = "boots"
+		}
 	}
 	render(w, "machine", data)
 }
@@ -1365,7 +1402,8 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	}
 	clearBoots := strings.TrimSpace(r.FormValue("clear_boots")) == "1"
 	clearReports := strings.TrimSpace(r.FormValue("clear_reports")) == "1"
-	if !clearBoots && !clearReports {
+	clearHardware := strings.TrimSpace(r.FormValue("clear_hardware")) == "1"
+	if !clearBoots && !clearReports && !clearHardware {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d empty selection", machine.ID))
 		http.Error(w, "Выберите хотя бы один раздел для очистки", http.StatusBadRequest)
 		return
@@ -1377,7 +1415,7 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
-	if s.Boot == nil {
+	if (clearBoots || clearReports) && s.Boot == nil {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d boot unavailable", machine.ID))
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
@@ -1419,8 +1457,11 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 			auditParts = append(auditParts, fmt.Sprintf("отчёты: удалено %d", reportsDeleted))
 		}
 	}
+	if clearHardware {
+		auditParts = append(auditParts, "история оборудования очищена")
+	}
 	if histStore, ok := s.Store.(MachineHistoryStore); ok {
-		if _, err := histStore.ClearMachineHistory(r.Context(), machine.ID, clearBoots, clearReports); err != nil {
+		if _, err := histStore.ClearMachineHistory(r.Context(), machine.ID, clearBoots, clearReports, clearHardware); err != nil {
 			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d %s store error", machine.ID, machine.MAC))
 			http.Error(w, "Не удалось обновить состояние истории машины", http.StatusInternalServerError)
 			return
@@ -1437,13 +1478,20 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	msg := "История запусков и предыдущие отчёты очищены"
 	redirectURL := fmt.Sprintf("/events/machines/%d?message=", machine.ID)
 	switch {
-	case clearBoots && !clearReports:
+	case clearBoots && !clearReports && !clearHardware:
 		msg = "История запусков машины очищена"
-	case !clearBoots && clearReports:
+	case !clearBoots && clearReports && !clearHardware:
 		msg = "Предыдущие отчёты удалены, последний сохранён"
 		redirectURL += url.QueryEscape(msg) + "&tab=reports"
 		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
 		return
+	case !clearBoots && !clearReports && clearHardware:
+		msg = "История изменений оборудования очищена"
+		redirectURL += url.QueryEscape(msg) + "&tab=hardware"
+		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+		return
+	case clearHardware:
+		msg = "Выбранные разделы истории машины очищены"
 	}
 	http.Redirect(w, r, redirectURL+url.QueryEscape(msg), http.StatusSeeOther)
 }

@@ -28,6 +28,7 @@
     var historyClearForm = historyClearDlg.querySelector('[data-admin-confirm-form]');
     var chkBoots = historyClearDlg.querySelector('[data-clear-boots]');
     var chkReports = historyClearDlg.querySelector('[data-clear-reports]');
+    var chkHardware = historyClearDlg.querySelector('[data-clear-hardware]');
     document.querySelectorAll('[data-machine-history-clear-open]').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var activeTabBtn = document.querySelector('[data-machine-tab].is-active');
@@ -45,6 +46,9 @@
             chkBoots.checked = canBoots;
             chkReports.checked = canReports && !canBoots;
           }
+        }
+        if (chkHardware) {
+          chkHardware.checked = false;
         }
         if (window.OMBAdminConfirm) {
           window.OMBAdminConfirm.reset(historyClearDlg);
@@ -64,26 +68,67 @@
 
   var machineTabs = document.querySelectorAll('[data-machine-tab]');
   var machinePanels = document.querySelectorAll('[data-machine-panel]');
+  function activateMachineTab(target) {
+    if (!target) return;
+    machineTabs.forEach(function(t) {
+      var active = t.getAttribute('data-machine-tab') === target;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    machinePanels.forEach(function(panel) {
+      panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+    });
+    if (window.history && typeof window.history.replaceState === 'function') {
+      try {
+        var u = new URL(window.location.href);
+        if (target === 'reports' || target === 'hardware') u.searchParams.set('tab', target);
+        else u.searchParams.delete('tab');
+        window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+      } catch (_) {}
+    }
+  }
   if (machineTabs.length && machinePanels.length) {
     machineTabs.forEach(function(tab) {
       tab.addEventListener('click', function() {
-        var target = tab.getAttribute('data-machine-tab');
-        machineTabs.forEach(function(t) {
-          var active = t === tab;
-          t.classList.toggle('is-active', active);
-          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        activateMachineTab(tab.getAttribute('data-machine-tab'));
+      });
+    });
+  }
+
+  var hwHistoryBar = document.getElementById('machine-history-bar');
+  document.querySelectorAll('[data-open-hw-history]').forEach(function(link) {
+    link.addEventListener('click', function(e) {
+      var hwTabBtn = document.querySelector('[data-machine-tab="hardware"]');
+      if (hwTabBtn) {
+        activateMachineTab('hardware');
+      }
+      var targetEl = hwHistoryBar || document.querySelector('[data-machine-panel="hardware"]');
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  });
+
+  var hwPanel = document.querySelector('[data-machine-panel="hardware"]');
+  if (hwPanel) {
+    var hwFilterBtns = hwPanel.querySelectorAll('[data-hw-cat]');
+    var hwEntries = hwPanel.querySelectorAll('.hw-entry[data-hw-cats]');
+    hwFilterBtns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var cat = btn.getAttribute('data-hw-cat') || 'all';
+        hwFilterBtns.forEach(function(b) {
+          b.classList.toggle('is-active', b === btn);
         });
-        machinePanels.forEach(function(panel) {
-          panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+        hwEntries.forEach(function(entry) {
+          if (cat === 'all') {
+            entry.hidden = false;
+            return;
+          }
+          var raw = entry.getAttribute('data-hw-cats') || '';
+          var cats = raw ? raw.split(/\s+/) : [];
+          entry.hidden = cats.indexOf(cat) === -1;
         });
-        if (window.history && typeof window.history.replaceState === 'function') {
-          try {
-            var u = new URL(window.location.href);
-            if (target === 'reports') u.searchParams.set('tab', 'reports');
-            else u.searchParams.delete('tab');
-            window.history.replaceState(null, '', u.pathname + u.search + u.hash);
-          } catch (_) {}
-        }
       });
     });
   }
@@ -151,6 +196,24 @@
         }
         if (target) {
           switchReportTab(target);
+        }
+        if (typeof reportPanel.scrollIntoView === 'function') {
+          e.preventDefault();
+          reportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-open-report-id]').forEach(function(link) {
+      link.addEventListener('click', function(e) {
+        var repId = link.getAttribute('data-open-report-id');
+        var reportsTabBtn = document.querySelector('[data-machine-tab="reports"]');
+        if (reportsTabBtn) {
+          reportsTabBtn.click();
+        }
+        if (repId) {
+          var histBtn = document.querySelector('.install-report-history-item[data-report-id="' + repId + '"]');
+          if (histBtn) histBtn.click();
         }
         if (typeof reportPanel.scrollIntoView === 'function') {
           e.preventDefault();

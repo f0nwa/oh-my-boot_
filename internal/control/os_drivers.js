@@ -848,6 +848,130 @@
     var confirmDeleteEntry = null;
     var deletingEntry = false;
     var togglingPack = false;
+    var selectedINFPaths = Object.create(null);
+    var pendingDeleteINFs = [];
+    var deletingINFs = false;
+
+    var infDelDialog = document.getElementById('os-driver-inf-delete-dialog');
+    var infDelTitle = document.getElementById('os-inf-del-title');
+    var infDelLead = document.getElementById('os-inf-del-lead');
+    var infDelList = document.getElementById('os-inf-del-list');
+    var infDelErr = document.getElementById('os-inf-del-error');
+    var infDelConfirmBtn = document.getElementById('os-inf-del-confirm');
+
+    function openINFDeleteDialog(items) {
+      if (!canDelete || !items || !items.length) return;
+      pendingDeleteINFs = items.slice();
+      deletingINFs = false;
+      if (!infDelDialog) return;
+      if (infDelErr) { infDelErr.hidden = true; infDelErr.textContent = ''; }
+      if (infDelConfirmBtn) {
+        infDelConfirmBtn.disabled = false;
+        infDelConfirmBtn.textContent = contentsRoot.dataset.txtConfirmBtn || 'Confirm delete';
+      }
+      var isMulti = items.length > 1;
+      if (infDelTitle) {
+        infDelTitle.textContent = isMulti
+          ? (contentsRoot.dataset.txtDelInfs || 'Delete drivers')
+          : (contentsRoot.dataset.txtDelInf || 'Delete driver');
+      }
+      if (infDelLead) {
+        if (isMulti) {
+          infDelLead.textContent = contentsRoot.dataset.txtDelMultiWarn || 'The following items will be deleted from disk:';
+        } else if (items[0].delete_kind === 'dir') {
+          infDelLead.textContent = contentsRoot.dataset.txtDelDirWarn || 'This folder will be deleted from disk';
+        } else {
+          infDelLead.textContent = contentsRoot.dataset.txtDelFileWarn || 'Only this file will be deleted; the folder will be kept';
+        }
+      }
+      if (infDelList) {
+        infDelList.innerHTML = '';
+        var seenTgt = Object.create(null);
+        items.forEach(function (inf) {
+          var isDirTgt = inf.delete_kind === 'dir';
+          var tgtRel = inf.delete_target || inf.path || '';
+          var tk = tgtRel.toLowerCase();
+          if (seenTgt[tk]) return;
+          seenTgt[tk] = true;
+          var li = document.createElement('li');
+          var pathSpan = document.createElement('span');
+          pathSpan.textContent = 'Y:\\os-drivers\\' + packSlug + '\\' + tgtRel.replace(/\//g, '\\') + (isDirTgt ? '\\' : '');
+          var metaSpan = document.createElement('span');
+          metaSpan.className = 'os-inf-del-meta';
+          var kindChip = document.createElement('span');
+          kindChip.className = 'chip' + (isDirTgt ? ' chip-bad' : '');
+          kindChip.textContent = isDirTgt
+            ? (contentsRoot.dataset.txtDelKindDir || 'folder')
+            : (contentsRoot.dataset.txtDelKindFile || 'file only');
+          metaSpan.appendChild(kindChip);
+          var fCount = Number(inf.delete_file_count) || 1;
+          var szBytes = Number(inf.delete_size_bytes) || Number(inf.size_bytes) || 0;
+          var detParts = [];
+          if (isDirTgt) detParts.push(fCount + ' ' + (contentsRoot.dataset.txtFiles || 'files'));
+          if (szBytes > 0) detParts.push(formatSize(szBytes));
+          if (detParts.length) {
+            var detTxt = document.createElement('span');
+            detTxt.textContent = detParts.join(' · ');
+            metaSpan.appendChild(detTxt);
+          }
+          li.appendChild(pathSpan);
+          li.appendChild(metaSpan);
+          infDelList.appendChild(li);
+        });
+      }
+      if (typeof infDelDialog.showModal === 'function') infDelDialog.showModal();
+    }
+
+    if (infDelConfirmBtn) {
+      infDelConfirmBtn.addEventListener('click', function () {
+        if (deletingINFs || !pendingDeleteINFs.length) return;
+        deletingINFs = true;
+        infDelConfirmBtn.disabled = true;
+        infDelConfirmBtn.textContent = contentsRoot.dataset.txtDeleting || 'Deleting...';
+        if (infDelErr) { infDelErr.hidden = true; infDelErr.textContent = ''; }
+
+        var body = new URLSearchParams();
+        body.set('csrf', csrfToken);
+        pendingDeleteINFs.forEach(function (inf) {
+          body.append('path', inf.path);
+        });
+
+        fetch('/drivers/os/' + encodeURIComponent(packID) + '/infs/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: body.toString()
+        })
+          .then(function (resp) {
+            return resp.json().then(function (data) {
+              if (!resp.ok || !data || !data.ok) {
+                throw new Error((data && data.error) || ('HTTP ' + resp.status));
+              }
+              return data;
+            });
+          })
+          .then(function (data) {
+            deletingINFs = false;
+            pendingDeleteINFs = [];
+            selectedINFPaths = Object.create(null);
+            if (infDelDialog && infDelDialog.open) infDelDialog.close();
+            if (data.contents) {
+              contentsState = data.contents;
+              renderContents();
+            } else {
+              loadContents();
+            }
+          })
+          .catch(function (err) {
+            deletingINFs = false;
+            infDelConfirmBtn.disabled = false;
+            infDelConfirmBtn.textContent = contentsRoot.dataset.txtConfirmBtn || 'Confirm delete';
+            if (infDelErr) {
+              infDelErr.textContent = err.message || (contentsRoot.dataset.txtDelInfErr || 'Failed to delete drivers');
+              infDelErr.hidden = false;
+            }
+          });
+      });
+    }
 
     function applyPackEnabledUI(enabled) {
       if (packToggleInput) packToggleInput.checked = !!enabled;
@@ -1113,6 +1237,7 @@
       if (!visible.some(function (e) { return e.name === selectedEntryName; })) {
         selectedEntryName = visible.length ? visible[0].name : null;
         confirmDeleteEntry = null;
+        selectedINFPaths = Object.create(null);
       }
 
       listEl.innerHTML = '';
@@ -1208,6 +1333,9 @@
         btn.appendChild(main);
         btn.appendChild(sz);
         btn.addEventListener('click', function () {
+          if (selectedEntryName !== entry.name) {
+            selectedINFPaths = Object.create(null);
+          }
           selectedEntryName = entry.name;
           confirmDeleteEntry = null;
           renderContents();
@@ -1396,10 +1524,68 @@
         noInf.textContent = contentsRoot.dataset.txtNoInf || 'No .inf files.';
         detailEl.appendChild(noInf);
       } else {
+        // Keep selection scoped to INFs that still exist in the current folder.
+        var curPathSet = Object.create(null);
+        allInfs.forEach(function (item) { curPathSet[item.path] = item; });
+        var selectedList = [];
+        Object.keys(selectedINFPaths).forEach(function (p) {
+          if (curPathSet[p]) selectedList.push(curPathSet[p]);
+          else delete selectedINFPaths[p];
+        });
+
+        if (canDelete && selectedList.length > 0) {
+          var bulkBar = document.createElement('div');
+          bulkBar.className = 'os-inf-bulk-bar';
+          var bulkInfo = document.createElement('span');
+          bulkInfo.textContent = (contentsRoot.dataset.txtSelected || 'Selected:') + ' ' + selectedList.length;
+          var bulkActs = document.createElement('div');
+          bulkActs.className = 'os-inf-bulk-actions';
+          var clearSelBtn = document.createElement('button');
+          clearSelBtn.type = 'button';
+          clearSelBtn.className = 'btn btn-sm';
+          clearSelBtn.textContent = contentsRoot.dataset.txtClearSel || 'Clear selection';
+          clearSelBtn.addEventListener('click', function () {
+            selectedINFPaths = Object.create(null);
+            renderContents();
+          });
+          var delSelBtn = document.createElement('button');
+          delSelBtn.type = 'button';
+          delSelBtn.className = 'btn btn-sm btn-danger';
+          delSelBtn.textContent = (contentsRoot.dataset.txtDelSelected || 'Delete selected') + ' (' + selectedList.length + ')';
+          delSelBtn.addEventListener('click', function () {
+            openINFDeleteDialog(selectedList);
+          });
+          bulkActs.appendChild(clearSelBtn);
+          bulkActs.appendChild(delSelBtn);
+          bulkBar.appendChild(bulkInfo);
+          bulkBar.appendChild(bulkActs);
+          detailEl.appendChild(bulkBar);
+        }
+
         var tbl = document.createElement('table');
         tbl.className = 'os-inf-table';
         var thead = document.createElement('thead');
         var htr = document.createElement('tr');
+        if (canDelete) {
+          var thChk = document.createElement('th');
+          thChk.className = 'col-check';
+          var allChk = document.createElement('input');
+          allChk.type = 'checkbox';
+          allChk.setAttribute('aria-label', contentsRoot.dataset.txtSelectAll || 'Select all');
+          var visSelected = infs.filter(function (item) { return !!selectedINFPaths[item.path]; }).length;
+          allChk.checked = visSelected > 0 && visSelected === infs.length;
+          allChk.indeterminate = visSelected > 0 && visSelected < infs.length;
+          allChk.addEventListener('change', function () {
+            if (allChk.checked) {
+              infs.forEach(function (item) { selectedINFPaths[item.path] = true; });
+            } else {
+              infs.forEach(function (item) { delete selectedINFPaths[item.path]; });
+            }
+            renderContents();
+          });
+          thChk.appendChild(allChk);
+          htr.appendChild(thChk);
+        }
         var th1 = document.createElement('th');
         th1.textContent = contentsRoot.dataset.txtInfCol || 'INF';
         var thVer = document.createElement('th');
@@ -1419,6 +1605,11 @@
         htr.appendChild(thDate);
         htr.appendChild(thSha);
         htr.appendChild(th2);
+        if (canDelete) {
+          var thAct = document.createElement('th');
+          thAct.className = 'col-act';
+          htr.appendChild(thAct);
+        }
         thead.appendChild(htr);
         tbl.appendChild(thead);
 
@@ -1426,7 +1617,26 @@
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
           var infDup = dupInfo.infDups[cur.name + '|' + inf.path];
-          if (infDup) tr.className = 'is-dup-row';
+          var isSelected = canDelete && !!selectedINFPaths[inf.path];
+          var rowClasses = [];
+          if (infDup) rowClasses.push('is-dup-row');
+          if (isSelected) rowClasses.push('is-selected-row');
+          if (rowClasses.length) tr.className = rowClasses.join(' ');
+          if (canDelete) {
+            var tdChk = document.createElement('td');
+            tdChk.className = 'col-check';
+            var rowChk = document.createElement('input');
+            rowChk.type = 'checkbox';
+            rowChk.checked = isSelected;
+            rowChk.setAttribute('aria-label', (contentsRoot.dataset.txtSelectInf || 'Select driver') + ': ' + inf.path);
+            rowChk.addEventListener('change', function () {
+              if (rowChk.checked) selectedINFPaths[inf.path] = true;
+              else delete selectedINFPaths[inf.path];
+              renderContents();
+            });
+            tdChk.appendChild(rowChk);
+            tr.appendChild(tdChk);
+          }
           var td1 = document.createElement('td');
           var infName = document.createElement('span');
           infName.className = 'mono';
@@ -1442,6 +1652,9 @@
               : (enLang2 ? 'other version in ' : 'другая версия в ')) + infDup.others[0] + (infDup.others.length > 1 ? ' +' + (infDup.others.length - 1) : '');
             dupBtn.title = infDup.others.join(', ');
             dupBtn.addEventListener('click', function () {
+              if (selectedEntryName !== infDup.others[0]) {
+                selectedINFPaths = Object.create(null);
+              }
               selectedEntryName = infDup.others[0];
               confirmDeleteEntry = null;
               renderContents();
@@ -1518,6 +1731,22 @@
           tr.appendChild(tdDate);
           tr.appendChild(tdSha);
           tr.appendChild(td2);
+          if (canDelete) {
+            var tdAct = document.createElement('td');
+            tdAct.className = 'col-act';
+            var delInfBtn = document.createElement('button');
+            delInfBtn.type = 'button';
+            delInfBtn.className = 'os-inf-del-btn';
+            var delInfLbl = contentsRoot.dataset.txtDelInf || 'Delete driver';
+            delInfBtn.title = delInfLbl;
+            delInfBtn.setAttribute('aria-label', delInfLbl + ': ' + inf.path);
+            delInfBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>';
+            delInfBtn.addEventListener('click', function () {
+              openINFDeleteDialog([inf]);
+            });
+            tdAct.appendChild(delInfBtn);
+            tr.appendChild(tdAct);
+          }
           tbody.appendChild(tr);
         });
         tbl.appendChild(tbody);

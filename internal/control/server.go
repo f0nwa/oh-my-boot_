@@ -554,6 +554,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/os/{id}/items/toggle", s.protect("images", s.osDriverPackToggleItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/rename", s.protect("images", s.osDriverPackRenameItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))
+	mux.HandleFunc("POST /drivers/os/{id}/infs/delete", s.protect("delete", s.osDriverPackDeleteINFs))
 	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
 	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)

@@ -122,6 +122,19 @@
   data-txt-date-col="{{t "Дата файла"}}"
   data-txt-size-col="{{t "Размер"}}"
   data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}"
+  data-txt-del-inf="{{t "Удалить драйвер"}}"
+  data-txt-del-infs="{{t "Удалить драйверы"}}"
+  data-txt-del-selected="{{t "Удалить выбранные"}}"
+  data-txt-select-all="{{t "Выбрать все"}}"
+  data-txt-select-inf="{{t "Выбрать драйвер"}}"
+  data-txt-clear-sel="{{t "Снять выбор"}}"
+  data-txt-selected="{{t "Выбрано:"}}"
+  data-txt-del-dir-warn="{{t "Будет удалена папка с диска"}}"
+  data-txt-del-file-warn="{{t "Будет удалён только файл, папка сохранится"}}"
+  data-txt-del-multi-warn="{{t "Будут удалены следующие элементы с диска:"}}"
+  data-txt-del-kind-dir="{{t "папка"}}"
+  data-txt-del-kind-file="{{t "только файл"}}"
+  data-txt-del-inf-err="{{t "Не удалось удалить драйверы"}}"
   data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
   data-txt-nonascii-hint="{{t "В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей."}}">
 <div class="os-contents-head">
@@ -215,6 +228,19 @@
 <div class="user-dialog-actions user-dialog-actions-split">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 <form method="post" action="/drivers/os/{{.OSDriverPack.ID}}/delete"><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form>
+</div>
+</dialog>
+
+<dialog id="os-driver-inf-delete-dialog" class="user-dialog os-inf-delete-dialog" aria-labelledby="os-inf-del-title">
+<div class="user-dialog-head"><h2 id="os-inf-del-title">{{t "Удалить драйвер"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<div class="sb-danger-zone os-inf-del-zone">
+<p id="os-inf-del-lead"></p>
+<ul id="os-inf-del-list" class="os-inf-del-list mono"></ul>
+</div>
+<p id="os-inf-del-error" class="notice error" role="alert" hidden></p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="button" class="btn btn-danger" id="os-inf-del-confirm">{{t "Подтвердить удаление"}}</button>
 </div>
 </dialog>
 {{end}}

@@ -590,3 +590,104 @@ func TestOSDriverManagerEnsureMountRequiresMountsForAndRestartsStaleBindMount(t 
 		}
 	}
 }
+
+func TestOSDriverManagerDeletePackINFsAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("qemu/virtio/Balloon/balloon.inf", "[Version]\n")
+	writeFile("qemu/virtio/Balloon/balloon.sys", "SYS1")
+	writeFile("qemu/virtio/Balloon/balloon.cat", "CAT1")
+	writeFile("qemu/virtio/NDIS68/net1.inf", "[Version]\n")
+	writeFile("qemu/virtio/NDIS68/net2.inf", "[Version]\n")
+	writeFile("qemu/virtio/NDIS68/helper.dll", "DLL1")
+	writeFile("qemu/virtio/root.inf", "[Version]\n")
+	writeFile("qemu/top.inf", "[Version]\n")
+
+	contents, err := mgr.InspectPack(ctx, "qemu")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	byPath := map[string]OSDriverINFFile{}
+	for _, e := range contents.Entries {
+		for _, inf := range e.INFs {
+			byPath[inf.Path] = inf
+		}
+	}
+	if b := byPath["virtio/Balloon/balloon.inf"]; b.DeleteKind != "dir" || b.DeleteTarget != "virtio/Balloon" || b.DeleteFileCount != 3 || b.DeleteSizeBytes != int64(len("[Version]\n")+4+4) {
+		t.Fatalf("unexpected delete meta for Balloon/balloon.inf: %+v", b)
+	}
+	if n1 := byPath["virtio/NDIS68/net1.inf"]; n1.DeleteKind != "file" || n1.DeleteTarget != "virtio/NDIS68/net1.inf" || n1.DeleteFileCount != 1 {
+		t.Fatalf("unexpected delete meta for NDIS68/net1.inf: %+v", n1)
+	}
+	if r := byPath["virtio/root.inf"]; r.DeleteKind != "file" || r.DeleteTarget != "virtio/root.inf" || r.DeleteFileCount != 1 {
+		t.Fatalf("unexpected delete meta for virtio/root.inf: %+v", r)
+	}
+	if top := byPath["top.inf"]; top.DeleteKind != "file" || top.DeleteTarget != "top.inf" {
+		t.Fatalf("unexpected delete meta for top.inf: %+v", top)
+	}
+
+	// Reject unsafe paths.
+	for _, bad := range []string{"../escape.inf", "/abs.inf", `virtio\Balloon\balloon.inf`, "virtio/Balloon/balloon.sys", "virtio/.hidden.inf", ""} {
+		if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{bad}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+			t.Fatalf("expected ErrOSDriverUnsafeArchive for %q, got %v", bad, err)
+		}
+	}
+
+	// Symlink traversal must be rejected.
+	if err := os.Symlink(filepath.Join(root, "qemu", "virtio", "Balloon"), filepath.Join(root, "qemu", "virtio", "linkdir")); err == nil {
+		if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/linkdir/balloon.inf"}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+			t.Fatalf("expected ErrOSDriverUnsafeArchive for symlink segment, got %v", err)
+		}
+		_ = os.Remove(filepath.Join(root, "qemu", "virtio", "linkdir"))
+	}
+
+	// Deleting a single-INF nested folder removes the whole nested folder.
+	scan, deleted, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/Balloon/balloon.inf"})
+	if err != nil {
+		t.Fatalf("DeletePackINFs Balloon: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "virtio/Balloon" {
+		t.Fatalf("expected deleted=[virtio/Balloon], got %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio", "Balloon")); !os.IsNotExist(err) {
+		t.Fatalf("expected Balloon folder to be deleted")
+	}
+	if scan.INFCount != 4 {
+		t.Fatalf("expected 4 INFs remaining, got %+v", scan)
+	}
+
+	// Deleting both sibling INFs from NDIS68 uses pre-delete snapshot: removes only the 2 INF files, keeping NDIS68/helper.dll.
+	scan, deleted, err = mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/NDIS68/net1.inf", "virtio/NDIS68/net2.inf"})
+	if err != nil {
+		t.Fatalf("DeletePackINFs siblings: %v", err)
+	}
+	if len(deleted) != 2 {
+		t.Fatalf("expected 2 deleted files, got %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio", "NDIS68", "helper.dll")); err != nil {
+		t.Fatalf("expected helper.dll in shared folder to survive: %v", err)
+	}
+	if scan.INFCount != 2 {
+		t.Fatalf("expected 2 INFs remaining, got %+v", scan)
+	}
+
+	// Deleting root.inf inside top-level entry dir keeps the top-level entry dir.
+	if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/root.inf"}); err != nil {
+		t.Fatalf("DeletePackINFs virtio/root.inf: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio")); err != nil {
+		t.Fatalf("expected top-level virtio dir to survive: %v", err)
+	}
+}

@@ -1002,3 +1002,202 @@ setImmediate(() => {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestOSDriverINFDeleteUIAndScript(t *testing.T) {
+	pack := OSDriverPack{ID: 5, Slug: "qemu", Title: "QEMU", Enabled: true}
+	for _, tc := range []struct {
+		role string
+		want bool
+	}{
+		{role: "admin", want: true},
+		{role: "operator", want: false},
+		{role: "observer", want: false},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "os_driver_pack", pageData{
+			Info:         requestContext{User: User{ID: 1, Username: "u", Role: tc.role, Language: langRU}, CSRF: "tok", Path: "/drivers/os/5"},
+			OSDriverPack: pack,
+		})
+		hasDlg := strings.Contains(rec.Body.String(), `id="os-driver-inf-delete-dialog"`)
+		if hasDlg != tc.want {
+			t.Fatalf("role=%s: has #os-driver-inf-delete-dialog = %v, want %v", tc.role, hasDlg, tc.want)
+		}
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    type: '',
+    className: '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    indeterminate: false,
+    open: false,
+    value: '',
+    textContent: '',
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {},
+    appendChild(child) { children.push(child); return child; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function findAll(node, pred, out) {
+  out = out || [];
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) findAll(c, pred, out);
+  }
+  return out;
+}
+
+function collectText(node) {
+  if (!node) return '';
+  let out = node.textContent || '';
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) out += ' ' + collectText(c);
+  }
+  return out;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+reg('os-pack-contents-root', {
+  dataset: {
+    packId: '5', packSlug: 'qemu', canDelete: '1', csrf: 'tok123',
+    txtFiles: 'файлов', txtFolders: 'папок', txtNoInf: 'NO_INF',
+    txtDelInf: 'Удалить драйвер', txtDelInfs: 'Удалить драйверы',
+    txtDelSelected: 'Удалить выбранные', txtSelected: 'Выбрано:',
+    txtClearSel: 'Снять выбор', txtDelDirWarn: 'Будет удалена папка с диска',
+    txtDelFileWarn: 'Будет удалён только файл, папка сохранится',
+    txtDelMultiWarn: 'Будут удалены следующие элементы с диска:',
+    txtDelKindDir: 'папка', txtDelKindFile: 'только файл',
+    txtConfirmBtn: 'Подтвердить удаление', txtDeleting: 'Удаление...'
+  },
+  querySelector() { return null; }
+});
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+reg('os-contents-q');
+
+const dlg = reg('os-driver-inf-delete-dialog');
+reg('os-inf-del-title');
+const dlgLead = reg('os-inf-del-lead');
+const dlgList = reg('os-inf-del-list');
+reg('os-inf-del-error', { hidden: true });
+const dlgConfirm = reg('os-inf-del-confirm');
+
+const initial = {
+  slug: 'qemu', inf_count: 2, file_count: 4, size_bytes: 2048,
+  entries: [{
+    name: 'virtio', kind: 'dir', inf_count: 2, file_count: 4, size_bytes: 2048,
+    infs: [
+      { path: 'virtio/Balloon/balloon.inf', size_bytes: 512, delete_kind: 'dir', delete_target: 'virtio/Balloon', delete_file_count: 3, delete_size_bytes: 1536 },
+      { path: 'virtio/shared.inf', size_bytes: 512, delete_kind: 'file', delete_target: 'virtio/shared.inf', delete_file_count: 1, delete_size_bytes: 512 }
+    ]
+  }]
+};
+const afterDelete = {
+  slug: 'qemu', inf_count: 1, file_count: 1, size_bytes: 512,
+  entries: [{
+    name: 'virtio', kind: 'dir', inf_count: 1, file_count: 1, size_bytes: 512,
+    infs: [
+      { path: 'virtio/shared.inf', size_bytes: 512, delete_kind: 'file', delete_target: 'virtio/shared.inf', delete_file_count: 1, delete_size_bytes: 512 }
+    ]
+  }]
+};
+
+const fetches = [];
+const sandbox = {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+  fetch: (url, opts) => {
+    fetches.push({ url, opts });
+    if (url.endsWith('/contents')) return Promise.resolve({ ok: true, json: () => Promise.resolve(initial) });
+    if (url.endsWith('/infs/delete')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, contents: afterDelete }) });
+    return Promise.reject(new Error('unexpected url: ' + url));
+  },
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
+
+setImmediate(() => {
+  const delBtns = findAll(detailEl, n => n.className === 'os-inf-del-btn');
+  assert.strictEqual(delBtns.length, 2, 'expected 2 per-row delete buttons');
+  const checkboxes = findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
+  assert.strictEqual(checkboxes.length, 3, 'expected 1 header + 2 row checkboxes');
+
+  checkboxes[1].checked = true;
+  checkboxes[1].dispatch('change');
+  const bulkBars = findAll(detailEl, n => n.className === 'os-inf-bulk-bar');
+  assert.strictEqual(bulkBars.length, 1, 'expected bulk bar when 1 row checked');
+  assert(collectText(bulkBars[0]).includes('Удалить выбранные (1)'));
+
+  const delBtns2 = findAll(detailEl, n => n.className === 'os-inf-del-btn');
+  delBtns2[0].dispatch('click');
+  assert.strictEqual(dlg.open, true, 'delete dialog must open');
+  assert.strictEqual(dlgLead.textContent, 'Будет удалена папка с диска');
+  assert(collectText(dlgList).includes('Y:\\os-drivers\\qemu\\virtio\\Balloon\\'));
+
+  dlgConfirm.dispatch('click');
+  setImmediate(() => {
+    const delReq = fetches.find(f => f.url === '/drivers/os/5/infs/delete');
+    assert(delReq, 'expected POST /drivers/os/5/infs/delete');
+    assert(delReq.opts.body.includes('virtio%2FBalloon%2Fballoon.inf'), 'body must include balloon.inf path');
+    assert.strictEqual(dlg.open, false, 'dialog must close after deletion');
+    const txt = collectText(detailEl);
+    assert(!txt.includes('balloon.inf'), 'deleted balloon.inf must disappear');
+    assert(txt.includes('shared.inf'), 'remaining shared.inf must stay');
+
+    const remBtn = findAll(detailEl, n => n.className === 'os-inf-del-btn')[0];
+    remBtn.dispatch('click');
+    assert.strictEqual(dlgLead.textContent, 'Будет удалён только файл, папка сохранится');
+  });
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

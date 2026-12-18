@@ -1429,6 +1429,7 @@ type OSDriverAPI interface {
 	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	RenameOSDriverEntry(ctx context.Context, slug, oldName, newName string) (agent.OSDriverPackScan, error)
 	DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error)
+	DeleteOSDriverINFs(ctx context.Context, slug string, infPaths []string) (agent.OSDriverINFDeleteResult, error)
 	DeleteOSDriverPack(ctx context.Context, slug string) error
 	ExportOSDrivers(ctx context.Context, items []agent.OSDriverExportItem) (io.ReadCloser, error)
 }
@@ -1582,6 +1583,21 @@ func (c *AgentClient) DeleteOSDriverEntries(ctx context.Context, slug string, na
 		return agent.OSDriverPackScan{}, err
 	}
 	return scan, nil
+}
+
+func (c *AgentClient) DeleteOSDriverINFs(ctx context.Context, slug string, infPaths []string) (agent.OSDriverINFDeleteResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]any{"paths": infPaths})
+	if err != nil {
+		return agent.OSDriverINFDeleteResult{}, err
+	}
+	var res agent.OSDriverINFDeleteResult
+	if err := localCall(ctx, client, http.MethodPost, "/os-drivers/"+url.PathEscape(slug)+"/delete-infs", body, &res); err != nil {
+		return agent.OSDriverINFDeleteResult{}, err
+	}
+	return res, nil
 }
 
 func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error {

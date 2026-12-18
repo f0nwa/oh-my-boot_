@@ -252,16 +252,26 @@ type OSDriverPackScan struct {
 
 // OSDriverINFFile describes one .inf file inside an OS driver pack entry.
 type OSDriverINFFile struct {
-	Path          string    `json:"path"`
-	SizeBytes     int64     `json:"size_bytes"`
-	ModTime       time.Time `json:"mod_time,omitempty"`
-	SHA256        string    `json:"sha256,omitempty"`
-	Class         string    `json:"class,omitempty"`
-	Provider      string    `json:"provider,omitempty"`
-	Architecture  string    `json:"architecture,omitempty"`
-	DriverDate    string    `json:"driver_date,omitempty"`
-	DriverVersion string    `json:"driver_version,omitempty"`
-	HardwareIDs   []string  `json:"hardware_ids,omitempty"`
+	Path            string    `json:"path"`
+	SizeBytes       int64     `json:"size_bytes"`
+	ModTime         time.Time `json:"mod_time,omitempty"`
+	SHA256          string    `json:"sha256,omitempty"`
+	Class           string    `json:"class,omitempty"`
+	Provider        string    `json:"provider,omitempty"`
+	Architecture    string    `json:"architecture,omitempty"`
+	DriverDate      string    `json:"driver_date,omitempty"`
+	DriverVersion   string    `json:"driver_version,omitempty"`
+	HardwareIDs     []string  `json:"hardware_ids,omitempty"`
+	DeleteKind      string    `json:"delete_kind,omitempty"`       // "dir" or "file"
+	DeleteTarget    string    `json:"delete_target,omitempty"`     // relative path inside pack
+	DeleteFileCount int       `json:"delete_file_count,omitempty"`
+	DeleteSizeBytes int64     `json:"delete_size_bytes,omitempty"`
+}
+
+// OSDriverINFDeleteResult is returned by DeletePackINFs.
+type OSDriverINFDeleteResult struct {
+	Scan    OSDriverPackScan `json:"scan"`
+	Deleted []string         `json:"deleted"`
 }
 
 // OSDriverPackEntry describes one top-level subfolder or file inside /var/lib/omb/os-drivers/<slug>.
@@ -719,6 +729,9 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 		}
 		if li.IsDir() {
 			entry := OSDriverPackEntry{Name: name, Kind: "dir", ModTime: li.ModTime().UTC()}
+			dirFiles := map[string]int{}
+			dirBytes := map[string]int64{}
+			dirINFs := map[string]int{}
 			err := filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					return nil
@@ -756,7 +769,19 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 				if hasNonASCII(relSlash) {
 					entry.NonASCIICount++
 				}
-				if strings.HasSuffix(strings.ToLower(d.Name()), ".inf") {
+				isINF := strings.HasSuffix(strings.ToLower(d.Name()), ".inf")
+				for anc := path.Dir(relSlash); anc != "." && anc != "" && (anc == name || strings.HasPrefix(anc, name+"/")); {
+					dirFiles[anc]++
+					dirBytes[anc] += fi.Size()
+					if isINF {
+						dirINFs[anc]++
+					}
+					if anc == name {
+						break
+					}
+					anc = path.Dir(anc)
+				}
+				if isINF {
 					entry.INFCount++
 					entry.INFs = append(entry.INFs, inspectOSDriverINFFile(p, relSlash, fi))
 				}
@@ -764,6 +789,20 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			})
 			if err != nil {
 				return OSDriverPackContents{}, err
+			}
+			for i := range entry.INFs {
+				parent := path.Dir(entry.INFs[i].Path)
+				if parent != name && parent != "." && dirINFs[parent] == 1 {
+					entry.INFs[i].DeleteKind = "dir"
+					entry.INFs[i].DeleteTarget = parent
+					entry.INFs[i].DeleteFileCount = dirFiles[parent]
+					entry.INFs[i].DeleteSizeBytes = dirBytes[parent]
+				} else {
+					entry.INFs[i].DeleteKind = "file"
+					entry.INFs[i].DeleteTarget = entry.INFs[i].Path
+					entry.INFs[i].DeleteFileCount = 1
+					entry.INFs[i].DeleteSizeBytes = entry.INFs[i].SizeBytes
+				}
 			}
 			sort.Slice(entry.INFs, func(i, j int) bool {
 				return strings.ToLower(entry.INFs[i].Path) < strings.ToLower(entry.INFs[j].Path)
@@ -791,7 +830,12 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 		}
 		if strings.HasSuffix(strings.ToLower(name), ".inf") {
 			entry.INFCount = 1
-			entry.INFs = []OSDriverINFFile{inspectOSDriverINFFile(full, name, li)}
+			infMeta := inspectOSDriverINFFile(full, name, li)
+			infMeta.DeleteKind = "file"
+			infMeta.DeleteTarget = name
+			infMeta.DeleteFileCount = 1
+			infMeta.DeleteSizeBytes = li.Size()
+			entry.INFs = []OSDriverINFFile{infMeta}
 			finalizeOSDriverEntryMeta(&entry)
 		}
 		res.INFCount += entry.INFCount
@@ -936,6 +980,202 @@ func (m *OSDriverManager) DeletePackEntries(ctx context.Context, slug string, na
 		}
 	}
 	return scanOSDriverDir(ctx, packDir, slug)
+}
+
+func validOSDriverRelINFPath(rel string) bool {
+	if len(rel) == 0 || len(rel) > 512 {
+		return false
+	}
+	if strings.HasPrefix(rel, "/") || strings.ContainsRune(rel, '\\') || strings.ContainsRune(rel, '\x00') {
+		return false
+	}
+	if path.Clean(rel) != rel {
+		return false
+	}
+	if !strings.HasSuffix(strings.ToLower(rel), ".inf") {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if !validOSDriverEntryName(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func checkNoSymlinkSegments(packDir, relSlash string) error {
+	cur := packDir
+	for _, seg := range strings.Split(relSlash, "/") {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrOSDriverUnsafeArchive
+		}
+	}
+	return nil
+}
+
+// DeletePackINFs deletes one or more .inf drivers inside /var/lib/omb/os-drivers/<slug>.
+// Smart rule (evaluated on a pre-delete directory snapshot so deleting siblings never
+// cascades into removing a shared folder):
+//   - If an .inf sits in a nested subfolder strictly below its top-level pack entry dir
+//     and is the only .inf recursively inside that subfolder, the whole subfolder is removed.
+//   - Otherwise, only the .inf file itself is removed.
+func (m *OSDriverManager) DeletePackINFs(ctx context.Context, slug string, infPaths []string) (OSDriverPackScan, []string, error) {
+	if !ValidOSDriverSlug(slug) {
+		return OSDriverPackScan{}, nil, ErrInvalidOSDriverSlug
+	}
+	if len(infPaths) == 0 {
+		return OSDriverPackScan{}, nil, ErrInvalidOSDriverSlug
+	}
+	seenReq := make(map[string]bool, len(infPaths))
+	cleanPaths := make([]string, 0, len(infPaths))
+	for _, raw := range infPaths {
+		rel := strings.TrimSpace(raw)
+		if !validOSDriverRelINFPath(rel) {
+			return OSDriverPackScan{}, nil, ErrOSDriverUnsafeArchive
+		}
+		key := strings.ToLower(rel)
+		if seenReq[key] {
+			continue
+		}
+		seenReq[key] = true
+		cleanPaths = append(cleanPaths, rel)
+	}
+	if len(cleanPaths) == 0 {
+		return OSDriverPackScan{}, nil, ErrInvalidOSDriverSlug
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	packDir := filepath.Join(m.root(), slug)
+	packInfo, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, nil, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, nil, ErrOSDriverUnsafeArchive
+	}
+
+	// Build a pre-delete recursive INF count snapshot per referenced top-level folder.
+	dirINFs := make(map[string]int)
+	walkedTop := make(map[string]bool)
+	for _, rel := range cleanPaths {
+		if err := checkNoSymlinkSegments(packDir, rel); err != nil {
+			return OSDriverPackScan{}, nil, err
+		}
+		slashIdx := strings.IndexByte(rel, '/')
+		if slashIdx <= 0 {
+			continue
+		}
+		topName := rel[:slashIdx]
+		if walkedTop[topName] {
+			continue
+		}
+		walkedTop[topName] = true
+		topFull := filepath.Join(packDir, topName)
+		topInfo, err := os.Lstat(topFull)
+		if err != nil || topInfo.Mode()&os.ModeSymlink != 0 || !topInfo.IsDir() {
+			continue
+		}
+		_ = filepath.WalkDir(topFull, func(p string, d fs.DirEntry, wErr error) error {
+			if wErr != nil {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			r, err := filepath.Rel(packDir, p)
+			if err != nil {
+				return nil
+			}
+			rs := filepath.ToSlash(r)
+			if isIgnoredOSDriverEntry(rs) {
+				return nil
+			}
+			if !strings.HasSuffix(strings.ToLower(d.Name()), ".inf") {
+				return nil
+			}
+			for anc := path.Dir(rs); anc != "." && anc != "" && (anc == topName || strings.HasPrefix(anc, topName+"/")); {
+				dirINFs[anc]++
+				if anc == topName {
+					break
+				}
+				anc = path.Dir(anc)
+			}
+			return nil
+		})
+	}
+
+	type delTarget struct {
+		rel   string
+		isDir bool
+	}
+	seenTarget := make(map[string]bool, len(cleanPaths))
+	var targets []delTarget
+	for _, rel := range cleanPaths {
+		slashIdx := strings.IndexByte(rel, '/')
+		if slashIdx > 0 {
+			topName := rel[:slashIdx]
+			parent := path.Dir(rel)
+			if parent != topName && parent != "." && dirINFs[parent] == 1 {
+				tk := strings.ToLower(parent)
+				if !seenTarget[tk] {
+					seenTarget[tk] = true
+					targets = append(targets, delTarget{rel: parent, isDir: true})
+				}
+				continue
+			}
+		}
+		tk := strings.ToLower(rel)
+		if !seenTarget[tk] {
+			seenTarget[tk] = true
+			targets = append(targets, delTarget{rel: rel, isDir: false})
+		}
+	}
+
+	deleted := make([]string, 0, len(targets))
+	for _, tgt := range targets {
+		abs := filepath.Join(packDir, filepath.FromSlash(tgt.rel))
+		info, err := os.Lstat(abs)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return OSDriverPackScan{}, deleted, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, deleted, ErrOSDriverUnsafeArchive
+		}
+		if tgt.isDir {
+			if err := os.RemoveAll(abs); err != nil {
+				return OSDriverPackScan{}, deleted, err
+			}
+		} else {
+			if !info.Mode().IsRegular() {
+				return OSDriverPackScan{}, deleted, ErrOSDriverUnsafeArchive
+			}
+			if err := os.Remove(abs); err != nil {
+				return OSDriverPackScan{}, deleted, err
+			}
+		}
+		deleted = append(deleted, tgt.rel)
+	}
+	scan, err := scanOSDriverDir(ctx, packDir, slug)
+	return scan, deleted, err
 }
 
 // RenamePackEntry renames a top-level subfolder inside /var/lib/omb/os-drivers/<slug>.

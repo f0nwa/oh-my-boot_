@@ -763,6 +763,70 @@ func (s *Server) osDriverPackDeleteItems(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (s *Server) osDriverPackDeleteINFs(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable"))
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректный идентификатор пакета", "Invalid pack identifier"))
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, tr("Пакет драйверов ОС не найден", "OS driver pack not found"))
+		return
+	}
+	rawPaths := r.Form["path"]
+	paths := make([]string, 0, len(rawPaths))
+	for _, p := range rawPaths {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Не указаны драйверы для удаления", "No drivers specified for deletion"))
+		return
+	}
+	res, err := api.DeleteOSDriverINFs(r.Context(), pack.Slug, paths)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated, err := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, res.Scan)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(updated.DisabledEntries) > 0 {
+		if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+			log.Printf("oh my boot_: sync OS drivers policy after delete_infs: %v", err)
+		}
+	}
+	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_infs", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(res.Deleted, ","), updated.INFCount, updated.FileCount, updated.SizeBytes))
+	s.InvalidateResourceAuthorsCache()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"pack":     updated,
+		"deleted":  res.Deleted,
+		"contents": decorateOSDriverContents(updated, contents),
+	})
+}
+
 func (s *Server) osDriverPackRenameItem(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	lang := normalizeLanguage(info.User.Language)

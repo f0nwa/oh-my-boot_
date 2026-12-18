@@ -118,6 +118,8 @@
   data-txt-confirm-btn="{{t "Подтвердить удаление"}}"
   data-txt-deleting="{{t "Удаление..."}}"
   data-txt-inf-col="{{t "INF-файл"}}"
+  data-txt-ver-col="{{t "Версия (DriverVer)"}}"
+  data-txt-date-col="{{t "Дата файла"}}"
   data-txt-size-col="{{t "Размер"}}"
   data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}"
   data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
@@ -127,7 +129,8 @@
 <div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.INFCount}} INF · {{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
 </div>
 <div class="toolbar">
-<form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Поиск по папке или INF"}}" autocomplete="off"></form>
+<form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Папка, INF, Hardware ID, SHA-256 или версия"}}" autocomplete="off"></form>
+<button type="button" class="btn btn-sm" data-driver-compare-open data-compare-scope="os" data-compare-pack-id="{{.OSDriverPack.ID}}">{{t "Сравнение и дубликаты"}}</button>
 </div>
 <div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>
@@ -216,5 +219,7 @@
 </dialog>
 {{end}}
 
+{{template "driver_compare_dialog" (dict "Info" .Info "PackID" .OSDriverPack.ID)}}
 <script defer src="/assets/os-drivers.js"></script>
+<script defer src="/assets/driver-compare.js"></script>
 {{template "bottom" .}}{{end}}

@@ -267,3 +267,48 @@ func TestInspectZIPRejectsHighCompressionRatio(t *testing.T) {
 		t.Fatalf("InspectZIP high compression ratio = %v, want 'compression ratio exceeds limit'", err)
 	}
 }
+
+func TestParseINFExtractsDriverVerProviderAndExtendedHardwareIDs(t *testing.T) {
+	raw := `[Version]
+Signature="$WINDOWS NT$"
+Class=Net
+Provider=%INTEL%
+DriverVer = 05/14/2025, 23.100.0.4
+
+[Intel.NTamd64]
+%DEV1%=Inst, PCI\VEN_8086&DEV_51F0
+%DEV2%=Inst, HDAUDIO\FUNC_01&VEN_10EC&DEV_0257
+%DEV3%=Inst, ACPI\INT3400
+
+[Strings]
+INTEL = "Intel Corporation"
+`
+	inf, _ := ParseINF("Netwtw6e.INF", []byte(raw))
+	if inf.DriverDate != "2025-05-14" {
+		t.Fatalf("DriverDate = %q, want 2025-05-14", inf.DriverDate)
+	}
+	if inf.DriverVersion != "23.100.0.4" {
+		t.Fatalf("DriverVersion = %q, want 23.100.0.4", inf.DriverVersion)
+	}
+	if inf.Provider != "Intel Corporation" {
+		t.Fatalf("Provider = %q, want Intel Corporation", inf.Provider)
+	}
+	if len(inf.SHA256) != 64 {
+		t.Fatalf("SHA256 = %q, want 64 hex chars", inf.SHA256)
+	}
+	wantIDs := []string{`ACPI\INT3400`, `HDAUDIO\FUNC_01&VEN_10EC&DEV_0257`, `PCI\VEN_8086&DEV_51F0`}
+	if len(inf.HardwareIDs) != len(wantIDs) {
+		t.Fatalf("HardwareIDs = %v, want %v", inf.HardwareIDs, wantIDs)
+	}
+	for i := range wantIDs {
+		if inf.HardwareIDs[i] != wantIDs[i] {
+			t.Fatalf("HardwareIDs[%d] = %q, want %q", i, inf.HardwareIDs[i], wantIDs[i])
+		}
+	}
+	if CompareDriverVersions("2025-05-14", "23.100.0.4", "2023-09-04", "22.250.1.2") <= 0 {
+		t.Fatal("expected 2025 driver to be newer than 2023")
+	}
+	if CompareDriverVersions("2025-05-14", "23.100.0.10", "2025-05-14", "23.100.0.4") <= 0 {
+		t.Fatal("expected numeric version 23.100.0.10 > 23.100.0.4")
+	}
+}

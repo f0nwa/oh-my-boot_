@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -29,16 +31,22 @@ const (
 )
 
 type File struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	Path    string    `json:"path"`
+	SHA256  string    `json:"sha256"`
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mod_time,omitempty"`
 }
 
 type INF struct {
-	Path         string   `json:"path"`
-	Architecture string   `json:"architecture"`
-	Class        string   `json:"class"`
-	HardwareIDs  []string `json:"hardware_ids"`
+	Path          string    `json:"path"`
+	Architecture  string    `json:"architecture"`
+	Class         string    `json:"class"`
+	Provider      string    `json:"provider,omitempty"`
+	DriverDate    string    `json:"driver_date,omitempty"`
+	DriverVersion string    `json:"driver_version,omitempty"`
+	SHA256        string    `json:"sha256,omitempty"`
+	ModTime       time.Time `json:"mod_time,omitempty"`
+	HardwareIDs   []string  `json:"hardware_ids"`
 }
 
 type Inventory struct {
@@ -54,7 +62,7 @@ type zipEntry struct {
 
 var (
 	driverFileRef = regexp.MustCompile(`(?i)\b[a-z0-9_.-]+\.(?:sys|cat)\b`)
-	hardwareIDRef = regexp.MustCompile(`(?i)(?:PCI\\VEN_[A-Z0-9_&]+|USB\\VID_[A-Z0-9_&]+)`)
+	hardwareIDRef = regexp.MustCompile(`(?i)(?:PCI\\VEN_[A-Z0-9_&]+|USB\\VID_[A-Z0-9_&]+|ACPI\\[A-Z0-9_&]+|HDAUDIO\\[A-Z0-9_&]+|INTELAUDIO\\[A-Z0-9_&]+|HID\\[A-Z0-9_&]+|SCSI\\[A-Z0-9_&]+|BTH(?:ENUM|LE)?\\[A-Z0-9_&]+)`)
 )
 
 // InspectZIP checks an upload and returns a hash independent of ZIP metadata,
@@ -67,6 +75,7 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 	}
 	byBase := make(map[string]bool, len(entries))
 	infData := make(map[string][]byte)
+	infMtimes := make(map[string]time.Time)
 	var total int64
 	var totalINF int64
 	for _, entry := range entries {
@@ -124,18 +133,28 @@ func InspectZIP(src io.ReaderAt, size int64) (Inventory, error) {
 			return result, fmt.Errorf("driver package member size differs: %s", entry.name)
 		}
 		total += written
-		result.Files = append(result.Files, File{Path: entry.name, SHA256: hex.EncodeToString(h.Sum(nil)), Size: written})
+		var modTime time.Time
+		if !entry.file.Modified.IsZero() && entry.file.Modified.Year() >= 1980 {
+			modTime = entry.file.Modified.UTC()
+		}
+		result.Files = append(result.Files, File{Path: entry.name, SHA256: hex.EncodeToString(h.Sum(nil)), Size: written, ModTime: modTime})
 		byBase[strings.ToLower(path.Base(entry.name))] = true
 		if isINF {
 			totalINF += written
 			infData[entry.name] = []byte(infContent.String())
+			if !modTime.IsZero() {
+				infMtimes[entry.name] = modTime
+			}
 		}
 	}
 	if len(infData) == 0 {
 		return result, fmt.Errorf("driver package contains no INF")
 	}
 	for name, raw := range infData {
-		inf, refs := inspectINF(name, raw)
+		inf, refs := ParseINF(name, raw)
+		if mt, ok := infMtimes[name]; ok {
+			inf.ModTime = mt
+		}
 		for _, ref := range refs {
 			if !byBase[strings.ToLower(ref)] {
 				return Inventory{}, fmt.Errorf("INF %s references missing file %s", name, ref)
@@ -312,11 +331,21 @@ func validPackagePath(name string) error {
 // ValidateUploadPath applies the archive path rules to a browser folder item.
 func ValidateUploadPath(name string) error { return validPackagePath(name) }
 
-func inspectINF(name string, raw []byte) (INF, []string) {
+// ParseINF extracts architecture, class, provider, DriverVer (date + version),
+// SHA-256, Hardware IDs and referenced driver files from a Windows .inf payload.
+func ParseINF(name string, raw []byte) (INF, []string) {
+	sum := sha256.Sum256(raw)
+	infSHA := hex.EncodeToString(sum[:])
 	if len(raw) >= 2 && raw[0] == 0xff && raw[1] == 0xfe {
 		units := make([]uint16, 0, (len(raw)-2)/2)
 		for i := 2; i+1 < len(raw); i += 2 {
 			units = append(units, uint16(raw[i])|uint16(raw[i+1])<<8)
+		}
+		raw = []byte(string(utf16.Decode(units)))
+	} else if len(raw) >= 2 && raw[0] == 0xfe && raw[1] == 0xff {
+		units := make([]uint16, 0, (len(raw)-2)/2)
+		for i := 2; i+1 < len(raw); i += 2 {
+			units = append(units, uint16(raw[i])<<8|uint16(raw[i+1]))
 		}
 		raw = []byte(string(utf16.Decode(units)))
 	}
@@ -330,13 +359,46 @@ func inspectINF(name string, raw []byte) (INF, []string) {
 	} else if strings.Contains(lower, "ntarm64") {
 		architecture = "arm64"
 	}
-	inf := INF{Path: name, Architecture: architecture, HardwareIDs: []string{}}
+	inf := INF{Path: name, Architecture: architecture, SHA256: infSHA, HardwareIDs: []string{}}
 	refs := map[string]bool{}
 	ids := map[string]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(strings.SplitN(line, ";", 2)[0])
-		if keyValue := strings.SplitN(line, "=", 2); len(keyValue) == 2 && strings.EqualFold(strings.TrimSpace(keyValue[0]), "class") {
-			inf.Class = strings.Trim(strings.TrimSpace(keyValue[1]), `"`)
+	strMap := map[string]string{}
+	inStrings := false
+	inVersion := false
+	rawProvider := ""
+	rawDriverVer := ""
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(strings.SplitN(rawLine, ";", 2)[0])
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			inStrings = sec == "strings" || strings.HasPrefix(sec, "strings.")
+			inVersion = sec == "version"
+			continue
+		}
+		if keyValue := strings.SplitN(line, "=", 2); len(keyValue) == 2 {
+			k := strings.TrimSpace(keyValue[0])
+			v := strings.Trim(strings.TrimSpace(keyValue[1]), `"`)
+			if inStrings {
+				lk := strings.ToLower(k)
+				if _, exists := strMap[lk]; !exists {
+					strMap[lk] = v
+				}
+			}
+			if inVersion || inf.Class == "" {
+				if strings.EqualFold(k, "class") && inf.Class == "" {
+					inf.Class = v
+				}
+			}
+			if inVersion {
+				if strings.EqualFold(k, "provider") && rawProvider == "" {
+					rawProvider = v
+				} else if strings.EqualFold(k, "driverver") && rawDriverVer == "" {
+					rawDriverVer = v
+				}
+			}
 		}
 		for _, ref := range driverFileRef.FindAllString(line, -1) {
 			refs[strings.ToLower(ref)] = true
@@ -344,6 +406,10 @@ func inspectINF(name string, raw []byte) (INF, []string) {
 		for _, id := range hardwareIDRef.FindAllString(line, -1) {
 			ids[strings.ToUpper(id)] = true
 		}
+	}
+	inf.Provider = expandINFString(rawProvider, strMap)
+	if rawDriverVer != "" {
+		inf.DriverDate, inf.DriverVersion = parseDriverVer(expandINFString(rawDriverVer, strMap))
 	}
 	references := make([]string, 0, len(refs))
 	for ref := range refs {
@@ -355,4 +421,84 @@ func inspectINF(name string, raw []byte) (INF, []string) {
 	}
 	sort.Strings(inf.HardwareIDs)
 	return inf, references
+}
+
+func expandINFString(val string, strMap map[string]string) string {
+	val = strings.TrimSpace(val)
+	if len(val) >= 3 && strings.HasPrefix(val, "%") && strings.HasSuffix(val, "%") {
+		key := strings.ToLower(strings.TrimSpace(val[1 : len(val)-1]))
+		if resolved, ok := strMap[key]; ok && resolved != "" {
+			return resolved
+		}
+	}
+	return val
+}
+
+func parseDriverVer(raw string) (isoDate, version string) {
+	parts := strings.SplitN(raw, ",", 2)
+	datePart := strings.TrimSpace(parts[0])
+	if len(parts) == 2 {
+		version = strings.TrimSpace(parts[1])
+		if sp := strings.IndexAny(version, " \t;"); sp >= 0 {
+			version = version[:sp]
+		}
+	}
+	if datePart != "" {
+		norm := strings.ReplaceAll(datePart, "-", "/")
+		for _, layout := range []string{"01/02/2006", "1/2/2006", "2006/01/02", "01/02/06", "1/2/06"} {
+			if t, err := time.Parse(layout, norm); err == nil {
+				isoDate = t.Format("2006-01-02")
+				break
+			}
+		}
+	}
+	return isoDate, version
+}
+
+// CompareDriverVersions compares two (DriverDate, DriverVersion) pairs.
+// Returns > 0 if A is newer than B, < 0 if A is older than B, 0 if equal/incomparable.
+func CompareDriverVersions(dateA, verA, dateB, verB string) int {
+	if dateA != "" && dateB != "" && dateA != dateB {
+		if dateA > dateB {
+			return 1
+		}
+		return -1
+	}
+	if verA != "" && verB != "" && verA != verB {
+		if c := compareVersionTuples(verA, verB); c != 0 {
+			return c
+		}
+	}
+	if dateA != "" && dateB == "" {
+		return 1
+	}
+	if dateA == "" && dateB != "" {
+		return -1
+	}
+	return 0
+}
+
+func compareVersionTuples(a, b string) int {
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+	n := len(pa)
+	if len(pb) > n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		var va, vb uint64
+		if i < len(pa) {
+			va, _ = strconv.ParseUint(strings.TrimSpace(pa[i]), 10, 64)
+		}
+		if i < len(pb) {
+			vb, _ = strconv.ParseUint(strings.TrimSpace(pb[i]), 10, 64)
+		}
+		if va > vb {
+			return 1
+		}
+		if va < vb {
+			return -1
+		}
+	}
+	return 0
 }

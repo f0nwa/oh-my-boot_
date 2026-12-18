@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"omb/internal/drivers"
 )
 
 const (
@@ -249,8 +252,16 @@ type OSDriverPackScan struct {
 
 // OSDriverINFFile describes one .inf file inside an OS driver pack entry.
 type OSDriverINFFile struct {
-	Path      string `json:"path"`
-	SizeBytes int64  `json:"size_bytes"`
+	Path          string    `json:"path"`
+	SizeBytes     int64     `json:"size_bytes"`
+	ModTime       time.Time `json:"mod_time,omitempty"`
+	SHA256        string    `json:"sha256,omitempty"`
+	Class         string    `json:"class,omitempty"`
+	Provider      string    `json:"provider,omitempty"`
+	Architecture  string    `json:"architecture,omitempty"`
+	DriverDate    string    `json:"driver_date,omitempty"`
+	DriverVersion string    `json:"driver_version,omitempty"`
+	HardwareIDs   []string  `json:"hardware_ids,omitempty"`
 }
 
 // OSDriverPackEntry describes one top-level subfolder or file inside /var/lib/omb/os-drivers/<slug>.
@@ -260,6 +271,10 @@ type OSDriverPackEntry struct {
 	INFCount      int               `json:"inf_count"`
 	FileCount     int               `json:"file_count"`
 	SizeBytes     int64             `json:"size_bytes"`
+	ModTime       time.Time         `json:"mod_time,omitempty"`
+	ContentSHA256 string            `json:"content_sha256,omitempty"`
+	DriverDate    string            `json:"driver_date,omitempty"`
+	DriverVersion string            `json:"driver_version,omitempty"`
 	NonASCIICount int               `json:"non_ascii_count,omitempty"`
 	INFs          []OSDriverINFFile `json:"infs,omitempty"`
 }
@@ -703,7 +718,7 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			continue
 		}
 		if li.IsDir() {
-			entry := OSDriverPackEntry{Name: name, Kind: "dir"}
+			entry := OSDriverPackEntry{Name: name, Kind: "dir", ModTime: li.ModTime().UTC()}
 			err := filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					return nil
@@ -734,15 +749,16 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 				}
 				entry.FileCount++
 				entry.SizeBytes += fi.Size()
+				mt := fi.ModTime().UTC()
+				if mt.After(entry.ModTime) {
+					entry.ModTime = mt
+				}
 				if hasNonASCII(relSlash) {
 					entry.NonASCIICount++
 				}
 				if strings.HasSuffix(strings.ToLower(d.Name()), ".inf") {
 					entry.INFCount++
-					entry.INFs = append(entry.INFs, OSDriverINFFile{
-						Path:      relSlash,
-						SizeBytes: fi.Size(),
-					})
+					entry.INFs = append(entry.INFs, inspectOSDriverINFFile(p, relSlash, fi))
 				}
 				return nil
 			})
@@ -752,6 +768,7 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			sort.Slice(entry.INFs, func(i, j int) bool {
 				return strings.ToLower(entry.INFs[i].Path) < strings.ToLower(entry.INFs[j].Path)
 			})
+			finalizeOSDriverEntryMeta(&entry)
 			res.INFCount += entry.INFCount
 			res.FileCount += entry.FileCount
 			res.SizeBytes += entry.SizeBytes
@@ -767,13 +784,15 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 			Kind:      "file",
 			FileCount: 1,
 			SizeBytes: li.Size(),
+			ModTime:   li.ModTime().UTC(),
 		}
 		if hasNonASCII(name) {
 			entry.NonASCIICount = 1
 		}
 		if strings.HasSuffix(strings.ToLower(name), ".inf") {
 			entry.INFCount = 1
-			entry.INFs = []OSDriverINFFile{{Path: name, SizeBytes: li.Size()}}
+			entry.INFs = []OSDriverINFFile{inspectOSDriverINFFile(full, name, li)}
+			finalizeOSDriverEntryMeta(&entry)
 		}
 		res.INFCount += entry.INFCount
 		res.FileCount += entry.FileCount
@@ -1331,4 +1350,50 @@ func decodeZIPFileName(f *zip.File) string {
 		}
 	}
 	return b.String()
+}
+
+const maxOSDriverINFReadBytes = 4 << 20
+
+func inspectOSDriverINFFile(diskPath, relSlash string, fi fs.FileInfo) OSDriverINFFile {
+	out := OSDriverINFFile{
+		Path:      relSlash,
+		SizeBytes: fi.Size(),
+		ModTime:   fi.ModTime().UTC(),
+	}
+	f, err := os.Open(diskPath)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxOSDriverINFReadBytes))
+	if err != nil || len(raw) == 0 {
+		return out
+	}
+	parsed, _ := drivers.ParseINF(relSlash, raw)
+	out.SHA256 = parsed.SHA256
+	out.Class = parsed.Class
+	out.Provider = parsed.Provider
+	out.Architecture = parsed.Architecture
+	out.DriverDate = parsed.DriverDate
+	out.DriverVersion = parsed.DriverVersion
+	out.HardwareIDs = parsed.HardwareIDs
+	return out
+}
+
+func finalizeOSDriverEntryMeta(entry *OSDriverPackEntry) {
+	if entry == nil || len(entry.INFs) == 0 {
+		return
+	}
+	h := sha256.New()
+	_, _ = io.WriteString(h, fmt.Sprintf("files=%d;bytes=%d\n", entry.FileCount, entry.SizeBytes))
+	prefix := entry.Name + "/"
+	for _, inf := range entry.INFs {
+		inner := strings.TrimPrefix(inf.Path, prefix)
+		_, _ = io.WriteString(h, strings.ToLower(path.Base(inner))+"="+inf.SHA256+"\n")
+		if drivers.CompareDriverVersions(inf.DriverDate, inf.DriverVersion, entry.DriverDate, entry.DriverVersion) > 0 {
+			entry.DriverDate = inf.DriverDate
+			entry.DriverVersion = inf.DriverVersion
+		}
+	}
+	entry.ContentSHA256 = hex.EncodeToString(h.Sum(nil))
 }

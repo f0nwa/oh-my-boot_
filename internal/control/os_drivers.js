@@ -999,7 +999,14 @@
       var tokens = (filterInput ? filterInput.value : '').trim().toLowerCase().split(/\s+/).filter(Boolean);
       var visible = entries.filter(function (e) {
         if (tokens.length === 0) return true;
-        var hay = (e.name || '').toLowerCase() + ' ' + (e.infs || []).map(function (inf) { return inf.path; }).join(' ').toLowerCase();
+        var hay = [
+          e.name || '',
+          e.content_sha256 || '',
+          e.driver_date || '',
+          e.driver_version || ''
+        ].concat((e.infs || []).map(function (inf) {
+          return [inf.path || '', inf.sha256 || '', inf.driver_date || '', inf.driver_version || '', inf.class || '', inf.provider || '', (inf.hardware_ids || []).join(' ')].join(' ');
+        })).join(' ').toLowerCase();
         return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
       });
 
@@ -1059,11 +1066,21 @@
         nm.appendChild(nmText);
         var sub = document.createElement('span');
         sub.className = 'os-contents-item-sub';
+        var entryDateLabel = '';
+        if (entry.driver_date && /^\d{4}-\d{2}-\d{2}/.test(entry.driver_date)) {
+          entryDateLabel = entry.driver_date.slice(8, 10) + '.' + entry.driver_date.slice(5, 7) + '.' + entry.driver_date.slice(0, 4);
+        } else if (entry.mod_time) {
+          var mtD = new Date(entry.mod_time);
+          if (!isNaN(mtD.getTime()) && mtD.getFullYear() >= 1980) {
+            entryDateLabel = String(mtD.getDate()).padStart(2, '0') + '.' + String(mtD.getMonth() + 1).padStart(2, '0') + '.' + mtD.getFullYear();
+          }
+        }
         if (isDir) {
           sub.textContent = (entry.inf_count || 0) + ' INF · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
+            (entryDateLabel ? ' · ' + entryDateLabel : '') +
             (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
         } else {
-          sub.textContent = contentsRoot.dataset.txtRootFile || 'Root file';
+          sub.textContent = (contentsRoot.dataset.txtRootFile || 'Root file') + (entryDateLabel ? ' · ' + entryDateLabel : '');
         }
         main.appendChild(nm);
         main.appendChild(sub);
@@ -1262,10 +1279,22 @@
         var htr = document.createElement('tr');
         var th1 = document.createElement('th');
         th1.textContent = contentsRoot.dataset.txtInfCol || 'INF';
+        var thVer = document.createElement('th');
+        thVer.className = 'col-mid';
+        thVer.textContent = contentsRoot.dataset.txtVerCol || 'DriverVer';
+        var thDate = document.createElement('th');
+        thDate.className = 'col-mid';
+        thDate.textContent = contentsRoot.dataset.txtDateCol || 'File date';
+        var thSha = document.createElement('th');
+        thSha.className = 'col-mid';
+        thSha.textContent = 'SHA-256';
         var th2 = document.createElement('th');
         th2.className = 'col-right';
         th2.textContent = contentsRoot.dataset.txtSizeCol || 'Size';
         htr.appendChild(th1);
+        htr.appendChild(thVer);
+        htr.appendChild(thDate);
+        htr.appendChild(thSha);
         htr.appendChild(th2);
         thead.appendChild(htr);
         tbl.appendChild(thead);
@@ -1274,12 +1303,70 @@
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
           var td1 = document.createElement('td');
-          td1.className = 'mono';
-          td1.textContent = inf.path;
+          var infName = document.createElement('span');
+          infName.className = 'mono';
+          infName.textContent = inf.path;
+          td1.appendChild(infName);
+          var metaParts = [];
+          if (inf.class) metaParts.push(inf.class);
+          if (inf.provider) metaParts.push(inf.provider);
+          if (inf.hardware_ids && inf.hardware_ids.length) {
+            metaParts.push(inf.hardware_ids[0] + (inf.hardware_ids.length > 1 ? ' (+' + (inf.hardware_ids.length - 1) + ')' : ''));
+          }
+          if (metaParts.length) {
+            var metaSm = document.createElement('small');
+            metaSm.className = 'muted mono';
+            metaSm.textContent = metaParts.join(' · ');
+            if (inf.hardware_ids && inf.hardware_ids.length) metaSm.title = inf.hardware_ids.join('\n');
+            td1.appendChild(metaSm);
+          }
+
+          var tdVer = document.createElement('td');
+          tdVer.className = 'col-mid nowrap';
+          if (inf.driver_date || inf.driver_version) {
+            var dFmt = inf.driver_date && /^\d{4}-\d{2}-\d{2}/.test(inf.driver_date)
+              ? (inf.driver_date.slice(8, 10) + '.' + inf.driver_date.slice(5, 7) + '.' + inf.driver_date.slice(0, 4))
+              : (inf.driver_date || '—');
+            var dSp = document.createElement('span');
+            dSp.textContent = dFmt;
+            tdVer.appendChild(dSp);
+            if (inf.driver_version) {
+              var vSm = document.createElement('small');
+              vSm.className = 'mono muted';
+              vSm.textContent = inf.driver_version;
+              tdVer.appendChild(vSm);
+            }
+          } else {
+            tdVer.className = 'col-mid muted';
+            tdVer.textContent = '—';
+          }
+
+          var tdDate = document.createElement('td');
+          tdDate.className = 'col-mid mono muted nowrap';
+          if (inf.mod_time) {
+            var md = new Date(inf.mod_time);
+            if (!isNaN(md.getTime()) && md.getFullYear() >= 1980) {
+              tdDate.textContent = String(md.getDate()).padStart(2, '0') + '.' + String(md.getMonth() + 1).padStart(2, '0') + '.' + md.getFullYear();
+              tdDate.title = md.toLocaleString();
+            } else {
+              tdDate.textContent = '—';
+            }
+          } else {
+            tdDate.textContent = '—';
+          }
+
+          var tdSha = document.createElement('td');
+          tdSha.className = 'col-mid mono muted nowrap';
+          tdSha.textContent = inf.sha256 ? inf.sha256.slice(0, 8) : '—';
+          if (inf.sha256) tdSha.title = inf.sha256;
+
           var td2 = document.createElement('td');
           td2.className = 'col-right mono muted nowrap';
           td2.textContent = formatSize(inf.size_bytes || 0);
           tr.appendChild(td1);
+          tr.appendChild(tdVer);
+          tr.appendChild(tdDate);
+          tr.appendChild(tdSha);
           tr.appendChild(td2);
           tbody.appendChild(tr);
         });

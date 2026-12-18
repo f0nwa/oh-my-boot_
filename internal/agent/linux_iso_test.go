@@ -243,6 +243,49 @@ func TestInspectMountedLiveLinuxISOs(t *testing.T) {
 			t.Fatalf("unexpected: %+v", got)
 		}
 	})
+	t.Run("RedOS", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "images", "pxeboot", "initrd.img"), []byte("i"))
+		mustMkdirAll(t, filepath.Join(root, "Packages"))
+		mustWriteFile(t, filepath.Join(root, ".treeinfo"), []byte("[general]\nfamily = RED OS\nversion = 8.0\narch = x86_64\n"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "rhel_anaconda" || got.Distro != "redos" || got.Version != "8.0" || !got.Meta.HasLocalRepo {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("AstraLinuxSE", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "netinst", "linux"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "netinst", "initrd.gz"), []byte("i"))
+		mustMkdirAll(t, filepath.Join(root, "pool", "main"))
+		mustWriteFile(t, filepath.Join(root, "dists", "1.7_x86-64", "Release"), []byte("Codename: 1.7_x86-64\n"))
+		mustWriteFile(t, filepath.Join(root, ".disk", "info"), []byte("Astra Linux Special Edition 1.7.5 (smolensk) amd64"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "astra_installer" || got.Distro != "astra" || got.Version != "1.7.5" || !got.Meta.HasLocalRepo {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
+	t.Run("ALTLinuxServer", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "boot", "vmlinuz"), []byte("k"))
+		mustWriteFile(t, filepath.Join(root, "boot", "full.cz"), []byte("i"))
+		mustWriteFile(t, filepath.Join(root, "altinst"), []byte("sq"))
+		mustWriteFile(t, filepath.Join(root, ".disk", "info"), []byte("ALT Server 10.4 x86_64"))
+		got, err := inspectMountedLinuxISO(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Family != "alt_propagator" || got.Distro != "alt" || got.Version != "10.4" || got.Edition != "server" {
+			t.Fatalf("unexpected: %+v", got)
+		}
+	})
 }
 
 func mustMkdirAll(t *testing.T, p string) {

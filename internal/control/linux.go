@@ -197,12 +197,24 @@ func IsLinuxRHELFamily(family string) bool {
 	return family == "rhel_anaconda"
 }
 
+func IsLinuxAstraFamily(family string) bool {
+	return family == "astra_installer"
+}
+
+func IsLinuxALTFamily(family string) bool {
+	return family == "alt_propagator"
+}
+
+func IsLinuxSelfHostedRepoFamily(family string) bool {
+	return family == "rhel_anaconda" || family == "astra_installer" || family == "alt_propagator"
+}
+
 func IsLinuxBootableFamily(family string) bool {
-	return family == "debian_netboot" || IsLinuxLiveFamily(family) || IsLinuxRHELFamily(family)
+	return family == "debian_netboot" || IsLinuxLiveFamily(family) || IsLinuxSelfHostedRepoFamily(family)
 }
 
 func IsSupportedLinuxFamily(family string) bool {
-	return family == "debian_netboot" || family == "debian_repo" || IsLinuxLiveFamily(family) || IsLinuxRHELFamily(family)
+	return family == "debian_netboot" || family == "debian_repo" || IsLinuxLiveFamily(family) || IsLinuxSelfHostedRepoFamily(family)
 }
 
 func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
@@ -226,6 +238,12 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 		name = "CentOS Stream"
 	case "rhel":
 		name = "RHEL"
+	case "redos":
+		name = "РЕД ОС"
+	case "astra":
+		name = "Astra Linux"
+	case "alt":
+		name = "ALT Linux"
 	}
 	if version != "" {
 		name += " " + version
@@ -251,6 +269,79 @@ func linuxSourceDisplayTitle(distro, version, codename, edition string) string {
 		return name
 	default:
 		return name
+	}
+}
+
+// DetectAlteratorWipesDisk reports whether an ALT Linux Alterator autoinstall.scm
+// automatically clears disks or applies a destructive partitioning profile.
+func DetectAlteratorWipesDisk(content string) bool {
+	lower := strings.ToLower(content)
+	return strings.Contains(lower, "clearall") ||
+		(strings.Contains(lower, "/evms/control") && strings.Contains(lower, "clear")) ||
+		strings.Contains(lower, "vm-profile")
+}
+
+// LinuxAlteratorTemplates returns 2 starter autoinstall.scm templates for ALT Linux.
+func LinuxAlteratorTemplates() []LinuxPreseedTemplate {
+	return []LinuxPreseedTemplate{
+		{
+			ID:        "alt-server-auto",
+			TitleRU:   "ALT Linux Сервер — автоматическая установка",
+			TitleEN:   "ALT Linux Server — automated installation",
+			SummaryRU: "Авторазметка диска (стирает диск), локаль ru_RU, DHCP, базовый сервер.",
+			SummaryEN: "Automatic disk partitioning (wipes disk), ru_RU locale, DHCP, base server.",
+			WipesDisk: true,
+			Content: `;; ALT Linux Server Alterator autoinstall.scm
+;; WARNING: clearall wipes the target disk! Replace passwords before use.
+
+("/sysconfig-base/language" action "write" lang ("ru_RU"))
+("/sysconfig-base/kbd" action "write" layout "ctrl_shift_toggle")
+("/datetime-installer" action "write" commit #t name "RU" zone "Europe/Moscow" utc #t)
+("/evms/control" action "write" control open installer #t)
+("/evms/control" action "write" control update)
+("/evms/profiles/server" action apply commit #t clearall #t exclude ())
+("/evms/control" action "write" control commit)
+("/evms/control" action "write" control close)
+("/pkg-init" action "write")
+("/pkg-install" action "write" lists "" auto #t)
+("/preinstall" action "write")
+("/grub" action "write" device "/dev/sda" passwd #f passwd_1 "" passwd_2 "")
+("/net-eth" action "write" reset #t)
+("/net-eth" action "write" name "eth0" configuration "dhcp" default "" search "" dns "" computer_name "alt-server")
+("/net-eth" action "write" commit #t)
+("/root/change_password" language ("ru_RU") passwd_2 "ChangeMe123!" passwd_1 "ChangeMe123!")
+("/users/create_account" new_name "admin" gecos "Administrator" allow_su #t auto #f passwd_1 "ChangeMe123!" passwd_2 "ChangeMe123!")
+`,
+		},
+		{
+			ID:        "alt-workstation-auto",
+			TitleRU:   "ALT Linux Рабочая станция — автоматическая установка",
+			TitleEN:   "ALT Linux Workstation — automated installation",
+			SummaryRU: "Авторазметка диска (стирает диск), рабочая станция с графикой, DHCP.",
+			SummaryEN: "Automatic disk partitioning (wipes disk), graphical workstation, DHCP.",
+			WipesDisk: true,
+			Content: `;; ALT Linux Workstation Alterator autoinstall.scm
+;; WARNING: clearall wipes the target disk! Replace passwords before use.
+
+("/sysconfig-base/language" action "write" lang ("ru_RU"))
+("/sysconfig-base/kbd" action "write" layout "ctrl_shift_toggle")
+("/datetime-installer" action "write" commit #t name "RU" zone "Europe/Moscow" utc #t)
+("/evms/control" action "write" control open installer #t)
+("/evms/control" action "write" control update)
+("/evms/profiles/workstation" action apply commit #t clearall #t exclude ())
+("/evms/control" action "write" control commit)
+("/evms/control" action "write" control close)
+("/pkg-init" action "write")
+("/pkg-install" action "write" lists "" auto #t)
+("/preinstall" action "write")
+("/grub" action "write" device "/dev/sda" passwd #f passwd_1 "" passwd_2 "")
+("/net-eth" action "write" reset #t)
+("/net-eth" action "write" name "eth0" configuration "dhcp" default "" search "" dns "" computer_name "alt-ws")
+("/net-eth" action "write" commit #t)
+("/root/change_password" language ("ru_RU") passwd_2 "ChangeMe123!" passwd_1 "ChangeMe123!")
+("/users/create_account" new_name "user" gecos "User" allow_su #t auto #f passwd_1 "ChangeMe123!" passwd_2 "ChangeMe123!")
+`,
+		},
 	}
 }
 

@@ -104,6 +104,12 @@ func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
 	if det, ok := inspectMountedRHELAnacondaISO(mountRoot); ok {
 		return det, nil
 	}
+	if det, ok := inspectMountedAstraISO(mountRoot); ok {
+		return det, nil
+	}
+	if det, ok := inspectMountedALTISO(mountRoot); ok {
+		return det, nil
+	}
 	if det, ok := inspectMountedDebianRepoISO(mountRoot); ok {
 		return det, nil
 	}
@@ -111,6 +117,155 @@ func inspectMountedLinuxISO(mountRoot string) (LinuxISOInspection, error) {
 		return det, nil
 	}
 	return LinuxISOInspection{}, errUnsupportedISO
+}
+
+func inspectMountedAstraISO(mountRoot string) (LinuxISOInspection, bool) {
+	var combined strings.Builder
+	for _, mf := range []string{".disk/info", "boot/grub/grub.cfg", "isolinux/isolinux.cfg", "isolinux/txt.cfg"} {
+		if abs, ok := findMountedISOFile(mountRoot, mf); ok {
+			if raw, err := readLimitedRegularFile(abs, 16384); err == nil {
+				combined.WriteString("\n")
+				combined.Write(raw)
+			}
+		}
+	}
+	allText := combined.String()
+	lowerAll := strings.ToLower(allText)
+	if !strings.Contains(lowerAll, "astra") {
+		return LinuxISOInspection{}, false
+	}
+
+	candidates := [][2]string{
+		{"netinst/linux", "netinst/initrd.gz"},
+		{"install.amd/netboot/linux", "install.amd/netboot/initrd.gz"},
+		{"install.amd/vmlinuz", "install.amd/initrd.gz"},
+		{"install/vmlinuz", "install/initrd.gz"},
+		{"linux", "initrd.gz"},
+	}
+	kRel, iRel := "", ""
+	for _, pair := range candidates {
+		kAbs, okK := findMountedISOFile(mountRoot, pair[0])
+		iAbs, okI := findMountedISOFile(mountRoot, pair[1])
+		if okK && okI {
+			kr, _ := filepath.Rel(mountRoot, kAbs)
+			ir, _ := filepath.Rel(mountRoot, iAbs)
+			kRel = filepath.ToSlash(kr)
+			iRel = filepath.ToSlash(ir)
+			break
+		}
+	}
+	if kRel == "" || iRel == "" {
+		return LinuxISOInspection{}, false
+	}
+
+	version := ""
+	if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+		version = m[1]
+	}
+	codename := findDebianDistCodename(mountRoot)
+	if codename == "" {
+		for _, code := range []string{"smolensk", "voronezh", "orel", "1.8_x86-64", "1.7_x86-64"} {
+			if strings.Contains(lowerAll, code) {
+				codename = code
+				break
+			}
+		}
+	}
+	hasLocalRepo := hasMountedISODir(mountRoot, "pool") && hasMountedISODir(mountRoot, "dists")
+	edition := "se"
+	if strings.Contains(lowerAll, "common edition") || strings.Contains(lowerAll, "orel") {
+		edition = "ce"
+	}
+
+	meta := LinuxSourceMeta{
+		KernelPath:   kRel,
+		InitrdPath:   iRel,
+		HasPool:      hasMountedISODir(mountRoot, "pool"),
+		HasDists:     hasMountedISODir(mountRoot, "dists"),
+		HasLocalRepo: hasLocalRepo,
+	}
+	populateLinuxShimMeta(mountRoot, &meta)
+	return LinuxISOInspection{
+		Family:   "astra_installer",
+		Distro:   "astra",
+		Version:  version,
+		Codename: codename,
+		Arch:     "amd64",
+		Edition:  edition,
+		Meta:     meta,
+	}, true
+}
+
+func inspectMountedALTISO(mountRoot string) (LinuxISOInspection, bool) {
+	candidates := [][2]string{
+		{"boot/vmlinuz", "boot/full.cz"},
+		{"syslinux/alt0/vmlinuz", "syslinux/alt0/full.cz"},
+	}
+	kRel, iRel := "", ""
+	for _, pair := range candidates {
+		kAbs, okK := findMountedISOFile(mountRoot, pair[0])
+		iAbs, okI := findMountedISOFile(mountRoot, pair[1])
+		if okK && okI {
+			kr, _ := filepath.Rel(mountRoot, kAbs)
+			ir, _ := filepath.Rel(mountRoot, iAbs)
+			kRel = filepath.ToSlash(kr)
+			iRel = filepath.ToSlash(ir)
+			break
+		}
+	}
+	if kRel == "" || iRel == "" {
+		return LinuxISOInspection{}, false
+	}
+
+	hasAltInst := false
+	if _, ok := findMountedISOFile(mountRoot, "altinst"); ok {
+		hasAltInst = true
+	}
+	var combined strings.Builder
+	for _, mf := range []string{".disk/info", "syslinux/syslinux.cfg", "EFI/BOOT/grub.cfg", "boot/grub/grub.cfg"} {
+		if abs, ok := findMountedISOFile(mountRoot, mf); ok {
+			if raw, err := readLimitedRegularFile(abs, 16384); err == nil {
+				combined.WriteString("\n")
+				combined.Write(raw)
+			}
+		}
+	}
+	allText := combined.String()
+	lowerAll := strings.ToLower(allText)
+	if !hasAltInst && !strings.Contains(lowerAll, "alt ") && !strings.Contains(lowerAll, "altlinux") && !strings.Contains(lowerAll, "simply linux") && !strings.Contains(lowerAll, "альт") {
+		return LinuxISOInspection{}, false
+	}
+
+	version := ""
+	if m := debianVersionRe.FindStringSubmatch(allText); len(m) == 2 {
+		version = m[1]
+	}
+	edition := "dvd"
+	switch {
+	case strings.Contains(lowerAll, "server") || strings.Contains(lowerAll, "сервер"):
+		edition = "server"
+	case strings.Contains(lowerAll, "workstation") || strings.Contains(lowerAll, "рабочая станция"):
+		edition = "workstation"
+	case strings.Contains(lowerAll, "education") || strings.Contains(lowerAll, "образование"):
+		edition = "education"
+	case strings.Contains(lowerAll, "simply"):
+		edition = "simply"
+	}
+
+	meta := LinuxSourceMeta{
+		KernelPath:   kRel,
+		InitrdPath:   iRel,
+		HasLocalRepo: true,
+	}
+	populateLinuxShimMeta(mountRoot, &meta)
+	return LinuxISOInspection{
+		Family:  "alt_propagator",
+		Distro:  "alt",
+		Version: version,
+		Arch:    "amd64",
+		Edition: edition,
+		Meta:    meta,
+	}, true
 }
 
 func inspectMountedRHELAnacondaISO(mountRoot string) (LinuxISOInspection, bool) {
@@ -142,6 +297,8 @@ func inspectMountedRHELAnacondaISO(mountRoot string) (LinuxISOInspection, bool) 
 
 	distro := ""
 	switch {
+	case strings.Contains(lowerAll, "red os") || strings.Contains(lowerAll, "redos") || strings.Contains(lowerAll, "ред ос"):
+		distro = "redos"
 	case strings.Contains(lowerAll, "rocky"):
 		distro = "rocky"
 	case strings.Contains(lowerAll, "almalinux") || strings.Contains(lowerAll, "alma linux"):
@@ -614,6 +771,12 @@ func formatLinuxISOSummary(info LinuxISOInspection) string {
 		name = "CentOS Stream"
 	case "rhel":
 		name = "RHEL"
+	case "redos":
+		name = "РЕД ОС"
+	case "astra":
+		name = "Astra Linux"
+	case "alt":
+		name = "ALT Linux"
 	}
 	if info.Version != "" {
 		name += " " + info.Version
@@ -644,6 +807,10 @@ func formatLinuxISOSummary(info LinuxISOInspection) string {
 		default:
 			return name + " · DVD (Anaconda)"
 		}
+	case "astra_installer":
+		return name + " · ISO (debian-installer)"
+	case "alt_propagator":
+		return name + " · ISO (propagator)"
 	default:
 		return name
 	}
@@ -738,7 +905,7 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 	if !validDriverHash(req.SHA256) {
 		return fmt.Errorf("invalid linux source sha256")
 	}
-	if req.Family != "debian_netboot" && req.Family != "debian_repo" && req.Family != "rhel_anaconda" && !isLinuxLiveFamily(req.Family) {
+	if req.Family != "debian_netboot" && req.Family != "debian_repo" && req.Family != "rhel_anaconda" && req.Family != "astra_installer" && req.Family != "alt_propagator" && !isLinuxLiveFamily(req.Family) {
 		return fmt.Errorf("unsupported linux source family %q", req.Family)
 	}
 	source, err := resolveWindowsISOSourceRoots(m.SourceRoots, req.WindowsISORequest, m.LocalRoot)
@@ -768,7 +935,7 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 		return m.prepareNetboot(ctx, req, iso)
 	case "debian_repo":
 		return m.prepareRepo(ctx, req, source, iso)
-	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian", "rhel_anaconda":
+	case "live_sysrescue", "live_clonezilla", "live_gparted", "live_debian", "rhel_anaconda", "astra_installer", "alt_propagator":
 		return m.prepareLive(ctx, req, source)
 	default:
 		return fmt.Errorf("unsupported linux source family %q", req.Family)

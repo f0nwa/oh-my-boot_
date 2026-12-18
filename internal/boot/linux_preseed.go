@@ -339,6 +339,16 @@ func kickstartSetsSource(content string) bool {
 	return false
 }
 
+// RenderAlterator normalizes an ALT Linux Alterator autoinstall.scm script.
+func RenderAlterator(cfg LinuxInstallationConfig) []byte {
+	out := strings.ReplaceAll(cfg.PreseedContent, "\r\n", "\n")
+	out = strings.ReplaceAll(out, "\r", "\n")
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return []byte(out)
+}
+
 func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -350,17 +360,17 @@ func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFu
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		// Path: /boot/linux/{inst_id}/{ans_sha}/mac/{mac}/{preseed.cfg|ks.cfg}
+		// Path: /boot/linux/{inst_id}/{ans_sha}/mac/{mac}/{preseed.cfg|ks.cfg|autoinstall.scm}
 		rest := strings.TrimPrefix(r.URL.Path, "/boot/linux/")
 		parts := strings.Split(rest, "/")
-		if len(parts) != 5 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) || parts[2] != "mac" || (parts[4] != "preseed.cfg" && parts[4] != "ks.cfg") {
+		if len(parts) != 5 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) || parts[2] != "mac" || (parts[4] != "preseed.cfg" && parts[4] != "ks.cfg" && parts[4] != "autoinstall.scm") {
 			http.NotFound(w, r)
 			return
 		}
 		instID, _ := strconv.ParseInt(parts[0], 10, 64)
 		ansSHA := parts[1]
 		rawMAC := parts[3]
-		isKS := parts[4] == "ks.cfg"
+		fileKind := parts[4]
 
 		cfg, ok := publisher.LinuxConfig().Get(instID)
 		if !ok || cfg.AnswerSHA256 != ansSHA {
@@ -373,9 +383,12 @@ func handleLinuxPreseed(publisher *Publisher, record func(Event)) http.HandlerFu
 			token, _ = issueInstallReportToken(r.Context(), publisher, rawMAC, r.RemoteAddr, instID, InstallReportOSUbuntu)
 		}
 		var body []byte
-		if isKS {
+		switch fileKind {
+		case "ks.cfg":
 			body = RenderKickstart(cfg, r.Host, token)
-		} else {
+		case "autoinstall.scm":
+			body = RenderAlterator(cfg)
+		default:
 			body = RenderPreseed(cfg, r.Host, token)
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

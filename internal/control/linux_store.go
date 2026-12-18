@@ -213,7 +213,7 @@ func (s Store) CreateLinuxAnswer(ctx context.Context, rec LinuxAnswerRecord) (Li
 	if rec.Format == "" {
 		rec.Format = "preseed"
 	}
-	if rec.Format != "preseed" && rec.Format != "kickstart" {
+	if rec.Format != "preseed" && rec.Format != "kickstart" && rec.Format != "alterator" {
 		return LinuxAnswerRecord{}, fmt.Errorf("unsupported linux answer format %q", rec.Format)
 	}
 	if rec.Title == "" {
@@ -224,9 +224,12 @@ func (s Store) CreateLinuxAnswer(ctx context.Context, rec LinuxAnswerRecord) (Li
 	}
 	rec.Content = strings.ReplaceAll(rec.Content, "\r\n", "\n")
 	rec.SHA256 = sha256HexString(rec.Content)
-	if rec.Format == "kickstart" {
+	switch rec.Format {
+	case "kickstart":
 		rec.WipesDisk = DetectKickstartWipesDisk(rec.Content)
-	} else {
+	case "alterator":
+		rec.WipesDisk = DetectAlteratorWipesDisk(rec.Content)
+	default:
 		rec.WipesDisk = DetectPreseedWipesDisk(rec.Content)
 	}
 
@@ -255,9 +258,12 @@ func (s Store) UpdateLinuxAnswer(ctx context.Context, rec LinuxAnswerRecord) (Li
 	if err := s.Pool.QueryRow(ctx, `SELECT format FROM linux_answers WHERE id=$1`, rec.ID).Scan(&existingFormat); err != nil {
 		return LinuxAnswerRecord{}, err
 	}
-	if existingFormat == "kickstart" {
+	switch existingFormat {
+	case "kickstart":
 		rec.WipesDisk = DetectKickstartWipesDisk(rec.Content)
-	} else {
+	case "alterator":
+		rec.WipesDisk = DetectAlteratorWipesDisk(rec.Content)
+	default:
 		rec.WipesDisk = DetectPreseedWipesDisk(rec.Content)
 	}
 

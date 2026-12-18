@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS linux_sources (
  storage_id BIGINT NOT NULL CHECK (storage_id > 0),
  path TEXT NOT NULL CHECK (path <> ''),
  iso_sha256 TEXT NOT NULL CHECK (iso_sha256 ~ '^[0-9a-f]{64}$'),
- family TEXT NOT NULL CHECK (family IN ('debian_netboot', 'debian_repo', 'live_sysrescue', 'live_clonezilla', 'live_gparted', 'live_debian', 'rhel_anaconda')),
+ family TEXT NOT NULL CHECK (family IN ('debian_netboot', 'debian_repo', 'live_sysrescue', 'live_clonezilla', 'live_gparted', 'live_debian', 'rhel_anaconda', 'astra_installer', 'alt_propagator')),
  distro TEXT NOT NULL DEFAULT '',
  version TEXT NOT NULL DEFAULT '',
  codename TEXT NOT NULL DEFAULT '',
@@ -339,7 +339,7 @@ CREATE TABLE IF NOT EXISTS linux_sources (
 
 CREATE TABLE IF NOT EXISTS linux_answers (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- format TEXT NOT NULL CHECK (format IN ('preseed', 'kickstart')),
+ format TEXT NOT NULL CHECK (format IN ('preseed', 'kickstart', 'alterator')),
  title TEXT NOT NULL CHECK (btrim(title) <> ''),
  description TEXT NOT NULL DEFAULT '',
  content TEXT NOT NULL,

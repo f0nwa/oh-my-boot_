@@ -1284,6 +1284,9 @@
     var linuxFamily = (isLinux && profile && profile.dataset.linuxFamily) ? profile.dataset.linuxFamily : "";
     var isLinuxLive = isLinux && linuxFamily.indexOf("live_") === 0;
     var isLinuxRHEL = isLinux && linuxFamily === "rhel_anaconda";
+    var isLinuxAstra = isLinux && linuxFamily === "astra_installer";
+    var isLinuxALT = isLinux && linuxFamily === "alt_propagator";
+    var isLinuxSelfRepo = isLinuxRHEL || isLinuxAstra || isLinuxALT;
     var isLinuxInstaller = isLinux && !isLinuxLive;
     var windows = !isCustomWinPE && !isMemtest && !isLinux && (kind === "windows_iso" || isBareWim);
     var winpe = !isCustomWinPE && !isMemtest && !isLinux && (windows || kind === "winpe_iso");
@@ -1319,7 +1322,7 @@
       linuxOptStep.hidden = !isLinux;
       linuxOptStep.disabled = !isLinux;
       text("linux-options-step-no", isLinuxLive ? "2" : "4");
-      var flagGroup = linuxFamily === "live_sysrescue" ? "sysrescue" : (isLinuxLive ? "live" : (isLinuxRHEL ? "rhel" : "netboot"));
+      var flagGroup = linuxFamily === "live_sysrescue" ? "sysrescue" : (isLinuxLive ? "live" : (isLinuxRHEL ? "rhel" : (isLinuxAstra ? "astra" : (isLinuxALT ? "alt" : "netboot"))));
       linuxOptStep.querySelectorAll("[data-linux-flag-for]").forEach(function (btn) {
         var f = btn.dataset.linuxFlagFor;
         btn.hidden = !(f === "all" || f === flagGroup);
@@ -1334,9 +1337,9 @@
       var rhelNote = document.getElementById("linux-repo-rhel-note");
       if (isoPanel) isoPanel.hidden = !isISO;
       if (mirPanel) mirPanel.hidden = isISO;
-      if (debList) debList.hidden = isLinuxRHEL;
-      if (rhelNote) rhelNote.hidden = !isLinuxRHEL;
-      var wantFmt = isLinuxRHEL ? "kickstart" : "preseed";
+      if (debList) debList.hidden = isLinuxSelfRepo;
+      if (rhelNote) rhelNote.hidden = !isLinuxSelfRepo;
+      var wantFmt = isLinuxRHEL ? "kickstart" : (isLinuxALT ? "alterator" : "preseed");
       document.querySelectorAll("[data-linux-answer-format]").forEach(function (lbl) {
         var match = lbl.dataset.linuxAnswerFormat === wantFmt;
         lbl.hidden = !match;

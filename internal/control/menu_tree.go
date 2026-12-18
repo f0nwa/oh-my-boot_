@@ -635,6 +635,41 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
 				args = append(args, fmt.Sprintf("inst.ks=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/ks.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256))
 			}
+		case "astra_installer":
+			failMsg = "Astra Linux boot failed"
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"auto=true",
+					"priority=critical",
+					"interface=auto",
+					"astra-license/license=true",
+					"debian-installer/allow_unauthenticated=true",
+					fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			} else {
+				args = append(args,
+					"mirror/country=manual",
+					"mirror/protocol=http",
+					"mirror/http/hostname="+menuBaseHostPort(base),
+					fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxSourceID, profile.linuxSourceSHA256),
+					"mirror/http/proxy=",
+					"apt-setup/cdrom/set-first=false",
+					"debian-installer/allow_unauthenticated=true",
+				)
+			}
+		case "alt_propagator":
+			failMsg = "ALT Linux boot failed"
+			args = append(args,
+				fmt.Sprintf("automatic=method:http,network:dhcp,server:%s,directory:/assets/linux-repo/%d/%s", menuBaseHostPort(base), profile.linuxSourceID, profile.linuxSourceSHA256),
+				"stagename=altinst",
+				"ramdisk_size=131072",
+			)
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"ai",
+					fmt.Sprintf("curl=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/autoinstall.scm", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			}
 		default: // debian_netboot
 			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
 				args = append(args,

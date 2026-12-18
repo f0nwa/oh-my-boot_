@@ -179,9 +179,13 @@
       if (fmtInput) fmtInput.value = fmt;
       var dlgTitle = linuxUploadDialog.querySelector('#linux-upload-title');
       if (dlgTitle) {
-        dlgTitle.textContent = fmt === 'kickstart'
-          ? (linuxUploadDialog.getAttribute('data-title-kickstart') || 'Загрузить Kickstart')
-          : (linuxUploadDialog.getAttribute('data-title-preseed') || 'Загрузить Preseed');
+        if (fmt === 'kickstart') {
+          dlgTitle.textContent = linuxUploadDialog.getAttribute('data-title-kickstart') || 'Загрузить Kickstart';
+        } else if (fmt === 'alterator') {
+          dlgTitle.textContent = linuxUploadDialog.getAttribute('data-title-alterator') || 'Загрузить Alterator';
+        } else {
+          dlgTitle.textContent = linuxUploadDialog.getAttribute('data-title-preseed') || 'Загрузить Preseed';
+        }
       }
       var lPopover = linuxUploadBtn.closest('[popover]');
       if (lPopover && typeof lPopover.hidePopover === 'function') lPopover.hidePopover();

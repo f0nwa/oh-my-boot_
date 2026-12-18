@@ -1158,7 +1158,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 				linuxRepoMode = "mirror"
 			}
 			if linuxRepoMode == "iso" {
-				if !IsLinuxRHELFamily(shared.LinuxFamily) {
+				if !IsLinuxSelfHostedRepoFamily(shared.LinuxFamily) {
 					raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
 					v, perr := strconv.ParseInt(raw, 10, 64)
 					if perr != nil || v <= 0 {

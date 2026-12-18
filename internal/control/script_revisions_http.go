@@ -151,8 +151,11 @@ func (s *Server) loadScriptEntityHeader(ctx context.Context, kind string, id int
 			return "", "", "", time.Time{}, "", nil, err
 		}
 		badgeLabel := "Debian Preseed"
-		if la.Format == "kickstart" {
+		switch la.Format {
+		case "kickstart":
 			badgeLabel = "RHEL Kickstart"
+		case "alterator":
+			badgeLabel = "ALT Alterator"
 		}
 		return la.Title, badgeLabel, la.SHA256, la.CreatedAt, la.Content, marshalRevMeta(map[string]any{
 			"format":     la.Format,

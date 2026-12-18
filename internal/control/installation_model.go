@@ -326,7 +326,7 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 			if item.LinuxAnswerID != 0 || item.LinuxRepoSourceID != 0 {
 				return fmt.Errorf("service Live Linux does not support answer scripts or apt repository ISOs")
 			}
-		} else if IsLinuxRHELFamily(profile.LinuxFamily) {
+		} else if IsLinuxSelfHostedRepoFamily(profile.LinuxFamily) {
 			mode := item.LinuxRepoMode
 			if mode == "" {
 				mode = "iso"

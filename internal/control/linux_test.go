@@ -241,3 +241,55 @@ func TestDetectKickstartWipesDiskAndMenu(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMenuFromDraftRussianDistros(t *testing.T) {
+	shaAstra := strings.Repeat("3", 64)
+	shaALT := strings.Repeat("4", 64)
+	preseedSHA := sha256HexString(LinuxPreseedTemplates()[0].Content)
+	altTpl := LinuxAlteratorTemplates()[0]
+	altSHA := sha256HexString(altTpl.Content)
+	if !DetectAlteratorWipesDisk(altTpl.Content) {
+		t.Fatalf("expected DetectAlteratorWipesDisk=true for starter ALT template")
+	}
+
+	sources := InstallationMenuSources{
+		BootProfiles: []BootProfile{
+			{ID: 95, Kind: BootProfileLinuxISO, Title: "Astra Linux 1.7.5", LinuxSourceID: 31, LinuxStorageID: 1, LinuxPath: "astra-1.7.iso", LinuxSHA256: shaAstra, LinuxFamily: "astra_installer", LinuxDistro: "astra", LinuxState: "ready", LinuxMeta: agent.LinuxSourceMeta{ShimPath: "EFI/boot/bootx64.efi"}},
+			{ID: 96, Kind: BootProfileLinuxISO, Title: "ALT Server 10.4", LinuxSourceID: 32, LinuxStorageID: 1, LinuxPath: "alt-server-10.4.iso", LinuxSHA256: shaALT, LinuxFamily: "alt_propagator", LinuxDistro: "alt", LinuxState: "ready", LinuxMeta: agent.LinuxSourceMeta{ShimPath: "EFI/BOOT/bootx64.efi"}},
+		},
+		LinuxAnswers: []LinuxAnswerRecord{
+			{ID: 21, Format: "preseed", Title: "Astra Auto", Content: LinuxPreseedTemplates()[0].Content, SHA256: preseedSHA, WipesDisk: true},
+			{ID: 22, Format: "alterator", Title: "ALT Server Auto", Content: altTpl.Content, SHA256: altSHA, WipesDisk: true},
+		},
+		Installations: []Installation{
+			{ID: 501, BootProfileID: 95, Title: "Astra 1.7 Auto", Folder: "RU", LinuxAnswerID: 21, LinuxRepoMode: "iso"},
+			{ID: 502, BootProfileID: 96, Title: "ALT Server 10 Auto", Folder: "RU", LinuxAnswerID: 22, LinuxRepoMode: "iso"},
+		},
+	}
+	draft := MenuDraft{
+		Title:        "oh my boot_",
+		Label:        "pxe",
+		Message:      "Select OS",
+		LocalTimeout: 10,
+		Items: []MenuDraftItem{
+			{InstallationID: 501, Title: "Astra 1.7 Auto", Folder: "RU"},
+			{InstallationID: 502, Title: "ALT Server 10 Auto", Folder: "RU"},
+		},
+	}
+	script, err := BuildMenuFromDraft(draft, "http://192.0.2.10:8080", nil, nil, nil, sources)
+	if err != nil {
+		t.Fatalf("BuildMenuFromDraft: %v", err)
+	}
+	text := string(script)
+	for _, want := range []string{
+		"astra-license/license=true",
+		"url=http://192.0.2.10:8080/boot/linux/501/" + preseedSHA + "/mac/${netX/mac:hexraw}/preseed.cfg",
+		"automatic=method:http,network:dhcp,server:192.0.2.10:8080,directory:/assets/linux-repo/32/" + shaALT,
+		"stagename=altinst",
+		"ai curl=http://192.0.2.10:8080/boot/linux/502/" + altSHA + "/mac/${netX/mac:hexraw}/autoinstall.scm",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in RU distros menu.ipxe:\n%s", want, text)
+		}
+	}
+}

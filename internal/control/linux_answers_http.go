@@ -76,13 +76,10 @@ func (s *Server) linuxAnswerNewPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
-	if format != "kickstart" {
+	if format != "kickstart" && format != "alterator" {
 		format = "preseed"
 	}
-	templates := LinuxPreseedTemplates()
-	if format == "kickstart" {
-		templates = LinuxKickstartTemplates()
-	}
+	templates := linuxTemplatesForFormat(format)
 	initialContent := ""
 	initialTitle := ""
 	tplID := strings.TrimSpace(r.URL.Query().Get("template"))
@@ -145,10 +142,7 @@ func (s *Server) linuxAnswerEditPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	templates := LinuxPreseedTemplates()
-	if rec.Format == "kickstart" {
-		templates = LinuxKickstartTemplates()
-	}
+	templates := linuxTemplatesForFormat(rec.Format)
 	data := pageData{
 		Info:    requestInfo(r),
 		Message: r.URL.Query().Get("message"),
@@ -198,7 +192,7 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		}
 		content = string(raw)
 		if title == "" && hdr != nil {
-			title = strings.TrimSuffix(strings.TrimSuffix(hdr.Filename, ".cfg"), ".ks")
+			title = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(hdr.Filename, ".cfg"), ".ks"), ".scm")
 		}
 	} else {
 		if err := r.ParseForm(); err != nil {
@@ -210,13 +204,10 @@ func (s *Server) createLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		desc = strings.TrimSpace(r.FormValue("description"))
 		content = r.FormValue("content")
 	}
-	if format != "kickstart" {
+	if format != "kickstart" && format != "alterator" {
 		format = "preseed"
 	}
-	templates := LinuxPreseedTemplates()
-	if format == "kickstart" {
-		templates = LinuxKickstartTemplates()
-	}
+	templates := linuxTemplatesForFormat(format)
 
 	if title == "" || strings.TrimSpace(content) == "" {
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
@@ -378,13 +369,27 @@ func (s *Server) downloadLinuxAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fname := fmt.Sprintf("preseed-%d.cfg", rec.ID)
-	if rec.Format == "kickstart" {
+	switch rec.Format {
+	case "kickstart":
 		fname = fmt.Sprintf("kickstart-%d.ks", rec.ID)
+	case "alterator":
+		fname = fmt.Sprintf("autoinstall-%d.scm", rec.ID)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(rec.Content))
+}
+
+func linuxTemplatesForFormat(format string) []LinuxPreseedTemplate {
+	switch format {
+	case "kickstart":
+		return LinuxKickstartTemplates()
+	case "alterator":
+		return LinuxAlteratorTemplates()
+	default:
+		return LinuxPreseedTemplates()
+	}
 }
 
 // Helper for JSON template data in HTML data-* attributes.

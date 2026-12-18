@@ -1408,6 +1408,31 @@
       text("summary-setup-cmd", isBareWim ? "X:\\sources\\setup.exe" : ("Y:\\" + (wpID && wpID !== "0" ? wpID : "<id>") + "\\sources\\setup.exe"));
     }
 
+    if (wimPanel) {
+      var hasWimCompatIssue = pairCompat.status === "warning" || pairCompat.status === "incompatible";
+      wimPanel.classList.toggle("wim-panel-iso-collapsed", windows && !isBareWim && !hasWimCompatIssue);
+    }
+
+    var summaryKV = document.getElementById("install-summary-kv");
+    if (summaryKV) {
+      var hasCustomWim = !!(wimSel.bootItem || wimSel.instItem);
+      var needsWinPEBuild = winpe && (form.querySelectorAll('input[name="package"]:checked, input[name="inf"]:checked').length > 0 || (profile && profile.dataset.prepare === "true"));
+      if (windows && !isBareWim && !hasCustomWim) {
+        ["summary-boot-label", "summary-boot-wim", "summary-install-label", "summary-install-wim", "summary-setup-label", "summary-setup-cmd"].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.hidden = true;
+        });
+      }
+      if (winpe && !needsWinPEBuild) {
+        ["summary-build-label", "summary-build"].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.hidden = true;
+        });
+      }
+      var anyVisibleDT = Array.from(summaryKV.querySelectorAll("dt")).some(function (dt) { return !dt.hidden; });
+      summaryKV.hidden = !anyVisibleDT;
+    }
+
     updateStepVisibility("boot-profiles", "boot-profile-search");
     updateStepVisibility("windows-drivers", "windows-driver-search");
     updateStepVisibility("windows-answers", "windows-answer-search");
@@ -1513,6 +1538,77 @@
     if (hintEl) hintEl.classList.toggle("danger", !!wipes);
     text("summary-build", (drivers || profile && profile.dataset.prepare === "true") ? (en ? "needed, a few minutes" : "нужна, несколько минут") : (en ? "not needed" : "не нужна"));
 
+    function setExtraRow(rowId, valId, visible, label, active) {
+      var row = document.getElementById(rowId);
+      if (row) row.hidden = !visible;
+      var val = document.getElementById(valId);
+      if (val) {
+        val.textContent = label;
+        val.classList.toggle("is-active", !!active);
+      }
+    }
+    var wimChanged = !!(wimSel.bootItem || wimSel.instItem);
+    var wimLabel = en ? "boot.wim and install.wim from ISO" : "boot.wim и install.wim из ISO";
+    if (wimChanged) {
+      var wParts = [];
+      if (wimSel.bootItem) wParts.push("boot.wim: " + wimSel.bootItem.title);
+      if (wimSel.instItem) wParts.push((wimSel.instItem.install_file || "install.wim") + ": " + wimSel.instItem.title);
+      wimLabel = wParts.join(" · ");
+    }
+    setExtraRow("extra-row-wim", "extra-val-wim", windows && !isBareWim, wimLabel, wimChanged);
+
+    var selectedInfs = winpe ? form.querySelectorAll('input[name="inf"]:checked').length : 0;
+    var winpeLabel = selectedInfs > 0 ? (en ? ("selected INF: " + selectedInfs) : ("выбрано INF: " + selectedInfs)) : (en ? "none selected" : "не выбраны");
+    setExtraRow("extra-row-winpe", "extra-val-winpe", winpe, winpeLabel, selectedInfs > 0);
+
+    var osDrvMode = checked("os_drivers_mode");
+    var osDrvModeVal = osDrvMode ? osDrvMode.value : "off";
+    var osDrvLabel = en ? "off" : "выключено";
+    if (osDrvModeVal === "auto") {
+      osDrvLabel = en ? "auto by model" : "авто по модели";
+    } else if (osDrvModeVal === "manual") {
+      var manCnt = form.querySelectorAll('input[name="os_driver_pack_ids"]:checked').length;
+      osDrvLabel = en ? ("manual (" + manCnt + ")") : ("вручную (" + manCnt + ")");
+    }
+    setExtraRow("extra-row-osdrv", "extra-val-osdrv", windows, osDrvLabel, osDrvModeVal !== "off");
+
+    var swShow = !!(windows || isUbuntu || isLinuxInstaller);
+    var swCount = document.querySelectorAll("#sw-order-list [data-sw-row]").length;
+    var swLabel = swCount > 0 ? (en ? ("packages: " + swCount) : ("пакетов: " + swCount)) : (en ? "none selected" : "не выбрано");
+    setExtraRow("extra-row-sw", "extra-val-sw", swShow, swLabel, swCount > 0);
+
+    var afterShow = !(kind === "winpe_iso" || isCustomWinPE || isMemtest);
+    var srvV = checked("after_install_server");
+    var cliV = checked("after_install_client");
+    var winNoAnsNow = !!(windows && (!answer || answer.value === "0"));
+    var afterOverrides = [];
+    if (srvV && srvV.value !== "inherit") afterOverrides.push((en ? "server: " : "сервер: ") + (srvV.value === "on" ? (en ? "on" : "вкл") : (en ? "off" : "выкл")));
+    if (!winNoAnsNow && cliV && cliV.value !== "inherit") afterOverrides.push("UEFI: " + (cliV.value === "on" ? (en ? "on" : "вкл") : (en ? "off" : "выкл")));
+    setExtraRow("extra-row-after", "extra-val-after", afterShow, afterOverrides.length ? afterOverrides.join(" · ") : (en ? "same as all machines" : "как для всех машин"), afterOverrides.length > 0);
+
+    var mtCmdEl = document.getElementById("i-kernel-cmdline");
+    var mtCmd = mtCmdEl ? mtCmdEl.value.trim() : "";
+    setExtraRow("extra-row-memtest", "extra-val-memtest", isMemtest, mtCmd || (en ? "default" : "по умолчанию"), !!mtCmd);
+
+    var lxCmdEl = document.getElementById("i-linux-kernel-cmdline");
+    var lxCmd = lxCmdEl ? lxCmdEl.value.trim() : "";
+    setExtraRow("extra-row-linux-opts", "extra-val-linux-opts", isLinux, lxCmd || (en ? "default" : "по умолчанию"), !!lxCmd);
+
+    var extraCard = document.getElementById("extra-options-card");
+    if (extraCard) {
+      var extraRows = Array.from(extraCard.querySelectorAll(".extra-opt-row"));
+      var firstVis = true;
+      extraRows.forEach(function (r) {
+        if (!r.hidden) {
+          r.classList.toggle("is-first-visible", firstVis);
+          firstVis = false;
+        } else {
+          r.classList.remove("is-first-visible");
+        }
+      });
+      extraCard.hidden = firstVis;
+    }
+
     submitBtns.forEach(function (btn) {
       if (!btn.dataset.submitting) {
         btn.disabled = blockedByWIMCompat || blockedByUnconfirmedWarning || hasInvalidMenuFields;
@@ -1522,6 +1618,26 @@
   }
 
   form.addEventListener("click", function (e) {
+    var openOptBtn = e.target.closest("[data-opt-dialog-open]");
+    if (openOptBtn) {
+      e.preventDefault();
+      var optDlg = document.getElementById(openOptBtn.dataset.optDialogOpen);
+      if (optDlg && typeof optDlg.showModal === "function") optDlg.showModal();
+      return;
+    }
+    var closeOptBtn = e.target.closest("[data-opt-dialog-close]");
+    if (closeOptBtn) {
+      e.preventDefault();
+      var parentDlg = closeOptBtn.closest("dialog");
+      if (parentDlg) parentDlg.close();
+      update();
+      return;
+    }
+    if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
+      e.target.close();
+      update();
+      return;
+    }
     var modeBtn = e.target.closest("[data-source-mode]");
     if (modeBtn) {
       e.preventDefault();

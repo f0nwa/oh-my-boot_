@@ -298,7 +298,7 @@ func TestNewInstallationFormListsChoices(t *testing.T) {
 		`name="boot_profile_id"`, `value="51"`, `/assets/installation-form.js`,
 		`Скрипт установки`,
 		`Добавить скрипт…`,
-		`Без скрипта — по умолчанию`,
+		`Без скрипта`,
 		`name="package" value="` + shaA + `"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:NetKVM/netkvm.inf"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:vioscsi/vioscsi.inf"`,

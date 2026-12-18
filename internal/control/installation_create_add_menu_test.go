@@ -42,9 +42,9 @@ func TestInstallationNewPageShowsCreateAndAddToMenuButton(t *testing.T) {
 	for _, want := range []string{
 		`id="install-submit-menu"`,
 		`name="add_to_menu" value="1"`,
-		`Создать, подготовить и добавить в меню`,
+		`Создать и добавить в меню`,
 		`id="install-submit"`,
-		`Создать и подготовить`,
+		`Создать без меню`,
 		`btn btn-ghost btn-wide`,
 	} {
 		if !strings.Contains(body, want) {
@@ -68,8 +68,8 @@ func TestInstallationNewPageShowsCreateAndAddToMenuButton(t *testing.T) {
 	}
 	bodyEN := recEN.Body.String()
 	for _, want := range []string{
-		`Create, prepare and add to menu`,
-		`Create and prepare`,
+		`Create and add to menu`,
+		`Create without menu`,
 	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("GET /installations/new (EN) missing %q", want)

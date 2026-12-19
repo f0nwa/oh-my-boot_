@@ -4309,4 +4309,5 @@ var englishMessages = map[string]string{
 	"только файл":                                           "file only",
 	"Не удалось удалить драйверы":                           "Failed to delete drivers",
 	"Не указаны драйверы для удаления":                      "No drivers specified for deletion",
+	"Режим «Для всех моделей (_common)» можно задать только при создании пакета": "The \"All models (_common)\" mode can only be set when creating a pack",
 }

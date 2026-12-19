@@ -341,6 +341,21 @@ func (s *Server) osDriversScan(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/drivers?tab=os&message="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
+const osDriverCommonOnlyOnCreateMsg = "Режим «Для всех моделей (_common)» можно задать только при создании пакета"
+
+func findExistingOSDriverPackBySlug(ctx context.Context, osStore OSDriverPackStore, slug string) (OSDriverPack, bool) {
+	packs, err := osStore.ListOSDriverPacks(ctx)
+	if err != nil {
+		return OSDriverPack{}, false
+	}
+	for _, p := range packs {
+		if strings.EqualFold(p.Slug, slug) {
+			return p, true
+		}
+	}
+	return OSDriverPack{}, false
+}
+
 func (s *Server) osDriverPackCreate(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	api := s.osDriverAPI()
@@ -356,7 +371,16 @@ func (s *Server) osDriverPackCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	title := strings.TrimSpace(r.FormValue("title"))
 	description := strings.TrimSpace(r.FormValue("description"))
-	isCommon := r.FormValue("is_common") == "1" || r.FormValue("is_common") == "true" || strings.EqualFold(slug, "_common")
+	reqCommon := r.FormValue("is_common") == "1" || r.FormValue("is_common") == "true"
+	existing, exists := findExistingOSDriverPackBySlug(r.Context(), osStore, slug)
+	if exists && !existing.IsCommon && reqCommon {
+		writeOSDriverImportError(w, http.StatusBadRequest, translate(normalizeLanguage(info.User.Language), osDriverCommonOnlyOnCreateMsg))
+		return
+	}
+	isCommon := reqCommon || strings.EqualFold(slug, "_common")
+	if exists {
+		isCommon = existing.IsCommon
+	}
 	patternsRaw := r.FormValue("model_patterns")
 
 	scan, err := api.CreateOSDriverPack(r.Context(), slug)
@@ -413,7 +437,16 @@ func (s *Server) osDriversImport(w http.ResponseWriter, r *http.Request) {
 	}
 	title := strings.TrimSpace(r.URL.Query().Get("title"))
 	description := strings.TrimSpace(r.URL.Query().Get("description"))
-	isCommon := r.URL.Query().Get("is_common") == "1" || r.URL.Query().Get("is_common") == "true" || strings.EqualFold(slug, "_common")
+	reqCommon := r.URL.Query().Get("is_common") == "1" || r.URL.Query().Get("is_common") == "true"
+	existing, exists := findExistingOSDriverPackBySlug(r.Context(), osStore, slug)
+	if exists && !existing.IsCommon && reqCommon {
+		writeOSDriverImportError(w, http.StatusBadRequest, translate(normalizeLanguage(info.User.Language), osDriverCommonOnlyOnCreateMsg))
+		return
+	}
+	isCommon := reqCommon || strings.EqualFold(slug, "_common")
+	if exists {
+		isCommon = existing.IsCommon
+	}
 	patternsRaw := r.URL.Query().Get("model_patterns")
 
 	scan, err := api.ImportOSDrivers(r.Context(), slug, r.Header.Get("Content-Type"), r.Body)
@@ -480,9 +513,21 @@ func (s *Server) osDriverPackUpdateMetadata(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape("Некорректный идентификатор пакета"), http.StatusSeeOther)
 		return
 	}
+	existing, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		http.Redirect(w, r, "/drivers?tab=os&error="+url.QueryEscape("Пакет драйверов ОС не найден"), http.StatusSeeOther)
+		return
+	}
 	title := strings.TrimSpace(r.FormValue("title"))
 	description := strings.TrimSpace(r.FormValue("description"))
-	isCommon := r.FormValue("is_common") == "1" || r.FormValue("is_common") == "on"
+	reqCommon := r.FormValue("is_common") == "1" || r.FormValue("is_common") == "on" || r.FormValue("is_common") == "true"
+	if !existing.IsCommon && reqCommon {
+		msg := translate(normalizeLanguage(info.User.Language), osDriverCommonOnlyOnCreateMsg)
+		target := "/drivers/os/" + strconv.FormatInt(id, 10) + "?error=" + url.QueryEscape(msg)
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	isCommon := existing.IsCommon
 	patterns := parseModelPatternsText(r.FormValue("model_patterns"))
 	if isCommon {
 		patterns = []string{}

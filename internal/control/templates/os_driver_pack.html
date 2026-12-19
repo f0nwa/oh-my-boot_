@@ -30,7 +30,7 @@
 <div>
 <div><label for="os-driver-edit-title">{{t "Название"}}</label><input id="os-driver-edit-title" name="title" type="text" maxlength="120" value="{{.OSDriverPack.Title}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
 <div class="mt-8"><label for="os-driver-edit-desc">{{t "Описание"}}</label><input id="os-driver-edit-desc" name="description" type="text" maxlength="500" value="{{.OSDriverPack.Description}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
-<label class="check mt-10"><input type="checkbox" id="os-driver-edit-common" name="is_common" value="1"{{if .OSDriverPack.IsCommon}} checked{{end}}{{if eq .Info.User.Role "observer"}} disabled{{end}}> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
+{{if .OSDriverPack.IsCommon}}<div class="mt-10"><span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span></div>{{end}}
 </div>
 <div id="os-driver-edit-patterns-wrap"{{if .OSDriverPack.IsCommon}} hidden{{end}}>
 <label for="os-driver-edit-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>

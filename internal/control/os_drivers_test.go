@@ -1,7 +1,10 @@
 package control
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1199,5 +1202,100 @@ setImmediate(() => {
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestOSDriverCommonOnlyAllowedOnCreate(t *testing.T) {
+	// 1. Creation dialog on /drivers?tab=os keeps the _common checkbox.
+	recList := httptest.NewRecorder()
+	render(recList, "drivers", pageData{
+		Info:      requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab: "os",
+	})
+	if !strings.Contains(recList.Body.String(), `id="os-driver-common"`) {
+		t.Fatal("expected #os-driver-common checkbox in creation dialog")
+	}
+
+	// 2. Existing pack detail page never renders an editable _common checkbox.
+	recNormal := httptest.NewRecorder()
+	render(recNormal, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/2"},
+		OSDriverPack: OSDriverPack{ID: 2, Slug: "Dell_5440", Title: "Dell 5440", IsCommon: false, Enabled: true},
+	})
+	if strings.Contains(recNormal.Body.String(), `os-driver-edit-common`) {
+		t.Fatal("existing normal pack must not render editable _common checkbox")
+	}
+	if strings.Contains(recNormal.Body.String(), `Для всех моделей (_common)`) {
+		t.Fatal("existing normal pack must not show _common chip")
+	}
+
+	recCommon := httptest.NewRecorder()
+	render(recCommon, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/1"},
+		OSDriverPack: OSDriverPack{ID: 1, Slug: "_common", Title: "Common", IsCommon: true, Enabled: true},
+	})
+	if strings.Contains(recCommon.Body.String(), `os-driver-edit-common`) {
+		t.Fatal("existing _common pack must not render editable _common checkbox")
+	}
+	if !strings.Contains(recCommon.Body.String(), `Для всех моделей (_common)`) {
+		t.Fatal("existing _common pack must show read-only _common chip")
+	}
+
+	// 3. Handler rejects promoting an existing normal pack to is_common=1.
+	st := &uploadTestStore{pack: OSDriverPack{ID: 2, Slug: "Dell_5440", Title: "Dell 5440", IsCommon: false, Enabled: true}}
+	srv := &Server{Store: st, OSDrivers: &uploadTestAgent{}}
+	form := url.Values{"title": {"Dell 5440"}, "is_common": {"1"}}
+	req := httptest.NewRequest(http.MethodPost, "/drivers/os/2/metadata", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("id", "2")
+	req = req.WithContext(context.WithValue(req.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	rec := httptest.NewRecorder()
+	srv.osDriverPackUpdateMetadata(rec, req)
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "error=") {
+		t.Fatalf("expected redirect with error when promoting existing pack to _common, got %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if st.pack.IsCommon {
+		t.Fatal("existing normal pack must remain IsCommon=false")
+	}
+
+	// 4. Handler preserves IsCommon=true when updating an existing _common pack without is_common field.
+	stCommon := &uploadTestStore{pack: OSDriverPack{ID: 1, Slug: "_common", Title: "Common", IsCommon: true, Enabled: true}}
+	srvCommon := &Server{Store: stCommon, OSDrivers: &uploadTestAgent{}}
+	form2 := url.Values{"title": {"Common Updated"}, "description": {"All PCs"}}
+	req2 := httptest.NewRequest(http.MethodPost, "/drivers/os/1/metadata", strings.NewReader(form2.Encode()))
+	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req2.SetPathValue("id", "1")
+	req2 = req2.WithContext(context.WithValue(req2.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	rec2 := httptest.NewRecorder()
+	srvCommon.osDriverPackUpdateMetadata(rec2, req2)
+	if rec2.Code != http.StatusSeeOther || !strings.Contains(rec2.Header().Get("Location"), "message=") {
+		t.Fatalf("expected redirect with message when editing existing _common pack, got %d loc=%q", rec2.Code, rec2.Header().Get("Location"))
+	}
+	if !stCommon.pack.IsCommon || stCommon.pack.Title != "Common Updated" {
+		t.Fatalf("expected existing _common pack to stay IsCommon=true with updated title, got %+v", stCommon.pack)
+	}
+
+	// 5. osDriverPackCreate rejects is_common=1 for an existing normal pack slug, allows for a new slug.
+	createForm := url.Values{"slug": {"Dell_5440"}, "is_common": {"1"}}
+	req3 := httptest.NewRequest(http.MethodPost, "/drivers/os/create", strings.NewReader(createForm.Encode()))
+	req3.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req3 = req3.WithContext(context.WithValue(req3.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	rec3 := httptest.NewRecorder()
+	srv.osDriverPackCreate(rec3, req3)
+	if rec3.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when calling create with is_common=1 on existing normal slug, got %d body=%s", rec3.Code, rec3.Body.String())
+	}
+	if st.pack.IsCommon {
+		t.Fatal("existing normal pack must remain IsCommon=false after rejected create")
+	}
+
+	newForm := url.Values{"slug": {"Shared_All"}, "is_common": {"1"}}
+	req4 := httptest.NewRequest(http.MethodPost, "/drivers/os/create", strings.NewReader(newForm.Encode()))
+	req4.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req4 = req4.WithContext(context.WithValue(req4.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	rec4 := httptest.NewRecorder()
+	srv.osDriverPackCreate(rec4, req4)
+	if rec4.Code != http.StatusOK || !st.pack.IsCommon {
+		t.Fatalf("expected 200 and IsCommon=true for brand-new pack, got %d pack=%+v body=%s", rec4.Code, st.pack, rec4.Body.String())
 	}
 }

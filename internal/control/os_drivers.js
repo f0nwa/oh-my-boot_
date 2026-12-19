@@ -527,14 +527,6 @@
   }
 
   // ===================== PACK DETAIL PAGE (/drivers/os/{id}) =====================
-  var editCommon = document.getElementById('os-driver-edit-common');
-  var editPatternsWrap = document.getElementById('os-driver-edit-patterns-wrap');
-  if (editCommon && editPatternsWrap) {
-    editCommon.addEventListener('change', function () {
-      toggleCommonPatterns(editCommon, editPatternsWrap);
-    });
-  }
-
   // Smart SMBIOS model matching + common prefix grouping.
   var smartSuggestEl = document.getElementById('os-model-smart-suggest');
   var matchSummaryEl = document.getElementById('os-model-match-summary');

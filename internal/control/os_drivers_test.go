@@ -792,7 +792,7 @@ func TestOSDriversStatsTableAndPackPage(t *testing.T) {
 		}
 	}
 
-	// Pack page (Variant 2A): stats bar inside props card + clickable recent machines.
+	// Pack page (Variant 1): compact summary row + button opening recent applications dialog.
 	recPack := httptest.NewRecorder()
 	render(recPack, "os_driver_pack", pageData{
 		Info:             requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/11"},
@@ -806,13 +806,25 @@ func TestOSDriversStatsTableAndPackPage(t *testing.T) {
 		`<strong class="mono">18</strong>`,
 		`16</span> успешно`,
 		`2</span> с ошибкой`,
+		`data-dialog-open="os-pack-recent-dialog"`,
+		`Последние машины`,
+		`id="os-pack-recent-dialog"`,
 		`href="/events/machines/42">NB-LENOVO-041</a>`,
-		`(21M7001FRT)`,
+		`21M7001FRT`,
 		`href="/events/machines/43">NB-LENOVO-039</a>`,
 	} {
 		if !strings.Contains(packHTML, want) {
 			t.Fatalf("pack page stats missing %q", want)
 		}
+	}
+	if strings.Contains(packHTML, `os-pack-recent-list`) {
+		t.Fatal("pack page must not render inline wrapped os-pack-recent-list")
+	}
+	if got := cleanOSDriverMachineModel("Standard+PC+(i440FX+++PIIX,+1996)"); got != "Standard PC (i440FX + PIIX, 1996)" {
+		t.Fatalf("cleanOSDriverMachineModel(+ encoded) = %q", got)
+	}
+	if got := cleanOSDriverMachineModel("Standard PC (i440FX + PIIX, 1996)"); got != "Standard PC (i440FX + PIIX, 1996)" {
+		t.Fatalf("cleanOSDriverMachineModel(plain) = %q", got)
 	}
 }
 

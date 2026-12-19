@@ -105,6 +105,18 @@ type OSDriverPackStatView struct {
 	Recent        []OSDriverPackRecentMachineView
 }
 
+func cleanOSDriverMachineModel(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || !strings.Contains(s, "+") || strings.Contains(s, " ") {
+		return s
+	}
+	norm := strings.ReplaceAll(s, "+++", " %2B ")
+	if decoded, err := url.QueryUnescape(norm); err == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return s
+}
+
 func (s *Server) loadOSDriverStatsMap(ctx context.Context, withMachines bool) map[string]OSDriverPackStatView {
 	var raw []boot.OSDriverPackStats
 	if s.OSDriverStats != nil {
@@ -171,7 +183,7 @@ func (s *Server) loadOSDriverStatsMap(ctx context.Context, withMachines bool) ma
 				if found {
 					rv.MachineID = matched.ID
 					rv.Label = matched.DisplayLabel()
-					rv.Model = matched.Model()
+					rv.Model = cleanOSDriverMachineModel(matched.Model())
 					if rv.Label == "" {
 						rv.Label = matched.MAC
 					}

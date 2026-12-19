@@ -68,14 +68,12 @@
 <span class="os-pack-usage-label">{{t "Применения"}}</span>
 <div class="os-pack-stats-body">
 {{if gt $st.AppliedCount 0}}
+<div class="os-pack-stats-row">
 <div class="os-pack-stats-summary">
 <strong class="mono">{{$st.AppliedCount}}</strong> <span class="muted">{{t "всего"}}</span>{{if gt $st.OKCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-ok"><span class="dot dot-ok" aria-hidden="true"></span><span class="mono">{{$st.OKCount}}</span> {{t "успешно"}}</span>{{end}}{{if gt $st.ErrorCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-bad"><span class="dot dot-error" aria-hidden="true"></span><span class="mono">{{$st.ErrorCount}}</span> {{t "с ошибкой"}}</span>{{end}}{{if $st.LastAppliedAt}}<span class="muted" aria-hidden="true">·</span><span class="muted">{{t "последнее"}}: <time class="mono" datetime="{{$st.LastAppliedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{$st.LastAppliedAt.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}
 </div>
-{{if $st.Recent}}
-<div class="os-pack-recent-list">
-{{range $st.Recent}}<span class="os-pack-recent-item"><span class="dot {{if eq .Status "ok"}}dot-ok{{else if or (eq .Status "error") (eq .Status "missing")}}dot-error{{else}}dot-muted{{end}}" aria-hidden="true"></span>{{if gt .MachineID 0}}<a class="os-use-link" href="/events/machines/{{.MachineID}}">{{.Label}}</a>{{else}}<span>{{.Label}}</span>{{end}}{{if .Model}} <span class="muted">({{.Model}})</span>{{end}} <time class="os-pack-recent-time mono" datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Local.Format "02.01 15:04"}}</time></span>{{end}}
+{{if $st.Recent}}<button type="button" class="btn btn-sm" data-dialog-open="os-pack-recent-dialog">{{t "Последние машины"}} <span class="tab-count">{{len $st.Recent}}</span></button>{{end}}
 </div>
-{{end}}
 {{else}}
 <span class="muted">{{t "Пока не применялся"}}</span>
 {{end}}
@@ -242,6 +240,29 @@
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 <button type="button" class="btn btn-danger" id="os-inf-del-confirm">{{t "Подтвердить удаление"}}</button>
 </div>
+</dialog>
+{{end}}
+
+{{if .OSDriverPackStat.Recent}}
+<dialog id="os-pack-recent-dialog" class="user-dialog os-recent-dialog" aria-labelledby="os-pack-recent-title">
+<div class="user-dialog-head">
+<h2 id="os-pack-recent-title">{{t "Последние применения"}} — {{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button>
+</div>
+<div class="table-wrap">
+<table class="lib-table os-recent-table">
+<thead><tr><th>{{t "Статус"}}</th><th>{{t "Машина"}}</th><th>{{t "Модель"}}</th><th class="col-right">{{t "Дата"}}</th></tr></thead>
+<tbody>
+{{range .OSDriverPackStat.Recent}}<tr>
+<td class="nowrap"><span class="os-recent-status"><span class="dot {{if eq .Status "ok"}}dot-ok{{else if or (eq .Status "error") (eq .Status "missing")}}dot-error{{else}}dot-muted{{end}}" aria-hidden="true"></span>{{if eq .Status "ok"}}{{t "Успешно"}}{{else if or (eq .Status "error") (eq .Status "missing")}}{{t "Ошибка"}}{{if .Code}} <span class="mono muted">({{.Code}})</span>{{end}}{{else}}{{t "Назначен"}}{{end}}</span></td>
+<td>{{if gt .MachineID 0}}<a class="os-use-link" href="/events/machines/{{.MachineID}}">{{.Label}}</a>{{else}}<span class="mono">{{.Label}}</span>{{end}}</td>
+<td class="muted">{{if .Model}}{{.Model}}{{else}}—{{end}}</td>
+<td class="col-right mono muted nowrap"><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Local.Format "02.01.2006 15:04"}}</time></td>
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>
 </dialog>
 {{end}}
 

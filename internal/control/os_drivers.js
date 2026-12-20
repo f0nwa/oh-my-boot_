@@ -1947,9 +1947,19 @@
           }
 
           var tdSha = document.createElement('td');
-          tdSha.className = 'col-mid mono muted nowrap';
-          tdSha.textContent = inf.sha256 ? inf.sha256.slice(0, 8) : '—';
-          if (inf.sha256) tdSha.title = inf.sha256;
+          tdSha.className = 'col-mid';
+          if (inf.sha256) {
+            if (typeof window !== 'undefined' && typeof window.ombCreateSHAChip === 'function') {
+              tdSha.appendChild(window.ombCreateSHAChip(inf.sha256));
+            } else {
+              tdSha.className = 'col-mid mono muted nowrap';
+              tdSha.textContent = inf.sha256.length > 8 ? inf.sha256.slice(0, 4) + '…' + inf.sha256.slice(-4) : inf.sha256;
+              tdSha.title = inf.sha256;
+            }
+          } else {
+            tdSha.className = 'col-mid mono muted nowrap';
+            tdSha.textContent = '—';
+          }
 
           var td2 = document.createElement('td');
           td2.className = 'col-right mono muted nowrap';

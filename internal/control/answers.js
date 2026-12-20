@@ -208,7 +208,20 @@
       if (metaReturnInput && ret) metaReturnInput.value = ret;
       if (metaKind) metaKind.textContent = kind === 'ubuntu' ? 'Ubuntu' : 'Windows';
       if (metaID) metaID.textContent = '№ ' + id;
-      if (metaSHA) metaSHA.textContent = sha.slice(0, 8);
+      if (metaSHA) {
+        metaSHA.textContent = '';
+        if (sha) {
+          metaSHA.hidden = false;
+          if (typeof window !== 'undefined' && typeof window.ombCreateSHAChip === 'function') {
+            metaSHA.appendChild(window.ombCreateSHAChip(sha));
+          } else {
+            metaSHA.textContent = sha.length > 8 ? sha.slice(0, 4) + '…' + sha.slice(-4) : sha;
+            metaSHA.title = sha;
+          }
+        } else {
+          metaSHA.hidden = true;
+        }
+      }
       metaInitialTitle = title;
       metaInitialDesc = desc;
       metaTitleInput.value = title;

@@ -370,6 +370,7 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .dc-group-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-weight:500}
 .dc-table-wrap{border:0;border-radius:0;margin:0}
 .dc-table td,.dc-table th{padding:8px 12px}
+.dc-sha-meta{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
 .choice-group{flex-direction:column;align-items:stretch;gap:8px;cursor:default}
 .choice-head{display:flex;align-items:center;gap:12px;margin:0;font-size:13px;font-weight:400;color:var(--text);cursor:pointer}
 .choice-infs{display:flex;flex-direction:column;gap:6px;padding:8px 0 0 28px;border-top:1px solid var(--line)}

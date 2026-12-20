@@ -52,9 +52,20 @@
     return (i === 0 ? String(Math.round(v)) : v.toFixed(1)) + ' ' + u[i];
   }
 
+  function makeSHAChip(sha) {
+    if (typeof window !== 'undefined' && typeof window.ombCreateSHAChip === 'function') {
+      return window.ombCreateSHAChip(sha);
+    }
+    var sp = document.createElement('span');
+    sp.className = 'mono';
+    sp.textContent = shortSHA(sha);
+    sp.title = sha || '';
+    return sp;
+  }
+
   function shortSHA(s) {
     if (!s) return '—';
-    return s.length > 8 ? s.slice(0, 8) : s;
+    return s.length > 8 ? s.slice(0, 4) + '…' + s.slice(-4) : s;
   }
 
   function itemKey(it) {
@@ -128,11 +139,15 @@
           kindChip.textContent = tr('Разные версии · Hardware ID', 'Different versions · Hardware ID');
         }
         title.appendChild(kindChip);
-        var keyEl = document.createElement('span');
-        keyEl.className = 'mono';
-        keyEl.textContent = (g.kind === 'sha256' || g.kind === 'folder_duplicate') ? shortSHA(g.key) : g.key;
-        keyEl.title = g.key;
-        title.appendChild(keyEl);
+        if ((g.kind === 'sha256' || g.kind === 'folder_duplicate') && g.key) {
+          title.appendChild(makeSHAChip(g.key));
+        } else {
+          var keyEl = document.createElement('span');
+          keyEl.className = 'mono';
+          keyEl.textContent = g.key;
+          keyEl.title = g.key;
+          title.appendChild(keyEl);
+        }
         if (g.extra_keys > 0) {
           var ex = document.createElement('span');
           ex.className = 'chip mono';
@@ -228,10 +243,17 @@
             infSpan.title = it.inf_path || '';
           }
           tdI.appendChild(infSpan);
+          var shaVal = g.kind === 'folder_duplicate' ? it.content_sha256 : (it.inf_sha256 || it.content_sha256);
           var shaSm = document.createElement('small');
-          shaSm.className = 'mono';
-          shaSm.textContent = shortSHA(g.kind === 'folder_duplicate' ? it.content_sha256 : (it.inf_sha256 || it.content_sha256)) + ' · ' + fmtSize(it.size_bytes);
-          shaSm.title = it.content_sha256 || it.inf_sha256 || '';
+          shaSm.className = 'dc-sha-meta mono';
+          if (shaVal) {
+            shaSm.appendChild(makeSHAChip(shaVal));
+            var sepSz = document.createElement('span');
+            sepSz.textContent = '· ' + fmtSize(it.size_bytes);
+            shaSm.appendChild(sepSz);
+          } else {
+            shaSm.textContent = fmtSize(it.size_bytes);
+          }
           tdI.appendChild(shaSm);
           trEl.appendChild(tdI);
 
@@ -383,9 +405,13 @@
       trEl.appendChild(tdM);
 
       var tdH = document.createElement('td');
-      tdH.className = 'col-mid mono nowrap';
-      tdH.textContent = shortSHA(it.inf_sha256);
-      tdH.title = it.inf_sha256 || '';
+      tdH.className = 'col-mid';
+      if (it.inf_sha256) {
+        tdH.appendChild(makeSHAChip(it.inf_sha256));
+      } else {
+        tdH.className = 'col-mid mono muted nowrap';
+        tdH.textContent = '—';
+      }
       trEl.appendChild(tdH);
 
       stb.appendChild(trEl);

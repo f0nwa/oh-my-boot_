@@ -130,6 +130,8 @@
   data-txt-empty-folder="{{t "пустая папка"}}"
   data-txt-empty-folder-hint="{{t "Папка пуста — перетащите сюда драйверы из другой папки или загрузите файлы."}}"
   data-txt-delete-empty-folder="{{t "Удалить пустую папку"}}"
+  data-txt-upload-drivers="{{t "Загрузить драйверы"}}"
+  data-txt-add-drivers="{{t "Добавить драйверы…"}}"
   data-txt-del-inf="{{t "Удалить драйвер"}}"
   data-txt-del-infs="{{t "Удалить драйверы"}}"
   data-txt-del-selected="{{t "Удалить выбранные"}}"
@@ -188,28 +190,47 @@
 <div class="user-dialog-head"><h2 id="os-driver-add-title">{{t "Добавить драйверы в пакет"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
 <form id="os-driver-add-form"
   data-pack-id="{{.OSDriverPack.ID}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
   data-csrf="{{.Info.CSRF}}"
   data-err-subdir="{{t "Укажите имя подпапки"}}"
   data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}"
   data-err-files="{{t "Выберите папку с драйверами"}}"
+  data-err-raw-files="{{t "Выберите файлы драйверов"}}"
   data-txt-uploading="{{t "Загрузка..."}}"
   data-txt-unpacking="{{t "Распаковка и индексация..."}}"
+  data-txt-root-target="{{t "Корень пакета"}}"
+  data-txt-subdir-ph-direct="{{t "необязательно — иначе прямо в эту папку"}}"
+  data-txt-subdir-hint-root="{{t "Для одного архива, папки или набора файлов подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}"
+  data-txt-subdir-hint-parent="{{t "Оставьте пустым для файлов, чтобы положить их прямо в выбранную папку. Если указать подпапку, обновится только она; остальные драйверы сохранятся."}}"
+  data-txt-files-direct-note="{{t "Файлы сохранятся напрямую без распаковки архивов; остальные файлы и подпапки не затронутся."}}"
+  data-txt-multi-zip-parent="{{t "Каждый архив распакуется в свою подпапку внутри выбранной папки. Остальные драйверы не затронутся."}}"
+  data-txt-submit-pack="{{t "Загрузить в пакет"}}"
+  data-txt-submit-folder="{{t "Загрузить в папку"}}"
+  data-txt-more-files="{{t "ещё"}}"
   data-max-bytes="4294967296"
   data-err-too-large="{{t "Размер выбранных файлов ({size}) превышает лимит веб-загрузки (4 ГБ). Скопируйте тяжёлые папки через SMB [os-drivers] или SFTP /os-drivers и нажмите «Пересканировать»."}}"
   data-err-net="{{t "Ошибка сети при загрузке"}}">
 <p class="hint os-upload-intro">{{t "Новые файлы попадут в указанную подпапку. Если подпапка уже есть, обновится только она; остальные папки пакета не затронутся."}}</p>
+<div class="os-add-parent-wrap">
+<label for="os-add-parent" class="os-field-label">{{t "Куда загрузить"}}</label>
+<select id="os-add-parent" class="mono">
+<option value="">{{t "Корень пакета"}} ({{.OSDriverPack.Slug}}\)</option>
+</select>
+</div>
 <div class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
 <label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
-<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-folder" value="folder"><span>{{t "Папка"}}</span></label>
+<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-files" value="files"><span>{{t "Файлы"}}</span></label>
 </div>
 <div id="os-add-zip-wrap" class="os-upload-file-slot"><label for="os-add-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-add-zip-file" type="file" accept=".zip,application/zip" multiple></div>
 <div id="os-add-folder-wrap" class="os-upload-file-slot" hidden><label for="os-add-folder-files" class="sr-only">{{t "Папка драйвера"}}</label><input id="os-add-folder-files" type="file" webkitdirectory multiple></div>
+<div id="os-add-files-wrap" class="os-upload-file-slot" hidden><label for="os-add-raw-files" class="sr-only">{{t "Файлы драйвера"}}</label><input id="os-add-raw-files" type="file" multiple></div>
 </div>
 <div id="os-add-zip-preview" class="chips os-multi-preview" hidden></div>
 </div>
-<div id="os-add-subdir-wrap" class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки"}}</label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN"><p class="hint">{{t "Для одного архива или папки подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p></div>
+<div id="os-add-subdir-wrap" class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки драйвера"}} <span id="os-add-subdir-opt" class="muted" hidden>{{t "(необязательно)"}}</span></label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN"><div id="os-add-preview" class="os-rename-preview os-add-preview mono" hidden></div><p id="os-add-subdir-hint" class="hint">{{t "Для одного архива, папки или набора файлов подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p></div>
 <div id="os-add-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-add-bar" class="os-progress-bar"></div></div><p id="os-add-status" class="hint" role="status"></p></div>
 <p id="os-add-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-add-submit" disabled>{{t "Загрузить в пакет"}}</button></div>

@@ -422,6 +422,18 @@ func (m *OSDriverManager) applyRootPermissions(dir string) {
 	_ = os.Chmod(dir, os.ModeSetgid|0o775)
 }
 
+func (m *OSDriverManager) applySingleFilePermissions(p string) {
+	if os.Geteuid() != 0 {
+		return
+	}
+	if g, err := user.LookupGroup("omb-images"); err == nil {
+		if gid, err := strconv.Atoi(g.Gid); err == nil {
+			_ = os.Chown(p, 0, gid)
+		}
+	}
+	_ = os.Chmod(p, 0o664)
+}
+
 func (m *OSDriverManager) applyPackPermissions(dir string) {
 	if os.Geteuid() != 0 {
 		return
@@ -577,10 +589,11 @@ func stageMultipartOSDrivers(ctx context.Context, root, prefix string, mr *multi
 	}
 
 	var (
-		totalBytes int64
-		fileCount  int
-		zipFile    string
-		rawPaths   []string
+		totalBytes  int64
+		fileCount   int
+		zipFile     string
+		hasRawFiles bool
+		rawPaths    []string
 	)
 
 	for {
@@ -602,7 +615,7 @@ func stageMultipartOSDrivers(ctx context.Context, root, prefix string, mr *multi
 			_ = part.Close()
 			continue
 		}
-		if field == "archive" || (strings.HasSuffix(strings.ToLower(filename), ".zip") && fileCount == 0 && zipFile == "") {
+		if field == "archive" || (field == "file" && strings.HasSuffix(strings.ToLower(filename), ".zip") && fileCount == 0 && zipFile == "") {
 			tmpZip, err := os.CreateTemp(stageDir, ".upload-*.zip")
 			if err != nil {
 				_ = part.Close()
@@ -626,6 +639,16 @@ func stageMultipartOSDrivers(ctx context.Context, root, prefix string, mr *multi
 				return "", func() {}, ErrOSDriverPackTooLarge
 			}
 			break
+		}
+
+		if field == "files" {
+			hasRawFiles = true
+			normalized := strings.ReplaceAll(filename, "\\", "/")
+			filename = path.Base(normalized)
+			if filename == "." || filename == ".." || filename == "/" || strings.TrimSpace(filename) == "" {
+				_ = part.Close()
+				continue
+			}
 		}
 
 		rel, err := sanitizeOSDriverRelPath(filename)
@@ -689,7 +712,7 @@ func stageMultipartOSDrivers(ctx context.Context, root, prefix string, mr *multi
 		}
 		_ = os.Remove(zipFile)
 		stageDir = extractDir
-	} else {
+	} else if !hasRawFiles {
 		if err := maybeFlattenSingleTopDir(stageDir, rawPaths); err != nil {
 			cleanup()
 			return "", func() {}, err
@@ -861,11 +884,31 @@ func (m *OSDriverManager) InspectPack(ctx context.Context, slug string) (OSDrive
 	return res, nil
 }
 
-// AddToPackMultipart uploads a ZIP archive or folder into /var/lib/omb/os-drivers/<slug>/<subdir>,
-// atomically replacing only <subdir> while leaving other folders in <slug> untouched.
-func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, subdir string, mr *multipart.Reader) (OSDriverPackScan, error) {
-	if !ValidOSDriverSlug(slug) || !ValidOSDriverSlug(subdir) {
+// AddToPackMultipart uploads a ZIP archive, folder, or loose driver files into
+// /var/lib/omb/os-drivers/<slug>.
+//   - When parent == "": subdir is required and atomically replaces <slug>/<subdir>.
+//   - When parent != "" and subdir != "": atomically replaces <slug>/<parent>/<subdir>,
+//     leaving all other entries inside <parent> untouched.
+//   - When parent != "" and subdir == "": merges uploaded files directly into
+//     <slug>/<parent>, overwriting only matching filenames while preserving all
+//     existing files and subfolders inside <parent>.
+func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, parent, subdir string, mr *multipart.Reader) (OSDriverPackScan, error) {
+	parent = strings.TrimSpace(parent)
+	subdir = strings.TrimSpace(subdir)
+	if !ValidOSDriverSlug(slug) {
 		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+	if parent == "" {
+		if !ValidOSDriverSlug(subdir) {
+			return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+		}
+	} else {
+		if !validOSDriverEntryName(parent) {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		if subdir != "" && !ValidOSDriverSlug(subdir) {
+			return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+		}
 	}
 	root := m.root()
 	packDir := filepath.Join(root, slug)
@@ -876,8 +919,26 @@ func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, subdir s
 	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
 		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
 	}
+	baseDir := packDir
+	if parent != "" {
+		baseDir = filepath.Join(packDir, parent)
+		parentInfo, err := os.Lstat(baseDir)
+		if err != nil {
+			return OSDriverPackScan{}, err
+		}
+		if parentInfo.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		if !parentInfo.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverEntryNotDir
+		}
+	}
 
-	stageDir, cleanup, err := stageMultipartOSDrivers(ctx, root, slug+"-"+subdir, mr)
+	stagePrefix := slug
+	if subdir != "" {
+		stagePrefix = slug + "-" + subdir
+	}
+	stageDir, cleanup, err := stageMultipartOSDrivers(ctx, root, stagePrefix, mr)
 	if err != nil {
 		return OSDriverPackScan{}, err
 	}
@@ -887,6 +948,101 @@ func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, subdir s
 	if err != nil {
 		return OSDriverPackScan{}, err
 	}
+
+	// File-level merge directly into an existing top-level folder (parent != "", subdir == "").
+	if parent != "" && subdir == "" {
+		if stagedScan.FileCount == 0 {
+			return OSDriverPackScan{}, ErrOSDriverPackEmpty
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		packInfo, err = os.Lstat(packDir)
+		if err != nil {
+			return OSDriverPackScan{}, err
+		}
+		if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		parentInfo, err := os.Lstat(baseDir)
+		if err != nil {
+			return OSDriverPackScan{}, err
+		}
+		if parentInfo.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		if !parentInfo.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverEntryNotDir
+		}
+		if stagedScan.INFCount == 0 {
+			existingScan, err := scanOSDriverDir(ctx, baseDir, parent)
+			if err != nil {
+				return OSDriverPackScan{}, err
+			}
+			if existingScan.INFCount == 0 {
+				return OSDriverPackScan{}, ErrOSDriverPackEmpty
+			}
+		}
+
+		// Pre-validate every destination path before moving any file.
+		type stagedMove struct {
+			src string
+			dst string
+		}
+		var moves []stagedMove
+		walkErr := filepath.WalkDir(stageDir, func(p string, d fs.DirEntry, wErr error) error {
+			if wErr != nil {
+				return wErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if p == stageDir {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return ErrOSDriverUnsafeArchive
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(stageDir, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if err := checkNoSymlinkSegments(baseDir, relSlash); err != nil {
+				return err
+			}
+			dst := filepath.Join(baseDir, rel)
+			if info, err := os.Lstat(dst); err == nil {
+				if info.Mode()&os.ModeSymlink != 0 {
+					return ErrOSDriverUnsafeArchive
+				}
+				if info.IsDir() {
+					return ErrOSDriverEntryExists
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			moves = append(moves, stagedMove{src: p, dst: dst})
+			return nil
+		})
+		if walkErr != nil {
+			return OSDriverPackScan{}, walkErr
+		}
+		for _, mv := range moves {
+			if err := os.MkdirAll(filepath.Dir(mv.dst), 0o775); err != nil {
+				return OSDriverPackScan{}, err
+			}
+			if err := os.Rename(mv.src, mv.dst); err != nil {
+				return OSDriverPackScan{}, fmt.Errorf("place driver file: %w", err)
+			}
+			m.applySingleFilePermissions(mv.dst)
+		}
+		return scanOSDriverDir(ctx, packDir, slug)
+	}
+
 	if stagedScan.INFCount == 0 {
 		return OSDriverPackScan{}, ErrOSDriverPackEmpty
 	}
@@ -902,8 +1058,20 @@ func (m *OSDriverManager) AddToPackMultipart(ctx context.Context, slug, subdir s
 	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
 		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
 	}
+	if parent != "" {
+		parentInfo, err := os.Lstat(baseDir)
+		if err != nil {
+			return OSDriverPackScan{}, err
+		}
+		if parentInfo.Mode()&os.ModeSymlink != 0 {
+			return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+		}
+		if !parentInfo.IsDir() {
+			return OSDriverPackScan{}, ErrOSDriverEntryNotDir
+		}
+	}
 
-	target := filepath.Join(packDir, subdir)
+	target := filepath.Join(baseDir, subdir)
 	var backup string
 	if info, err := os.Lstat(target); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {

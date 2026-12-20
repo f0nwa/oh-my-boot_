@@ -2112,7 +2112,8 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-contents-row.is-empty{border:1px dashed var(--line-strong)}
 .os-contents-new-folder-btn{margin-left:auto}
 .os-empty-folder{padding:24px 16px;text-align:center;border:1px dashed var(--line-strong);border-radius:8px;color:var(--muted)}
-.os-empty-folder p{margin:0 0 10px}
+.os-empty-folder p{margin:0 0 12px}
+.os-empty-folder-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
 .os-drop-pill{display:none;flex:none;align-items:center;padding:1px 6px;border-radius:4px;background:var(--accent);color:var(--on-accent);font-size:10.5px;font-weight:600;white-space:nowrap;margin-right:6px}
 .os-contents-row.is-drop-target .os-drop-pill{display:inline-flex}
 .os-move-notice{margin:0 0 10px}
@@ -2143,7 +2144,9 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-upload-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
 .user-dialog label.os-field-label{display:block;margin:0 0 5px;font-size:12.5px;font-weight:500;color:var(--text)}
 .user-dialog label.os-field-label .muted{font-weight:400}
-.os-upload-dialog input[type=text],.os-upload-dialog textarea{width:100%;max-width:none}
+.os-upload-dialog input[type=text],.os-upload-dialog select,.os-upload-dialog textarea{width:100%;max-width:none}
+.os-add-parent-wrap{margin-top:10px}
+.os-add-preview{margin-top:8px}
 .os-upload-dialog .hint{margin:4px 0 0}
 .os-dialog-sep{border:0;border-top:1px solid var(--line);margin:12px 0}
 @media (max-width:860px){.os-pack-props-grid,.os-contents-split{grid-template-columns:1fr}}

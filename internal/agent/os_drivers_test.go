@@ -231,7 +231,7 @@ func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
 	_ = zf.Close()
 	_ = mw.Close()
 
-	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
+	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
 	if err != nil {
 		t.Fatalf("AddToPackMultipart: %v", err)
 	}
@@ -807,5 +807,116 @@ func TestOSDriverManagerCreatePackFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "qemu", "storage-extra")); !os.IsNotExist(err) {
 		t.Fatalf("expected storage-extra to be removed")
+	}
+}
+
+func TestOSDriverManagerAddRawFilesAndNestedZIPIntoFolder(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	if _, err := mgr.CreateEmptyPack(ctx, "latitude"); err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+	if _, err := mgr.CreatePackFolder(ctx, "latitude", "storage-extra"); err != nil {
+		t.Fatalf("CreatePackFolder: %v", err)
+	}
+
+	makeRawFilesBody := func(files map[string]string) (*bytes.Buffer, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for name, content := range files {
+			fw, err := mw.CreateFormFile("files", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fw.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &buf, mw.Boundary()
+	}
+
+	// 1. Reject uploading only non-INF file into an empty folder.
+	buf, boundary := makeRawFilesBody(map[string]string{"readme.txt": "notes"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverPackEmpty) {
+		t.Fatalf("expected ErrOSDriverPackEmpty for non-INF into empty folder, got %v", err)
+	}
+
+	// 2. Upload multiple loose raw files directly into empty folder (no ZIP).
+	buf, boundary = makeRawFilesBody(map[string]string{
+		"iaStorVD.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"iaStorVD.sys": "sys-payload",
+		"iaStorVD.cat": "cat-payload",
+	})
+	scan, err := mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart raw files: %v", err)
+	}
+	if scan.INFCount != 1 || scan.FileCount != 3 {
+		t.Fatalf("unexpected scan after raw files: %+v", scan)
+	}
+	for _, name := range []string{"iaStorVD.inf", "iaStorVD.sys", "iaStorVD.cat"} {
+		if _, err := os.Stat(filepath.Join(root, "latitude", "storage-extra", name)); err != nil {
+			t.Fatalf("expected %s directly in storage-extra: %v", name, err)
+		}
+	}
+
+	// 3. Upload companion file (including a .zip that must NOT be unpacked in field="files" mode) into folder that already has an INF.
+	buf, boundary = makeRawFilesBody(map[string]string{
+		"extra.dll": "dll-bytes",
+		"keep.zip":  "not-unpacked",
+	})
+	scan, err = mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart companion files: %v", err)
+	}
+	if scan.INFCount != 1 || scan.FileCount != 5 {
+		t.Fatalf("expected existing files preserved + 2 added, got %+v", scan)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "latitude", "storage-extra", "keep.zip")); err != nil || string(got) != "not-unpacked" {
+		t.Fatalf("expected keep.zip stored verbatim, got %q (err=%v)", string(got), err)
+	}
+
+	// 4. Upload a ZIP into a nested subfolder inside storage-extra without wiping loose files.
+	zip1 := filepath.Join(t.TempDir(), "rst.zip")
+	if err := writeTestZIP(zip1, map[string]string{"rst/rst.inf": "[Version]\n", "rst/rst.sys": "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	var zbuf bytes.Buffer
+	zmw := multipart.NewWriter(&zbuf)
+	fw, _ := zmw.CreateFormFile("archive", "rst.zip")
+	data, _ := os.ReadFile(zip1)
+	_, _ = fw.Write(data)
+	_ = zmw.Close()
+	scan, err = mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "rst", multipart.NewReader(&zbuf, zmw.Boundary()))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart nested zip: %v", err)
+	}
+	if scan.INFCount != 2 || scan.FileCount != 7 {
+		t.Fatalf("expected nested zip added alongside existing files, got %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "latitude", "storage-extra", "iaStorVD.inf")); err != nil {
+		t.Fatalf("expected existing loose file to survive nested zip upload: %v", err)
+	}
+
+	// 5. Reject missing parent, traversal parent, and file parent.
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "missing", "", multipart.NewReader(buf, boundary)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for missing parent, got %v", err)
+	}
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "../escape", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+		t.Fatalf("expected ErrOSDriverUnsafeArchive for traversal parent, got %v", err)
+	}
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if err := os.WriteFile(filepath.Join(root, "latitude", "plain.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "plain.txt", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverEntryNotDir) {
+		t.Fatalf("expected ErrOSDriverEntryNotDir for file parent, got %v", err)
 	}
 }

@@ -155,7 +155,7 @@ func (a *uploadTestAgent) ImportOSDrivers(_ context.Context, slug, _ string, bod
 func (a *uploadTestAgent) InspectOSDriverPack(_ context.Context, slug string) (agent.OSDriverPackContents, error) {
 	return agent.OSDriverPackContents{Slug: slug}, nil
 }
-func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _ string, body io.Reader) (agent.OSDriverPackScan, error) {
+func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _, _ string, body io.Reader) (agent.OSDriverPackScan, error) {
 	a.osDriverCalls.Add(1)
 	n, err := io.Copy(io.Discard, body)
 	if err != nil {

@@ -2002,3 +2002,246 @@ setImmediate(() => {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestOSDriverPackUploadIntoFolderAndRawFilesUIAndJS(t *testing.T) {
+	// 1. Verify HTML template exposes parent select, raw files radio/input, and data attributes.
+	pack := OSDriverPack{ID: 7, Slug: "latitude-5440", Title: "Latitude 5440", Enabled: true, INFCount: 1, FileCount: 2, SizeBytes: 1024}
+	for _, tc := range []struct {
+		role string
+		want bool
+	}{
+		{role: "admin", want: true},
+		{role: "operator", want: true},
+		{role: "observer", want: false},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "os_driver_pack", pageData{
+			Info:         requestContext{User: User{ID: 1, Username: "u", Role: tc.role, Language: "ru"}, CSRF: "tok", Path: "/drivers/os/7"},
+			OSDriverPack: pack,
+		})
+		body := rec.Body.String()
+		for _, marker := range []string{
+			`id="os-add-parent"`,
+			`id="os-add-kind-files"`,
+			`id="os-add-raw-files"`,
+			`id="os-add-preview"`,
+		} {
+			if got := strings.Contains(body, marker); got != tc.want {
+				t.Errorf("role=%s: marker %s present=%v, want %v", tc.role, marker, got, tc.want)
+			}
+		}
+		for _, attr := range []string{`data-txt-upload-drivers=`, `data-txt-add-drivers=`} {
+			if !strings.Contains(body, attr) {
+				t.Errorf("role=%s: expected %s on #os-pack-contents-root", tc.role, attr)
+			}
+		}
+	}
+
+	// 2. Verify JS behavior in Node: empty folder button opens dialog pre-targeted to folder in raw files mode,
+	//    direct upload omits subdir and sends field="files", and stays on target folder after upload.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const attrs = Object.create(null);
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    open: false,
+    value: '',
+    textContent: '',
+    className: '',
+    placeholder: '',
+    files: [],
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: {
+      _s: new Set(),
+      add(...c) { c.forEach(x => this._s.add(x)); },
+      remove(...c) { c.forEach(x => this._s.delete(x)); },
+      toggle(c, f) { if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    appendChild(c) { children.push(c); return c; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function findAll(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) node.children.forEach(c => findAll(c, pred, out));
+  return out;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+reg('os-pack-contents-root', {
+  dataset: {
+    packId: '7', packSlug: 'latitude-5440', canRename: '1', canDelete: '1', canExport: '1', csrf: 'tok',
+    txtUploadDrivers: 'Загрузить драйверы', txtAddDrivers: 'Добавить драйверы…', txtEmptyFolder: 'пустая папка',
+    txtDeleteEmptyFolder: 'Удалить пустую папку', txtFiles: 'файлов'
+  }
+});
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+reg('os-contents-q');
+
+const addDialog = reg('os-driver-add-dialog');
+const addForm = reg('os-driver-add-form', {
+  dataset: {
+    packId: '7', packSlug: 'latitude-5440', csrf: 'tok',
+    txtRootTarget: 'Корень пакета', txtSubmitPack: 'Загрузить в пакет', txtSubmitFolder: 'Загрузить в папку',
+    txtSubdirPhDirect: 'необязательно', txtFilesDirectNote: 'direct', txtMoreFiles: 'ещё',
+    maxBytes: String(4 * 1024 * 1024 * 1024)
+  }
+});
+const addParent = reg('os-add-parent');
+const addZipRadio = reg('os-add-kind-zip', { checked: true });
+const addFolderRadio = reg('os-add-kind-folder', { checked: false });
+const addFilesRadio = reg('os-add-kind-files', { checked: false });
+reg('os-add-zip-wrap');
+reg('os-add-folder-wrap', { hidden: true });
+reg('os-add-files-wrap', { hidden: true });
+reg('os-add-zip-file');
+reg('os-add-folder-files');
+const addRawFiles = reg('os-add-raw-files');
+const addZipPreview = reg('os-add-zip-preview', { hidden: true });
+reg('os-add-subdir-wrap');
+const addSubdir = reg('os-add-subdir');
+const addSubdirOpt = reg('os-add-subdir-opt', { hidden: true });
+reg('os-add-subdir-hint');
+const addPreview = reg('os-add-preview', { hidden: true });
+reg('os-add-progress', { hidden: true });
+reg('os-add-bar');
+reg('os-add-status');
+reg('os-add-error', { hidden: true });
+const addSubmit = reg('os-add-submit', { disabled: true });
+const openAddBtn = reg('os-pack-open-add');
+
+class FakeFormData {
+  constructor() { this.entries = []; }
+  append(k, v, name) { this.entries.push([k, v, name]); }
+}
+const sentXHRs = [];
+class FakeXHR {
+  constructor() { this.upload = {}; this.headers = {}; }
+  open(method, url) { this.method = method; this.url = url; }
+  setRequestHeader(k, v) { this.headers[k] = v; }
+  send(fd) {
+    sentXHRs.push({ url: this.url, headers: this.headers, fd });
+    this.status = 200;
+    this.responseText = JSON.stringify({
+      ok: true,
+      contents: {
+        slug: 'latitude-5440', inf_count: 1, file_count: 2, size_bytes: 512,
+        entries: [
+          { name: 'storage-extra', kind: 'dir', inf_count: 1, file_count: 2, size_bytes: 512, infs: [{ path: 'storage-extra/iaStorVD.inf', size_bytes: 256 }] }
+        ]
+      }
+    });
+    if (this.onload) this.onload();
+  }
+}
+
+const fetchMock = () => Promise.resolve({
+  ok: true,
+  json: () => Promise.resolve({
+    slug: 'latitude-5440', inf_count: 0, file_count: 0, size_bytes: 0,
+    entries: [{ name: 'storage-extra', kind: 'dir', inf_count: 0, file_count: 0, size_bytes: 0, infs: [] }]
+  })
+});
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
+  console, setTimeout, clearTimeout, URLSearchParams, encodeURIComponent, Promise, Date, Math, String, Number, Object, Array, RegExp,
+  FormData: FakeFormData,
+  XMLHttpRequest: FakeXHR,
+  fetch: fetchMock,
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [] }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+});
+
+setImmediate(() => {
+  // Empty folder must render Upload drivers button and ☰ menu item "Добавить драйверы…".
+  const upBtns = findAll(detailEl, n => n.tagName === 'BUTTON' && n.textContent === 'Загрузить драйверы');
+  assert.strictEqual(upBtns.length, 1, 'empty folder must show Upload drivers button');
+  const menuItems = findAll(detailEl, n => n.tagName === 'BUTTON' && n.textContent === 'Добавить драйверы…');
+  assert.strictEqual(menuItems.length, 1, 'folder menu must include Add drivers… item');
+
+  // Click empty folder upload button -> dialog opens pre-selected to storage-extra in raw files mode.
+  upBtns[0].dispatch('click');
+  assert.strictEqual(addDialog.open, true, 'add dialog must open');
+  assert.strictEqual(addParent.value, 'storage-extra', 'parent select must preselect storage-extra');
+  assert.strictEqual(addFilesRadio.checked, true, 'opening from folder must default to raw files mode');
+  assert.strictEqual(addSubdirOpt.hidden, false, 'optional label must be visible for raw files inside folder');
+  assert.strictEqual(addSubmit.textContent, 'Загрузить в папку', 'submit label must say upload to folder');
+
+  // Select 2 loose raw files (without ZIP).
+  addRawFiles.files = [
+    { name: 'iaStorVD.inf', size: 128 },
+    { name: 'iaStorVD.sys', size: 256 },
+  ];
+  addRawFiles.dispatch('change');
+  assert.strictEqual(addSubdir.value, '', 'subdir must remain blank by default for raw files into folder');
+  assert.strictEqual(addSubmit.disabled, false, 'submit must enable for selected raw files');
+  assert.strictEqual(addZipPreview.hidden, false, 'file chips preview must be visible');
+  assert.strictEqual(addPreview.hidden, false, 'path preview must be visible');
+
+  addForm.dispatch('submit', { preventDefault() {} });
+  setImmediate(() => {
+    assert.strictEqual(sentXHRs.length, 1, 'should send 1 upload request');
+    assert.strictEqual(sentXHRs[0].url, '/drivers/os/7/items/add?parent=storage-extra', 'direct upload URL must pass parent and omit subdir');
+    assert.deepStrictEqual(sentXHRs[0].fd.entries.map(e => [e[0], e[2]]), [['files', 'iaStorVD.inf'], ['files', 'iaStorVD.sys']], 'must send raw files under field "files"');
+    assert.strictEqual(addDialog.open, false, 'dialog must close after upload');
+
+    // Opening from header resets back to pack root and ZIP mode.
+    openAddBtn.dispatch('click');
+    assert.strictEqual(addParent.value, '', 'header button must default to pack root');
+    assert.strictEqual(addZipRadio.checked, true, 'header button must default to ZIP mode');
+    process.exit(0);
+  });
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

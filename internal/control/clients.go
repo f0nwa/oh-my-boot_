@@ -1426,7 +1426,7 @@ type OSDriverAPI interface {
 	CreateOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackScan, error)
 	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	InspectOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackContents, error)
-	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	AddOSDriverEntries(ctx context.Context, slug, parent, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	CreateOSDriverFolder(ctx context.Context, slug, name string) (agent.OSDriverPackScan, error)
 	RenameOSDriverEntry(ctx context.Context, slug, oldName, newName string) (agent.OSDriverPackScan, error)
 	DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error)
@@ -1514,11 +1514,18 @@ func (c *AgentClient) InspectOSDriverPack(ctx context.Context, slug string) (age
 	return res, nil
 }
 
-func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
+func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, parent, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Hour}
-	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?subdir=" + url.QueryEscape(subdir)
+	q := url.Values{}
+	if parent = strings.TrimSpace(parent); parent != "" {
+		q.Set("parent", parent)
+	}
+	if subdir = strings.TrimSpace(subdir); subdir != "" {
+		q.Set("subdir", subdir)
+	}
+	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return agent.OSDriverPackScan{}, err

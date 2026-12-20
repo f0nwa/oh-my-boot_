@@ -46,10 +46,13 @@
     }
   }
 
-  function uploadSingleSubdir(packID, subdir, fd, csrf, onProgress, txtNet) {
+  function uploadSingleSubdir(packID, subdir, fd, csrf, onProgress, txtNet, parent) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      var url = '/drivers/os/' + encodeURIComponent(packID) + '/items/add?subdir=' + encodeURIComponent(subdir);
+      var qs = [];
+      if (parent) qs.push('parent=' + encodeURIComponent(parent));
+      if (subdir) qs.push('subdir=' + encodeURIComponent(subdir));
+      var url = '/drivers/os/' + encodeURIComponent(packID) + '/items/add' + (qs.length ? '?' + qs.join('&') : '');
       xhr.open('POST', url, true);
       if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
       xhr.upload.onprogress = function (e) {
@@ -84,7 +87,8 @@
     var chain = Promise.resolve();
     items.forEach(function (item, idx) {
       chain = chain.then(function () {
-        var prefix = total > 1 ? '(' + (idx + 1) + '/' + total + ') ' + item.subdir + ': ' : '';
+        var label = item.parent ? (item.subdir ? item.parent + '/' + item.subdir : item.parent) : item.subdir;
+        var prefix = total > 1 ? '(' + (idx + 1) + '/' + total + ') ' + label + ': ' : '';
         if (progressText) progressText.textContent = prefix + (txtUploading || 'Uploading...');
         return uploadSingleSubdir(packID, item.subdir, item.fd, csrf, function (pct) {
           var overall = Math.round(((idx + pct / 100) / total) * 100);
@@ -94,7 +98,7 @@
               ? prefix + (txtUploading || 'Uploading...') + ' ' + pct + '%'
               : prefix + (txtUnpacking || 'Unpacking...');
           }
-        }, txtNet).then(function (resp) {
+        }, txtNet, item.parent || '').then(function (resp) {
           lastResp = resp;
         });
       });
@@ -102,21 +106,70 @@
     return chain.then(function () { return lastResp; });
   }
 
-  function renderMultiZipPreview(previewEl, files) {
+  function renderMultiZipPreview(previewEl, files, parentPrefix) {
     if (!previewEl) return;
     if (!files || files.length < 2) {
       previewEl.hidden = true;
       previewEl.innerHTML = '';
       return;
     }
+    var pfx = parentPrefix ? parentPrefix + '/' : '';
     previewEl.innerHTML = '';
     for (var i = 0; i < files.length; i++) {
       var chip = document.createElement('span');
       chip.className = 'chip mono';
-      chip.textContent = files[i].name + ' → ' + (suggestSlugFromName(files[i].name) || 'drivers') + '/';
+      chip.textContent = files[i].name + ' → ' + pfx + (suggestSlugFromName(files[i].name) || 'drivers') + '/';
       previewEl.appendChild(chip);
     }
     previewEl.hidden = false;
+  }
+
+  function renderRawFilesPreview(previewEl, files, moreLabel) {
+    if (!previewEl) return;
+    if (!files || files.length === 0) {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      return;
+    }
+    previewEl.innerHTML = '';
+    var limit = 6;
+    var count = Math.min(files.length, limit);
+    for (var i = 0; i < count; i++) {
+      var chip = document.createElement('span');
+      chip.className = 'chip mono';
+      chip.textContent = files[i].name;
+      previewEl.appendChild(chip);
+    }
+    if (files.length > limit) {
+      var more = document.createElement('span');
+      more.className = 'chip';
+      more.textContent = '+' + (files.length - limit) + ' ' + (moreLabel || 'more');
+      previewEl.appendChild(more);
+    }
+    previewEl.hidden = false;
+  }
+
+  function suggestSlugFromRawFiles(files) {
+    if (!files || !files.length) return 'drivers';
+    for (var i = 0; i < files.length; i++) {
+      var nm = files[i].name || '';
+      if (/\.inf$/i.test(nm)) {
+        var infSlug = suggestSlugFromName(nm.replace(/\.inf$/i, ''));
+        if (infSlug) return infSlug;
+      }
+    }
+    return 'drivers';
+  }
+
+  function findOversizedRawFilesBytes(rawFilesInput, maxBytes) {
+    if (!maxBytes || maxBytes <= 0) return 0;
+    var files = rawFilesInput ? rawFilesInput.files : null;
+    if (!files || !files.length) return 0;
+    var total = 0;
+    for (var i = 0; i < files.length; i++) {
+      total += Number(files[i].size) || 0;
+    }
+    return total > maxBytes ? total : 0;
   }
 
   function findOversizedUploadBytes(isFolder, zipInput, folderInput, maxBytes) {
@@ -1536,11 +1589,12 @@
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
 
-      var canSelect = canDelete || canMove;
+        var canSelect = canDelete || canMove;
       var showSelect = canSelect && infs.length > 0;
+      var showAddHere = canRename && cur.kind === 'dir';
       var showRename = canRename && cur.kind === 'dir';
       var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
-      if (showSelect || showRename || showExport || canDelete) {
+      if (showSelect || showAddHere || showRename || showExport || canDelete) {
         var hActs = document.createElement('div');
         hActs.className = 'os-pack-actions';
         if (showSelect) {
@@ -1558,7 +1612,7 @@
           });
           hActs.appendChild(selToggleBtn);
         }
-        if (showRename || showExport || canDelete) {
+        if (showAddHere || showRename || showExport || canDelete) {
           var menuID = 'os-entry-menu';
           var menuBtn = document.createElement('button');
           menuBtn.type = 'button';
@@ -1578,6 +1632,17 @@
           pop.className = 'row-menu-popover';
           pop.setAttribute('popover', '');
 
+          if (showAddHere) {
+            var addItem = document.createElement('button');
+            addItem.type = 'button';
+            addItem.className = 'row-menu-item';
+            addItem.setAttribute('data-close-popover', '');
+            addItem.textContent = contentsRoot.dataset.txtAddDrivers || 'Add drivers…';
+            addItem.addEventListener('click', function () {
+              if (typeof openAddDialog === 'function') openAddDialog(cur.name);
+            });
+            pop.appendChild(addItem);
+          }
           if (showRename) {
             var renItem = document.createElement('button');
             renItem.type = 'button';
@@ -1599,7 +1664,7 @@
             pop.appendChild(dlLink);
           }
           if (canDelete) {
-            if (showRename || showExport) {
+            if (showAddHere || showRename || showExport) {
               var sep = document.createElement('hr');
               sep.className = 'row-menu-sep';
               pop.appendChild(sep);
@@ -1689,16 +1754,32 @@
           var emptyMsg = document.createElement('p');
           emptyMsg.textContent = contentsRoot.dataset.txtEmptyFolderHint || 'This folder is empty — drag drivers here from another folder or upload files.';
           emptyBox.appendChild(emptyMsg);
-          if (canDelete && confirmDeleteEntry !== cur.name) {
-            var delEmptyBtn = document.createElement('button');
-            delEmptyBtn.type = 'button';
-            delEmptyBtn.className = 'btn btn-sm btn-danger';
-            delEmptyBtn.textContent = contentsRoot.dataset.txtDeleteEmptyFolder || 'Delete empty folder';
-            delEmptyBtn.addEventListener('click', function () {
-              confirmDeleteEntry = cur.name;
-              renderContents();
-            });
-            emptyBox.appendChild(delEmptyBtn);
+          var hasEmptyActs = canRename || (canDelete && confirmDeleteEntry !== cur.name);
+          if (hasEmptyActs) {
+            var emptyActs = document.createElement('div');
+            emptyActs.className = 'os-empty-folder-actions';
+            if (canRename) {
+              var uploadEmptyBtn = document.createElement('button');
+              uploadEmptyBtn.type = 'button';
+              uploadEmptyBtn.className = 'btn btn-sm';
+              uploadEmptyBtn.textContent = contentsRoot.dataset.txtUploadDrivers || 'Upload drivers';
+              uploadEmptyBtn.addEventListener('click', function () {
+                if (typeof openAddDialog === 'function') openAddDialog(cur.name);
+              });
+              emptyActs.appendChild(uploadEmptyBtn);
+            }
+            if (canDelete && confirmDeleteEntry !== cur.name) {
+              var delEmptyBtn = document.createElement('button');
+              delEmptyBtn.type = 'button';
+              delEmptyBtn.className = 'btn btn-sm btn-danger';
+              delEmptyBtn.textContent = contentsRoot.dataset.txtDeleteEmptyFolder || 'Delete empty folder';
+              delEmptyBtn.addEventListener('click', function () {
+                confirmDeleteEntry = cur.name;
+                renderContents();
+              });
+              emptyActs.appendChild(delEmptyBtn);
+            }
+            emptyBox.appendChild(emptyActs);
           }
           detailEl.appendChild(emptyBox);
         } else {
@@ -2411,31 +2492,133 @@
       });
     }
 
-    // Add drivers into existing pack dialog (supports multi-ZIP or folder).
+    // Add drivers into existing pack dialog (supports multi-ZIP, folder, or loose raw files).
     var addDialog = document.getElementById('os-driver-add-dialog');
     var openAddBtn = document.getElementById('os-pack-open-add');
     var addForm = document.getElementById('os-driver-add-form');
+    var addParentSelect = document.getElementById('os-add-parent');
     var addZipRadio = document.getElementById('os-add-kind-zip');
     var addFolderRadio = document.getElementById('os-add-kind-folder');
+    var addFilesRadio = document.getElementById('os-add-kind-files');
     var addZipWrap = document.getElementById('os-add-zip-wrap');
     var addFolderWrap = document.getElementById('os-add-folder-wrap');
+    var addFilesWrap = document.getElementById('os-add-files-wrap');
     var addZipInput = document.getElementById('os-add-zip-file');
     var addFolderInput = document.getElementById('os-add-folder-files');
+    var addFilesInput = document.getElementById('os-add-raw-files');
     var addZipPreview = document.getElementById('os-add-zip-preview');
     var addSubdirWrap = document.getElementById('os-add-subdir-wrap');
     var addSubdirInput = document.getElementById('os-add-subdir');
+    var addSubdirOpt = document.getElementById('os-add-subdir-opt');
+    var addSubdirHint = document.getElementById('os-add-subdir-hint');
+    var addPreview = document.getElementById('os-add-preview');
     var addProgWrap = document.getElementById('os-add-progress');
     var addProgBar = document.getElementById('os-add-bar');
     var addProgStatus = document.getElementById('os-add-status');
     var addErrBox = document.getElementById('os-add-error');
     var addSubmitBtn = document.getElementById('os-add-submit');
+    var addSubdirManuallyEdited = false;
+
+    function currentAddKind() {
+      if (addFilesRadio && addFilesRadio.checked) return 'files';
+      if (addFolderRadio && addFolderRadio.checked) return 'folder';
+      return 'zip';
+    }
+
+    function currentAddParent() {
+      return addParentSelect ? (addParentSelect.value || '') : '';
+    }
+
+    function populateAddParentOptions(selectedParent) {
+      if (!addParentSelect) return;
+      addParentSelect.innerHTML = '';
+      var rootOpt = document.createElement('option');
+      rootOpt.value = '';
+      rootOpt.textContent = ((addForm && addForm.dataset.txtRootTarget) || 'Pack root') + ' (' + packSlug + '\\)';
+      addParentSelect.appendChild(rootOpt);
+      var dirs = (contentsState && contentsState.entries ? contentsState.entries : []).filter(function (e) {
+        return e.kind === 'dir';
+      });
+      dirs.forEach(function (d) {
+        var opt = document.createElement('option');
+        opt.value = d.name;
+        opt.textContent = d.name + '/';
+        addParentSelect.appendChild(opt);
+      });
+      var want = selectedParent || '';
+      var exists = !want || dirs.some(function (d) { return d.name === want; });
+      addParentSelect.value = exists ? want : '';
+    }
+
+    function updateAddPreviewAndHints() {
+      var kind = currentAddKind();
+      var parent = currentAddParent();
+      var subVal = addSubdirInput ? addSubdirInput.value.trim() : '';
+      var isMultiZip = kind === 'zip' && !!(addZipInput && addZipInput.files && addZipInput.files.length > 1);
+      var isDirectFiles = kind === 'files' && !!parent && !subVal;
+
+      if (addSubdirWrap) addSubdirWrap.hidden = isMultiZip;
+      if (addSubdirOpt) addSubdirOpt.hidden = !(kind === 'files' && !!parent);
+      if (addSubdirInput) {
+        addSubdirInput.placeholder = (kind === 'files' && !!parent)
+          ? ((addForm && addForm.dataset.txtSubdirPhDirect) || 'optional — otherwise directly into this folder')
+          : 'WLAN';
+      }
+      if (addSubmitBtn) {
+        addSubmitBtn.textContent = parent
+          ? ((addForm && addForm.dataset.txtSubmitFolder) || 'Upload to folder')
+          : ((addForm && addForm.dataset.txtSubmitPack) || 'Upload to pack');
+      }
+      if (addSubdirHint && addForm) {
+        if (isDirectFiles) {
+          addSubdirHint.textContent = addForm.dataset.txtFilesDirectNote || '';
+        } else if (isMultiZip && parent) {
+          addSubdirHint.textContent = addForm.dataset.txtMultiZipParent || '';
+        } else if (parent) {
+          addSubdirHint.textContent = addForm.dataset.txtSubdirHintParent || '';
+        } else {
+          addSubdirHint.textContent = addForm.dataset.txtSubdirHintRoot || '';
+        }
+      }
+      if (kind === 'zip') {
+        renderMultiZipPreview(addZipPreview, addZipInput ? addZipInput.files : null, parent);
+      } else if (kind === 'files') {
+        renderRawFilesPreview(addZipPreview, addFilesInput ? addFilesInput.files : null, addForm ? addForm.dataset.txtMoreFiles : '');
+      } else if (addZipPreview) {
+        addZipPreview.hidden = true;
+        addZipPreview.innerHTML = '';
+      }
+      if (addPreview) {
+        var prefix = 'Y:\\os-drivers\\' + packSlug + '\\' + (parent ? parent + '\\' : '');
+        if (isMultiZip) {
+          addPreview.hidden = true;
+          addPreview.textContent = '';
+        } else if (isDirectFiles) {
+          addPreview.hidden = false;
+          addPreview.textContent = '';
+          addPreview.appendChild(document.createTextNode(prefix));
+        } else if (subVal) {
+          addPreview.hidden = false;
+          addPreview.textContent = '';
+          addPreview.appendChild(document.createTextNode(prefix));
+          var strong = document.createElement('strong');
+          strong.textContent = subVal + '\\';
+          addPreview.appendChild(strong);
+        } else {
+          addPreview.hidden = true;
+          addPreview.textContent = '';
+        }
+      }
+    }
 
     function updateAddSubmitState() {
       if (!addSubmitBtn) return;
-      var isFolder = addFolderRadio && addFolderRadio.checked;
-      var input = isFolder ? addFolderInput : addZipInput;
+      var kind = currentAddKind();
+      var input = kind === 'files' ? addFilesInput : (kind === 'folder' ? addFolderInput : addZipInput);
       var maxBytes = addForm ? (Number(addForm.dataset.maxBytes) || 0) : 0;
-      var oversized = findOversizedUploadBytes(isFolder, addZipInput, addFolderInput, maxBytes);
+      var oversized = kind === 'files'
+        ? findOversizedRawFilesBytes(addFilesInput, maxBytes)
+        : findOversizedUploadBytes(kind === 'folder', addZipInput, addFolderInput, maxBytes);
       if (oversized > 0) {
         if (addErrBox) {
           addErrBox.textContent = formatTooLargeMessage(addForm ? addForm.dataset.errTooLarge : '', oversized);
@@ -2454,60 +2637,122 @@
     }
 
     function toggleAddKind() {
-      if (!addZipWrap || !addFolderWrap) return;
-      var isFolder = addFolderRadio && addFolderRadio.checked;
-      addZipWrap.hidden = isFolder;
-      addFolderWrap.hidden = !isFolder;
-      if (isFolder && addZipPreview) addZipPreview.hidden = true;
-      if (addSubdirWrap) addSubdirWrap.hidden = !isFolder && addZipInput && addZipInput.files && addZipInput.files.length > 1;
+      var kind = currentAddKind();
+      if (addZipWrap) addZipWrap.hidden = kind !== 'zip';
+      if (addFolderWrap) addFolderWrap.hidden = kind !== 'folder';
+      if (addFilesWrap) addFilesWrap.hidden = kind !== 'files';
+      if (kind === 'files' && currentAddParent() && !addSubdirManuallyEdited && addSubdirInput) {
+        addSubdirInput.value = '';
+      } else if (!addSubdirManuallyEdited && addSubdirInput) {
+        if (kind === 'zip' && addZipInput && addZipInput.files && addZipInput.files.length === 1) {
+          addSubdirInput.value = suggestSlugFromName(addZipInput.files[0].name);
+        } else if (kind === 'folder' && addFolderInput && addFolderInput.files && addFolderInput.files[0]) {
+          var rel = addFolderInput.files[0].webkitRelativePath || addFolderInput.files[0].name;
+          addSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
+        } else if (kind === 'files' && !currentAddParent() && addFilesInput && addFilesInput.files && addFilesInput.files.length > 0) {
+          addSubdirInput.value = suggestSlugFromRawFiles(addFilesInput.files);
+        }
+      }
+      updateAddPreviewAndHints();
       updateAddSubmitState();
+    }
+
+    function openAddDialog(targetParent) {
+      if (!addDialog) return;
+      if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
+      if (addProgWrap) addProgWrap.hidden = true;
+      if (addSubdirInput) addSubdirInput.value = '';
+      addSubdirManuallyEdited = false;
+      if (addZipPreview) { addZipPreview.hidden = true; addZipPreview.innerHTML = ''; }
+      if (addZipInput) addZipInput.value = '';
+      if (addFolderInput) addFolderInput.value = '';
+      if (addFilesInput) addFilesInput.value = '';
+      populateAddParentOptions(targetParent || '');
+      if (addZipRadio && addFolderRadio && addFilesRadio) {
+        if (targetParent) {
+          addZipRadio.checked = false;
+          addFolderRadio.checked = false;
+          addFilesRadio.checked = true;
+        } else {
+          addZipRadio.checked = true;
+          addFolderRadio.checked = false;
+          addFilesRadio.checked = false;
+        }
+      }
+      toggleAddKind();
+      addDialog.showModal();
     }
 
     if (addZipRadio) addZipRadio.addEventListener('change', toggleAddKind);
     if (addFolderRadio) addFolderRadio.addEventListener('change', toggleAddKind);
+    if (addFilesRadio) addFilesRadio.addEventListener('change', toggleAddKind);
+    if (addParentSelect) {
+      addParentSelect.addEventListener('change', function () {
+        if (currentAddKind() === 'files' && currentAddParent() && !addSubdirManuallyEdited && addSubdirInput) {
+          addSubdirInput.value = '';
+        } else if (currentAddKind() === 'files' && !currentAddParent() && !addSubdirManuallyEdited && addSubdirInput && addFilesInput && addFilesInput.files && addFilesInput.files.length > 0) {
+          addSubdirInput.value = suggestSlugFromRawFiles(addFilesInput.files);
+        }
+        updateAddPreviewAndHints();
+        updateAddSubmitState();
+      });
+    }
+    if (addSubdirInput) {
+      addSubdirInput.addEventListener('input', function () {
+        addSubdirManuallyEdited = addSubdirInput.value.trim() !== '';
+        updateAddPreviewAndHints();
+      });
+    }
 
     if (openAddBtn && addDialog) {
       openAddBtn.addEventListener('click', function () {
-        if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
-        if (addProgWrap) addProgWrap.hidden = true;
-        if (addSubdirInput) addSubdirInput.value = '';
-        if (addSubdirWrap) addSubdirWrap.hidden = false;
-        if (addZipPreview) { addZipPreview.hidden = true; addZipPreview.innerHTML = ''; }
-        if (addZipInput) addZipInput.value = '';
-        if (addFolderInput) addFolderInput.value = '';
-        updateAddSubmitState();
-        addDialog.showModal();
+        openAddDialog('');
       });
     }
 
     if (addZipInput) {
       addZipInput.addEventListener('change', function () {
         var files = addZipInput.files;
-        renderMultiZipPreview(addZipPreview, files);
-        if (addSubdirWrap) addSubdirWrap.hidden = !!(files && files.length > 1);
-        if (files && files.length === 1 && addSubdirInput) {
+        if (files && files.length === 1 && addSubdirInput && !addSubdirManuallyEdited) {
           addSubdirInput.value = suggestSlugFromName(files[0].name);
         }
+        updateAddPreviewAndHints();
         updateAddSubmitState();
       });
     }
     if (addFolderInput) {
       addFolderInput.addEventListener('change', function () {
-        if (addFolderInput.files && addFolderInput.files[0] && addSubdirInput) {
+        if (addFolderInput.files && addFolderInput.files[0] && addSubdirInput && !addSubdirManuallyEdited) {
           var rel = addFolderInput.files[0].webkitRelativePath || addFolderInput.files[0].name;
           addSubdirInput.value = suggestSlugFromName(rel.split('/')[0]);
         }
+        updateAddPreviewAndHints();
+        updateAddSubmitState();
+      });
+    }
+    if (addFilesInput) {
+      addFilesInput.addEventListener('change', function () {
+        var files = addFilesInput.files;
+        if (files && files.length > 0 && addSubdirInput && !addSubdirManuallyEdited && !currentAddParent()) {
+          addSubdirInput.value = suggestSlugFromRawFiles(files);
+        }
+        updateAddPreviewAndHints();
         updateAddSubmitState();
       });
     }
 
     if (addForm) {
+      updateAddPreviewAndHints();
       updateAddSubmitState();
       addForm.addEventListener('submit', function (ev) {
         ev.preventDefault();
         if (addErrBox) { addErrBox.hidden = true; addErrBox.textContent = ''; }
-        var isFolder = addFolderRadio && addFolderRadio.checked;
-        var addOversized = findOversizedUploadBytes(isFolder, addZipInput, addFolderInput, Number(addForm.dataset.maxBytes) || 0);
+        var kind = currentAddKind();
+        var parent = currentAddParent();
+        var maxBytes = Number(addForm.dataset.maxBytes) || 0;
+        var addOversized = kind === 'files'
+          ? findOversizedRawFilesBytes(addFilesInput, maxBytes)
+          : findOversizedUploadBytes(kind === 'folder', addZipInput, addFolderInput, maxBytes);
         if (addOversized > 0) {
           if (addErrBox) {
             addErrBox.textContent = formatTooLargeMessage(addForm.dataset.errTooLarge, addOversized);
@@ -2515,10 +2760,34 @@
           }
           return;
         }
-        var queue = buildQueueFromInputs(isFolder, addZipInput, addFolderInput, addSubdirInput ? addSubdirInput.value : '');
+        var queue = [];
+        if (kind === 'files') {
+          var rawFiles = addFilesInput ? addFilesInput.files : null;
+          if (!rawFiles || !rawFiles.length) {
+            if (addErrBox) {
+              addErrBox.textContent = addForm.dataset.errRawFiles || 'Select driver files';
+              addErrBox.hidden = false;
+            }
+            return;
+          }
+          var fdRaw = new FormData();
+          for (var ri = 0; ri < rawFiles.length; ri++) {
+            fdRaw.append('files', rawFiles[ri], rawFiles[ri].name);
+          }
+          var rawSub = addSubdirInput ? addSubdirInput.value.trim() : '';
+          if (!parent && !rawSub) {
+            rawSub = suggestSlugFromRawFiles(rawFiles);
+          }
+          queue.push({ parent: parent, subdir: rawSub, fd: fdRaw });
+        } else {
+          var built = buildQueueFromInputs(kind === 'folder', addZipInput, addFolderInput, addSubdirInput ? addSubdirInput.value : '');
+          built.forEach(function (it) {
+            queue.push({ parent: parent, subdir: it.subdir, fd: it.fd });
+          });
+        }
         if (queue.length === 0) {
           if (addErrBox) {
-            addErrBox.textContent = isFolder ? (addForm.dataset.errFiles || 'Choose folder') : (addForm.dataset.errZip || 'Choose ZIP archive');
+            addErrBox.textContent = kind === 'folder' ? (addForm.dataset.errFiles || 'Choose folder') : (addForm.dataset.errZip || 'Choose ZIP archive');
             addErrBox.hidden = false;
           }
           return;
@@ -2534,7 +2803,7 @@
           updateAddSubmitState();
           if (lastResp && lastResp.contents) {
             contentsState = lastResp.contents;
-            selectedEntryName = queue[queue.length - 1].subdir;
+            selectedEntryName = parent || queue[queue.length - 1].subdir;
             renderContents();
           } else {
             loadContents();

@@ -1016,22 +1016,36 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 			return
 		}
 		slug := strings.TrimSpace(r.PathValue("slug"))
+		parent := strings.TrimSpace(r.URL.Query().Get("parent"))
 		subdir := strings.TrimSpace(r.URL.Query().Get("subdir"))
-		if !ValidOSDriverSlug(slug) || !ValidOSDriverSlug(subdir) {
-			http.Error(w, "invalid OS driver pack or subfolder name", http.StatusBadRequest)
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
 			return
+		}
+		if parent == "" {
+			if !ValidOSDriverSlug(subdir) {
+				http.Error(w, "invalid OS driver pack or subfolder name", http.StatusBadRequest)
+				return
+			}
+		} else {
+			if !validOSDriverEntryName(parent) || (subdir != "" && !ValidOSDriverSlug(subdir)) {
+				http.Error(w, "invalid OS driver parent or subfolder name", http.StatusBadRequest)
+				return
+			}
 		}
 		mr, err := r.MultipartReader()
 		if err != nil {
 			http.Error(w, "invalid multipart upload", http.StatusBadRequest)
 			return
 		}
-		scan, err := manager.AddToPackMultipart(r.Context(), slug, subdir, mr)
+		scan, err := manager.AddToPackMultipart(r.Context(), slug, parent, subdir, mr)
 		if err != nil {
 			switch {
 			case errors.Is(err, os.ErrNotExist):
-				http.Error(w, "OS driver pack not found", http.StatusNotFound)
-			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverPackEmpty), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, "OS driver pack or parent folder not found", http.StatusNotFound)
+			case errors.Is(err, ErrOSDriverEntryExists):
+				http.Error(w, err.Error(), http.StatusConflict)
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverPackEmpty), errors.Is(err, ErrOSDriverUnsafeArchive), errors.Is(err, ErrOSDriverEntryNotDir):
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			case errors.Is(err, ErrOSDriverPackTooLarge):
 				http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)

@@ -714,13 +714,25 @@ func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
 		writeOSDriverImportError(w, http.StatusNotFound, "Пакет драйверов ОС не найден")
 		return
 	}
+	parent := strings.TrimSpace(r.URL.Query().Get("parent"))
 	subdir := sanitizeOSDriverSlugInput(r.URL.Query().Get("subdir"))
-	if !agent.ValidOSDriverSlug(subdir) {
-		writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя подпапки (допустимы латинские буквы, цифры, «-», «_», «.»)")
-		return
+	if parent == "" {
+		if !agent.ValidOSDriverSlug(subdir) {
+			writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя подпапки (допустимы латинские буквы, цифры, «-», «_», «.»)")
+			return
+		}
+	} else {
+		if len(parent) > 200 || parent == "." || parent == ".." || strings.HasPrefix(parent, ".") || strings.ContainsAny(parent, "/\\\x00") {
+			writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя родительской папки")
+			return
+		}
+		if subdir != "" && !agent.ValidOSDriverSlug(subdir) {
+			writeOSDriverImportError(w, http.StatusBadRequest, "Некорректное имя подпапки (допустимы латинские буквы, цифры, «-», «_», «.»)")
+			return
+		}
 	}
 
-	scan, err := api.AddOSDriverEntries(r.Context(), pack.Slug, subdir, r.Header.Get("Content-Type"), r.Body)
+	scan, err := api.AddOSDriverEntries(r.Context(), pack.Slug, parent, subdir, r.Header.Get("Content-Type"), r.Body)
 	if finish, ok := r.Context().Value(driverUploadFinishKey{}).(func(error)); ok && finish != nil {
 		finish(err)
 	}
@@ -749,7 +761,15 @@ func (s *Server) osDriverPackAddItems(w http.ResponseWriter, r *http.Request) {
 			log.Printf("oh my boot_: sync OS drivers policy after add_items: %v", err)
 		}
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.add_items", "ok", fmt.Sprintf("id=%d slug=%s subdir=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, subdir, updated.INFCount, updated.FileCount, updated.SizeBytes))
+	targetLabel := subdir
+	if parent != "" {
+		if subdir != "" {
+			targetLabel = parent + "/" + subdir
+		} else {
+			targetLabel = parent
+		}
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.add_items", "ok", fmt.Sprintf("id=%d slug=%s subdir=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, targetLabel, updated.INFCount, updated.FileCount, updated.SizeBytes))
 	s.InvalidateResourceAuthorsCache()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{

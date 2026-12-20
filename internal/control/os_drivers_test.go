@@ -1311,3 +1311,196 @@ func TestOSDriverCommonOnlyAllowedOnCreate(t *testing.T) {
 		t.Fatalf("expected 200 and IsCommon=true for brand-new pack, got %d pack=%+v body=%s", rec4.Code, st.pack, rec4.Body.String())
 	}
 }
+
+func TestOSDriverINFMoveUIAndScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const classSet = new Set();
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    type: '',
+    className: '',
+    draggable: false,
+    hidden: false,
+    disabled: false,
+    checked: false,
+    indeterminate: false,
+    value: '',
+    textContent: '',
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: {
+      toggle(c, f) { if (f === undefined ? !classSet.has(c) : f) classSet.add(c); else classSet.delete(c); },
+      add(c) { classSet.add(c); },
+      remove(c) { classSet.delete(c); },
+      contains(c) { return classSet.has(c); }
+    },
+    setAttribute() {},
+    appendChild(child) { children.push(child); return child; },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {}, stopPropagation() {} })); },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function findAll(node, pred, out) {
+  out = out || [];
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) findAll(c, pred, out);
+  }
+  return out;
+}
+
+function collectText(node) {
+  if (!node) return '';
+  let out = node.textContent || '';
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) out += ' ' + collectText(c);
+  }
+  return out;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+reg('os-pack-contents-root', {
+  dataset: {
+    packId: '5', packSlug: 'qemu', canRename: '1', canDelete: '0', csrf: 'tok123',
+    txtFiles: 'файлов', txtFolders: 'папок', txtNoInf: 'NO_INF',
+    txtDropHere: '→ сюда', txtDragHint: 'перетащите за ⋮⋮ на папку слева',
+    txtSelected: 'Выбрано:', txtClearSel: 'Снять выбор',
+    txtMoved: 'Перенесено', txtMoveErr: 'Не удалось перенести драйверы'
+  },
+  querySelector() { return null; }
+});
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+const listEl = reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+reg('os-contents-q');
+
+const initial = {
+  slug: 'qemu', inf_count: 3, file_count: 9, size_bytes: 3072,
+  entries: [
+    {
+      name: 'src', kind: 'dir', inf_count: 3, file_count: 9, size_bytes: 3072,
+      infs: [
+        { path: 'src/Balloon/balloon.inf', size_bytes: 512, delete_kind: 'dir', delete_target: 'src/Balloon' },
+        { path: 'src/viostor/viostor.inf', size_bytes: 512, delete_kind: 'dir', delete_target: 'src/viostor' },
+        { path: 'src/NDIS68/net1.inf', size_bytes: 512, delete_kind: 'file', delete_target: 'src/NDIS68/net1.inf' }
+      ]
+    },
+    { name: 'dst', kind: 'dir', inf_count: 0, file_count: 0, size_bytes: 0, infs: [] }
+  ]
+};
+const afterMove = {
+  slug: 'qemu', inf_count: 3, file_count: 9, size_bytes: 3072,
+  entries: [
+    {
+      name: 'src', kind: 'dir', inf_count: 1, file_count: 3, size_bytes: 1024,
+      infs: [
+        { path: 'src/NDIS68/net1.inf', size_bytes: 512, delete_kind: 'file', delete_target: 'src/NDIS68/net1.inf' }
+      ]
+    },
+    {
+      name: 'dst', kind: 'dir', inf_count: 2, file_count: 6, size_bytes: 2048,
+      infs: [
+        { path: 'dst/Balloon/balloon.inf', size_bytes: 512, delete_kind: 'dir', delete_target: 'dst/Balloon' },
+        { path: 'dst/viostor/viostor.inf', size_bytes: 512, delete_kind: 'dir', delete_target: 'dst/viostor' }
+      ]
+    }
+  ]
+};
+
+const fetches = [];
+const sandbox = {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+  fetch: (url, opts) => {
+    fetches.push({ url, opts });
+    if (url.endsWith('/contents')) return Promise.resolve({ ok: true, json: () => Promise.resolve(initial) });
+    if (url.endsWith('/infs/move')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, moved: ['src/Balloon -> dst/Balloon', 'src/viostor -> dst/viostor'], contents: afterMove }) });
+    return Promise.reject(new Error('unexpected url: ' + url));
+  },
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
+
+setImmediate(() => {
+  // Operator gets drag handles & checkboxes, but NO delete buttons.
+  assert.strictEqual(findAll(detailEl, n => n.className === 'os-inf-del-btn').length, 0, 'operator must not see delete buttons');
+  const handles = findAll(detailEl, n => n.className && n.className.includes('os-inf-drag-handle'));
+  assert.strictEqual(handles.length, 3, 'expected 3 drag handles');
+  assert(!handles[0].className.includes('is-disabled'), 'Balloon must be draggable');
+  assert(handles[2].className.includes('is-disabled'), 'shared NDIS68/net1.inf must have disabled handle');
+
+  // Check both movable rows and drag the first one onto dst folder.
+  let cbs = findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
+  cbs[1].checked = true; cbs[1].dispatch('change');
+  cbs = findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
+  cbs[2].checked = true; cbs[2].dispatch('change');
+
+  const bulkBars = findAll(detailEl, n => n.className === 'os-inf-bulk-bar');
+  assert.strictEqual(bulkBars.length, 1);
+  assert(collectText(bulkBars[0]).includes('перетащите за ⋮⋮ на папку слева'));
+
+  const draggableRows = findAll(detailEl, n => n.tagName === 'TR' && n.draggable === true);
+  assert.strictEqual(draggableRows.length, 2, 'expected 2 draggable rows');
+  draggableRows[0].dispatch('dragstart', { dataTransfer: { effectAllowed: '', setData() {} } });
+
+  const dstRows = findAll(listEl, n => n.className && n.className.includes('os-contents-row'));
+  assert.strictEqual(dstRows.length, 2);
+  dstRows[1].dispatch('dragover', { preventDefault() {}, dataTransfer: { dropEffect: '' } });
+  assert(dstRows[1].classList.contains('is-drop-target'), 'target folder must highlight on dragover');
+  dstRows[1].dispatch('drop', { preventDefault() {} });
+
+  setImmediate(() => {
+    const moveReq = fetches.find(f => f.url === '/drivers/os/5/infs/move');
+    assert(moveReq, 'expected POST /drivers/os/5/infs/move');
+    assert(moveReq.opts.body.includes('target_dir=dst'));
+    assert(moveReq.opts.body.includes('Balloon%2Fballoon.inf'));
+    assert(moveReq.opts.body.includes('viostor%2Fviostor.inf'));
+    const txt = collectText(detailEl);
+    assert(txt.includes('Перенесено (2) → dst/'), 'expected move success notice, got: ' + txt);
+    assert(!txt.includes('balloon.inf'), 'moved balloon.inf must leave src');
+    assert(txt.includes('net1.inf'), 'shared net1.inf must remain in src');
+  });
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

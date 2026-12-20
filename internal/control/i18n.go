@@ -4313,4 +4313,13 @@ var englishMessages = map[string]string{
 	"Последние машины":                                      "Recent machines",
 	"Последние применения":                                  "Recent applications",
 	"Назначен":                                              "Assigned",
+	"→ сюда":                                                "→ here",
+	"Перетащить в другую папку":                             "Drag to another folder",
+	"В этой папке несколько INF — нельзя перенести один драйвер отдельно": "This folder contains multiple INFs; a single driver cannot be moved separately",
+	"Не указана целевая папка":                              "Target folder is required",
+	"Не указаны драйверы для переноса":                      "No drivers specified to move",
+	"В целевой папке уже есть подпапка с таким именем":      "A subfolder with this name already exists in the target folder",
+	"Перенесено":                                            "Moved",
+	"Не удалось перенести драйверы":                         "Failed to move drivers",
+	"перетащите за ⋮⋮ на папку слева":                       "drag via ⋮⋮ to a folder on the left",
 }

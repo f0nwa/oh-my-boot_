@@ -173,6 +173,9 @@ func (a *uploadTestAgent) DeleteOSDriverEntries(context.Context, string, []strin
 func (a *uploadTestAgent) DeleteOSDriverINFs(context.Context, string, []string) (agent.OSDriverINFDeleteResult, error) {
 	return agent.OSDriverINFDeleteResult{}, nil
 }
+func (a *uploadTestAgent) MoveOSDriverINFs(context.Context, string, []string, string) (agent.OSDriverINFMoveResult, error) {
+	return agent.OSDriverINFMoveResult{}, nil
+}
 func (a *uploadTestAgent) DeleteOSDriverPack(context.Context, string) error { return nil }
 func (a *uploadTestAgent) ExportOSDrivers(context.Context, []agent.OSDriverExportItem) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil

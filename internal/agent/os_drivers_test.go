@@ -691,3 +691,68 @@ func TestOSDriverManagerDeletePackINFsAndMetadata(t *testing.T) {
 		t.Fatalf("expected top-level virtio dir to survive: %v", err)
 	}
 }
+
+func TestOSDriverManagerMovePackINFs(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("qemu/src/Balloon/balloon.inf", "[Version]\n")
+	writeFile("qemu/src/Balloon/balloon.sys", "SYS1")
+	writeFile("qemu/src/viostor/viostor.inf", "[Version]\n")
+	writeFile("qemu/src/viostor/viostor.cat", "CAT1")
+	writeFile("qemu/src/NDIS68/net1.inf", "[Version]\n")
+	writeFile("qemu/src/NDIS68/net2.inf", "[Version]\n")
+	writeFile("qemu/src/root.inf", "[Version]\n")
+	writeFile("qemu/dst/existing/other.inf", "[Version]\n")
+	writeFile("qemu/dst/balloon/dup.inf", "[Version]\n")
+
+	// Reject case-insensitive conflict in target dir (Balloon vs balloon).
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf", "src/Balloon/balloon.inf"}, "dst"); !errors.Is(err, ErrOSDriverEntryExists) {
+		t.Fatalf("expected ErrOSDriverEntryExists for conflict, got %v", err)
+	}
+	// Atomicity: viostor must still be in src/ because the whole batch failed validation.
+	if _, err := os.Stat(filepath.Join(root, "qemu", "src", "viostor", "viostor.inf")); err != nil {
+		t.Fatalf("expected viostor to remain in src after rejected batch: %v", err)
+	}
+
+	// Reject shared-folder INF and root INF.
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/NDIS68/net1.inf"}, "dst"); !errors.Is(err, ErrOSDriverINFNotMovable) {
+		t.Fatalf("expected ErrOSDriverINFNotMovable for shared dir INF, got %v", err)
+	}
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/root.inf"}, "dst"); !errors.Is(err, ErrOSDriverINFNotMovable) {
+		t.Fatalf("expected ErrOSDriverINFNotMovable for root INF, got %v", err)
+	}
+	// Reject moving into the same top-level folder.
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf"}, "src"); !errors.Is(err, ErrInvalidOSDriverSlug) {
+		t.Fatalf("expected ErrInvalidOSDriverSlug for same-folder move, got %v", err)
+	}
+
+	// Valid move of viostor/ into dst/.
+	scan, moved, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf"}, "dst")
+	if err != nil {
+		t.Fatalf("MovePackINFs valid: %v", err)
+	}
+	if len(moved) != 1 || moved[0] != "src/viostor -> dst/viostor" {
+		t.Fatalf("unexpected moved: %v", moved)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "dst", "viostor", "viostor.cat")); err != nil {
+		t.Fatalf("expected sibling viostor.cat to move with folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "src", "viostor")); !os.IsNotExist(err) {
+		t.Fatalf("expected src/viostor to be gone")
+	}
+	if scan.INFCount != 7 {
+		t.Fatalf("expected INF count unchanged (7), got %+v", scan)
+	}
+}

@@ -843,6 +843,59 @@
     var selectedINFPaths = Object.create(null);
     var pendingDeleteINFs = [];
     var deletingINFs = false;
+    var canMove = canRename;
+    var draggingINFPaths = [];
+    var movingINFs = false;
+    var moveNotice = null; // { kind: 'ok'|'error', text: string }
+
+    function moveINFsToDir(paths, targetDir) {
+      if (!canMove || movingINFs || !paths || !paths.length || !targetDir) return;
+      movingINFs = true;
+      moveNotice = null;
+      var body = new URLSearchParams();
+      body.set('csrf', csrfToken);
+      body.set('target_dir', targetDir);
+      paths.forEach(function (p) { body.append('path', p); });
+
+      fetch('/drivers/os/' + encodeURIComponent(packID) + '/infs/move', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: body.toString()
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            if (!resp.ok || !data || !data.ok) {
+              throw new Error((data && data.error) || ('HTTP ' + resp.status));
+            }
+            return data;
+          });
+        })
+        .then(function (data) {
+          movingINFs = false;
+          selectedINFPaths = Object.create(null);
+          draggingINFPaths = [];
+          var count = (data.moved && data.moved.length) ? data.moved.length : paths.length;
+          moveNotice = {
+            kind: 'ok',
+            text: (contentsRoot.dataset.txtMoved || 'Moved') + ' (' + count + ') → ' + targetDir + '/'
+          };
+          if (data.contents) {
+            contentsState = data.contents;
+            renderContents();
+          } else {
+            loadContents();
+          }
+        })
+        .catch(function (err) {
+          movingINFs = false;
+          draggingINFPaths = [];
+          moveNotice = {
+            kind: 'error',
+            text: err.message || (contentsRoot.dataset.txtMoveErr || 'Failed to move drivers')
+          };
+          renderContents();
+        });
+    }
 
     var infDelDialog = document.getElementById('os-driver-inf-delete-dialog');
     var infDelTitle = document.getElementById('os-inf-del-title');
@@ -1327,12 +1380,38 @@
         btn.addEventListener('click', function () {
           if (selectedEntryName !== entry.name) {
             selectedINFPaths = Object.create(null);
+            moveNotice = null;
           }
           selectedEntryName = entry.name;
           confirmDeleteEntry = null;
           renderContents();
         });
         row.appendChild(btn);
+
+        if (isDir && canMove && entry.name !== selectedEntryName) {
+          var dropPill = document.createElement('span');
+          dropPill.className = 'os-drop-pill';
+          dropPill.textContent = contentsRoot.dataset.txtDropHere || '→ here';
+          row.appendChild(dropPill);
+
+          row.addEventListener('dragover', function (ev) {
+            if (!draggingINFPaths.length) return;
+            ev.preventDefault();
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+            row.classList.add('is-drop-target');
+          });
+          row.addEventListener('dragleave', function () {
+            row.classList.remove('is-drop-target');
+          });
+          row.addEventListener('drop', function (ev) {
+            ev.preventDefault();
+            row.classList.remove('is-drop-target');
+            if (!draggingINFPaths.length) return;
+            var toMove = draggingINFPaths.slice();
+            draggingINFPaths = [];
+            moveINFsToDir(toMove, entry.name);
+          });
+        }
 
         if (isDir && canToggle) {
           var swLbl = document.createElement('label');
@@ -1510,6 +1589,14 @@
         detailEl.appendChild(bar);
       }
 
+      if (moveNotice && moveNotice.text) {
+        var mvBox = document.createElement('div');
+        mvBox.className = 'notice os-move-notice' + (moveNotice.kind === 'error' ? ' error' : '');
+        mvBox.setAttribute('role', moveNotice.kind === 'error' ? 'alert' : 'status');
+        mvBox.textContent = moveNotice.text;
+        detailEl.appendChild(mvBox);
+      }
+
       if (infs.length === 0) {
         var noInf = document.createElement('p');
         noInf.className = 'muted';
@@ -1524,12 +1611,18 @@
           if (curPathSet[p]) selectedList.push(curPathSet[p]);
           else delete selectedINFPaths[p];
         });
+        var canSelect = canDelete || canMove;
+        var hasOtherDirs = canMove && cur.kind === 'dir' && entries.some(function (e) { return e.kind === 'dir' && e.name !== cur.name; });
 
-        if (canDelete && selectedList.length > 0) {
+        if (canSelect && selectedList.length > 0) {
           var bulkBar = document.createElement('div');
           bulkBar.className = 'os-inf-bulk-bar';
           var bulkInfo = document.createElement('span');
-          bulkInfo.textContent = (contentsRoot.dataset.txtSelected || 'Selected:') + ' ' + selectedList.length;
+          var bulkText = (contentsRoot.dataset.txtSelected || 'Selected:') + ' ' + selectedList.length;
+          if (hasOtherDirs && selectedList.some(function (it) { return it.delete_kind === 'dir'; })) {
+            bulkText += ' · ' + (contentsRoot.dataset.txtDragHint || 'drag via ⋮⋮ to a folder on the left');
+          }
+          bulkInfo.textContent = bulkText;
           var bulkActs = document.createElement('div');
           bulkActs.className = 'os-inf-bulk-actions';
           var clearSelBtn = document.createElement('button');
@@ -1540,15 +1633,17 @@
             selectedINFPaths = Object.create(null);
             renderContents();
           });
-          var delSelBtn = document.createElement('button');
-          delSelBtn.type = 'button';
-          delSelBtn.className = 'btn btn-sm btn-danger';
-          delSelBtn.textContent = (contentsRoot.dataset.txtDelSelected || 'Delete selected') + ' (' + selectedList.length + ')';
-          delSelBtn.addEventListener('click', function () {
-            openINFDeleteDialog(selectedList);
-          });
           bulkActs.appendChild(clearSelBtn);
-          bulkActs.appendChild(delSelBtn);
+          if (canDelete) {
+            var delSelBtn = document.createElement('button');
+            delSelBtn.type = 'button';
+            delSelBtn.className = 'btn btn-sm btn-danger';
+            delSelBtn.textContent = (contentsRoot.dataset.txtDelSelected || 'Delete selected') + ' (' + selectedList.length + ')';
+            delSelBtn.addEventListener('click', function () {
+              openINFDeleteDialog(selectedList);
+            });
+            bulkActs.appendChild(delSelBtn);
+          }
           bulkBar.appendChild(bulkInfo);
           bulkBar.appendChild(bulkActs);
           detailEl.appendChild(bulkBar);
@@ -1558,7 +1653,12 @@
         tbl.className = 'os-inf-table';
         var thead = document.createElement('thead');
         var htr = document.createElement('tr');
-        if (canDelete) {
+        if (canMove) {
+          var thHandle = document.createElement('th');
+          thHandle.className = 'col-handle';
+          htr.appendChild(thHandle);
+        }
+        if (canSelect) {
           var thChk = document.createElement('th');
           thChk.className = 'col-check';
           var allChk = document.createElement('input');
@@ -1609,12 +1709,48 @@
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
           var infDup = dupInfo.infDups[cur.name + '|' + inf.path];
-          var isSelected = canDelete && !!selectedINFPaths[inf.path];
+          var isSelected = canSelect && !!selectedINFPaths[inf.path];
+          var isMovable = canMove && cur.kind === 'dir' && inf.delete_kind === 'dir';
           var rowClasses = [];
           if (infDup) rowClasses.push('is-dup-row');
           if (isSelected) rowClasses.push('is-selected-row');
           if (rowClasses.length) tr.className = rowClasses.join(' ');
-          if (canDelete) {
+          if (isMovable) {
+            tr.draggable = true;
+            tr.addEventListener('dragstart', function (ev) {
+              if (selectedINFPaths[inf.path]) {
+                draggingINFPaths = selectedList.filter(function (it) { return it.delete_kind === 'dir'; }).map(function (it) { return it.path; });
+              } else {
+                draggingINFPaths = [inf.path];
+              }
+              if (ev.dataTransfer) {
+                ev.dataTransfer.effectAllowed = 'move';
+                ev.dataTransfer.setData('text/plain', draggingINFPaths.join('\n'));
+              }
+              tr.classList.add('is-dragging');
+            });
+            tr.addEventListener('dragend', function () {
+              tr.classList.remove('is-dragging');
+              draggingINFPaths = [];
+              listEl.querySelectorAll('.is-drop-target').forEach(function (el) {
+                el.classList.remove('is-drop-target');
+              });
+            });
+          }
+          if (canMove) {
+            var tdH = document.createElement('td');
+            tdH.className = 'col-handle';
+            var hSpan = document.createElement('span');
+            hSpan.className = 'os-inf-drag-handle' + (isMovable ? '' : ' is-disabled');
+            hSpan.textContent = '⋮⋮';
+            hSpan.title = isMovable
+              ? (contentsRoot.dataset.txtDragTitle || 'Drag to another folder')
+              : (contentsRoot.dataset.txtDragShared || 'This folder contains multiple INFs; a single driver cannot be moved separately');
+            hSpan.setAttribute('aria-hidden', 'true');
+            tdH.appendChild(hSpan);
+            tr.appendChild(tdH);
+          }
+          if (canSelect) {
             var tdChk = document.createElement('td');
             tdChk.className = 'col-check';
             var rowChk = document.createElement('input');

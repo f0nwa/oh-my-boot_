@@ -884,6 +884,83 @@ func (s *Server) osDriverPackDeleteINFs(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (s *Server) osDriverPackMoveINFs(w http.ResponseWriter, r *http.Request) {
+	info := requestInfo(r)
+	lang := normalizeLanguage(info.User.Language)
+	tr := func(ru, en string) string {
+		if lang == "en" {
+			return en
+		}
+		return ru
+	}
+	api := s.osDriverAPI()
+	osStore := s.osDriverStore()
+	if api == nil || osStore == nil {
+		writeOSDriverImportError(w, http.StatusServiceUnavailable, tr("Хранилище драйверов ОС недоступно", "OS driver storage is unavailable"))
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Некорректный идентификатор пакета", "Invalid pack identifier"))
+		return
+	}
+	pack, err := osStore.OSDriverPack(r.Context(), id)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusNotFound, tr("Пакет драйверов ОС не найден", "OS driver pack not found"))
+		return
+	}
+	targetDir := strings.TrimSpace(r.FormValue("target_dir"))
+	if targetDir == "" {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Не указана целевая папка", "Target folder is required"))
+		return
+	}
+	rawPaths := r.Form["path"]
+	paths := make([]string, 0, len(rawPaths))
+	for _, p := range rawPaths {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		writeOSDriverImportError(w, http.StatusBadRequest, tr("Не указаны драйверы для переноса", "No drivers specified to move"))
+		return
+	}
+	res, err := api.MoveOSDriverINFs(r.Context(), pack.Slug, paths, targetDir)
+	if err != nil {
+		status := http.StatusBadRequest
+		msg := err.Error()
+		if strings.Contains(msg, agent.ErrOSDriverEntryExists.Error()) {
+			status = http.StatusConflict
+			msg = tr("В целевой папке уже есть подпапка с таким именем", "A subfolder with this name already exists in the target folder")
+		} else if strings.Contains(msg, agent.ErrOSDriverINFNotMovable.Error()) {
+			msg = tr("В этой папке несколько INF — нельзя перенести один драйвер отдельно", "This folder contains multiple INFs; a single driver cannot be moved separately")
+		}
+		writeOSDriverImportError(w, status, msg)
+		return
+	}
+	updated, err := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, res.Scan)
+	if err != nil {
+		writeOSDriverImportError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(updated.DisabledEntries) > 0 {
+		if err := s.SyncOSDriversPolicy(r.Context()); err != nil {
+			log.Printf("oh my boot_: sync OS drivers policy after move_infs: %v", err)
+		}
+	}
+	contents, _ := api.InspectOSDriverPack(r.Context(), pack.Slug)
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.move_infs", "ok", fmt.Sprintf("id=%d slug=%s target=%s moved=%s", pack.ID, pack.Slug, targetDir, strings.Join(res.Moved, ",")))
+	s.InvalidateResourceAuthorsCache()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"pack":     updated,
+		"moved":    res.Moved,
+		"contents": decorateOSDriverContents(updated, contents),
+	})
+}
+
 func (s *Server) osDriverPackRenameItem(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	lang := normalizeLanguage(info.User.Language)

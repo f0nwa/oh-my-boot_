@@ -340,6 +340,13 @@ func TestResourceAuthorsTracksOSDriverPackEdits(t *testing.T) {
 	if got := a.OSDriverPackEdited[5]; got.Actor != "sidorov" || !got.At.Equal(t6) {
 		t.Fatalf("after create_folder: got %+v, want sidorov @ %v", got, t6)
 	}
+	t7 := t6.Add(time.Minute)
+	applyResourceAuthorEvent(&a, "os_drivers.toggle_batch", "ids=5,8 slugs=Dell_5440,HP_840 enabled=false count=2", "volkov", t7)
+	for _, id := range []int64{5, 8} {
+		if got := a.OSDriverPackEdited[id]; got.Actor != "volkov" || !got.At.Equal(t7) {
+			t.Fatalf("after toggle_batch id=%d: got %+v, want volkov @ %v", id, got, t7)
+		}
+	}
 }
 
 func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {

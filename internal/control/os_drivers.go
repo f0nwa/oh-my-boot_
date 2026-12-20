@@ -1240,7 +1240,23 @@ func (s *Server) osDriversToggleBatch(w http.ResponseWriter, r *http.Request) {
 	for i, id := range ids {
 		idStrs[i] = strconv.FormatInt(id, 10)
 	}
-	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.toggle_batch", "ok", fmt.Sprintf("ids=%s enabled=%v count=%d", strings.Join(idStrs, ","), enabled, updatedCount))
+	slugs := make([]string, 0, len(ids))
+	if packs, listErr := osStore.ListOSDriverPacks(r.Context()); listErr == nil {
+		byID := make(map[int64]string, len(packs))
+		for _, p := range packs {
+			byID[p.ID] = p.Slug
+		}
+		for _, id := range ids {
+			if slug := byID[id]; slug != "" {
+				slugs = append(slugs, slug)
+			}
+		}
+	}
+	detail := fmt.Sprintf("ids=%s enabled=%v count=%d", strings.Join(idStrs, ","), enabled, updatedCount)
+	if len(slugs) > 0 {
+		detail = fmt.Sprintf("ids=%s slugs=%s enabled=%v count=%d", strings.Join(idStrs, ","), strings.Join(slugs, ","), enabled, updatedCount)
+	}
+	_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.toggle_batch", "ok", detail)
 	s.InvalidateResourceAuthorsCache()
 	var msg string
 	if enabled {

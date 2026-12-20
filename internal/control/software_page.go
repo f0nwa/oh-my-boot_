@@ -730,6 +730,7 @@ func (s *Server) softwareRescanOne(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = swStore.UpdateSoftwarePackageFiles(r.Context(), pkg.ID, convertAgentSoftwareFiles(scan.Files), scan.TotalBytes, info.User.Username)
 	_ = s.SyncSoftwarePolicy(r.Context())
+	_ = s.Store.Audit(r.Context(), info.User.ID, "software.rescan", "ok", fmt.Sprintf("slug=%s files=%d bytes=%d", pkg.Slug, len(scan.Files), scan.TotalBytes))
 	http.Redirect(w, r, fmt.Sprintf("/software/%d?msg=%s", id, url.QueryEscape("Список файлов обновлён с диска.")), http.StatusSeeOther)
 }
 

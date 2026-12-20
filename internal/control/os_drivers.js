@@ -863,6 +863,7 @@
 
     var contentsState = null;
     var selectedEntryName = null;
+    var highlightINFTarget = null;
     var confirmDeleteEntry = null;
     var deletingEntry = false;
     var togglingPack = false;
@@ -1196,6 +1197,20 @@
       }
     }
 
+    function findDuplicateINFPath(sourceInf, kind, targetEntry) {
+      if (!sourceInf || !targetEntry || !targetEntry.infs || !targetEntry.infs.length) return null;
+      if (kind === 'exact' && sourceInf.sha256) {
+        var bySha = targetEntry.infs.find(function (other) { return other.sha256 === sourceInf.sha256; });
+        if (bySha) return bySha.path;
+      }
+      var srcHw = {};
+      (sourceInf.hardware_ids || []).forEach(function (id) { srcHw[id.toUpperCase()] = true; });
+      var byHw = targetEntry.infs.find(function (other) {
+        return (other.hardware_ids || []).some(function (id) { return !!srcHw[id.toUpperCase()]; });
+      });
+      return byHw ? byHw.path : null;
+    }
+
     function analyzePackDuplicates(entries) {
       var byContent = {};
       var byInfSha = {};
@@ -1422,6 +1437,7 @@
             moveNotice = null;
           }
           selectedEntryName = entry.name;
+          highlightINFTarget = null;
           confirmDeleteEntry = null;
           renderContents();
         });
@@ -1842,14 +1858,21 @@
         tbl.appendChild(thead);
 
         var tbody = document.createElement('tbody');
+        var highlightedRow = null;
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
+          tr.setAttribute('data-inf-path', inf.path);
           var infDup = dupInfo.infDups[cur.name + '|' + inf.path];
           var isSelected = showChecks && !!selectedINFPaths[inf.path];
           var isMovable = canMove && cur.kind === 'dir' && inf.delete_kind === 'dir';
+          var isHighlighted = !!(highlightINFTarget && highlightINFTarget.entry === cur.name && highlightINFTarget.path === inf.path);
           var rowClasses = [];
           if (infDup) rowClasses.push('is-dup-row');
           if (isSelected) rowClasses.push('is-selected-row');
+          if (isHighlighted) {
+            rowClasses.push('is-config-highlighted');
+            highlightedRow = tr;
+          }
           if (rowClasses.length) tr.className = rowClasses.join(' ');
           if (isMovable) {
             tr.draggable = true;
@@ -1916,12 +1939,25 @@
               : (enLang2 ? 'other version in ' : 'другая версия в ')) + infDup.others[0] + (infDup.others.length > 1 ? ' +' + (infDup.others.length - 1) : '');
             dupBtn.title = infDup.others.join(', ');
             dupBtn.addEventListener('click', function () {
-              if (selectedEntryName !== infDup.others[0]) {
+              var targetName = infDup.others[0];
+              var targetEntry = entries.find(function (e) { return e.name === targetName; });
+              var targetPath = findDuplicateINFPath(inf, infDup.kind, targetEntry);
+              if (filterInput && filterInput.value) {
+                var folderHidden = !visible.some(function (e) { return e.name === targetName; });
+                var qTokens = filterInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                var targetInf = (targetEntry && targetPath)
+                  ? (targetEntry.infs || []).find(function (other) { return other.path === targetPath; })
+                  : null;
+                var infHidden = !!(qTokens.length && targetInf && !infMatchesTokens(targetInf, qTokens));
+                if (folderHidden || infHidden) filterInput.value = '';
+              }
+              if (selectedEntryName !== targetName) {
                 selectedINFPaths = Object.create(null);
                 infSelectMode = false;
                 moveNotice = null;
               }
-              selectedEntryName = infDup.others[0];
+              selectedEntryName = targetName;
+              highlightINFTarget = targetPath ? { entry: targetName, path: targetPath } : null;
               confirmDeleteEntry = null;
               renderContents();
             });
@@ -2027,6 +2063,13 @@
         });
         tbl.appendChild(tbody);
         detailEl.appendChild(tbl);
+        if (highlightINFTarget && highlightINFTarget.entry === cur.name) {
+          highlightINFTarget = null;
+        }
+        if (highlightedRow && typeof highlightedRow.scrollIntoView === 'function') {
+          var reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          highlightedRow.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+        }
       }
     }
 

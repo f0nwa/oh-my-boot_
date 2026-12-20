@@ -1824,3 +1824,139 @@ setImmediate(() => {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestOSDriverDupChipJumpsAndHighlightsTargetRow(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const attrs = Object.create(null);
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    className: '',
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: {
+      _s: new Set(),
+      add(...c) { c.forEach(x => this._s.add(x)); },
+      remove(...c) { c.forEach(x => this._s.delete(x)); },
+      toggle(c, f) { if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    appendChild(c) { children.push(c); return c; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+    scrollIntoView(opts) { this._scrolled = opts; },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function findAll(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) node.children.forEach(c => findAll(c, pred, out));
+  return out;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: 'qemu-vm', txtFiles: 'файлов' } });
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+reg('os-contents-q');
+
+const sharedSha = 'b06919cf00000000000000000000000000000000000000000000000000000000';
+const fetchMock = () => Promise.resolve({
+  ok: true,
+  json: () => Promise.resolve({
+    slug: 'qemu-vm',
+    inf_count: 3,
+    file_count: 6,
+    size_bytes: 3072,
+    entries: [
+      {
+        name: 'qemu-vm-virtio',
+        kind: 'dir',
+        inf_count: 1,
+        file_count: 2,
+        size_bytes: 1024,
+        infs: [{ path: 'qemu-vm-virtio/Balloon/balloon.inf', sha256: sharedSha, size_bytes: 512 }]
+      },
+      {
+        name: 'qemu-vm-qemu-vm-virtio',
+        kind: 'dir',
+        inf_count: 2,
+        file_count: 4,
+        size_bytes: 2048,
+        infs: [
+          { path: 'qemu-vm-qemu-vm-virtio/other/other.inf', sha256: '1111111111111111', size_bytes: 512 },
+          { path: 'qemu-vm-qemu-vm-virtio/Balloon/balloon.inf', sha256: sharedSha, size_bytes: 512 }
+        ]
+      }
+    ]
+  })
+});
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
+  console, setTimeout, clearTimeout, URLSearchParams, encodeURIComponent, Promise, Date, Math, String, Number, Object, Array, RegExp,
+  fetch: fetchMock,
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [] }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {}, matchMedia: () => ({ matches: false }) },
+});
+
+setImmediate(() => {
+  const dupBtns = findAll(detailEl, n => n.className === 'os-inf-dup-chip');
+  assert.strictEqual(dupBtns.length, 1, 'should render dup chip in source folder');
+  dupBtns[0].dispatch('click');
+
+  const rows = findAll(detailEl, n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-inf-path'));
+  assert.strictEqual(rows.length, 2, 'target folder should render 2 INF rows');
+  const otherRow = rows.find(r => r.getAttribute('data-inf-path').includes('other.inf'));
+  const targetRow = rows.find(r => r.getAttribute('data-inf-path').includes('balloon.inf'));
+  assert.ok(!String(otherRow.className).includes('is-config-highlighted'), 'unrelated row must not be highlighted');
+  assert.ok(String(targetRow.className).includes('is-config-highlighted'), 'matching duplicate row must be highlighted');
+  assert.ok(targetRow._scrolled && targetRow._scrolled.behavior === 'smooth' && targetRow._scrolled.block === 'center', 'matching row must scroll into view');
+  process.exit(0);
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

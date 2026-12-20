@@ -2118,7 +2118,7 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-model-picker-group-title{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 6px}
 .os-model-picker-list{display:flex;flex-wrap:wrap;gap:6px}
 .os-upload-dialog{width:min(660px,calc(100vw - 32px))}
-.os-rename-dialog{width:min(480px,calc(100vw - 32px))}
+.os-rename-dialog{width:min(560px,calc(100vw - 32px))}
 .os-rename-dialog input[type=text]{width:100%;max-width:none}
 .os-rename-dialog .hint{margin:4px 0 0}
 .os-rename-preview{margin-top:10px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);font-size:12px;color:var(--text-2);word-break:break-all}

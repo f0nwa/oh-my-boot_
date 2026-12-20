@@ -1642,6 +1642,9 @@ func TestOSDriverPackCreateFolderUIAndJS(t *testing.T) {
 		if got := strings.Contains(body, `id="os-folder-create-dialog"`); got != tc.want {
 			t.Errorf("role=%s: #os-folder-create-dialog present=%v, want %v", tc.role, got, tc.want)
 		}
+		if tc.want && !strings.Contains(body, `id="os-folder-create-submit" disabled>`) {
+			t.Errorf("role=%s: #os-folder-create-submit should be disabled initially", tc.role)
+		}
 	}
 
 	// 2. JS flow: create folder selects it, renders empty state + delete empty folder button, confirm bar shows counts/size.
@@ -1744,7 +1747,7 @@ const form = reg('os-folder-create-form', { dataset: { packId: '7', csrf: 'tok',
 const input = reg('os-folder-create-input');
 const preview = reg('os-folder-create-preview');
 reg('os-folder-create-error', { hidden: true });
-reg('os-folder-create-submit');
+const createSubmit = reg('os-folder-create-submit', { disabled: true });
 
 let createdReq = null;
 const fetchMock = (url, opts) => {
@@ -1792,8 +1795,13 @@ vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
 setImmediate(() => {
   newBtn.dispatch('click');
   assert.strictEqual(dlg.open, true, 'create folder dialog should open');
+  assert.strictEqual(createSubmit.disabled, true, 'create submit must be disabled when input is empty');
+  input.value = '   ';
+  input.dispatch('input');
+  assert.strictEqual(createSubmit.disabled, true, 'create submit must stay disabled for whitespace-only input');
   input.value = 'storage-extra';
   input.dispatch('input');
+  assert.strictEqual(createSubmit.disabled, false, 'create submit must enable after entering name');
   assert.ok(collectText(preview).includes('storage-extra'), 'preview should show folder name');
   form.dispatch('submit', { preventDefault() {} });
 

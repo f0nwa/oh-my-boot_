@@ -2127,15 +2127,21 @@
       createFolderPreview.appendChild(strong);
     }
 
+    function syncCreateFolderSubmit() {
+      if (!createFolderSubmitBtn) return;
+      var val = createFolderInput ? createFolderInput.value.trim() : '';
+      createFolderSubmitBtn.disabled = creatingFolder || !val;
+    }
+
     function openCreateFolderDialog() {
       if (!createFolderDialog || !createFolderInput) return;
       creatingFolder = false;
       if (createFolderErrBox) { createFolderErrBox.hidden = true; createFolderErrBox.textContent = ''; }
       if (createFolderSubmitBtn) {
-        createFolderSubmitBtn.disabled = false;
         createFolderSubmitBtn.textContent = (createFolderForm && createFolderForm.dataset.txtSubmit) || 'Create folder';
       }
       createFolderInput.value = '';
+      syncCreateFolderSubmit();
       updateCreateFolderPreview();
       createFolderDialog.showModal();
       createFolderInput.focus();
@@ -2147,6 +2153,7 @@
     if (createFolderInput) {
       createFolderInput.addEventListener('input', function () {
         if (createFolderErrBox) { createFolderErrBox.hidden = true; createFolderErrBox.textContent = ''; }
+        syncCreateFolderSubmit();
         updateCreateFolderPreview();
       });
     }
@@ -2193,9 +2200,9 @@
           .then(function (data) {
             creatingFolder = false;
             if (createFolderSubmitBtn) {
-              createFolderSubmitBtn.disabled = false;
               createFolderSubmitBtn.textContent = createFolderForm.dataset.txtSubmit || 'Create folder';
             }
+            syncCreateFolderSubmit();
             selectedEntryName = data.folder || nextName;
             confirmDeleteEntry = null;
             selectedINFPaths = Object.create(null);
@@ -2212,9 +2219,9 @@
           .catch(function (err) {
             creatingFolder = false;
             if (createFolderSubmitBtn) {
-              createFolderSubmitBtn.disabled = false;
               createFolderSubmitBtn.textContent = createFolderForm.dataset.txtSubmit || 'Create folder';
             }
+            syncCreateFolderSubmit();
             showCreateErr(err.message || (createFolderForm.dataset.errNet || 'Network error'));
           });
       });

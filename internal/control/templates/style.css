@@ -2086,8 +2086,9 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-inf-del-btn:hover,.os-inf-del-btn:focus-visible{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad)}
 .os-inf-del-btn svg{width:14px;height:14px}
 .os-inf-bulk-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:0 0 10px;border-radius:6px;border:1px solid var(--draft-line);background:var(--draft-bg);color:var(--accent-ink);font-size:12.5px}
-.os-inf-bulk-actions{display:flex;align-items:center;gap:8px}
+.os-inf-bulk-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .os-inf-bulk-actions .btn{margin-top:0}
+.os-inf-move-select{width:auto;min-width:130px;max-width:220px;height:28px;min-height:28px;padding:0 26px 0 8px;font-size:12px}
 .os-inf-del-zone p{margin:0 0 8px;color:var(--bad-text);font-size:12.5px}
 .os-inf-del-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto}
 .os-inf-del-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text);word-break:break-all}

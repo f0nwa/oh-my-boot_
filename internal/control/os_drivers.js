@@ -847,6 +847,7 @@
     var canMove = canRename;
     var draggingINFPaths = [];
     var movingINFs = false;
+    var selectedMoveTarget = '';
     var moveNotice = null; // { kind: 'ok'|'error', text: string }
 
     function moveINFsToDir(paths, targetDir) {
@@ -1636,19 +1637,53 @@
           else delete selectedINFPaths[p];
         });
         var showChecks = canSelect && infSelectMode;
-        var hasOtherDirs = canMove && cur.kind === 'dir' && entries.some(function (e) { return e.kind === 'dir' && e.name !== cur.name; });
+        var otherDirs = (canMove && cur.kind === 'dir')
+          ? entries.filter(function (e) { return e.kind === 'dir' && e.name !== cur.name; })
+          : [];
+        var hasOtherDirs = otherDirs.length > 0;
+        var movableSelected = selectedList.filter(function (it) { return it.delete_kind === 'dir'; });
 
         if (showChecks) {
           var bulkBar = document.createElement('div');
           bulkBar.className = 'os-inf-bulk-bar';
           var bulkInfo = document.createElement('span');
           var bulkText = (contentsRoot.dataset.txtSelected || 'Selected:') + ' ' + selectedList.length;
-          if (hasOtherDirs && selectedList.some(function (it) { return it.delete_kind === 'dir'; })) {
+          if (hasOtherDirs && movableSelected.length > 0) {
             bulkText += ' · ' + (contentsRoot.dataset.txtDragHint || 'drag via ⋮⋮ to a folder on the left');
           }
           bulkInfo.textContent = bulkText;
           var bulkActs = document.createElement('div');
           bulkActs.className = 'os-inf-bulk-actions';
+          if (hasOtherDirs) {
+            var moveSel = document.createElement('select');
+            moveSel.className = 'os-inf-move-select mono';
+            moveSel.setAttribute('aria-label', contentsRoot.dataset.txtMoveTarget || 'Target folder');
+            var hasSaved = otherDirs.some(function (d) { return d.name === selectedMoveTarget; });
+            if (!hasSaved) selectedMoveTarget = otherDirs[0].name;
+            otherDirs.forEach(function (d) {
+              var opt = document.createElement('option');
+              opt.value = d.name;
+              opt.textContent = d.name + '/';
+              if (d.name === selectedMoveTarget) opt.selected = true;
+              moveSel.appendChild(opt);
+            });
+            moveSel.value = selectedMoveTarget;
+            moveSel.addEventListener('change', function () {
+              selectedMoveTarget = moveSel.value;
+            });
+            var moveBtn = document.createElement('button');
+            moveBtn.type = 'button';
+            moveBtn.className = 'btn btn-sm os-inf-move-btn';
+            moveBtn.disabled = movableSelected.length === 0 || movingINFs;
+            moveBtn.textContent = (contentsRoot.dataset.txtMoveBtn || 'Move') + ' (' + movableSelected.length + ')';
+            moveBtn.addEventListener('click', function () {
+              var tgt = moveSel.value || selectedMoveTarget;
+              if (!tgt || !movableSelected.length) return;
+              moveINFsToDir(movableSelected.map(function (it) { return it.path; }), tgt);
+            });
+            bulkActs.appendChild(moveSel);
+            bulkActs.appendChild(moveBtn);
+          }
           if (selectedList.length > 0) {
             var clearSelBtn = document.createElement('button');
             clearSelBtn.type = 'button';

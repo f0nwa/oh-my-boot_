@@ -1395,6 +1395,7 @@ reg('os-pack-contents-root', {
     packId: '5', packSlug: 'qemu', canRename: '1', canDelete: '0', csrf: 'tok123',
     txtFiles: 'файлов', txtFolders: 'папок', txtNoInf: 'NO_INF',
     txtDropHere: '→ сюда', txtDragHint: 'перетащите за ⋮⋮ на папку слева',
+    txtMoveBtn: 'Перенести', txtMoveTarget: 'Целевая папка',
     txtSelected: 'Выбрано:', txtClearSel: 'Снять выбор',
     txtMoved: 'Перенесено', txtMoveErr: 'Не удалось перенести драйверы'
   },
@@ -1486,6 +1487,13 @@ setImmediate(() => {
   const bulkBars = findAll(detailEl, n => n.className === 'os-inf-bulk-bar');
   assert.strictEqual(bulkBars.length, 1);
   assert(collectText(bulkBars[0]).includes('перетащите за ⋮⋮ на папку слева'));
+  const moveBtns = findAll(bulkBars[0], n => n.className && n.className.includes('os-inf-move-btn'));
+  assert.strictEqual(moveBtns.length, 1, 'expected bulk Move button');
+  assert.strictEqual(moveBtns[0].disabled, false, 'bulk Move button must be enabled for 2 movable rows');
+  assert(moveBtns[0].textContent.includes('Перенести (2)'));
+  const moveSelects = findAll(bulkBars[0], n => n.className && n.className.includes('os-inf-move-select'));
+  assert.strictEqual(moveSelects.length, 1, 'expected target folder select');
+  assert.strictEqual(moveSelects[0].value, 'dst');
 
   const draggableRows = findAll(detailEl, n => n.tagName === 'TR' && n.draggable === true);
   assert.strictEqual(draggableRows.length, 2, 'expected 2 draggable rows');

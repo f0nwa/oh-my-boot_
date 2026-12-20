@@ -4322,4 +4322,6 @@ var englishMessages = map[string]string{
 	"Перенесено":                                            "Moved",
 	"Не удалось перенести драйверы":                         "Failed to move drivers",
 	"перетащите за ⋮⋮ на папку слева":                       "drag via ⋮⋮ to a folder on the left",
+	"Перенести":                                             "Move",
+	"Целевая папка":                                         "Target folder",
 }

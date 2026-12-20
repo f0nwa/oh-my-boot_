@@ -841,6 +841,7 @@
     var deletingEntry = false;
     var togglingPack = false;
     var selectedINFPaths = Object.create(null);
+    var infSelectMode = false;
     var pendingDeleteINFs = [];
     var deletingINFs = false;
     var canMove = canRename;
@@ -873,6 +874,7 @@
         .then(function (data) {
           movingINFs = false;
           selectedINFPaths = Object.create(null);
+          infSelectMode = false;
           draggingINFPaths = [];
           var count = (data.moved && data.moved.length) ? data.moved.length : paths.length;
           moveNotice = {
@@ -998,6 +1000,7 @@
             deletingINFs = false;
             pendingDeleteINFs = [];
             selectedINFPaths = Object.create(null);
+            infSelectMode = false;
             if (infDelDialog && infDelDialog.open) infDelDialog.close();
             if (data.contents) {
               contentsState = data.contents;
@@ -1283,6 +1286,7 @@
         selectedEntryName = visible.length ? visible[0].name : null;
         confirmDeleteEntry = null;
         selectedINFPaths = Object.create(null);
+        infSelectMode = false;
       }
 
       listEl.innerHTML = '';
@@ -1380,6 +1384,7 @@
         btn.addEventListener('click', function () {
           if (selectedEntryName !== entry.name) {
             selectedINFPaths = Object.create(null);
+            infSelectMode = false;
             moveNotice = null;
           }
           selectedEntryName = entry.name;
@@ -1475,70 +1480,89 @@
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
 
+      var canSelect = canDelete || canMove;
+      var showSelect = canSelect && infs.length > 0;
       var showRename = canRename && cur.kind === 'dir';
       var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
-      if (showRename || showExport || canDelete) {
+      if (showSelect || showRename || showExport || canDelete) {
         var hActs = document.createElement('div');
         hActs.className = 'os-pack-actions';
-        var menuID = 'os-entry-menu';
-        var menuBtn = document.createElement('button');
-        menuBtn.type = 'button';
-        menuBtn.className = 'btn row-menu-btn';
-        menuBtn.setAttribute('data-row-menu', '');
-        menuBtn.setAttribute('popovertarget', menuID);
-        menuBtn.setAttribute('aria-haspopup', 'menu');
-        menuBtn.setAttribute('aria-expanded', 'false');
-        var actLbl = contentsRoot.dataset.txtEntryActions || 'Actions';
-        menuBtn.setAttribute('aria-label', actLbl);
-        menuBtn.title = actLbl;
-        menuBtn.innerHTML = '<svg class="row-menu-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>';
-        hActs.appendChild(menuBtn);
-
-        var pop = document.createElement('div');
-        pop.id = menuID;
-        pop.className = 'row-menu-popover';
-        pop.setAttribute('popover', '');
-
-        if (showRename) {
-          var renItem = document.createElement('button');
-          renItem.type = 'button';
-          renItem.className = 'row-menu-item';
-          renItem.setAttribute('data-close-popover', '');
-          renItem.textContent = contentsRoot.dataset.txtRename || 'Rename…';
-          renItem.addEventListener('click', function () {
-            openRenameDialog(cur.name);
-          });
-          pop.appendChild(renItem);
-        }
-        if (showExport) {
-          var dlLink = document.createElement('a');
-          dlLink.className = 'row-menu-item';
-          dlLink.setAttribute('data-close-popover', '');
-          dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
-          dlLink.setAttribute('download', '');
-          dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
-          pop.appendChild(dlLink);
-        }
-        if (canDelete) {
-          if (showRename || showExport) {
-            var sep = document.createElement('hr');
-            sep.className = 'row-menu-sep';
-            pop.appendChild(sep);
-          }
-          var delItem = document.createElement('button');
-          delItem.type = 'button';
-          delItem.className = 'row-menu-item row-menu-danger';
-          delItem.setAttribute('data-close-popover', '');
-          delItem.textContent = cur.kind === 'dir'
-            ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
-            : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
-          delItem.addEventListener('click', function () {
-            confirmDeleteEntry = cur.name;
+        if (showSelect) {
+          var selToggleBtn = document.createElement('button');
+          selToggleBtn.type = 'button';
+          selToggleBtn.className = 'btn btn-sm os-inf-select-toggle';
+          selToggleBtn.setAttribute('aria-pressed', infSelectMode ? 'true' : 'false');
+          selToggleBtn.textContent = infSelectMode
+            ? (contentsRoot.dataset.txtCancel || 'Cancel')
+            : (contentsRoot.dataset.txtSelectMode || 'Select');
+          selToggleBtn.addEventListener('click', function () {
+            infSelectMode = !infSelectMode;
+            if (!infSelectMode) selectedINFPaths = Object.create(null);
             renderContents();
           });
-          pop.appendChild(delItem);
+          hActs.appendChild(selToggleBtn);
         }
-        hActs.appendChild(pop);
+        if (showRename || showExport || canDelete) {
+          var menuID = 'os-entry-menu';
+          var menuBtn = document.createElement('button');
+          menuBtn.type = 'button';
+          menuBtn.className = 'btn row-menu-btn';
+          menuBtn.setAttribute('data-row-menu', '');
+          menuBtn.setAttribute('popovertarget', menuID);
+          menuBtn.setAttribute('aria-haspopup', 'menu');
+          menuBtn.setAttribute('aria-expanded', 'false');
+          var actLbl = contentsRoot.dataset.txtEntryActions || 'Actions';
+          menuBtn.setAttribute('aria-label', actLbl);
+          menuBtn.title = actLbl;
+          menuBtn.innerHTML = '<svg class="row-menu-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>';
+          hActs.appendChild(menuBtn);
+
+          var pop = document.createElement('div');
+          pop.id = menuID;
+          pop.className = 'row-menu-popover';
+          pop.setAttribute('popover', '');
+
+          if (showRename) {
+            var renItem = document.createElement('button');
+            renItem.type = 'button';
+            renItem.className = 'row-menu-item';
+            renItem.setAttribute('data-close-popover', '');
+            renItem.textContent = contentsRoot.dataset.txtRename || 'Rename…';
+            renItem.addEventListener('click', function () {
+              openRenameDialog(cur.name);
+            });
+            pop.appendChild(renItem);
+          }
+          if (showExport) {
+            var dlLink = document.createElement('a');
+            dlLink.className = 'row-menu-item';
+            dlLink.setAttribute('data-close-popover', '');
+            dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
+            dlLink.setAttribute('download', '');
+            dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
+            pop.appendChild(dlLink);
+          }
+          if (canDelete) {
+            if (showRename || showExport) {
+              var sep = document.createElement('hr');
+              sep.className = 'row-menu-sep';
+              pop.appendChild(sep);
+            }
+            var delItem = document.createElement('button');
+            delItem.type = 'button';
+            delItem.className = 'row-menu-item row-menu-danger';
+            delItem.setAttribute('data-close-popover', '');
+            delItem.textContent = cur.kind === 'dir'
+              ? (contentsRoot.dataset.txtDeleteFolder || 'Delete folder')
+              : (contentsRoot.dataset.txtDeleteFile || 'Delete file');
+            delItem.addEventListener('click', function () {
+              confirmDeleteEntry = cur.name;
+              renderContents();
+            });
+            pop.appendChild(delItem);
+          }
+          hActs.appendChild(pop);
+        }
         head.appendChild(hActs);
       }
       detailEl.appendChild(head);
@@ -1611,10 +1635,10 @@
           if (curPathSet[p]) selectedList.push(curPathSet[p]);
           else delete selectedINFPaths[p];
         });
-        var canSelect = canDelete || canMove;
+        var showChecks = canSelect && infSelectMode;
         var hasOtherDirs = canMove && cur.kind === 'dir' && entries.some(function (e) { return e.kind === 'dir' && e.name !== cur.name; });
 
-        if (canSelect && selectedList.length > 0) {
+        if (showChecks) {
           var bulkBar = document.createElement('div');
           bulkBar.className = 'os-inf-bulk-bar';
           var bulkInfo = document.createElement('span');
@@ -1625,19 +1649,32 @@
           bulkInfo.textContent = bulkText;
           var bulkActs = document.createElement('div');
           bulkActs.className = 'os-inf-bulk-actions';
-          var clearSelBtn = document.createElement('button');
-          clearSelBtn.type = 'button';
-          clearSelBtn.className = 'btn btn-sm';
-          clearSelBtn.textContent = contentsRoot.dataset.txtClearSel || 'Clear selection';
-          clearSelBtn.addEventListener('click', function () {
+          if (selectedList.length > 0) {
+            var clearSelBtn = document.createElement('button');
+            clearSelBtn.type = 'button';
+            clearSelBtn.className = 'btn btn-sm';
+            clearSelBtn.textContent = contentsRoot.dataset.txtClearSel || 'Clear selection';
+            clearSelBtn.addEventListener('click', function () {
+              selectedINFPaths = Object.create(null);
+              renderContents();
+            });
+            bulkActs.appendChild(clearSelBtn);
+          }
+          var cancelSelBtn = document.createElement('button');
+          cancelSelBtn.type = 'button';
+          cancelSelBtn.className = 'btn btn-sm';
+          cancelSelBtn.textContent = contentsRoot.dataset.txtCancel || 'Cancel';
+          cancelSelBtn.addEventListener('click', function () {
+            infSelectMode = false;
             selectedINFPaths = Object.create(null);
             renderContents();
           });
-          bulkActs.appendChild(clearSelBtn);
+          bulkActs.appendChild(cancelSelBtn);
           if (canDelete) {
             var delSelBtn = document.createElement('button');
             delSelBtn.type = 'button';
             delSelBtn.className = 'btn btn-sm btn-danger';
+            delSelBtn.disabled = selectedList.length === 0;
             delSelBtn.textContent = (contentsRoot.dataset.txtDelSelected || 'Delete selected') + ' (' + selectedList.length + ')';
             delSelBtn.addEventListener('click', function () {
               openINFDeleteDialog(selectedList);
@@ -1650,7 +1687,7 @@
         }
 
         var tbl = document.createElement('table');
-        tbl.className = 'os-inf-table';
+        tbl.className = 'lib-table os-inf-table';
         var thead = document.createElement('thead');
         var htr = document.createElement('tr');
         if (canMove) {
@@ -1658,7 +1695,7 @@
           thHandle.className = 'col-handle';
           htr.appendChild(thHandle);
         }
-        if (canSelect) {
+        if (showChecks) {
           var thChk = document.createElement('th');
           thChk.className = 'col-check';
           var allChk = document.createElement('input');
@@ -1709,7 +1746,7 @@
         infs.forEach(function (inf) {
           var tr = document.createElement('tr');
           var infDup = dupInfo.infDups[cur.name + '|' + inf.path];
-          var isSelected = canSelect && !!selectedINFPaths[inf.path];
+          var isSelected = showChecks && !!selectedINFPaths[inf.path];
           var isMovable = canMove && cur.kind === 'dir' && inf.delete_kind === 'dir';
           var rowClasses = [];
           if (infDup) rowClasses.push('is-dup-row');
@@ -1718,7 +1755,7 @@
           if (isMovable) {
             tr.draggable = true;
             tr.addEventListener('dragstart', function (ev) {
-              if (selectedINFPaths[inf.path]) {
+              if (showChecks && selectedINFPaths[inf.path]) {
                 draggingINFPaths = selectedList.filter(function (it) { return it.delete_kind === 'dir'; }).map(function (it) { return it.path; });
               } else {
                 draggingINFPaths = [inf.path];
@@ -1742,7 +1779,7 @@
             tdH.className = 'col-handle';
             var hSpan = document.createElement('span');
             hSpan.className = 'os-inf-drag-handle' + (isMovable ? '' : ' is-disabled');
-            hSpan.textContent = '⋮⋮';
+            hSpan.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>';
             hSpan.title = isMovable
               ? (contentsRoot.dataset.txtDragTitle || 'Drag to another folder')
               : (contentsRoot.dataset.txtDragShared || 'This folder contains multiple INFs; a single driver cannot be moved separately');
@@ -1750,7 +1787,7 @@
             tdH.appendChild(hSpan);
             tr.appendChild(tdH);
           }
-          if (canSelect) {
+          if (showChecks) {
             var tdChk = document.createElement('td');
             tdChk.className = 'col-check';
             var rowChk = document.createElement('input');
@@ -1782,6 +1819,8 @@
             dupBtn.addEventListener('click', function () {
               if (selectedEntryName !== infDup.others[0]) {
                 selectedINFPaths = Object.create(null);
+                infSelectMode = false;
+                moveNotice = null;
               }
               selectedEntryName = infDup.others[0];
               confirmDeleteEntry = null;

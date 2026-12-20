@@ -1180,8 +1180,14 @@ vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
 setImmediate(() => {
   const delBtns = findAll(detailEl, n => n.className === 'os-inf-del-btn');
   assert.strictEqual(delBtns.length, 2, 'expected 2 per-row delete buttons');
+  assert.strictEqual(findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox').length, 0, 'multi-select checkboxes must be hidden by default');
+
+  const toggleBtns = findAll(detailEl, n => n.className && n.className.includes('os-inf-select-toggle'));
+  assert.strictEqual(toggleBtns.length, 1, 'expected Select toggle button');
+  toggleBtns[0].dispatch('click');
+
   const checkboxes = findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
-  assert.strictEqual(checkboxes.length, 3, 'expected 1 header + 2 row checkboxes');
+  assert.strictEqual(checkboxes.length, 3, 'expected 1 header + 2 row checkboxes after enabling select mode');
 
   checkboxes[1].checked = true;
   checkboxes[1].dispatch('change');
@@ -1201,6 +1207,7 @@ setImmediate(() => {
     assert(delReq, 'expected POST /drivers/os/5/infs/delete');
     assert(delReq.opts.body.includes('virtio%2FBalloon%2Fballoon.inf'), 'body must include balloon.inf path');
     assert.strictEqual(dlg.open, false, 'dialog must close after deletion');
+    assert.strictEqual(findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox').length, 0, 'select mode must reset off after delete');
     const txt = collectText(detailEl);
     assert(!txt.includes('balloon.inf'), 'deleted balloon.inf must disappear');
     assert(txt.includes('shared.inf'), 'remaining shared.inf must stay');
@@ -1459,12 +1466,16 @@ const sandbox = {
 vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
 
 setImmediate(() => {
-  // Operator gets drag handles & checkboxes, but NO delete buttons.
+  // Operator gets drag handles, NO delete buttons, and checkboxes hidden by default.
   assert.strictEqual(findAll(detailEl, n => n.className === 'os-inf-del-btn').length, 0, 'operator must not see delete buttons');
+  assert.strictEqual(findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox').length, 0, 'checkboxes must be hidden by default');
   const handles = findAll(detailEl, n => n.className && n.className.includes('os-inf-drag-handle'));
   assert.strictEqual(handles.length, 3, 'expected 3 drag handles');
   assert(!handles[0].className.includes('is-disabled'), 'Balloon must be draggable');
   assert(handles[2].className.includes('is-disabled'), 'shared NDIS68/net1.inf must have disabled handle');
+
+  // Enable multi-select mode explicitly via toggle button.
+  findAll(detailEl, n => n.className && n.className.includes('os-inf-select-toggle'))[0].dispatch('click');
 
   // Check both movable rows and drag the first one onto dst folder.
   let cbs = findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');

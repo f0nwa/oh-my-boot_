@@ -271,8 +271,10 @@ func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
 				`data-can-delete="0"`,
 				`data-can-export="0"`,
 				`data-readonly="1"`,
+				`data-entity-history-open`,
 			},
 			deny: []string{
+				`id="os-pack-header-menu"`,
 				`id="os-pack-download-btn"`,
 				`id="os-driver-add-dialog"`,
 				`id="os-driver-delete-pack-dialog"`,
@@ -728,10 +730,28 @@ func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
 		}
 	}
 	toggleIdx := strings.Index(packHTML, `id="os-pack-toggle-wrap"`)
+	addIdx := strings.Index(packHTML, `id="os-pack-open-add"`)
+	menuBtnIdx := strings.Index(packHTML, `popovertarget="os-pack-header-menu"`)
+	menuIdx := strings.Index(packHTML, `id="os-pack-header-menu"`)
 	historyIdx := strings.Index(packHTML, `data-entity-history-open`)
 	downloadIdx := strings.Index(packHTML, `id="os-pack-download-btn"`)
-	if toggleIdx < 0 || historyIdx < 0 || downloadIdx < 0 || !(toggleIdx < historyIdx && historyIdx < downloadIdx) {
-		t.Fatalf("expected History button between toggle and action buttons in os_driver_pack header (toggle=%d history=%d download=%d)", toggleIdx, historyIdx, downloadIdx)
+	deleteIdx := strings.Index(packHTML, `data-dialog-open="os-driver-delete-pack-dialog"`)
+	if toggleIdx < 0 || addIdx < 0 || menuBtnIdx < 0 || menuIdx < 0 || historyIdx < 0 || downloadIdx < 0 || deleteIdx < 0 {
+		t.Fatalf("missing header controls in os_driver_pack (toggle=%d add=%d menuBtn=%d menu=%d history=%d download=%d delete=%d)", toggleIdx, addIdx, menuBtnIdx, menuIdx, historyIdx, downloadIdx, deleteIdx)
+	}
+	if !(toggleIdx < addIdx && addIdx < menuBtnIdx && menuBtnIdx < menuIdx && menuIdx < historyIdx && historyIdx < downloadIdx && downloadIdx < deleteIdx) {
+		t.Fatalf("expected toggle, add button, sandwich trigger and History/Download/Delete inside os-pack-header-menu (toggle=%d add=%d menuBtn=%d menu=%d history=%d download=%d delete=%d)", toggleIdx, addIdx, menuBtnIdx, menuIdx, historyIdx, downloadIdx, deleteIdx)
+	}
+	// Observer sees History button directly without sandwich menu.
+	recObs := httptest.NewRecorder()
+	render(recObs, "os_driver_pack", pageData{
+		Info:          requestContext{User: User{ID: 2, Username: "viewer", Role: "observer", Language: "ru"}, CSRF: "tok", Path: "/drivers/os/14"},
+		OSDriverPack:  pack,
+		OSDriverUsage: usage,
+	})
+	obsHTML := recObs.Body.String()
+	if !strings.Contains(obsHTML, `data-entity-history-open`) || strings.Contains(obsHTML, `id="os-pack-header-menu"`) || strings.Contains(obsHTML, `id="os-pack-open-add"`) {
+		t.Fatalf("observer should see History button directly without os-pack-header-menu or add button")
 	}
 
 	// Disabled pack on detail page shows the disabled note.

@@ -3203,6 +3203,7 @@ var englishMessages = map[string]string{
 	"Допустимы только латиница, цифры, «.», «_» и «-» (не начинать с точки)": "Only ASCII letters, digits, “.”, “_” and “-” are allowed (cannot start with a dot)",
 	"Ошибка сети при переименовании": "Network error while renaming",
 	"Действия с элементом": "Item actions",
+	"Действия с пакетом":   "Pack actions",
 	"Включить": "Enable",
 	"Отключить": "Disable",
 	"Включить пакет": "Enable pack",

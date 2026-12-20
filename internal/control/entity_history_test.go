@@ -89,6 +89,53 @@ func TestEntityHistoryAPI_ScopesPermissionsAndFilters(t *testing.T) {
 	}
 }
 
+func TestEntityHistoryAPI_OSDriverActionsComplete(t *testing.T) {
+	now := time.Now()
+	st := &fakeEntityHistStore{
+		rows: []AuditHistoryRecord{
+			{ID: 3, OccurredAt: now, ActorName: "admin", Action: "os_drivers.delete_infs", Result: "ok", Detail: "id=4 slug=qemu-vm deleted=virtio/qemupciserial inf=8 files=23 size=663850"},
+			{ID: 2, OccurredAt: now, ActorName: "operator", Action: "os_drivers.move_infs", Result: "ok", Detail: "id=4 slug=qemu-vm target=net moved=virtio/netkvm"},
+			{ID: 1, OccurredAt: now, ActorName: "operator", Action: "os_drivers.create_folder", Result: "ok", Detail: "id=4 slug=qemu-vm folder=net"},
+		},
+	}
+	srv := &Server{Store: st}
+
+	wantLabels := map[string]string{
+		"os_drivers.delete_infs":   "Удалены драйверы (INF) из пакета драйверов ОС",
+		"os_drivers.move_infs":     "Перенесены драйверы (INF) в пакете драйверов ОС",
+		"os_drivers.create_folder": "Создана подпапка в пакете драйверов ОС",
+	}
+
+	for _, scope := range []string{"os_drivers", "drivers"} {
+		rec := httptest.NewRecorder()
+		req := newScriptRevTestRequest(http.MethodGet, "/history/"+scope+"?entity=qemu-vm", "observer", nil)
+		req.SetPathValue("scope", scope)
+		srv.entityHistoryAPI(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s history status=%d body=%s", scope, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			OK    bool                   `json:"ok"`
+			Items []entityHistoryRowJSON `json:"items"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%s unmarshal: %v", scope, err)
+		}
+		if len(resp.Items) != 3 {
+			t.Fatalf("%s: got %d items, want 3: %s", scope, len(resp.Items), rec.Body.String())
+		}
+		for _, item := range resp.Items {
+			want := wantLabels[item.Action]
+			if item.Label != want {
+				t.Fatalf("%s action %s: got label %q, want %q", scope, item.Action, item.Label, want)
+			}
+			if en := translate("en", want); en == "" || en == want {
+				t.Fatalf("missing English translation for history label %q", want)
+			}
+		}
+	}
+}
+
 func TestEntityHistoryAssetEndpoint(t *testing.T) {
 	rec := httptest.NewRecorder()
 	entityHistoryScript(rec, httptest.NewRequest(http.MethodGet, "/assets/entity-history.js", nil))

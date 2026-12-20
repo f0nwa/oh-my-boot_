@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path"
 	"sort"
@@ -623,7 +624,7 @@ func (s *Server) driverCompareDelete(w http.ResponseWriter, r *http.Request) {
 						_, _ = osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, pruned)
 					}
 				}
-				_ = s.Store.Audit(r.Context(), info.User.ID, "os-driver-pack.items.delete", "ok", "pack="+pack.Slug+" items="+strings.Join(names, ","))
+				_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_items", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(names, ","), scan.INFCount, scan.FileCount, scan.SizeBytes))
 				resp.Deleted += len(names)
 			}
 		}

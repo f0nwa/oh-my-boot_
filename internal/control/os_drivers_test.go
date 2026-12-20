@@ -325,6 +325,21 @@ func TestResourceAuthorsTracksOSDriverPackEdits(t *testing.T) {
 	if got := cloned.OSDriverPackEdited[5]; got.Actor != "ivanov" || !got.At.Equal(t3) {
 		t.Fatalf("clone did not preserve OSDriverPackEdited: got %+v", got)
 	}
+	t4 := t3.Add(time.Minute)
+	applyResourceAuthorEvent(&a, "os_drivers.delete_infs", "id=5 slug=Dell_5440 deleted=WLAN/net inf=3 files=9 size=512", "admin", t4)
+	if got := a.OSDriverPackEdited[5]; got.Actor != "admin" || !got.At.Equal(t4) {
+		t.Fatalf("after delete_infs: got %+v, want admin @ %v", got, t4)
+	}
+	t5 := t4.Add(time.Minute)
+	applyResourceAuthorEvent(&a, "os_drivers.move_infs", "id=5 slug=Dell_5440 target=NET moved=WLAN/net", "petrov", t5)
+	if got := a.OSDriverPackEdited[5]; got.Actor != "petrov" || !got.At.Equal(t5) {
+		t.Fatalf("after move_infs: got %+v, want petrov @ %v", got, t5)
+	}
+	t6 := t5.Add(time.Minute)
+	applyResourceAuthorEvent(&a, "os_drivers.create_folder", "id=5 slug=Dell_5440 folder=NET", "sidorov", t6)
+	if got := a.OSDriverPackEdited[5]; got.Actor != "sidorov" || !got.At.Equal(t6) {
+		t.Fatalf("after create_folder: got %+v, want sidorov @ %v", got, t6)
+	}
 }
 
 func TestOSDriverUploadSubmitInitialDisabledState(t *testing.T) {

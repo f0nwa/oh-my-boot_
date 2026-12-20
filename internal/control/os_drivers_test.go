@@ -79,6 +79,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			SourceKind: "fs",
 			IsCommon:   true,
 			Enabled:    true,
+			INFCount:   1,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -102,6 +103,7 @@ func TestOSDriversTabRendersLibTableWithSourceAndAuthorColumns(t *testing.T) {
 			Title:      "HP Unused",
 			SourceKind: "web",
 			Enabled:    true,
+			INFCount:   1,
 			Author:     "admin",
 			CreatedAt:  createdAt,
 		},
@@ -697,6 +699,7 @@ func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
 		Title:         "Dell Latitude 5440",
 		SourceKind:    "web",
 		Enabled:       true,
+		INFCount:      4,
 		ModelPatterns: []string{"Latitude 5440*"},
 	}
 	installs := []Installation{
@@ -2238,6 +2241,279 @@ setImmediate(() => {
     assert.strictEqual(addZipRadio.checked, true, 'header button must default to ZIP mode');
     process.exit(0);
   });
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}
+
+type emptyToggleTestStore struct {
+	*uploadTestStore
+	packs []OSDriverPack
+}
+
+func (s *emptyToggleTestStore) ListOSDriverPacks(context.Context) ([]OSDriverPack, error) {
+	if len(s.packs) > 0 {
+		return s.packs, nil
+	}
+	return []OSDriverPack{s.pack}, nil
+}
+
+func (s *emptyToggleTestStore) OSDriverPack(_ context.Context, id int64) (OSDriverPack, error) {
+	for _, p := range s.packs {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return s.pack, nil
+}
+
+func (s *emptyToggleTestStore) SetOSDriverPackEnabled(_ context.Context, id int64, enabled bool) (OSDriverPack, error) {
+	for i := range s.packs {
+		if s.packs[i].ID == id {
+			s.packs[i].Enabled = enabled
+			return s.packs[i], nil
+		}
+	}
+	s.pack.Enabled = enabled
+	return s.pack, nil
+}
+
+func (s *emptyToggleTestStore) SetOSDriverPacksEnabled(_ context.Context, ids []int64, enabled bool) (int, error) {
+	count := 0
+	for _, id := range ids {
+		for i := range s.packs {
+			if s.packs[i].ID == id {
+				s.packs[i].Enabled = enabled
+				count++
+			}
+		}
+	}
+	return count, nil
+}
+
+func (s *emptyToggleTestStore) SetOSDriverPackDisabledEntries(_ context.Context, id int64, entries []string) (OSDriverPack, error) {
+	for i := range s.packs {
+		if s.packs[i].ID == id {
+			s.packs[i].DisabledEntries = append([]string(nil), entries...)
+			return s.packs[i], nil
+		}
+	}
+	s.pack.DisabledEntries = append([]string(nil), entries...)
+	return s.pack, nil
+}
+
+type emptyInspectTestAgent struct {
+	*uploadTestAgent
+	contents agent.OSDriverPackContents
+}
+
+func (a *emptyInspectTestAgent) InspectOSDriverPack(context.Context, string) (agent.OSDriverPackContents, error) {
+	return a.contents, nil
+}
+
+func TestOSDriverEmptyPackAndFolderDisabledByDefaultAndLocked(t *testing.T) {
+	// 1. decorateOSDriverContents marks empty pack disabled and empty subfolder disabled without counting it active.
+	decorated := decorateOSDriverContents(
+		OSDriverPack{ID: 1, Slug: "_common", Enabled: true, INFCount: 0},
+		agent.OSDriverPackContents{
+			Slug:     "_common",
+			INFCount: 2,
+			Entries: []agent.OSDriverPackEntry{
+				{Name: "empty-dir", Kind: "dir", INFCount: 0, FileCount: 0},
+				{Name: "readme-only", Kind: "dir", INFCount: 0, FileCount: 1},
+				{Name: "net", Kind: "dir", INFCount: 2, FileCount: 4},
+			},
+		},
+	)
+	if decorated.PackEnabled {
+		t.Fatal("expected PackEnabled=false when pack INFCount == 0")
+	}
+	if decorated.TotalDirs != 3 || decorated.ActiveDirs != 1 {
+		t.Fatalf("expected TotalDirs=3 ActiveDirs=1, got total=%d active=%d", decorated.TotalDirs, decorated.ActiveDirs)
+	}
+	if !decorated.Entries[0].Disabled || !decorated.Entries[1].Disabled || decorated.Entries[2].Disabled {
+		t.Fatalf("expected empty dirs disabled and non-empty dir enabled: %+v", decorated.Entries)
+	}
+
+	// 2. HTTP: cannot enable an empty pack (409 JSON + form redirect error).
+	st := &emptyToggleTestStore{
+		uploadTestStore: &uploadTestStore{},
+		packs: []OSDriverPack{
+			{ID: 1, Slug: "_common", Title: "Common", IsCommon: true, Enabled: false, INFCount: 0},
+			{ID: 2, Slug: "dell", Title: "Dell", Enabled: false, INFCount: 3},
+		},
+	}
+	ag := &emptyInspectTestAgent{
+		uploadTestAgent: &uploadTestAgent{},
+		contents: agent.OSDriverPackContents{
+			Slug: "dell",
+			Entries: []agent.OSDriverPackEntry{
+				{Name: "empty-sub", Kind: "dir", INFCount: 0},
+				{Name: "net", Kind: "dir", INFCount: 3},
+			},
+		},
+	}
+	srv := &Server{Store: st, OSDrivers: ag}
+
+	req := httptest.NewRequest(http.MethodPost, "/drivers/os/1/toggle", strings.NewReader("enabled=1"))
+	req.SetPathValue("id", "1")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req = req.WithContext(context.WithValue(req.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	rec := httptest.NewRecorder()
+	srv.osDriverPackToggle(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 enabling empty pack, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if st.packs[0].Enabled {
+		t.Fatal("empty pack must stay disabled")
+	}
+
+	// 3. HTTP: toggle-batch refuses all-empty and skips empty when mixed.
+	reqBatchEmpty := httptest.NewRequest(http.MethodPost, "/drivers/os/toggle-batch", strings.NewReader("enabled=1&item=1"))
+	reqBatchEmpty.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBatchEmpty = reqBatchEmpty.WithContext(context.WithValue(reqBatchEmpty.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	recBatchEmpty := httptest.NewRecorder()
+	srv.osDriversToggleBatch(recBatchEmpty, reqBatchEmpty)
+	if recBatchEmpty.Code != http.StatusSeeOther || !strings.Contains(recBatchEmpty.Header().Get("Location"), "error=") {
+		t.Fatalf("expected redirect with error for all-empty batch enable, got %d loc=%q", recBatchEmpty.Code, recBatchEmpty.Header().Get("Location"))
+	}
+
+	reqBatchMixed := httptest.NewRequest(http.MethodPost, "/drivers/os/toggle-batch", strings.NewReader("enabled=1&item=1&item=2"))
+	reqBatchMixed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBatchMixed = reqBatchMixed.WithContext(context.WithValue(reqBatchMixed.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	recBatchMixed := httptest.NewRecorder()
+	srv.osDriversToggleBatch(recBatchMixed, reqBatchMixed)
+	if st.packs[0].Enabled || !st.packs[1].Enabled {
+		t.Fatalf("expected only non-empty pack enabled in mixed batch, got _common=%v dell=%v", st.packs[0].Enabled, st.packs[1].Enabled)
+	}
+
+	// 4. HTTP: cannot enable an empty subfolder inside a non-empty pack.
+	reqItem := httptest.NewRequest(http.MethodPost, "/drivers/os/2/items/toggle", strings.NewReader("name=empty-sub&enabled=1"))
+	reqItem.SetPathValue("id", "2")
+	reqItem.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqItem = reqItem.WithContext(context.WithValue(reqItem.Context(), ctxKey{}, requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}}))
+	recItem := httptest.NewRecorder()
+	srv.osDriverPackToggleItem(recItem, reqItem)
+	if recItem.Code != http.StatusConflict {
+		t.Fatalf("expected 409 enabling empty subfolder, got %d: %s", recItem.Code, recItem.Body.String())
+	}
+
+	// 5. Templates: empty _common renders disabled row and disabled enable menu button; pack page disables switch & hides reenable btn.
+	recList := httptest.NewRecorder()
+	render(recList, "drivers", pageData{
+		Info:          requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers"},
+		ActiveTab:     "os",
+		OSDriverPacks: []OSDriverPack{{ID: 1, Slug: "_common", Title: "Common", IsCommon: true, Enabled: true, INFCount: 0}},
+	})
+	listHTML := recList.Body.String()
+	if !strings.Contains(listHTML, `is-disabled-row`) || !strings.Contains(listHTML, `disabled title="Сначала добавьте драйверы (.inf)"`) {
+		t.Fatalf("expected empty pack rendered disabled with locked enable button in drivers.html")
+	}
+
+	recPack := httptest.NewRecorder()
+	render(recPack, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/1"},
+		OSDriverPack: OSDriverPack{ID: 1, Slug: "_common", Title: "Common", IsCommon: true, Enabled: true, INFCount: 0},
+	})
+	packHTML := recPack.Body.String()
+	if !strings.Contains(packHTML, `id="os-pack-toggle-input" disabled`) || !strings.Contains(packHTML, `id="os-pack-reenable-btn" hidden`) {
+		t.Fatalf("expected empty pack page to disable header switch and hide reenable button")
+	}
+	if !strings.Contains(packHTML, `Пакет пуст и отключён до добавления драйверов (.inf).`) {
+		t.Fatalf("expected empty pack banner copy on pack detail page")
+	}
+
+	// 6. JS: empty subfolder renders disabled OFF switch and "Отключена" chip.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const attrs = Object.create(null);
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(), id: id || '', hidden: false, disabled: false, checked: false,
+    value: '', textContent: '', className: '', title: '', _innerHTML: '', dataset: {}, style: {}, children,
+    classList: {
+      _s: new Set(),
+      add(...c) { c.forEach(x => this._s.add(x)); },
+      remove(...c) { c.forEach(x => this._s.delete(x)); },
+      toggle(c, f) { if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    appendChild(c) { children.push(c); return c; },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', { get() { return this._innerHTML; }, set(v) { this._innerHTML = v; if (v === '') children.length = 0; } });
+  return el;
+}
+function findAll(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) node.children.forEach(c => findAll(c, pred, out));
+  return out;
+}
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: '_common', canToggle: '1', canRename: '1', canDelete: '1', txtDirDisabled: 'Отключена', txtDirEnabled: 'Включена', txtNeedInf: 'Сначала добавьте драйверы (.inf)' } });
+const packSwitch = reg('os-pack-toggle-input', { disabled: false, checked: true });
+reg('os-pack-toggle-wrap', { dataset: { txtOn: 'Пакет включён', txtOff: 'Пакет отключён', txtEmptyTip: 'Сначала добавьте драйверы (.inf)' } });
+reg('os-pack-toggle-label');
+const offChip = reg('os-pack-disabled-chip', { hidden: true });
+const offBanner = reg('os-pack-disabled-banner', { hidden: true, dataset: { txtEmpty: 'empty', txtOff: 'off' } });
+const offBannerTxt = reg('os-pack-disabled-banner-text');
+const reenableBtn = reg('os-pack-reenable-btn', { hidden: false });
+reg('os-contents-status'); reg('os-contents-split', { hidden: true });
+const listEl = reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge'); reg('os-contents-summary'); reg('os-contents-q');
+
+const fetchMock = () => Promise.resolve({
+  ok: true,
+  json: () => Promise.resolve({
+    slug: '_common', pack_enabled: true, inf_count: 0, file_count: 0, size_bytes: 0,
+    entries: [{ name: 'storage-extra', kind: 'dir', inf_count: 0, file_count: 0, size_bytes: 0, disabled: false, infs: [] }]
+  })
+});
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
+  console, setTimeout, clearTimeout, URLSearchParams, encodeURIComponent, Promise, Date, Math, String, Number, Object, Array, RegExp,
+  fetch: fetchMock,
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [] }),
+    querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+});
+setImmediate(() => {
+  assert.strictEqual(packSwitch.checked, false, 'empty pack header switch must be unchecked');
+  assert.strictEqual(packSwitch.disabled, true, 'empty pack header switch must be disabled');
+  assert.strictEqual(offChip.hidden, false, 'disabled chip must be visible for empty pack');
+  assert.strictEqual(offBanner.hidden, false, 'banner must be visible for empty pack');
+  assert.strictEqual(offBannerTxt.textContent, 'empty', 'banner must use empty pack text');
+  assert.strictEqual(reenableBtn.hidden, true, 'reenable button must be hidden for empty pack');
+  const swInputs = findAll(listEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
+  assert.strictEqual(swInputs.length, 1, 'subfolder switch must render');
+  assert.strictEqual(swInputs[0].checked, false, 'empty subfolder switch must be unchecked');
+  assert.strictEqual(swInputs[0].disabled, true, 'empty subfolder switch must be disabled');
+  const chips = findAll(detailEl, n => n.textContent === 'Отключена');
+  assert.strictEqual(chips.length, 1, 'empty subfolder detail must show Отключена chip');
+  process.exit(0);
 });
 `
 	cmd := exec.Command(node, "-e", script)

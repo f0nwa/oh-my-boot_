@@ -290,13 +290,18 @@ func (s Store) UpsertScannedOSDriverPack(ctx context.Context, scan agent.OSDrive
 	var p OSDriverPack
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO windows_os_driver_packs (
-			slug, title, description, source_kind, is_common, model_patterns,
+			slug, title, description, source_kind, is_common, enabled, model_patterns,
 			inf_count, file_count, size_bytes, author, updated_at
-		) VALUES ($1, $2, '', $3, $4, $5, $6, $7, $8, $9, now())
+		) VALUES ($1, $2, '', $3, $4, ($6 > 0), $5, $6, $7, $8, $9, now())
 		ON CONFLICT (slug) DO UPDATE SET
 			inf_count = EXCLUDED.inf_count,
 			file_count = EXCLUDED.file_count,
 			size_bytes = EXCLUDED.size_bytes,
+			enabled = CASE
+				WHEN EXCLUDED.inf_count = 0 THEN FALSE
+				WHEN windows_os_driver_packs.inf_count = 0 AND EXCLUDED.inf_count > 0 THEN TRUE
+				ELSE windows_os_driver_packs.enabled
+			END,
 			updated_at = now()
 		RETURNING id, slug, title, description, source_kind, is_common, enabled, disabled_entries, model_patterns,
 		          inf_count, file_count, size_bytes, author, created_at, updated_at`,
@@ -366,6 +371,11 @@ func (s Store) UpdateOSDriverPackStats(ctx context.Context, id int64, scan agent
 		SET inf_count = $2,
 		    file_count = $3,
 		    size_bytes = $4,
+		    enabled = CASE
+		        WHEN $2 = 0 THEN FALSE
+		        WHEN inf_count = 0 AND $2 > 0 THEN TRUE
+		        ELSE enabled
+		    END,
 		    updated_at = now()
 		WHERE id = $1
 		RETURNING id, slug, title, description, source_kind, is_common, enabled, disabled_entries, model_patterns,

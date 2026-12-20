@@ -902,6 +902,7 @@
     var packToggleLabel = document.getElementById('os-pack-toggle-label');
     var packDisabledChip = document.getElementById('os-pack-disabled-chip');
     var packDisabledBanner = document.getElementById('os-pack-disabled-banner');
+    var packDisabledBannerText = document.getElementById('os-pack-disabled-banner-text');
     var packReenableBtn = document.getElementById('os-pack-reenable-btn');
     var activeBadgeEl = document.getElementById('os-contents-active-badge');
     var nonASCIIWarnEl = document.getElementById('os-contents-nonascii-warn');
@@ -1102,19 +1103,38 @@
       });
     }
 
-    function applyPackEnabledUI(enabled) {
-      if (packToggleInput) packToggleInput.checked = !!enabled;
+    function applyPackEnabledUI(enabled, isEmpty) {
+      var empty = !!isEmpty;
+      var active = !!enabled && !empty;
+      if (packToggleInput) {
+        packToggleInput.checked = active;
+        packToggleInput.disabled = empty;
+      }
+      if (packToggleWrap) {
+        if (empty) packToggleWrap.title = packToggleWrap.dataset.txtEmptyTip || 'Add drivers (.inf) first';
+        else packToggleWrap.title = '';
+      }
       if (packToggleLabel && packToggleWrap) {
-        packToggleLabel.textContent = enabled
+        packToggleLabel.textContent = active
           ? (packToggleWrap.dataset.txtOn || 'Pack enabled')
           : (packToggleWrap.dataset.txtOff || 'Pack disabled');
       }
-      if (packDisabledChip) packDisabledChip.hidden = !!enabled;
-      if (packDisabledBanner) packDisabledBanner.hidden = !!enabled;
+      if (packDisabledChip) packDisabledChip.hidden = active;
+      if (packDisabledBanner) packDisabledBanner.hidden = active;
+      if (packDisabledBannerText && packDisabledBanner) {
+        packDisabledBannerText.textContent = empty
+          ? (packDisabledBanner.dataset.txtEmpty || 'This pack is empty and stays disabled until drivers (.inf) are added.')
+          : (packDisabledBanner.dataset.txtOff || 'This pack is disabled and skipped during Windows setup.');
+      }
+      if (packReenableBtn) packReenableBtn.hidden = empty;
     }
 
     function setPackEnabled(enabled) {
       if (togglingPack || !canToggle) return;
+      if (enabled && contentsState && (contentsState.inf_count || 0) === 0) {
+        applyPackEnabledUI(false, true);
+        return;
+      }
       togglingPack = true;
       if (packToggleInput) packToggleInput.disabled = true;
       if (packReenableBtn) packReenableBtn.disabled = true;
@@ -1230,6 +1250,9 @@
         }
       }
       if (infBadgeEl) infBadgeEl.textContent = (data.inf_count || 0) + ' INF';
+      if (typeof data.pack_enabled === 'boolean') {
+        applyPackEnabledUI(data.pack_enabled, (data.inf_count || 0) === 0);
+      }
       if (activeBadgeEl) {
         var totalDirs = typeof data.total_dirs === 'number' ? data.total_dirs : (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;
         var activeDirs = typeof data.active_dirs === 'number' ? data.active_dirs : totalDirs;
@@ -1400,7 +1423,8 @@
 
       visible.forEach(function (entry) {
         var isDir = entry.kind === 'dir';
-        var isDisabled = isDir && !!entry.disabled;
+        var hasNoINF = isDir && (entry.inf_count || 0) === 0;
+        var isDisabled = isDir && (!!entry.disabled || hasNoINF);
         var eDup = dupInfo.entryDups[entry.name];
         var isEmptyDir = isDir && (entry.file_count || 0) === 0 && (entry.inf_count || 0) === 0;
         var row = document.createElement('div');
@@ -1524,13 +1548,20 @@
         if (isDir && canToggle) {
           var swLbl = document.createElement('label');
           swLbl.className = 'omb-switch os-contents-row-switch';
-          swLbl.title = contentsRoot.dataset.txtDirToggleTitle || 'Enable or disable subfolder';
+          swLbl.title = hasNoINF
+            ? (contentsRoot.dataset.txtNeedInf || 'Add drivers (.inf) first')
+            : (contentsRoot.dataset.txtDirToggleTitle || 'Enable or disable subfolder');
           var swInp = document.createElement('input');
           swInp.type = 'checkbox';
           swInp.checked = !isDisabled;
-          swInp.setAttribute('aria-label', (contentsRoot.dataset.txtDirToggleTitle || 'Enable or disable subfolder') + ': ' + entry.name);
+          swInp.disabled = hasNoINF;
+          swInp.setAttribute('aria-label', swLbl.title + ': ' + entry.name);
           swInp.addEventListener('change', function (ev) {
             ev.stopPropagation();
+            if (hasNoINF) {
+              swInp.checked = false;
+              return;
+            }
             toggleDirEntry(entry.name, swInp.checked, swInp);
           });
           var swTrack = document.createElement('span');
@@ -1558,9 +1589,10 @@
       h3Name.textContent = cur.kind === 'dir' ? cur.name + '/' : cur.name;
       h3.appendChild(h3Name);
       if (cur.kind === 'dir') {
+        var curDisabled = !!cur.disabled || (cur.inf_count || 0) === 0;
         var stChip = document.createElement('span');
-        stChip.className = 'chip' + (cur.disabled ? '' : ' chip-ok');
-        stChip.textContent = cur.disabled
+        stChip.className = 'chip' + (curDisabled ? '' : ' chip-ok');
+        stChip.textContent = curDisabled
           ? (contentsRoot.dataset.txtDirDisabled || 'Disabled')
           : (contentsRoot.dataset.txtDirEnabled || 'Enabled');
         h3.appendChild(stChip);
@@ -1688,7 +1720,7 @@
       }
       detailEl.appendChild(head);
 
-      if (cur.kind === 'dir' && cur.disabled) {
+      if (cur.kind === 'dir' && (cur.disabled || (cur.inf_count || 0) === 0) && (cur.file_count || 0) > 0) {
         var offNotice = document.createElement('div');
         offNotice.className = 'notice os-contents-detail-off';
         offNotice.textContent = contentsRoot.dataset.txtDirOffNotice || 'This subfolder is disabled and will be skipped during DISM.';

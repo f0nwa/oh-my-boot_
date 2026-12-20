@@ -4363,4 +4363,10 @@ var englishMessages = map[string]string{
 	"Загрузить в папку":                                     "Upload to folder",
 	"Некорректное имя родительской папки":                   "Invalid parent folder name",
 	"Папка":                                                 "Folder",
+	"Сначала добавьте драйверы (.inf)":                      "Add drivers (.inf) first",
+	"Пакет пуст и отключён до добавления драйверов (.inf).": "This pack is empty and stays disabled until drivers (.inf) are added.",
+	"Нельзя включить пустой пакет — сначала добавьте драйверы (.inf)": "Cannot enable an empty pack — add drivers (.inf) first",
+	"Нельзя включить пустые пакеты — сначала добавьте драйверы (.inf)": "Cannot enable empty packs — add drivers (.inf) first",
+	"Нельзя включить пустую папку — сначала добавьте драйверы (.inf)": "Cannot enable an empty folder — add drivers (.inf) first",
+	" (пропущено пустых: %d)":                               " (empty skipped: %d)",
 }

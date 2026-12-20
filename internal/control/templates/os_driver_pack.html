@@ -2,11 +2,11 @@
 <div class="os-pack-crumb"><a class="crumb-back" href="/drivers?tab=os">← {{t "Драйверы ОС (по моделям)"}}</a></div>
 <div class="page-head">
 <div>
-<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span> <span class="chip" id="os-pack-disabled-chip"{{if .OSDriverPack.Enabled}} hidden{{end}}>{{t "Отключён"}}</span></h1>
+<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span> <span class="chip" id="os-pack-disabled-chip"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} hidden{{end}}>{{t "Отключён"}}</span></h1>
 {{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
-{{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}"><input type="checkbox" id="os-pack-toggle-input"{{if .OSDriverPack.Enabled}} checked{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if .OSDriverPack.Enabled}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>
+{{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}" data-txt-empty-tip="{{t "Сначала добавьте драйверы (.inf)"}}"{{if eq .OSDriverPack.INFCount 0}} title="{{t "Сначала добавьте драйверы (.inf)"}}"{{end}}><input type="checkbox" id="os-pack-toggle-input"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} checked{{end}}{{if eq .OSDriverPack.INFCount 0}} disabled{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>
 <button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>
 <button type="button" class="btn row-menu-btn os-pack-menu-btn" data-row-menu popovertarget="os-pack-header-menu" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия с пакетом"}}">{{template "row_menu_icon"}}</button>{{else}}<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>{{end}}
 </div>
@@ -16,9 +16,9 @@
 {{if eq .Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
 </div>{{end}}
 </div>
-<div id="os-pack-disabled-banner" class="notice os-pack-off-banner" role="status"{{if .OSDriverPack.Enabled}} hidden{{end}}>
-<span>{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}</span>
-{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm" id="os-pack-reenable-btn">{{t "Включить пакет"}}</button>{{end}}
+<div id="os-pack-disabled-banner" class="notice os-pack-off-banner" role="status" data-txt-off="{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}" data-txt-empty="{{t "Пакет пуст и отключён до добавления драйверов (.inf)."}}"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} hidden{{end}}>
+<span id="os-pack-disabled-banner-text">{{if eq .OSDriverPack.INFCount 0}}{{t "Пакет пуст и отключён до добавления драйверов (.inf)."}}{{else}}{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}{{end}}</span>
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm" id="os-pack-reenable-btn"{{if eq .OSDriverPack.INFCount 0}} hidden{{end}}>{{t "Включить пакет"}}</button>{{end}}
 </div>
 
 <section class="card os-pack-props-card">
@@ -101,6 +101,7 @@
   data-txt-dir-enabled="{{t "Включена"}}"
   data-txt-dir-disabled="{{t "Отключена"}}"
   data-txt-dir-toggle-title="{{t "Включить или отключить подпапку"}}"
+  data-txt-need-inf="{{t "Сначала добавьте драйверы (.inf)"}}"
   data-txt-dir-off-notice="{{t "Эта подпапка отключена и не будет устанавливаться через DISM."}}"
   data-txt-dirs-active-fmt="{{t "вкл."}}"
   data-txt-dirs-of="{{t "из"}}"

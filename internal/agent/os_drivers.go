@@ -1362,6 +1362,49 @@ func (m *OSDriverManager) MovePackINFs(ctx context.Context, slug string, infPath
 	return scan, moved, err
 }
 
+// CreatePackFolder creates an empty top-level subfolder inside /var/lib/omb/os-drivers/<slug>.
+// The folder name must satisfy ValidOSDriverSlug (strict ASCII [A-Za-z0-9._-], not starting with '.').
+func (m *OSDriverManager) CreatePackFolder(ctx context.Context, slug, name string) (OSDriverPackScan, error) {
+	if err := ctx.Err(); err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if !ValidOSDriverSlug(slug) || !ValidOSDriverSlug(name) {
+		return OSDriverPackScan{}, ErrInvalidOSDriverSlug
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	packDir := filepath.Join(m.root(), slug)
+	packInfo, err := os.Lstat(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	if packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.IsDir() {
+		return OSDriverPackScan{}, ErrOSDriverUnsafeArchive
+	}
+
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		return OSDriverPackScan{}, err
+	}
+	for _, de := range entries {
+		if strings.EqualFold(de.Name(), name) {
+			return OSDriverPackScan{}, ErrOSDriverEntryExists
+		}
+	}
+
+	target := filepath.Join(packDir, name)
+	if err := os.Mkdir(target, 0o775); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return OSDriverPackScan{}, ErrOSDriverEntryExists
+		}
+		return OSDriverPackScan{}, fmt.Errorf("create driver folder: %w", err)
+	}
+	m.applyPackPermissions(target)
+	return scanOSDriverDir(ctx, packDir, slug)
+}
+
 // RenamePackEntry renames a top-level subfolder inside /var/lib/omb/os-drivers/<slug>.
 // oldName may contain non-ASCII characters (for example, folders uploaded via SMB or ZIP),
 // while newName must satisfy ValidOSDriverSlug (strict ASCII [A-Za-z0-9._-]).

@@ -164,6 +164,9 @@ func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _ strin
 	a.lastBytes.Store(n)
 	return agent.OSDriverPackScan{Slug: slug, INFCount: 1, FileCount: 1, SizeBytes: n}, nil
 }
+func (a *uploadTestAgent) CreateOSDriverFolder(context.Context, string, string) (agent.OSDriverPackScan, error) {
+	return agent.OSDriverPackScan{}, nil
+}
 func (a *uploadTestAgent) RenameOSDriverEntry(context.Context, string, string, string) (agent.OSDriverPackScan, error) {
 	return agent.OSDriverPackScan{}, nil
 }

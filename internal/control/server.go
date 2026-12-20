@@ -551,6 +551,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/os/toggle-batch", s.protect("images", s.osDriversToggleBatch))
 	mux.HandleFunc("POST /drivers/os/{id}/toggle", s.protect("images", s.osDriverPackToggle))
 	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
+	mux.HandleFunc("POST /drivers/os/{id}/items/create-folder", s.protect("images", s.osDriverPackCreateFolder))
 	mux.HandleFunc("POST /drivers/os/{id}/items/toggle", s.protect("images", s.osDriverPackToggleItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/rename", s.protect("images", s.osDriverPackRenameItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))

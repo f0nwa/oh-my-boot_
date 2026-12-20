@@ -123,6 +123,10 @@
   data-txt-date-col="{{t "Дата файла"}}"
   data-txt-size-col="{{t "Размер"}}"
   data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}"
+  data-txt-empty-badge="{{t "Пустая"}}"
+  data-txt-empty-folder="{{t "пустая папка"}}"
+  data-txt-empty-folder-hint="{{t "Папка пуста — перетащите сюда драйверы из другой папки или загрузите файлы."}}"
+  data-txt-delete-empty-folder="{{t "Удалить пустую папку"}}"
   data-txt-del-inf="{{t "Удалить драйвер"}}"
   data-txt-del-infs="{{t "Удалить драйверы"}}"
   data-txt-del-selected="{{t "Удалить выбранные"}}"
@@ -154,6 +158,7 @@
 <div class="toolbar">
 <form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Папка, INF, Hardware ID, SHA-256 или версия"}}" autocomplete="off"></form>
 <button type="button" class="btn btn-sm" data-driver-compare-open data-compare-scope="os" data-compare-pack-id="{{.OSDriverPack.ID}}">{{t "Сравнение и дубликаты"}}</button>
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm os-contents-new-folder-btn" id="os-contents-new-folder">{{t "Новая папка"}}</button>{{end}}
 </div>
 <div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>
@@ -205,6 +210,26 @@
 <div id="os-add-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-add-bar" class="os-progress-bar"></div></div><p id="os-add-status" class="hint" role="status"></p></div>
 <p id="os-add-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-add-submit" disabled>{{t "Загрузить в пакет"}}</button></div>
+</form>
+</dialog>
+
+<dialog id="os-folder-create-dialog" class="user-dialog os-rename-dialog" aria-labelledby="os-folder-create-title">
+<div class="user-dialog-head"><h2 id="os-folder-create-title">{{t "Новая папка"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<form id="os-folder-create-form"
+  data-pack-id="{{.OSDriverPack.ID}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
+  data-csrf="{{.Info.CSRF}}"
+  data-txt-submit="{{t "Создать папку"}}"
+  data-txt-saving="{{t "Создание..."}}"
+  data-err-empty="{{t "Укажите имя папки"}}"
+  data-err-chars="{{t "Допустимы только латиница, цифры, «.», «_» и «-» (не начинать с точки)"}}"
+  data-err-net="{{t "Ошибка сети при создании папки"}}">
+<label for="os-folder-create-input" class="os-field-label">{{t "Имя папки"}}</label>
+<input id="os-folder-create-input" class="mono" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="storage-extra">
+<p class="hint">{{t "Только латиница, цифры, точка, дефис и подчёркивание (A-Z a-z 0-9 . _ -)."}}</p>
+<div id="os-folder-create-preview" class="os-rename-preview mono"></div>
+<p id="os-folder-create-error" class="notice error mt-8" role="alert" hidden></p>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-folder-create-submit">{{t "Создать папку"}}</button></div>
 </form>
 </dialog>
 

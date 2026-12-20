@@ -1142,6 +1142,40 @@ func HandlerWithOSDrivers(next http.Handler, manager *OSDriverManager) http.Hand
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(OSDriverINFMoveResult{Scan: scan, Moved: moved})
 	})
+	mux.HandleFunc("POST /os-drivers/{slug}/create-folder", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		slug := strings.TrimSpace(r.PathValue("slug"))
+		if !ValidOSDriverSlug(slug) {
+			http.Error(w, "invalid OS driver pack slug", http.StatusBadRequest)
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid json body", http.StatusBadRequest)
+			return
+		}
+		scan, err := manager.CreatePackFolder(r.Context(), slug, strings.TrimSpace(req.Name))
+		if err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				http.Error(w, "OS driver pack not found", http.StatusNotFound)
+			case errors.Is(err, ErrOSDriverEntryExists):
+				http.Error(w, err.Error(), http.StatusConflict)
+			case errors.Is(err, ErrInvalidOSDriverSlug), errors.Is(err, ErrOSDriverUnsafeArchive):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "create OS driver folder failed: "+err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(scan)
+	})
 	mux.HandleFunc("POST /os-drivers/{slug}/rename-entry", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			http.Error(w, "OS driver manager unavailable", http.StatusServiceUnavailable)

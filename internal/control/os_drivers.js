@@ -1334,11 +1334,13 @@
         var isDir = entry.kind === 'dir';
         var isDisabled = isDir && !!entry.disabled;
         var eDup = dupInfo.entryDups[entry.name];
+        var isEmptyDir = isDir && (entry.file_count || 0) === 0 && (entry.inf_count || 0) === 0;
         var row = document.createElement('div');
         row.className = 'os-contents-row' +
           (entry.name === selectedEntryName ? ' is-active' : '') +
           (isDisabled ? ' is-off' : '') +
-          (eDup ? ' is-dup' : '');
+          (eDup ? ' is-dup' : '') +
+          (isEmptyDir ? ' is-empty' : '');
 
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -1350,8 +1352,8 @@
         nm.className = 'os-contents-item-name';
         if (isDir) {
           var stDot = document.createElement('span');
-          stDot.className = 'dot ' + (isDisabled ? 'dot-off' : 'dot-ok') + ' os-contents-item-dot';
-          stDot.title = isDisabled ? (contentsRoot.dataset.txtDirDisabled || 'Disabled') : (contentsRoot.dataset.txtDirEnabled || 'Enabled');
+          stDot.className = 'dot ' + (isDisabled || isEmptyDir ? 'dot-off' : 'dot-ok') + ' os-contents-item-dot';
+          stDot.title = isDisabled ? (contentsRoot.dataset.txtDirDisabled || 'Disabled') : (isEmptyDir ? (contentsRoot.dataset.txtEmptyBadge || 'Empty') : (contentsRoot.dataset.txtDirEnabled || 'Enabled'));
           nm.appendChild(stDot);
         }
         if ((entry.non_ascii_count || 0) > 0) {
@@ -1386,16 +1388,21 @@
           }
         }
         if (isDir) {
-          var infLabel = (entry.inf_count || 0) + ' INF';
-          if (tokens.length > 0 && entry.infs && entry.infs.length > 0) {
-            var entryMatches = entry.infs.filter(function (inf) { return infMatchesTokens(inf, tokens); }).length;
-            if (entryMatches > 0 && entryMatches < entry.infs.length) {
-              infLabel = entryMatches + ' / ' + entry.infs.length + ' INF';
+          if (isEmptyDir) {
+            sub.textContent = (contentsRoot.dataset.txtEmptyFolder || 'empty folder') +
+              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
+          } else {
+            var infLabel = (entry.inf_count || 0) + ' INF';
+            if (tokens.length > 0 && entry.infs && entry.infs.length > 0) {
+              var entryMatches = entry.infs.filter(function (inf) { return infMatchesTokens(inf, tokens); }).length;
+              if (entryMatches > 0 && entryMatches < entry.infs.length) {
+                infLabel = entryMatches + ' / ' + entry.infs.length + ' INF';
+              }
             }
+            sub.textContent = infLabel + ' · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
+              (entryDateLabel ? ' · ' + entryDateLabel : '') +
+              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
           }
-          sub.textContent = infLabel + ' · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
-            (entryDateLabel ? ' · ' + entryDateLabel : '') +
-            (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
         } else {
           sub.textContent = (contentsRoot.dataset.txtRootFile || 'Root file') + (entryDateLabel ? ' · ' + entryDateLabel : '');
         }
@@ -1488,6 +1495,12 @@
           ? (contentsRoot.dataset.txtDirDisabled || 'Disabled')
           : (contentsRoot.dataset.txtDirEnabled || 'Enabled');
         h3.appendChild(stChip);
+        if ((cur.file_count || 0) === 0 && (cur.inf_count || 0) === 0) {
+          var emptyChip = document.createElement('span');
+          emptyChip.className = 'chip';
+          emptyChip.textContent = contentsRoot.dataset.txtEmptyBadge || 'Empty';
+          h3.appendChild(emptyChip);
+        }
       }
       var allInfs = cur.infs || [];
       var matchedInfs = tokens.length > 0
@@ -1610,6 +1623,11 @@
         strong.className = 'mono';
         strong.textContent = cur.kind === 'dir' ? cur.name + '/' : cur.name;
         msg.appendChild(strong);
+        if (cur.kind === 'dir') {
+          var metaDel = document.createElement('span');
+          metaDel.textContent = ' (' + (cur.inf_count || 0) + ' INF · ' + (cur.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' + formatSize(cur.size_bytes || 0) + ')';
+          msg.appendChild(metaDel);
+        }
 
         var acts = document.createElement('div');
         acts.className = 'os-contents-confirm-actions';
@@ -1649,10 +1667,30 @@
       }
 
       if (infs.length === 0) {
-        var noInf = document.createElement('p');
-        noInf.className = 'muted';
-        noInf.textContent = contentsRoot.dataset.txtNoInf || 'No .inf files.';
-        detailEl.appendChild(noInf);
+        if (cur.kind === 'dir' && (cur.file_count || 0) === 0) {
+          var emptyBox = document.createElement('div');
+          emptyBox.className = 'os-empty-folder';
+          var emptyMsg = document.createElement('p');
+          emptyMsg.textContent = contentsRoot.dataset.txtEmptyFolderHint || 'This folder is empty — drag drivers here from another folder or upload files.';
+          emptyBox.appendChild(emptyMsg);
+          if (canDelete && confirmDeleteEntry !== cur.name) {
+            var delEmptyBtn = document.createElement('button');
+            delEmptyBtn.type = 'button';
+            delEmptyBtn.className = 'btn btn-sm btn-danger';
+            delEmptyBtn.textContent = contentsRoot.dataset.txtDeleteEmptyFolder || 'Delete empty folder';
+            delEmptyBtn.addEventListener('click', function () {
+              confirmDeleteEntry = cur.name;
+              renderContents();
+            });
+            emptyBox.appendChild(delEmptyBtn);
+          }
+          detailEl.appendChild(emptyBox);
+        } else {
+          var noInf = document.createElement('p');
+          noInf.className = 'muted';
+          noInf.textContent = contentsRoot.dataset.txtNoInf || 'No .inf files.';
+          detailEl.appendChild(noInf);
+        }
       } else {
         // Keep selection scoped to INFs that still exist in the current folder.
         var curPathSet = Object.create(null);
@@ -2068,6 +2106,119 @@
     }
 
     loadContents();
+
+    // Create empty top-level folder dialog (#os-folder-create-dialog).
+    var createFolderBtn = document.getElementById('os-contents-new-folder');
+    var createFolderDialog = document.getElementById('os-folder-create-dialog');
+    var createFolderForm = document.getElementById('os-folder-create-form');
+    var createFolderInput = document.getElementById('os-folder-create-input');
+    var createFolderPreview = document.getElementById('os-folder-create-preview');
+    var createFolderErrBox = document.getElementById('os-folder-create-error');
+    var createFolderSubmitBtn = document.getElementById('os-folder-create-submit');
+    var creatingFolder = false;
+
+    function updateCreateFolderPreview() {
+      if (!createFolderPreview || !createFolderInput) return;
+      var val = createFolderInput.value.trim();
+      createFolderPreview.textContent = '';
+      createFolderPreview.appendChild(document.createTextNode('Y:\\os-drivers\\' + packSlug + '\\'));
+      var strong = document.createElement('strong');
+      strong.textContent = val || '…';
+      createFolderPreview.appendChild(strong);
+    }
+
+    function openCreateFolderDialog() {
+      if (!createFolderDialog || !createFolderInput) return;
+      creatingFolder = false;
+      if (createFolderErrBox) { createFolderErrBox.hidden = true; createFolderErrBox.textContent = ''; }
+      if (createFolderSubmitBtn) {
+        createFolderSubmitBtn.disabled = false;
+        createFolderSubmitBtn.textContent = (createFolderForm && createFolderForm.dataset.txtSubmit) || 'Create folder';
+      }
+      createFolderInput.value = '';
+      updateCreateFolderPreview();
+      createFolderDialog.showModal();
+      createFolderInput.focus();
+    }
+
+    if (createFolderBtn) {
+      createFolderBtn.addEventListener('click', openCreateFolderDialog);
+    }
+    if (createFolderInput) {
+      createFolderInput.addEventListener('input', function () {
+        if (createFolderErrBox) { createFolderErrBox.hidden = true; createFolderErrBox.textContent = ''; }
+        updateCreateFolderPreview();
+      });
+    }
+    if (createFolderForm) {
+      createFolderForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        if (creatingFolder) return;
+        var nextName = createFolderInput ? createFolderInput.value.trim() : '';
+        function showCreateErr(msg) {
+          if (createFolderErrBox) { createFolderErrBox.textContent = msg; createFolderErrBox.hidden = false; }
+        }
+        if (!nextName) {
+          showCreateErr(createFolderForm.dataset.errEmpty || 'Enter a folder name');
+          return;
+        }
+        if (nextName.charAt(0) === '.' || !/^[A-Za-z0-9._-]{1,120}$/.test(nextName)) {
+          showCreateErr(createFolderForm.dataset.errChars || 'Invalid folder name');
+          return;
+        }
+        creatingFolder = true;
+        if (createFolderSubmitBtn) {
+          createFolderSubmitBtn.disabled = true;
+          createFolderSubmitBtn.textContent = createFolderForm.dataset.txtSaving || 'Creating...';
+        }
+        if (createFolderErrBox) { createFolderErrBox.hidden = true; createFolderErrBox.textContent = ''; }
+
+        var body = new URLSearchParams();
+        body.set('csrf', createFolderForm.dataset.csrf || csrfToken);
+        body.set('name', nextName);
+
+        fetch('/drivers/os/' + encodeURIComponent(createFolderForm.dataset.packId || packID) + '/items/create-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: body.toString()
+        })
+          .then(function (resp) {
+            return resp.json().then(function (data) {
+              if (!resp.ok || !data || !data.ok) {
+                throw new Error((data && data.error) || ('HTTP ' + resp.status));
+              }
+              return data;
+            });
+          })
+          .then(function (data) {
+            creatingFolder = false;
+            if (createFolderSubmitBtn) {
+              createFolderSubmitBtn.disabled = false;
+              createFolderSubmitBtn.textContent = createFolderForm.dataset.txtSubmit || 'Create folder';
+            }
+            selectedEntryName = data.folder || nextName;
+            confirmDeleteEntry = null;
+            selectedINFPaths = Object.create(null);
+            infSelectMode = false;
+            moveNotice = null;
+            if (data.contents) {
+              contentsState = data.contents;
+              renderContents();
+            } else {
+              loadContents();
+            }
+            if (createFolderDialog && createFolderDialog.open) createFolderDialog.close();
+          })
+          .catch(function (err) {
+            creatingFolder = false;
+            if (createFolderSubmitBtn) {
+              createFolderSubmitBtn.disabled = false;
+              createFolderSubmitBtn.textContent = createFolderForm.dataset.txtSubmit || 'Create folder';
+            }
+            showCreateErr(err.message || (createFolderForm.dataset.errNet || 'Network error'));
+          });
+      });
+    }
 
     // Rename subfolder dialog (#os-driver-rename-dialog).
     var renameDialog = document.getElementById('os-driver-rename-dialog');

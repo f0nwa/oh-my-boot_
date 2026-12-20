@@ -756,3 +756,56 @@ func TestOSDriverManagerMovePackINFs(t *testing.T) {
 		t.Fatalf("expected INF count unchanged (7), got %+v", scan)
 	}
 }
+
+func TestOSDriverManagerCreatePackFolder(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	if _, err := mgr.CreateEmptyPack(ctx, "qemu"); err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+
+	// Reject invalid folder names.
+	for _, bad := range []string{"", ".hidden", "..", "a/b", "a\\b", "новая папка", "bad name"} {
+		if _, err := mgr.CreatePackFolder(ctx, "qemu", bad); !errors.Is(err, ErrInvalidOSDriverSlug) {
+			t.Fatalf("CreatePackFolder(%q) = %v; want ErrInvalidOSDriverSlug", bad, err)
+		}
+	}
+
+	// Reject missing pack.
+	if _, err := mgr.CreatePackFolder(ctx, "missing", "storage-extra"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CreatePackFolder missing pack = %v; want os.ErrNotExist", err)
+	}
+
+	// Create valid empty folder.
+	scan, err := mgr.CreatePackFolder(ctx, "qemu", "storage-extra")
+	if err != nil {
+		t.Fatalf("CreatePackFolder valid: %v", err)
+	}
+	if len(scan.DirNames) != 1 || scan.DirNames[0] != "storage-extra" {
+		t.Fatalf("expected DirNames=[storage-extra], got %v", scan.DirNames)
+	}
+
+	// Reject case-insensitive duplicate.
+	if _, err := mgr.CreatePackFolder(ctx, "qemu", "Storage-Extra"); !errors.Is(err, ErrOSDriverEntryExists) {
+		t.Fatalf("CreatePackFolder duplicate = %v; want ErrOSDriverEntryExists", err)
+	}
+
+	// InspectPack must expose the empty folder.
+	contents, err := mgr.InspectPack(ctx, "qemu")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	if len(contents.Entries) != 1 || contents.Entries[0].Name != "storage-extra" || contents.Entries[0].Kind != "dir" || contents.Entries[0].FileCount != 0 {
+		t.Fatalf("unexpected InspectPack entries: %+v", contents.Entries)
+	}
+
+	// Delete the empty folder via DeletePackEntries.
+	if _, err := mgr.DeletePackEntries(ctx, "qemu", []string{"storage-extra"}); err != nil {
+		t.Fatalf("DeletePackEntries: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "storage-extra")); !os.IsNotExist(err) {
+		t.Fatalf("expected storage-extra to be removed")
+	}
+}

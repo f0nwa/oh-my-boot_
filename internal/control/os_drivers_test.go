@@ -1618,3 +1618,201 @@ assert.strictEqual(descEl.value, '');
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestOSDriverPackCreateFolderUIAndJS(t *testing.T) {
+	// 1. Role visibility in template.
+	pack := OSDriverPack{ID: 7, Slug: "qemu", Title: "QEMU", Enabled: true}
+	for _, tc := range []struct {
+		role string
+		want bool
+	}{
+		{"admin", true},
+		{"operator", true},
+		{"observer", false},
+	} {
+		rec := httptest.NewRecorder()
+		render(rec, "os_driver_pack", pageData{
+			Info:         requestContext{User: User{ID: 1, Username: "u", Role: tc.role, Language: "ru"}, CSRF: "tok", Path: "/drivers/os/7"},
+			OSDriverPack: pack,
+		})
+		body := rec.Body.String()
+		if got := strings.Contains(body, `id="os-contents-new-folder"`); got != tc.want {
+			t.Errorf("role=%s: #os-contents-new-folder present=%v, want %v", tc.role, got, tc.want)
+		}
+		if got := strings.Contains(body, `id="os-folder-create-dialog"`); got != tc.want {
+			t.Errorf("role=%s: #os-folder-create-dialog present=%v, want %v", tc.role, got, tc.want)
+		}
+	}
+
+	// 2. JS flow: create folder selects it, renders empty state + delete empty folder button, confirm bar shows counts/size.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(tag, id, extra) {
+  const listeners = Object.create(null);
+  const children = [];
+  const attrs = Object.create(null);
+  const el = Object.assign({
+    tagName: (tag || 'div').toUpperCase(),
+    id: id || '',
+    hidden: false,
+    disabled: false,
+    open: false,
+    value: '',
+    textContent: '',
+    className: '',
+    _innerHTML: '',
+    dataset: {},
+    style: {},
+    children,
+    classList: {
+      _s: new Set(),
+      add(...c) { c.forEach(x => this._s.add(x)); },
+      remove(...c) { c.forEach(x => this._s.delete(x)); },
+      toggle(c, f) { if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    appendChild(c) { children.push(c); return c; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {} })); },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {},
+  }, extra || {});
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = v; if (v === '') children.length = 0; }
+  });
+  return el;
+}
+
+function findAll(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node.children)) node.children.forEach(c => findAll(c, pred, out));
+  return out;
+}
+
+function collectText(node) {
+  if (!node) return '';
+  let s = node.textContent || '';
+  if (Array.isArray(node.children)) node.children.forEach(c => s += ' ' + collectText(c));
+  return s;
+}
+
+const byId = Object.create(null);
+function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
+
+reg('os-pack-contents-root', {
+  dataset: {
+    packId: '7',
+    packSlug: 'qemu',
+    canDelete: '1',
+    canRename: '1',
+    canToggle: '1',
+    canExport: '1',
+    csrf: 'tok',
+    txtFiles: 'файлов',
+    txtEmptyBadge: 'Пустая',
+    txtEmptyFolder: 'пустая папка',
+    txtEmptyFolderHint: 'Папка пуста — перетащите сюда драйверы из другой папки или загрузите файлы.',
+    txtDeleteEmptyFolder: 'Удалить пустую папку',
+    txtConfirmDel: 'Удалить с диска',
+    txtConfirmBtn: 'Подтвердить удаление',
+  }
+});
+reg('os-contents-status');
+reg('os-contents-split', { hidden: true });
+const listEl = reg('os-contents-list');
+const detailEl = reg('os-contents-detail');
+reg('os-contents-inf-badge');
+reg('os-contents-summary');
+reg('os-contents-q');
+const newBtn = reg('os-contents-new-folder');
+const dlg = reg('os-folder-create-dialog');
+const form = reg('os-folder-create-form', { dataset: { packId: '7', csrf: 'tok', txtSubmit: 'Создать папку', txtSaving: 'Создание...' } });
+const input = reg('os-folder-create-input');
+const preview = reg('os-folder-create-preview');
+reg('os-folder-create-error', { hidden: true });
+reg('os-folder-create-submit');
+
+let createdReq = null;
+const fetchMock = (url, opts) => {
+  if (String(url).endsWith('/items/create-folder')) {
+    createdReq = { url, body: opts && opts.body };
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        ok: true,
+        folder: 'storage-extra',
+        contents: {
+          slug: 'qemu', inf_count: 1, file_count: 2, size_bytes: 1024,
+          entries: [
+            { name: 'virtio', kind: 'dir', inf_count: 1, file_count: 2, size_bytes: 1024, infs: [{ path: 'virtio/v.inf', size_bytes: 512 }] },
+            { name: 'storage-extra', kind: 'dir', inf_count: 0, file_count: 0, size_bytes: 0, infs: [] }
+          ]
+        }
+      })
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve({
+      slug: 'qemu', inf_count: 1, file_count: 2, size_bytes: 1024,
+      entries: [{ name: 'virtio', kind: 'dir', inf_count: 1, file_count: 2, size_bytes: 1024, infs: [{ path: 'virtio/v.inf', size_bytes: 512 }] }]
+    })
+  });
+};
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
+  console, setTimeout, clearTimeout, URLSearchParams, encodeURIComponent, Promise, Date, Math, String, Number, Object, Array, RegExp,
+  fetch: fetchMock,
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [] }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+});
+
+setImmediate(() => {
+  newBtn.dispatch('click');
+  assert.strictEqual(dlg.open, true, 'create folder dialog should open');
+  input.value = 'storage-extra';
+  input.dispatch('input');
+  assert.ok(collectText(preview).includes('storage-extra'), 'preview should show folder name');
+  form.dispatch('submit', { preventDefault() {} });
+
+  setImmediate(() => {
+    assert.ok(createdReq && createdReq.url === '/drivers/os/7/items/create-folder', 'must call create-folder endpoint');
+    assert.ok(String(createdReq.body).includes('name=storage-extra'), 'body must include folder name');
+    assert.strictEqual(dlg.open, false, 'dialog should close on success');
+    assert.ok(collectText(listEl).includes('пустая папка'), 'empty folder label should render in left list');
+    const delEmpty = findAll(detailEl, n => n.tagName === 'BUTTON' && n.textContent === 'Удалить пустую папку');
+    assert.strictEqual(delEmpty.length, 1, 'empty folder view should render delete button for admin');
+    delEmpty[0].dispatch('click');
+    const confirmText = collectText(detailEl);
+    assert.ok(confirmText.includes('storage-extra/') && confirmText.includes('0 INF · 0 файлов'), 'confirm bar should include INF/file count: ' + confirmText);
+    process.exit(0);
+  });
+});
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

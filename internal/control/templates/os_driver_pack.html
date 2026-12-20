@@ -21,7 +21,6 @@
 <section class="card os-pack-props-card">
 <div class="os-pack-props-head">
 <h2>{{t "Модели и свойства"}}</h2>
-{{if ne .Info.User.Role "observer"}}<button type="submit" form="os-pack-meta-form" class="btn btn-sm btn-primary">{{t "Сохранить"}}</button>{{end}}
 </div>
 <form id="os-pack-meta-form" method="post" action="/drivers/os/{{.OSDriverPack.ID}}/metadata">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
@@ -55,6 +54,10 @@
 {{end}}
 </div>
 </div>
+{{if ne .Info.User.Role "observer"}}<div class="os-pack-meta-actions">
+<button type="submit" id="os-pack-meta-save" class="btn btn-sm" disabled>{{t "Сохранить свойства"}}</button>
+<span id="os-pack-meta-dirty" class="os-pack-meta-dirty" hidden>{{t "Есть несохранённые изменения"}}</span>
+</div>{{end}}
 </form>
 {{$u := index .OSDriverUsage .OSDriverPack.ID}}
 <div class="os-pack-usage-bar">

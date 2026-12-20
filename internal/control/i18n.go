@@ -4324,4 +4324,6 @@ var englishMessages = map[string]string{
 	"перетащите за ⋮⋮ на папку слева":                       "drag via ⋮⋮ to a folder on the left",
 	"Перенести":                                             "Move",
 	"Целевая папка":                                         "Target folder",
+	"Сохранить свойства":                                    "Save properties",
+	"Есть несохранённые изменения":                          "Unsaved changes",
 }

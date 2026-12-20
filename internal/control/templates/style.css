@@ -2045,7 +2045,11 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-pack-props-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
 .os-pack-props-head h2{margin:0}
 .os-pack-props-head .btn{margin-top:0}
-.os-pack-props-grid{display:grid;grid-template-columns:1fr 1.25fr;gap:16px;align-items:start}
+.os-pack-props-grid{display:grid;grid-template-columns:1fr 1.25fr;gap:20px;align-items:start}
+.os-pack-props-grid input,.os-pack-props-grid textarea{width:100%;max-width:none;box-sizing:border-box}
+.os-pack-meta-actions{display:flex;align-items:center;gap:10px;margin-top:14px}
+.os-pack-meta-actions .btn{margin-top:0}
+.os-pack-meta-dirty{font-size:12px;color:var(--accent-ink)}
 .os-match-summary{margin:6px 0 0}
 .os-match-summary strong{color:var(--text)}
 .os-pack-contents-section{margin-top:4px}

@@ -527,6 +527,32 @@
   }
 
   // ===================== PACK DETAIL PAGE (/drivers/os/{id}) =====================
+  var metaForm = document.getElementById('os-pack-meta-form');
+  var metaSaveBtn = document.getElementById('os-pack-meta-save');
+  var metaDirtyHint = document.getElementById('os-pack-meta-dirty');
+  if (metaForm && metaSaveBtn) {
+    var metaTitleEl = document.getElementById('os-driver-edit-title');
+    var metaDescEl = document.getElementById('os-driver-edit-desc');
+    var metaPatEl = document.getElementById('os-driver-edit-patterns');
+    var metaSnapshot = function () {
+      return [
+        metaTitleEl ? metaTitleEl.value.trim() : '',
+        metaDescEl ? metaDescEl.value.trim() : '',
+        metaPatEl ? metaPatEl.value.replace(/\r\n/g, '\n').trim() : ''
+      ].join('\x00');
+    };
+    var initialMetaSnap = metaSnapshot();
+    var syncMetaDirty = function () {
+      var dirty = metaSnapshot() !== initialMetaSnap;
+      metaSaveBtn.disabled = !dirty;
+      metaSaveBtn.classList.toggle('btn-primary', dirty);
+      if (metaDirtyHint) metaDirtyHint.hidden = !dirty;
+    };
+    syncMetaDirty();
+    metaForm.addEventListener('input', syncMetaDirty);
+    metaForm.addEventListener('change', syncMetaDirty);
+  }
+
   // Smart SMBIOS model matching + common prefix grouping.
   var smartSuggestEl = document.getElementById('os-model-smart-suggest');
   var matchSummaryEl = document.getElementById('os-model-match-summary');

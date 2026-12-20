@@ -1523,3 +1523,98 @@ setImmediate(() => {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestOSDriverMetaFormSaveDirtyState(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render(rec, "os_driver_pack", pageData{
+		Info:         requestContext{User: User{ID: 1, Username: "admin", Role: "admin", Language: langRU}, CSRF: "tok", Path: "/drivers/os/3"},
+		OSDriverPack: OSDriverPack{ID: 3, Slug: "qemu", Title: "QEMU", Description: "", ModelPatterns: []string{"QEMU*"}, Enabled: true},
+	})
+	html := rec.Body.String()
+	formStart := strings.Index(html, `id="os-pack-meta-form"`)
+	if formStart < 0 {
+		t.Fatal("missing #os-pack-meta-form")
+	}
+	formEndRel := strings.Index(html[formStart:], `</form>`)
+	saveIdx := strings.Index(html, `id="os-pack-meta-save"`)
+	if formEndRel < 0 || saveIdx < formStart || saveIdx > formStart+formEndRel {
+		t.Fatalf("expected #os-pack-meta-save inside #os-pack-meta-form (start=%d save=%d end=%d)", formStart, saveIdx, formStart+formEndRel)
+	}
+	if !strings.Contains(html, `id="os-pack-meta-save" class="btn btn-sm" disabled>Сохранить свойства</button>`) {
+		t.Fatal("expected Save properties button to start disabled and non-primary")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeEl(id, extra) {
+  const listeners = Object.create(null);
+  const classes = new Set();
+  return Object.assign({
+    id, value: '', disabled: false, hidden: false,
+    classList: {
+      toggle(c, f) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+      contains(c) { return classes.has(c); }
+    },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type) { (listeners[type] || []).forEach(fn => fn({ target: this, preventDefault() {} })); },
+  }, extra || {});
+}
+
+const byId = Object.create(null);
+const reg = (id, extra) => (byId[id] = makeEl(id, extra));
+const form = reg('os-pack-meta-form');
+const saveBtn = reg('os-pack-meta-save', { disabled: true });
+const dirtyHint = reg('os-pack-meta-dirty', { hidden: true });
+const titleEl = reg('os-driver-edit-title', { value: 'QEMU' });
+const descEl = reg('os-driver-edit-desc', { value: '' });
+const patEl = reg('os-driver-edit-patterns', { value: 'QEMU*' });
+
+vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
+  document: {
+    documentElement: { lang: 'ru' },
+    getElementById: (id) => byId[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+  },
+  window: { location: { href: '' }, addEventListener() {} },
+  URLSearchParams,
+  Event: function (t) { this.type = t; },
+});
+
+assert.strictEqual(saveBtn.disabled, true, 'must stay disabled initially');
+assert.strictEqual(saveBtn.classList.contains('btn-primary'), false);
+assert.strictEqual(dirtyHint.hidden, true);
+
+// Editing title activates Save.
+titleEl.value = 'QEMU / Proxmox';
+form.dispatch('input');
+assert.strictEqual(saveBtn.disabled, false, 'must enable after editing title');
+assert.strictEqual(saveBtn.classList.contains('btn-primary'), true);
+assert.strictEqual(dirtyHint.hidden, false);
+
+// Reverting title disables Save again.
+titleEl.value = 'QEMU';
+form.dispatch('input');
+assert.strictEqual(saveBtn.disabled, true, 'must disable when reverted');
+assert.strictEqual(saveBtn.classList.contains('btn-primary'), false);
+assert.strictEqual(dirtyHint.hidden, true);
+
+// Editing model patterns activates Save.
+patEl.value = 'QEMU*\nStandard PC*';
+form.dispatch('input');
+assert.strictEqual(saveBtn.disabled, false, 'must enable after editing patterns');
+assert.strictEqual(descEl.value, '');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}

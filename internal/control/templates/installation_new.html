@@ -124,42 +124,62 @@
   <div class="user-dialog-actions"><button type="button" class="btn btn-primary" data-opt-dialog-close>{{t "Готово"}}</button></div>
 </dialog>
 
-<dialog id="dlg-software" class="user-dialog opt-dialog" aria-labelledby="dlg-sw-title">
-  <div class="user-dialog-head"><h2 id="dlg-sw-title" title="{{t "Пакеты выполняются в указанном порядке при первом старте ОС. Обновление файлов в репозитории подхватывается автоматически без перепубликации меню."}}">{{t "ПО и файлы после установки"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/software">{{t "Репозиторий ПО…"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-close aria-label="{{t "Закрыть"}}">✕</button></div></div>
-  <fieldset class="opt-dialog-body" id="software-packages-step"{{if and (ne .SelectedBootKind "windows_iso") (ne .SelectedBootKind "windows_wim") (ne .SelectedBootKind "ubuntu_iso") (ne .SelectedBootKind "ubuntu_builtin") (ne .SelectedBootKind "linux_iso")}} hidden disabled{{end}}>
+<dialog id="dlg-software" class="user-dialog opt-dialog sw-picker-dialog" aria-labelledby="dlg-sw-title">
+  <div class="user-dialog-head"><h2 id="dlg-sw-title">{{t "ПО и файлы после установки"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/software">{{t "Репозиторий ПО…"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-close aria-label="{{t "Закрыть"}}">✕</button></div></div>
+  <fieldset class="opt-dialog-body sw-picker-body" id="software-packages-step"{{if and (ne .SelectedBootKind "windows_iso") (ne .SelectedBootKind "windows_wim") (ne .SelectedBootKind "ubuntu_iso") (ne .SelectedBootKind "ubuntu_builtin") (ne .SelectedBootKind "linux_iso")}} hidden disabled{{end}}>
     {{if .SoftwarePackages}}
-    <div class="sw-picker-bar">
-      <select id="sw-picker-select" aria-label="{{t "Выбрать пакет ПО"}}">
-        <option value="">{{t "Выбрать пакет ПО…"}}</option>
-        {{range .SoftwarePackages}}
-        <option value="{{.ID}}" data-os="{{.TargetOS}}" data-name="{{.Name}}" data-ctx="{{.ExecContext}}" data-act="{{.ActionMode}}" data-size="{{size .TotalBytes}}">{{.Name}} ({{.Slug}} · {{size .TotalBytes}})</option>
-        {{end}}
-      </select>
-      <button type="button" class="btn btn-sm" id="sw-picker-add">{{t "Добавить"}}</button>
-    </div>
-    <div class="sw-order-list" id="sw-order-list" data-empty-label="{{t "Пакеты ПО не выбраны."}}">
-      {{- range $i, $p := .SelectedSoftware -}}
-      <div class="sw-order-row" data-sw-row="{{$p.ID}}" data-os="{{$p.TargetOS}}">
-        <input type="hidden" name="software_package_ids" value="{{$p.ID}}">
-        <span class="sw-num" data-sw-num>{{$i}}</span>
-        <div class="sw-order-main">
-          <strong>{{$p.Name}}</strong>
-          <div class="muted mono">{{$p.Slug}} · {{size $p.TotalBytes}}</div>
+    <div class="sw-dual-grid">
+      <div class="sw-dual-col">
+        <div class="sw-dual-head">
+          <span class="sw-dual-title">{{t "Каталог пакетов"}} <span class="tab-count" id="sw-cat-count">{{len .SoftwarePackages}}</span></span>
+          <div class="sw-ctx-filters" role="group" aria-label="{{t "Фильтр по контексту"}}">
+            <button type="button" class="sw-fchip is-on" data-sw-ctx="all">{{t "Все"}} <span class="mono" data-sw-ctx-cnt="all">0</span></button>
+            <button type="button" class="sw-fchip" data-sw-ctx="system">{{t "Система"}} <span class="mono" data-sw-ctx-cnt="system">0</span></button>
+            <button type="button" class="sw-fchip" data-sw-ctx="user">{{t "При входе"}} <span class="mono" data-sw-ctx-cnt="user">0</span></button>
+          </div>
         </div>
-        {{if eq $p.ExecContext "user"}}<span class="chip chip-accent">{{t "При входе"}}</span>{{else}}<span class="chip">{{t "Система"}}</span>{{end}}
-        <div class="sw-order-actions">
-          <button type="button" class="btn btn-sm" data-sw-up title="{{t "Выше"}}">↑</button>
-          <button type="button" class="btn btn-sm" data-sw-down title="{{t "Ниже"}}">↓</button>
-          <button type="button" class="btn btn-sm" data-sw-remove title="{{t "Убрать"}}">×</button>
+        <input type="search" id="sw-catalog-search" class="sw-search-inp" placeholder="{{t "Поиск по названию или slug…"}}" aria-label="{{t "Поиск по пакетам ПО"}}" autocomplete="off">
+        <div class="sw-cat-list" id="sw-catalog-list">
+          {{- range .SoftwarePackages -}}
+          <label class="sw-cat-row" data-sw-cat="{{.ID}}" data-os="{{.TargetOS}}" data-ctx="{{.ExecContext}}" data-name="{{.Name}}" data-slug="{{.Slug}}" data-size="{{size .TotalBytes}}" data-search="{{.Name}} {{.Slug}} {{.Description}}">
+            <input type="checkbox" data-sw-check="{{.ID}}">
+            <span class="sw-cat-name"><span class="sw-cat-title">{{.Name}}</span><span class="sw-cat-slug mono">{{.Slug}}</span></span>
+            <span class="sw-cat-ctx{{if eq .ExecContext "user"}} is-user{{end}}">{{if eq .ExecContext "user"}}{{t "При входе"}}{{else}}{{t "Система"}}{{end}}</span>
+            <span class="sw-cat-size mono">{{size .TotalBytes}}</span>
+          </label>
+          {{- end -}}
+          <p class="sw-cat-empty" id="sw-catalog-empty" hidden>{{t "Ничего не найдено по запросу."}}</p>
         </div>
       </div>
-      {{- end -}}
+      <div class="sw-dual-col">
+        <div class="sw-dual-head">
+          <span class="sw-dual-title">{{t "Порядок установки"}} <span class="tab-count{{if .SelectedSoftware}} tab-count-accent{{end}}" id="sw-ord-count">{{len .SelectedSoftware}}</span></span>
+          <button type="button" class="btn btn-sm btn-ghost" id="sw-clear-all"{{if not .SelectedSoftware}} hidden{{end}}>{{t "Очистить"}}</button>
+        </div>
+        <div class="sw-order-list" id="sw-order-list" data-empty-label="{{t "Пакеты ПО не выбраны. Отметьте нужные в каталоге."}}">
+          {{- range $i, $p := .SelectedSoftware -}}
+          <div class="sw-order-row" data-sw-row="{{$p.ID}}" data-os="{{$p.TargetOS}}">
+            <input type="hidden" name="software_package_ids" value="{{$p.ID}}">
+            <span class="sw-num" data-sw-num>{{$i}}</span>
+            <div class="sw-order-main">
+              <strong title="{{$p.Name}}">{{$p.Name}}</strong>
+              <span class="sw-order-sub{{if eq $p.ExecContext "user"}} is-user{{end}}">{{if eq $p.ExecContext "user"}}{{t "При входе"}}{{else}}{{t "Система"}}{{end}}</span>
+            </div>
+            <div class="sw-order-actions">
+              <button type="button" class="btn btn-sm" data-sw-up title="{{t "Выше"}}">↑</button>
+              <button type="button" class="btn btn-sm" data-sw-down title="{{t "Ниже"}}">↓</button>
+              <button type="button" class="btn btn-sm" data-sw-remove title="{{t "Убрать"}}">×</button>
+            </div>
+          </div>
+          {{- end -}}
+        </div>
+      </div>
     </div>
     {{else}}
     <p class="hint">{{t "Пакетов ПО пока нет."}} <a href="/software">{{t "Добавить пакеты"}}</a></p>
     {{end}}
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-primary" data-opt-dialog-close>{{t "Готово"}}</button></div>
+  <div class="user-dialog-actions sw-dlg-foot"><span class="muted sw-dlg-foot-info">{{t "Выполняются в указанном порядке при первом старте ОС"}}</span><button type="button" class="btn btn-primary" data-opt-dialog-close>{{t "Готово"}}</button></div>
 </dialog>
 
 {{$aiSrv := "inherit"}}{{if and .Form (.Form.Get "after_install_server")}}{{$aiSrv = .Form.Get "after_install_server"}}{{end}}{{$aiCli := "inherit"}}{{if and .Form (.Form.Get "after_install_client")}}{{$aiCli = .Form.Get "after_install_client"}}{{end}}{{$winNoAns := and (or (eq .SelectedBootKind "windows_iso") (eq .SelectedBootKind "windows_wim")) (or (not .Form) (eq (.Form.Get "answer_id") "") (eq (.Form.Get "answer_id") "0"))}}

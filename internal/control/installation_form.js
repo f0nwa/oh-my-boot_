@@ -1479,28 +1479,49 @@
       swStep.hidden = !showSW;
       swStep.disabled = !showSW;
       text("software-packages-step-no", windows ? "6" : (isLinuxInstaller ? "6" : "4"));
-      var swSelect = document.getElementById("sw-picker-select");
+      var swCatList = document.getElementById("sw-catalog-list");
       var swList = document.getElementById("sw-order-list");
+      var swSearch = document.getElementById("sw-catalog-search");
       var targetOS = windows ? "windows" : ((isUbuntu || isLinuxInstaller) ? "ubuntu" : "");
-      if (swSelect && targetOS) {
-        var selectedSet = {};
-        if (swList) {
-          swList.querySelectorAll("[data-sw-row]").forEach(function (row) {
-            selectedSet[row.dataset.swRow] = true;
-          });
-        }
-        for (var oi = 1; oi < swSelect.options.length; oi++) {
-          var opt = swSelect.options[oi];
-          var optOS = opt.dataset.os || "any";
-          var compat = optOS === "any" || optOS === targetOS;
-          opt.hidden = !compat || !!selectedSet[opt.value];
-          opt.disabled = opt.hidden;
-        }
-        if (swSelect.selectedIndex > 0 && swSelect.options[swSelect.selectedIndex].disabled) {
-          swSelect.value = "";
-        }
-        var swAddBtnEl = document.getElementById("sw-picker-add");
-        if (swAddBtnEl) swAddBtnEl.disabled = !swSelect.value;
+      var selectedSet = {};
+      if (swList) {
+        swList.querySelectorAll("[data-sw-row]").forEach(function (row) {
+          selectedSet[row.dataset.swRow] = true;
+        });
+      }
+      if (swCatList && targetOS) {
+        var qTokens = swSearch ? swSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+        var cntAll = 0, cntSys = 0, cntUser = 0, visibleCat = 0;
+        swCatList.querySelectorAll("[data-sw-cat]").forEach(function (catRow) {
+          var rowOS = catRow.dataset.os || "any";
+          var rowCtx = catRow.dataset.ctx || "system";
+          var compat = rowOS === "any" || rowOS === targetOS;
+          if (compat) {
+            cntAll++;
+            if (rowCtx === "user") cntUser++; else cntSys++;
+          }
+          var hay = (catRow.dataset.search || "").toLowerCase();
+          var matchesQ = qTokens.every(function (tok) { return hay.indexOf(tok) >= 0; });
+          var matchesCtx = swCtxFilter === "all" || rowCtx === swCtxFilter;
+          var vis = compat && matchesCtx && matchesQ;
+          catRow.hidden = !vis;
+          if (vis) visibleCat++;
+          var picked = !!selectedSet[catRow.dataset.swCat];
+          catRow.classList.toggle("is-picked", picked);
+          var cb = catRow.querySelector("[data-sw-check]");
+          if (cb) {
+            cb.checked = picked;
+            cb.disabled = !compat;
+          }
+        });
+        var catCountEl = document.getElementById("sw-cat-count");
+        if (catCountEl) catCountEl.textContent = String(visibleCat);
+        var catEmptyEl = document.getElementById("sw-catalog-empty");
+        if (catEmptyEl) catEmptyEl.hidden = visibleCat > 0;
+        var ctxCounts = { all: cntAll, system: cntSys, user: cntUser };
+        swStep.querySelectorAll("[data-sw-ctx-cnt]").forEach(function (el) {
+          el.textContent = String(ctxCounts[el.dataset.swCtxCnt] || 0);
+        });
       }
       if (swList) {
         var rows = swList.querySelectorAll("[data-sw-row]");
@@ -1512,6 +1533,13 @@
           if (upBtn) upBtn.disabled = idx === 0;
           if (downBtn) downBtn.disabled = idx === rows.length - 1;
         });
+        var ordCountEl = document.getElementById("sw-ord-count");
+        if (ordCountEl) {
+          ordCountEl.textContent = String(rows.length);
+          ordCountEl.classList.toggle("tab-count-accent", rows.length > 0);
+        }
+        var clearBtn = document.getElementById("sw-clear-all");
+        if (clearBtn) clearBtn.hidden = rows.length === 0;
       }
     }
 
@@ -1633,6 +1661,61 @@
     });
   }
 
+  var swCtxFilter = "all";
+  function createSoftwareOrderRow(catRow) {
+    var id = catRow.dataset.swCat;
+    var row = document.createElement("div");
+    row.className = "sw-order-row";
+    row.dataset.swRow = id;
+    row.dataset.os = catRow.dataset.os || "any";
+    var hid = document.createElement("input");
+    hid.type = "hidden";
+    hid.name = "software_package_ids";
+    hid.value = id;
+    var num = document.createElement("span");
+    num.className = "sw-num";
+    num.setAttribute("data-sw-num", "");
+    var main = document.createElement("div");
+    main.className = "sw-order-main";
+    var strong = document.createElement("strong");
+    strong.textContent = catRow.dataset.name || "";
+    strong.title = catRow.dataset.name || "";
+    var sub = document.createElement("span");
+    var isUser = catRow.dataset.ctx === "user";
+    sub.className = "sw-order-sub" + (isUser ? " is-user" : "");
+    sub.textContent = isUser ? (en ? "On logon" : "При входе") : (en ? "System" : "Система");
+    main.appendChild(strong);
+    main.appendChild(sub);
+    var acts = document.createElement("div");
+    acts.className = "sw-order-actions";
+    var bUp = document.createElement("button");
+    bUp.type = "button";
+    bUp.className = "btn btn-sm";
+    bUp.setAttribute("data-sw-up", "");
+    bUp.title = en ? "Move up" : "Выше";
+    bUp.textContent = "↑";
+    var bDown = document.createElement("button");
+    bDown.type = "button";
+    bDown.className = "btn btn-sm";
+    bDown.setAttribute("data-sw-down", "");
+    bDown.title = en ? "Move down" : "Ниже";
+    bDown.textContent = "↓";
+    var bRem = document.createElement("button");
+    bRem.type = "button";
+    bRem.className = "btn btn-sm";
+    bRem.setAttribute("data-sw-remove", "");
+    bRem.title = en ? "Remove" : "Убрать";
+    bRem.textContent = "×";
+    acts.appendChild(bUp);
+    acts.appendChild(bDown);
+    acts.appendChild(bRem);
+    row.appendChild(hid);
+    row.appendChild(num);
+    row.appendChild(main);
+    row.appendChild(acts);
+    return row;
+  }
+
   var optDlgBackdropDown = null;
   form.addEventListener("mousedown", function (e) {
     if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
@@ -1693,63 +1776,22 @@
       update();
       return;
     }
-    var swAddBtn = e.target.closest("#sw-picker-add");
-    if (swAddBtn) {
+    var swCtxBtn = e.target.closest("[data-sw-ctx]");
+    if (swCtxBtn) {
       e.preventDefault();
-      var swSel = document.getElementById("sw-picker-select");
-      var swList = document.getElementById("sw-order-list");
-      if (swSel && swList && swSel.value) {
-        var opt = swSel.options[swSel.selectedIndex];
-        var row = document.createElement("div");
-        row.className = "sw-order-row";
-        row.dataset.swRow = opt.value;
-        row.dataset.os = opt.dataset.os || "any";
-        var hid = document.createElement("input");
-        hid.type = "hidden";
-        hid.name = "software_package_ids";
-        hid.value = opt.value;
-        var num = document.createElement("span");
-        num.className = "sw-num";
-        num.setAttribute("data-sw-num", "");
-        var main = document.createElement("div");
-        main.className = "sw-order-main";
-        var strong = document.createElement("strong");
-        strong.textContent = opt.dataset.name || opt.textContent;
-        var sub = document.createElement("div");
-        sub.className = "muted mono";
-        sub.textContent = opt.dataset.size || "";
-        main.appendChild(strong);
-        main.appendChild(sub);
-        var chip = document.createElement("span");
-        chip.className = opt.dataset.ctx === "user" ? "chip chip-accent" : "chip";
-        chip.textContent = opt.dataset.ctx === "user" ? (en ? "On logon" : "При входе") : (en ? "System" : "Система");
-        var acts = document.createElement("div");
-        acts.className = "sw-order-actions";
-        var bUp = document.createElement("button");
-        bUp.type = "button";
-        bUp.className = "btn btn-sm";
-        bUp.setAttribute("data-sw-up", "");
-        bUp.textContent = "↑";
-        var bDown = document.createElement("button");
-        bDown.type = "button";
-        bDown.className = "btn btn-sm";
-        bDown.setAttribute("data-sw-down", "");
-        bDown.textContent = "↓";
-        var bRem = document.createElement("button");
-        bRem.type = "button";
-        bRem.className = "btn btn-sm";
-        bRem.setAttribute("data-sw-remove", "");
-        bRem.textContent = "×";
-        acts.appendChild(bUp);
-        acts.appendChild(bDown);
-        acts.appendChild(bRem);
-        row.appendChild(hid);
-        row.appendChild(num);
-        row.appendChild(main);
-        row.appendChild(chip);
-        row.appendChild(acts);
-        swList.appendChild(row);
-        swSel.value = "";
+      swCtxFilter = swCtxBtn.dataset.swCtx || "all";
+      form.querySelectorAll("[data-sw-ctx]").forEach(function (b) {
+        b.classList.toggle("is-on", b.dataset.swCtx === swCtxFilter);
+      });
+      update();
+      return;
+    }
+    var swClearBtn = e.target.closest("#sw-clear-all");
+    if (swClearBtn) {
+      e.preventDefault();
+      var swListClr = document.getElementById("sw-order-list");
+      if (swListClr) {
+        swListClr.querySelectorAll("[data-sw-row]").forEach(function (r) { r.remove(); });
         update();
       }
       return;
@@ -1836,7 +1878,24 @@
     }
   }
 
-  form.addEventListener("change", function () { syncMemtestFlagButtons(); update(); });
+  form.addEventListener("change", function (e) {
+    if (e.target && e.target.matches && e.target.matches("[data-sw-check]")) {
+      var cb = e.target;
+      var id = cb.dataset.swCheck;
+      var swListEl = document.getElementById("sw-order-list");
+      var catRow = cb.closest("[data-sw-cat]");
+      if (swListEl && catRow) {
+        var existing = swListEl.querySelector('[data-sw-row="' + id + '"]');
+        if (cb.checked && !existing) {
+          swListEl.appendChild(createSoftwareOrderRow(catRow));
+        } else if (!cb.checked && existing) {
+          existing.remove();
+        }
+      }
+    }
+    syncMemtestFlagButtons();
+    update();
+  });
   form.addEventListener("input", function () { syncMemtestFlagButtons(); update(); });
   syncMemtestFlagButtons();
   form.addEventListener("submit", function (e) {

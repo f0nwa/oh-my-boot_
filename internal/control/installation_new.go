@@ -231,19 +231,6 @@ func isoChoiceTypeLabel(c bootProfileChoice) string {
 	}
 }
 
-func findSelectedISOChoice(choices []bootProfileChoice, form url.Values) *bootProfileChoice {
-	if form != nil {
-		if want := form.Get("boot_profile_id"); want != "" {
-			for i := range choices {
-				if choices[i].Value == want {
-					return &choices[i]
-				}
-			}
-		}
-	}
-	return nil
-}
-
 func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {

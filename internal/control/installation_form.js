@@ -919,36 +919,22 @@
     return res;
   }
 
-  // Modal ISO picker dialog and slot
-  var isoSelectedSlot = document.getElementById("iso-selected-slot");
-  var isoPickerDialog = document.getElementById("iso-picker-dialog");
+  // Inline ISO list search & category filters
   var isoPickerSearch = document.getElementById("iso-picker-search");
   var isoPickerFilters = document.getElementById("iso-picker-filters");
   var isoPickerList = document.getElementById("iso-picker-list");
-  var isoPickerCount = document.getElementById("iso-picker-count");
   var isoPickerEmpty = document.getElementById("iso-picker-empty");
-  var isoPickerApply = document.getElementById("iso-picker-apply");
-  var isoPickerState = { filter: "all", initialValue: "" };
+  var isoPickerState = { filter: "all" };
 
-  function currentIsoPickerValue() {
-    if (!isoPickerList) return "";
-    var r = isoPickerList.querySelector('input[type="radio"][name="boot_profile_id"]:checked');
-    return r ? r.value : "";
+  function syncIsoSelectedRow() {
+    if (!isoPickerList) return;
+    isoPickerList.querySelectorAll(".iso-picker-row").forEach(function (row) {
+      var r = row.querySelector('input[type="radio"]');
+      row.classList.toggle("is-selected", !!(r && r.checked));
+    });
   }
 
-  function syncIsoPickerApply() {
-    if (isoPickerApply) {
-      isoPickerApply.disabled = currentIsoPickerValue() === isoPickerState.initialValue;
-    }
-    if (isoPickerList) {
-      isoPickerList.querySelectorAll(".iso-picker-row").forEach(function (row) {
-        var r = row.querySelector('input[type="radio"]');
-        row.classList.toggle("is-selected", !!(r && r.checked));
-      });
-    }
-  }
-
-  function filterIsoPicker() {
+  function filterIsoList() {
     if (!isoPickerList) return;
     var q = isoPickerSearch ? isoPickerSearch.value.trim().toLowerCase() : "";
     var rows = Array.from(isoPickerList.querySelectorAll("[data-iso-item]"));
@@ -982,140 +968,18 @@
     if (isoPickerEmpty) {
       isoPickerEmpty.hidden = rows.length === 0 || shown > 0;
     }
-    if (isoPickerCount) {
-      isoPickerCount.textContent = shown < rows.length
-        ? (en ? ("Shown " + shown + " of " + rows.length) : ("Показано " + shown + " из " + rows.length))
-        : "";
-    }
   }
 
-  function openIsoPicker() {
-    if (!isoPickerDialog || isEditPage) return;
-    isoPickerState.filter = "all";
-    isoPickerState.initialValue = currentIsoPickerValue();
-    if (isoPickerSearch) isoPickerSearch.value = "";
-    filterIsoPicker();
-    syncIsoPickerApply();
-    isoPickerDialog.showModal();
-    if (isoPickerSearch) isoPickerSearch.focus();
-  }
-
-  function cancelIsoPicker() {
-    if (!isoPickerDialog) return;
-    if (isoPickerList && currentIsoPickerValue() !== isoPickerState.initialValue) {
-      isoPickerList.querySelectorAll('input[type="radio"][name="boot_profile_id"]').forEach(function (r) {
-        r.checked = r.value === isoPickerState.initialValue;
-      });
-      syncIsoPickerApply();
-      update();
-    }
-    if (isoPickerDialog.open) isoPickerDialog.close();
-  }
-
-  function applyIsoPicker() {
-    if (!isoPickerDialog) return;
-    isoPickerState.initialValue = currentIsoPickerValue();
-    syncIsoPickerApply();
-    if (isoPickerDialog.open) isoPickerDialog.close();
-    update();
-  }
-
-  function syncISOSlot(profile) {
-    if (!isoSelectedSlot || sourceMode !== "iso") return;
-    var hasAny = isoPickerList && isoPickerList.querySelectorAll("[data-iso-item]").length > 0;
-    if (!profile) {
-      renderSlotCard(isoSelectedSlot, {
-        kind: "iso",
-        roleName: en ? "ISO image" : "Образ ISO",
-        roleFile: "ISO",
-        title: hasAny ? (en ? "No ISO image selected" : "Образ ISO не выбран") : (en ? "No ISO images yet." : "Образов ISO пока нет."),
-        isEmpty: true,
-        canPick: hasAny && !isEditPage,
-        pickLabel: en ? "Select…" : "Выбрать…",
-        emptyLinkHref: !hasAny ? "/images" : "",
-        emptyLinkLabel: en ? "Upload ISO" : "Загрузить ISO"
-      });
-      var pBtn = isoSelectedSlot.querySelector("[data-wim-pick='iso']");
-      if (pBtn) {
-        pBtn.removeAttribute("data-wim-pick");
-        pBtn.setAttribute("data-iso-picker-open", "");
-      }
-      return;
-    }
-
-    var pTitle = profile.dataset.isoTitle || profile.dataset.title || "";
-    var pPath = profile.dataset.isoPath || "";
-    var pStorage = profile.dataset.storage || "";
-    var pType = profile.dataset.isoType || "ISO";
-    var pState = profile.dataset.isoState || "ready";
-    var metaParts = [];
-    if (profile.dataset.kind === "windows_iso") {
-      var isoMeta = findISOBootMeta(profile);
-      var ab = isoMeta ? formatArchBuildShort(isoMeta.arch, isoMeta.build) : "";
-      if (ab) metaParts.push(ab);
-    }
-    if (pStorage) metaParts.push(pStorage);
-
-    var isPrepare = pState !== "ready";
-    renderSlotCard(isoSelectedSlot, {
-      kind: "iso",
-      roleName: en ? "ISO image" : "Образ ISO",
-      roleFile: pType,
-      title: pTitle,
-      fileLine: pPath,
-      metaText: isPrepare
-        ? ((en ? "will prepare" : "подготовится") + (pStorage ? " · " + pStorage : ""))
-        : metaParts.join(" · "),
-      metaState: isPrepare ? "warn" : "",
-      tooltip: formatPathStorage(pPath, pStorage, "") || pTitle,
-      canPick: !isEditPage,
-      pickLabel: en ? "Change…" : "Изменить…",
-      fixedNote: isEditPage ? (en ? "Fixed for this entry" : "Закреплён за загрузкой") : ""
+  if (isoPickerSearch) isoPickerSearch.addEventListener("input", filterIsoList);
+  if (isoPickerFilters) {
+    isoPickerFilters.addEventListener("click", function (e) {
+      var btn = e.target.closest("[data-iso-cat]");
+      if (!btn) return;
+      isoPickerState.filter = btn.dataset.isoCat || "all";
+      filterIsoList();
     });
-    var btn = isoSelectedSlot.querySelector("[data-wim-pick='iso']");
-    if (btn) {
-      btn.removeAttribute("data-wim-pick");
-      btn.setAttribute("data-iso-picker-open", "");
-    }
   }
-
-  if (isoPickerDialog) {
-    isoPickerDialog._ombIsDirty = function () { return currentIsoPickerValue() !== isoPickerState.initialValue; };
-    isoPickerDialog.addEventListener("cancel", function (e) {
-      e.preventDefault();
-      cancelIsoPicker();
-    });
-    isoPickerDialog.querySelectorAll("[data-iso-picker-cancel]").forEach(function (btn) {
-      btn.addEventListener("click", cancelIsoPicker);
-    });
-    if (isoPickerApply) isoPickerApply.addEventListener("click", applyIsoPicker);
-    if (isoPickerSearch) isoPickerSearch.addEventListener("input", filterIsoPicker);
-    if (isoPickerFilters) {
-      isoPickerFilters.addEventListener("click", function (e) {
-        var btn = e.target.closest("[data-iso-cat]");
-        if (!btn) return;
-        isoPickerState.filter = btn.dataset.isoCat || "all";
-        filterIsoPicker();
-      });
-    }
-    if (isoPickerList) {
-      isoPickerList.addEventListener("change", syncIsoPickerApply);
-      isoPickerList.addEventListener("dblclick", function (e) {
-        var row = e.target.closest(".iso-picker-row");
-        if (!row || row.classList.contains("choice-off") || e.target.closest("button")) return;
-        var r = row.querySelector('input[type="radio"]');
-        if (r && !r.disabled) {
-          r.checked = true;
-          applyIsoPicker();
-        }
-      });
-    }
-  }
-  form.addEventListener("click", function (e) {
-    if (e.target.closest("[data-iso-picker-open]")) {
-      openIsoPicker();
-    }
-  });
+  filterIsoList();
 
   // Modal WIM picker dialog
   var pickerDialog = document.getElementById("wim-picker-dialog");
@@ -1554,7 +1418,7 @@
     syncPackages();
     syncModeUI();
     var profile = checked("boot_profile_id");
-    syncISOSlot(profile);
+    syncIsoSelectedRow();
     var kind = profile ? profile.dataset.kind : "";
     var isBareWim = sourceMode === "wim" || kind === "windows_wim";
     var isCustomWim = sourceMode === "custom_winpe" || kind === "custom_winpe_wim";

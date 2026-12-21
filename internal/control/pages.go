@@ -597,7 +597,6 @@ func parsePages(lang string) *template.Template {
 		"isoBootChoices":         filterISOBootChoices,
 		"isoChoiceCategory":      isoChoiceCategory,
 		"isoChoiceTypeLabel":     isoChoiceTypeLabel,
-		"selectedISOChoice":      findSelectedISOChoice,
 		"wimBootChoices":         filterWIMBootChoices,
 		"customWinPEBootChoices": filterCustomWinPEBootChoices,
 		"selectedBootOption":     findSelectedBootWIMOption,

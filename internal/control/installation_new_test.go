@@ -347,7 +347,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	}
 	bodyMany := libraryGet(t, s, "/installations/new?boot_profile_id=50")
 	for _, want := range []string{
-		`id="iso-picker-dialog"`,
+		`id="iso-picker-filters"`,
 		`data-step-more="windows-drivers"`,
 		`data-step-more="windows-answers"`,
 		`data-step-more="ubuntu-autoinstall"`,
@@ -811,9 +811,8 @@ func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) 
 
 	body := libraryGet(t, s, "/installations/new")
 	for _, want := range []string{
-		`id="iso-selected-slot"`,
-		`id="iso-picker-dialog"`,
-		`class="wim-picker-list" id="iso-picker-list"`,
+		`id="iso-picker-filters"`,
+		`class="wim-picker-list iso-inline-list" id="iso-picker-list"`,
 		`class="iso-picker-row choice-off"`,
 		`<span class="wim-picker-title">unverified.iso</span>`,
 		`<span class="iso-picker-storage" title="NFS">NFS</span>`,

@@ -339,9 +339,9 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .choice-body{flex:1;display:flex;flex-direction:column;min-width:0}
 .choice-title{font-weight:500}.choice-note{color:var(--muted)}
 .choice-dense{padding:8px 12px}
-.iso-picker-dialog{width:min(760px,calc(100vw - 32px))}
-.user-dialog label.iso-picker-row{display:grid;grid-template-columns:16px minmax(0,1fr) 120px 80px auto;align-items:center;gap:12px;min-height:46px;padding:7px 14px;margin:0;font-weight:400;cursor:pointer;position:relative}
-.user-dialog label.iso-picker-row[hidden]{display:none}
+.iso-inline-list{max-height:260px;overflow-y:auto}
+label.iso-picker-row{display:grid;grid-template-columns:16px minmax(0,1fr) 120px 80px auto;align-items:center;gap:12px;min-height:46px;padding:7px 14px;margin:0;font-weight:400;cursor:pointer;position:relative}
+label.iso-picker-row[hidden]{display:none}
 .iso-picker-row:not([hidden])~.iso-picker-row:not([hidden]){border-top:1px solid var(--line)}
 .iso-picker-row:hover:not(.choice-off){background:var(--bg)}
 .iso-picker-row.is-selected{background:var(--chip);box-shadow:inset 2px 0 0 var(--accent)}
@@ -356,7 +356,7 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .iso-picker-status.is-bad{color:var(--bad-text)}
 .iso-inspect-btn{min-height:26px;height:26px;padding:0 9px;margin:0;border:1px solid var(--line);background:transparent;color:var(--text-2);font-size:12px;font-weight:400;white-space:nowrap;flex:none}
 .iso-inspect-btn:hover:not(:disabled){border-color:var(--line-strong);background:var(--chip);color:var(--text)}
-@media(max-width:720px){.user-dialog label.iso-picker-row{grid-template-columns:16px minmax(0,1fr) auto}.iso-picker-type,.iso-picker-storage{display:none}}
+@media(max-width:720px){label.iso-picker-row{grid-template-columns:16px minmax(0,1fr) auto}.iso-picker-type,.iso-picker-storage{display:none}}
 .choices-script{gap:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
 .choice-script{display:grid;grid-template-columns:16px minmax(0,1fr) auto 146px;align-items:center;gap:10px;min-height:40px;padding:6px 12px;border:0;border-radius:0;font-weight:400}
 .choices-script>.choice-script:not([hidden])~.choice-script:not([hidden]){border-top:1px solid var(--line)}

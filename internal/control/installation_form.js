@@ -547,7 +547,11 @@
     modeBtns.forEach(function (btn) {
       var active = btn.dataset.sourceMode === sourceMode;
       btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (btn.getAttribute("role") === "tab") {
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      } else {
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      }
     });
     if (isoSection) {
       isoSection.hidden = sourceMode !== "iso";

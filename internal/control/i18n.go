@@ -4277,6 +4277,7 @@ var englishMessages = map[string]string{
 	"Собственный сертификат подписи EFI-загрузчиков поверх штатных подписей Microsoft": "Custom EFI loader signing certificate layered over stock Microsoft signatures",
 	"Чипсет, видео, Wi-Fi, звук — подставляются по модели машины": "Chipset, video, Wi-Fi, audio — matched automatically by machine model",
 	"модель неизвестна":                                     "model unknown",
+	"Образ ISO":                                             "ISO image",
 	"Сборка Windows (WIM)":                                  "Windows build (WIM)",
 	"Свой WinPE":                                            "Custom WinPE",
 	"проверить":                                             "inspect",

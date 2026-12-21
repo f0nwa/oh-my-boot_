@@ -743,8 +743,10 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 	store.bootProfiles = append(store.bootProfiles, BootProfile{ID: 55, Kind: BootProfileWindowsWIM, InstallImageID: 20, Title: "Win11 Corp Gold"})
 	body := libraryGet(t, s, "/installations/new")
 	for _, want := range []string{
+		`class="boot-source-tabs" role="tablist"`,
 		`data-source-mode="iso"`,
 		`data-source-mode="wim"`,
+		`Образ ISO`,
 		`id="wim-boot-slot"`,
 		`id="wim-install-slot"`,
 		`id="wim-picker-dialog"`,

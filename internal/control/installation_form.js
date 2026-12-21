@@ -1878,25 +1878,33 @@
     }
   }
 
+  function toggleSoftwareCheckbox(cb) {
+    var id = cb.dataset.swCheck;
+    var swListEl = document.getElementById("sw-order-list");
+    var catRow = cb.closest("[data-sw-cat]");
+    if (!swListEl || !catRow) return;
+    var existing = swListEl.querySelector('[data-sw-row="' + id + '"]');
+    if (cb.checked && !existing) {
+      swListEl.appendChild(createSoftwareOrderRow(catRow));
+    } else if (!cb.checked && existing) {
+      existing.remove();
+    }
+  }
+
   form.addEventListener("change", function (e) {
     if (e.target && e.target.matches && e.target.matches("[data-sw-check]")) {
-      var cb = e.target;
-      var id = cb.dataset.swCheck;
-      var swListEl = document.getElementById("sw-order-list");
-      var catRow = cb.closest("[data-sw-cat]");
-      if (swListEl && catRow) {
-        var existing = swListEl.querySelector('[data-sw-row="' + id + '"]');
-        if (cb.checked && !existing) {
-          swListEl.appendChild(createSoftwareOrderRow(catRow));
-        } else if (!cb.checked && existing) {
-          existing.remove();
-        }
-      }
+      toggleSoftwareCheckbox(e.target);
     }
     syncMemtestFlagButtons();
     update();
   });
-  form.addEventListener("input", function () { syncMemtestFlagButtons(); update(); });
+  form.addEventListener("input", function (e) {
+    if (e.target && e.target.matches && e.target.matches("[data-sw-check]")) {
+      toggleSoftwareCheckbox(e.target);
+    }
+    syncMemtestFlagButtons();
+    update();
+  });
   syncMemtestFlagButtons();
   form.addEventListener("submit", function (e) {
     var titleValid = applyFieldValidation(title, titleError, false);

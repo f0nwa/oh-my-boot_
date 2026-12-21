@@ -804,11 +804,13 @@ func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) 
 
 	body := libraryGet(t, s, "/installations/new")
 	for _, want := range []string{
-		`class="choice choice-dense choice-iso choice-off"`,
+		`class="choices choices-iso" data-step-list="boot-profiles"`,
+		`class="choice choice-iso choice-off"`,
 		`<span class="choice-title-text">unverified.iso</span>`,
-		`<span class="chip" title="Сначала проверьте ISO">Не проверено</span>`,
-		`<span class="chip chip-bad" title="Поддерживаемая структура ISO не найдена">Не поддерживается</span>`,
-		`</span></span><button type="submit" class="btn btn-sm choice-inspect-btn" form="inspect-ubuntu-`,
+		`<span class="iso-row-storage" title="NFS">NFS</span>`,
+		`<span class="dot dot-off"></span><span class="iso-row-status-text">Не проверено</span>`,
+		`<span class="dot dot-error"></span><span class="iso-row-status-text">Не поддерживается</span>`,
+		`<span class="iso-row-action"><button type="submit" class="btn btn-sm iso-inspect-btn" form="inspect-ubuntu-`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected /installations/new to contain %q", want)
@@ -818,6 +820,6 @@ func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) 
 		t.Fatalf("expected no duplicate 'проверить' note next to 'Проверить ISO' button")
 	}
 	if strings.Contains(body, `class="secondary" form="inspect-ubuntu-`) {
-		t.Fatalf("expected inspect button to use 'btn btn-sm choice-inspect-btn', not full-width borderless 'secondary'")
+		t.Fatalf("expected inspect button to use 'btn btn-sm iso-inspect-btn', not full-width borderless 'secondary'")
 	}
 }

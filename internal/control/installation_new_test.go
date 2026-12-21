@@ -747,6 +747,7 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 		`data-source-mode="iso"`,
 		`data-source-mode="wim"`,
 		`Образ ISO`,
+		`<aside class="new-install-side"><fieldset class="step new-install-menu-fields">`,
 		`id="wim-boot-slot"`,
 		`id="wim-install-slot"`,
 		`id="wim-picker-dialog"`,

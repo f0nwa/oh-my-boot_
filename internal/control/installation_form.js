@@ -1534,12 +1534,6 @@
     var folderValid = applyFieldValidation(folder, folderError, true);
     var hasInvalidMenuFields = !titleValid || !folderValid;
     var drivers = winpe && form.querySelectorAll('input[name="package"]:checked, input[name="inf"]:checked').length > 0;
-    var wipes = (answer && answer.dataset.wipes === "true") || (autoinstall && autoinstall.dataset.wipes === "true");
-    text("preview-title", (title.value || "Windows 11 x64"));
-    text("preview-folder", folder.value ? " / " + folder.value.split("/").join(" / ") : "");
-    text("preview-hint", wipes ? "!! WIPES DISK" : (drivers ? (en ? "drivers" : "драйверы") : ""));
-    var hintEl = document.getElementById("preview-hint");
-    if (hintEl) hintEl.classList.toggle("danger", !!wipes);
     text("summary-build", (drivers || profile && profile.dataset.prepare === "true") ? (en ? "needed, a few minutes" : "нужна, несколько минут") : (en ? "not needed" : "не нужна"));
 
     function setExtraRow(rowId, valId, visible, label, active) {

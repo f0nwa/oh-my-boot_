@@ -1153,13 +1153,29 @@
       var verifiedStale = !!(check && check.sha256 && check.sha256 !== input.dataset.sha);
       var verifiedFail = !!(check && check.result === "failure" && check.sha256 === input.dataset.sha);
 
-      var badge = item.querySelector('[data-compat-badge]');
+      var statusEl = item.querySelector('[data-script-status]');
       var note = item.querySelector('[data-compat-note]');
       var checkNote = item.querySelector('[data-check-note]');
+      var wipes = input.dataset.wipes === "true";
 
-      item.classList.remove("choice-warn", "choice-off");
+      function setScriptStatus(cls, dotCls, label) {
+        if (!statusEl) return;
+        statusEl.className = "script-row-status" + (cls ? " " + cls : "");
+        statusEl.textContent = "";
+        if (label) {
+          var dot = document.createElement("span");
+          dot.className = "dot " + dotCls;
+          var txt = document.createElement("span");
+          txt.textContent = label;
+          statusEl.appendChild(dot);
+          statusEl.appendChild(txt);
+        }
+      }
+
+      item.classList.remove("choice-off");
       input.disabled = !windows;
 
+      var wipesTip = en ? "Wipes the disk without asking. The menu item gets the “WIPES DISK” mark." : "Стирает диск без вопросов. Пункт меню получит метку «WIPES DISK».";
       if (wimKnown) {
         if (compat.status === "incompatible") {
           item.classList.add("choice-off");
@@ -1168,29 +1184,29 @@
             var fallback = list.querySelector('input[name="answer_id"][value="0"]');
             if (fallback) fallback.checked = true;
           }
+          setScriptStatus("is-bad", "dot-error", en ? "Incompatible" : "Несовместим");
         } else if (compat.status === "warning") {
-          item.classList.add("choice-warn");
+          setScriptStatus("is-warn", "dot-accent", en ? "Warning" : "Предупреждение");
+        } else if (wipes) {
+          setScriptStatus("is-warn", "dot-accent", en ? "wipes the disk" : "стирает диск");
+        } else {
+          setScriptStatus("", "", "");
         }
-        if (badge) {
-          badge.hidden = false;
-          badge.className = "compat-badge compat-badge-" + compat.status;
-          if (compat.status === "compatible") {
-            badge.textContent = en ? "Compatible" : "Совместим";
-          } else if (compat.status === "warning") {
-            badge.textContent = en ? "Warning" : "Есть предупреждение";
-          } else {
-            badge.textContent = en ? "Incompatible" : "Несовместим";
-          }
-        }
+        var tipParts = [];
+        if (compat.summary) tipParts.push(compat.summary);
+        if (wipes) tipParts.push(wipesTip);
+        item.title = tipParts.join(" — ");
         if (note) {
           var noteText = compat.status === "incompatible"
             ? compat.errors.join("; ")
-            : (compat.status === "warning" ? compat.warnings.join("; ") : compat.summary);
+            : (compat.status === "warning" ? compat.warnings.join("; ") + (wipes ? (en ? " · wipes the disk" : " · стирает диск") : "") : "");
+          note.className = "script-row-sub" + (compat.status === "incompatible" ? " is-bad" : (compat.status === "warning" ? " is-warn" : ""));
           note.textContent = noteText;
           note.hidden = !noteText;
         }
       } else {
-        if (badge) badge.hidden = true;
+        setScriptStatus(wipes ? "is-warn" : "", wipes ? "dot-accent" : "", wipes ? (en ? "wipes the disk" : "стирает диск") : "");
+        item.title = wipes ? wipesTip : "";
         if (note) { note.textContent = ""; note.hidden = true; }
       }
 
@@ -1198,15 +1214,15 @@
         if (verifiedMatch) {
           var dt = check.created_at ? check.created_at.slice(0, 10) : "";
           checkNote.textContent = (en ? "Verified on this image" : "Проверено на этом образе") + (dt ? " · " + dt : "") + (check.author ? " · " + check.author : "");
-          checkNote.className = "compat-check-note compat-check-ok";
+          checkNote.className = "script-row-sub is-ok";
           checkNote.hidden = false;
         } else if (verifiedFail) {
           checkNote.textContent = en ? "Previous test on this image failed" : "Ранее была ошибка установки на этом образе";
-          checkNote.className = "compat-check-note compat-check-bad";
+          checkNote.className = "script-row-sub is-bad";
           checkNote.hidden = false;
         } else if (verifiedStale) {
           checkNote.textContent = en ? "Script changed after previous check on this image" : "Скрипт изменился после проверки на этом образе";
-          checkNote.className = "compat-check-note compat-check-warn";
+          checkNote.className = "script-row-sub is-warn";
           checkNote.hidden = false;
         } else {
           checkNote.textContent = "";

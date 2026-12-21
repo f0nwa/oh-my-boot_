@@ -1716,6 +1716,71 @@
     return row;
   }
 
+  var optDialogSnapshots = new WeakMap();
+
+  function captureOptDialogSnapshot(dlg) {
+    var controls = [];
+    dlg.querySelectorAll("input, select, textarea").forEach(function (el) {
+      if (el.type === "search" || el.type === "hidden" || el.hasAttribute("data-sw-check")) return;
+      controls.push({
+        el: el,
+        isToggle: el.type === "checkbox" || el.type === "radio",
+        checked: !!el.checked,
+        value: el.value
+      });
+    });
+    var swList = dlg.querySelector("#sw-order-list");
+    var swOrder = swList ? Array.from(swList.querySelectorAll("[data-sw-row]")).map(function (r) { return r.dataset.swRow; }) : null;
+    return { controls: controls, swOrder: swOrder };
+  }
+
+  function isOptDialogDirty(dlg) {
+    var snap = optDialogSnapshots.get(dlg);
+    if (!snap) return false;
+    for (var i = 0; i < snap.controls.length; i++) {
+      var c = snap.controls[i];
+      if (c.isToggle ? (!!c.el.checked !== c.checked) : (c.el.value !== c.value)) return true;
+    }
+    if (snap.swOrder !== null) {
+      var swList = dlg.querySelector("#sw-order-list");
+      var curOrder = swList ? Array.from(swList.querySelectorAll("[data-sw-row]")).map(function (r) { return r.dataset.swRow; }) : [];
+      if (curOrder.length !== snap.swOrder.length) return true;
+      for (var j = 0; j < curOrder.length; j++) {
+        if (curOrder[j] !== snap.swOrder[j]) return true;
+      }
+    }
+    return false;
+  }
+
+  function restoreOptDialogSnapshot(dlg) {
+    var snap = optDialogSnapshots.get(dlg);
+    if (!snap) return;
+    snap.controls.forEach(function (c) {
+      if (c.isToggle) c.el.checked = c.checked;
+      else c.el.value = c.value;
+    });
+    if (snap.swOrder !== null) {
+      var swList = dlg.querySelector("#sw-order-list");
+      var swCat = dlg.querySelector("#sw-catalog-list");
+      if (swList && swCat) {
+        swList.querySelectorAll("[data-sw-row]").forEach(function (r) { r.remove(); });
+        snap.swOrder.forEach(function (id) {
+          var catRow = swCat.querySelector('[data-sw-cat="' + id + '"]');
+          if (catRow) swList.appendChild(createSoftwareOrderRow(catRow));
+        });
+      }
+    }
+    optDialogSnapshots.delete(dlg);
+    syncMemtestFlagButtons();
+    update();
+  }
+
+  form.querySelectorAll("dialog.opt-dialog").forEach(function (dlg) {
+    dlg.addEventListener("cancel", function () {
+      restoreOptDialogSnapshot(dlg);
+    });
+  });
+
   var optDlgBackdropDown = null;
   form.addEventListener("mousedown", function (e) {
     if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
@@ -1732,24 +1797,42 @@
     if (openOptBtn) {
       e.preventDefault();
       var optDlg = document.getElementById(openOptBtn.dataset.optDialogOpen);
-      if (optDlg && typeof optDlg.showModal === "function") optDlg.showModal();
+      if (optDlg && typeof optDlg.showModal === "function") {
+        optDialogSnapshots.set(optDlg, captureOptDialogSnapshot(optDlg));
+        optDlg.showModal();
+      }
       return;
     }
-    var closeOptBtn = e.target.closest("[data-opt-dialog-close]");
-    if (closeOptBtn) {
+    var applyOptBtn = e.target.closest("[data-opt-dialog-apply]");
+    if (applyOptBtn) {
       e.preventDefault();
-      var parentDlg = closeOptBtn.closest("dialog");
-      if (parentDlg) parentDlg.close();
+      var applyDlg = applyOptBtn.closest("dialog");
+      if (applyDlg) {
+        optDialogSnapshots.delete(applyDlg);
+        applyDlg.close();
+      }
+      syncMemtestFlagButtons();
       update();
+      return;
+    }
+    var cancelOptBtn = e.target.closest("[data-opt-dialog-cancel]");
+    if (cancelOptBtn) {
+      e.preventDefault();
+      var cancelDlg = cancelOptBtn.closest("dialog");
+      if (cancelDlg) {
+        restoreOptDialogSnapshot(cancelDlg);
+        cancelDlg.close();
+      }
       return;
     }
     if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
       var targetDlg = e.target;
       var wasBackdrop = optDlgBackdropDown === targetDlg;
       optDlgBackdropDown = null;
-      if (wasBackdrop && (e.clientX !== 0 || e.clientY !== 0)) {
+      if (wasBackdrop && (e.clientX !== 0 || e.clientY !== 0) && !isOptDialogDirty(targetDlg)) {
         var rect = targetDlg.getBoundingClientRect();
         if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+          optDialogSnapshots.delete(targetDlg);
           targetDlg.close();
           update();
         }

@@ -2509,6 +2509,7 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .sw-order-actions{display:flex;gap:3px;flex:none}
 .sw-dlg-foot{justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
 .sw-dlg-foot-info{font-size:12px}
+.sw-dlg-foot-actions{display:flex;align-items:center;gap:8px;flex:none}
 @media (max-width:780px){.sw-dual-grid{grid-template-columns:1fr;height:auto;overflow-y:auto}.sw-cat-list,.sw-order-list{max-height:220px}.sw-cat-slug{display:none}}
 .sw-user-box { padding: 10px 12px; background: var(--draft-bg); border: 1px solid var(--draft-line); border-radius: 6px; }
 .card-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }

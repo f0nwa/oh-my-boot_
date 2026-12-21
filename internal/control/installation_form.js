@@ -1826,6 +1826,7 @@
       return;
     }
     if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
+      e.stopPropagation();
       var targetDlg = e.target;
       var wasBackdrop = optDlgBackdropDown === targetDlg;
       optDlgBackdropDown = null;

@@ -104,7 +104,7 @@
 </div>
 
 <!-- Диалоги дополнительных параметров (внутри формы, чтобы поля отправлялись нативно) -->
-<dialog id="dlg-winpe-drivers" class="user-dialog opt-dialog" aria-labelledby="dlg-winpe-title">
+<dialog id="dlg-winpe-drivers" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-winpe-title">
   <div class="user-dialog-head"><h2 id="dlg-winpe-title">{{t "Драйверы WinPE"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/drivers">{{t "Добавить пакет"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div></div>
   <fieldset class="opt-dialog-body" id="windows-drivers"{{if and (ne .SelectedBootKind "windows_iso") (ne .SelectedBootKind "windows_wim") (ne .SelectedBootKind "winpe_iso")}} hidden disabled{{end}}>
     <input type="search" id="windows-driver-search" class="step-search" aria-label="{{t "Поиск по драйверам"}}" placeholder="{{t "Поиск по драйверам"}}" autocomplete="off"{{if le (len .PackageChoices) 5}} hidden disabled{{end}}>
@@ -115,7 +115,7 @@
 </dialog>
 
 {{$osDrvMode := "off"}}{{if and .Form (.Form.Get "os_drivers_mode")}}{{$osDrvMode = .Form.Get "os_drivers_mode"}}{{end}}
-<dialog id="dlg-os-drivers" class="user-dialog opt-dialog" aria-labelledby="dlg-osdrv-title">
+<dialog id="dlg-os-drivers" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-osdrv-title">
   <div class="user-dialog-head"><h2 id="dlg-osdrv-title">{{t "Драйверы ОС по модели"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/drivers?tab=os">{{t "Настроить пакеты…"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div></div>
   <fieldset class="opt-dialog-body" id="os-drivers-step"{{if and (ne .SelectedBootKind "windows_iso") (ne .SelectedBootKind "windows_wim")}} hidden disabled{{end}}>
     <div class="ai-rows"><div class="ai-row"><div class="ai-row-meta"><span class="ai-row-title">{{t "Режим подстановки драйверов"}}</span><small class="muted">{{t "Вшиваются на проходе offlineServicing без пересборки WinPE."}}</small></div><div class="ai-row-ctrl"><div class="seg-control" role="radiogroup" aria-label="{{t "Режим подстановки драйверов"}}"><label class="seg-opt"><input type="radio" name="os_drivers_mode" value="off"{{if eq $osDrvMode "off"}} checked{{end}}><span>{{t "Выключено"}}</span></label><label class="seg-opt" title="{{t "Подключаются пакет _common и пакеты, шаблоны которых совпали с моделью машины из SMBIOS."}}"><input type="radio" name="os_drivers_mode" value="auto"{{if eq $osDrvMode "auto"}} checked{{end}}><span>{{t "Авто по модели"}}</span></label><label class="seg-opt"><input type="radio" name="os_drivers_mode" value="manual"{{if eq $osDrvMode "manual"}} checked{{end}}><span>{{t "Выбрать вручную"}}</span></label></div></div></div></div>
@@ -124,7 +124,7 @@
   <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
 </dialog>
 
-<dialog id="dlg-software" class="user-dialog opt-dialog sw-picker-dialog" aria-labelledby="dlg-sw-title">
+<dialog id="dlg-software" class="user-dialog opt-dialog sw-picker-dialog" closedby="closerequest" aria-labelledby="dlg-sw-title">
   <div class="user-dialog-head"><h2 id="dlg-sw-title">{{t "ПО и файлы после установки"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/software">{{t "Репозиторий ПО…"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div></div>
   <fieldset class="opt-dialog-body sw-picker-body" id="software-packages-step"{{if and (ne .SelectedBootKind "windows_iso") (ne .SelectedBootKind "windows_wim") (ne .SelectedBootKind "ubuntu_iso") (ne .SelectedBootKind "ubuntu_builtin") (ne .SelectedBootKind "linux_iso")}} hidden disabled{{end}}>
     {{if .SoftwarePackages}}
@@ -183,7 +183,7 @@
 </dialog>
 
 {{$aiSrv := "inherit"}}{{if and .Form (.Form.Get "after_install_server")}}{{$aiSrv = .Form.Get "after_install_server"}}{{end}}{{$aiCli := "inherit"}}{{if and .Form (.Form.Get "after_install_client")}}{{$aiCli = .Form.Get "after_install_client"}}{{end}}{{$winNoAns := and (or (eq .SelectedBootKind "windows_iso") (eq .SelectedBootKind "windows_wim")) (or (not .Form) (eq (.Form.Get "answer_id") "") (eq (.Form.Get "answer_id") "0"))}}
-<dialog id="dlg-after-install" class="user-dialog opt-dialog" aria-labelledby="dlg-after-title">
+<dialog id="dlg-after-install" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-after-title">
   <div class="user-dialog-head"><h2 id="dlg-after-title">{{t "После установки"}}</h2><div class="opt-dialog-head-end"><a class="btn btn-sm btn-ghost" href="/network#after-install-options">{{t "Общие настройки"}}</a><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div></div>
   <fieldset class="opt-dialog-body" id="after-install-step"{{if or (eq .SelectedBootKind "winpe_iso") $isCustomWinPE $isMemtest}} hidden disabled{{end}}>
     <div class="ai-rows">
@@ -195,7 +195,7 @@
   <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
 </dialog>
 
-<dialog id="dlg-memtest" class="user-dialog opt-dialog" aria-labelledby="dlg-memtest-title">
+<dialog id="dlg-memtest" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-memtest-title">
   <div class="user-dialog-head"><h2 id="dlg-memtest-title">{{t "Параметры запуска Memtest86+"}}</h2><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div>
   <fieldset class="opt-dialog-body" id="memtest-options-step"{{if not $isMemtest}} hidden disabled{{end}}>
     <label for="i-kernel-cmdline">{{t "Аргументы командной строки (cmdline)"}}</label>
@@ -217,7 +217,7 @@
   <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
 </dialog>
 
-<dialog id="dlg-linux-options" class="user-dialog opt-dialog" aria-labelledby="dlg-linux-opts-title">
+<dialog id="dlg-linux-options" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-linux-opts-title">
   <div class="user-dialog-head"><h2 id="dlg-linux-opts-title">{{t "Параметры ядра и Secure Boot"}}</h2><button type="button" class="btn btn-sm btn-ghost" data-opt-dialog-cancel aria-label="{{t "Закрыть"}}">✕</button></div>
   <fieldset class="opt-dialog-body" id="linux-options-step"{{if not $isLinux}} hidden disabled{{end}}>
     <label for="i-linux-kernel-cmdline">{{t "Аргументы командной строки ядра (cmdline)"}}</label>

@@ -249,7 +249,9 @@ func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
 				`Изменён: <strong>ivanov</strong>`,
 				editedAt.Local().Format("02.01.2006 15:04"),
 				`Модели и свойства`,
-				`Состав и файлы`,
+				`Состав`,
+				`class="os-pack-layout"`,
+				`class="os-pack-sidebar"`,
 				`id="os-pack-contents-root"`,
 				`id="os-pack-download-btn"`,
 				`href="/drivers/os/7/export"`,
@@ -269,7 +271,8 @@ func TestOSDriverPackPageRendersUnifiedPropsAndContents(t *testing.T) {
 				`Created: <strong>admin</strong>`,
 				`Changed: <strong>ivanov</strong>`,
 				`Models &amp; properties`,
-				`Contents &amp; files`,
+				`Contents`,
+				`Usage`,
 				`data-can-delete="0"`,
 				`data-can-export="0"`,
 				`data-readonly="1"`,
@@ -744,8 +747,9 @@ func TestOSDriversUsageOverflowPopoverAndPackPage(t *testing.T) {
 	})
 	packHTML := recPack.Body.String()
 	for _, want := range []string{
-		`class="os-pack-usage-bar"`,
-		`Где используется`,
+		`class="card os-pack-side-card os-pack-usage-card"`,
+		`Использование`,
+		`Загрузки`,
 		`href="/installations/6/edit">Win11_Manual</a>`,
 		`href="/installations/1/edit">Win11_A</a>`,
 		`href="/installations/5/edit">Win11_E</a>`,
@@ -846,7 +850,7 @@ func TestOSDriversStatsTableAndPackPage(t *testing.T) {
 	})
 	packHTML := recPack.Body.String()
 	for _, want := range []string{
-		`os-pack-stats-bar`,
+		`class="os-pack-stats-body"`,
 		`Применения`,
 		`<strong class="mono">18</strong>`,
 		`16</span> успешно`,
@@ -1620,8 +1624,14 @@ func TestOSDriverMetaFormSaveDirtyState(t *testing.T) {
 	if formEndRel < 0 || saveIdx < formStart || saveIdx > formStart+formEndRel {
 		t.Fatalf("expected #os-pack-meta-save inside #os-pack-meta-form (start=%d save=%d end=%d)", formStart, saveIdx, formStart+formEndRel)
 	}
-	if !strings.Contains(html, `id="os-pack-meta-save" class="btn btn-sm" disabled>Сохранить свойства</button>`) {
-		t.Fatal("expected Save properties button to start disabled and non-primary")
+	if !strings.Contains(html, `id="os-pack-meta-actions" class="os-pack-meta-actions" hidden`) {
+		t.Fatal("expected #os-pack-meta-actions to start hidden")
+	}
+	if !strings.Contains(html, `id="os-pack-meta-save" class="btn btn-sm btn-primary" disabled>Сохранить</button>`) {
+		t.Fatal("expected Save button to start disabled inside hidden actions bar")
+	}
+	if !strings.Contains(html, `id="os-pack-meta-reset"`) {
+		t.Fatal("expected Cancel/Reset button inside #os-pack-meta-actions")
 	}
 
 	node, err := exec.LookPath("node")
@@ -1650,11 +1660,14 @@ function makeEl(id, extra) {
 const byId = Object.create(null);
 const reg = (id, extra) => (byId[id] = makeEl(id, extra));
 const form = reg('os-pack-meta-form');
+const actionsBar = reg('os-pack-meta-actions', { hidden: true });
 const saveBtn = reg('os-pack-meta-save', { disabled: true });
+const resetBtn = reg('os-pack-meta-reset');
 const dirtyHint = reg('os-pack-meta-dirty', { hidden: true });
 const titleEl = reg('os-driver-edit-title', { value: 'QEMU' });
 const descEl = reg('os-driver-edit-desc', { value: '' });
 const patEl = reg('os-driver-edit-patterns', { value: 'QEMU*' });
+patEl.dispatchEvent = () => { form.dispatch('input'); };
 
 vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
   document: {
@@ -1687,11 +1700,17 @@ assert.strictEqual(saveBtn.disabled, true, 'must disable when reverted');
 assert.strictEqual(saveBtn.classList.contains('btn-primary'), false);
 assert.strictEqual(dirtyHint.hidden, true);
 
-// Editing model patterns activates Save.
+// Editing model patterns activates Save, and Reset restores initial values.
 patEl.value = 'QEMU*\nStandard PC*';
 form.dispatch('input');
 assert.strictEqual(saveBtn.disabled, false, 'must enable after editing patterns');
+assert.strictEqual(actionsBar.hidden, false, 'actions bar must show when dirty');
 assert.strictEqual(descEl.value, '');
+
+resetBtn.dispatch('click');
+assert.strictEqual(patEl.value, 'QEMU*', 'reset must restore patterns');
+assert.strictEqual(saveBtn.disabled, true, 'reset must disable save');
+assert.strictEqual(actionsBar.hidden, true, 'reset must hide actions bar');
 `
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {

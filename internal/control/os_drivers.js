@@ -581,12 +581,17 @@
 
   // ===================== PACK DETAIL PAGE (/drivers/os/{id}) =====================
   var metaForm = document.getElementById('os-pack-meta-form');
+  var metaActions = document.getElementById('os-pack-meta-actions');
   var metaSaveBtn = document.getElementById('os-pack-meta-save');
+  var metaResetBtn = document.getElementById('os-pack-meta-reset');
   var metaDirtyHint = document.getElementById('os-pack-meta-dirty');
   if (metaForm && metaSaveBtn) {
     var metaTitleEl = document.getElementById('os-driver-edit-title');
     var metaDescEl = document.getElementById('os-driver-edit-desc');
     var metaPatEl = document.getElementById('os-driver-edit-patterns');
+    var initialTitle = metaTitleEl ? metaTitleEl.value : '';
+    var initialDesc = metaDescEl ? metaDescEl.value : '';
+    var initialPat = metaPatEl ? metaPatEl.value : '';
     var metaSnapshot = function () {
       return [
         metaTitleEl ? metaTitleEl.value.trim() : '',
@@ -599,11 +604,23 @@
       var dirty = metaSnapshot() !== initialMetaSnap;
       metaSaveBtn.disabled = !dirty;
       metaSaveBtn.classList.toggle('btn-primary', dirty);
+      if (metaActions) metaActions.hidden = !dirty;
       if (metaDirtyHint) metaDirtyHint.hidden = !dirty;
     };
     syncMetaDirty();
     metaForm.addEventListener('input', syncMetaDirty);
     metaForm.addEventListener('change', syncMetaDirty);
+    if (metaResetBtn) {
+      metaResetBtn.addEventListener('click', function () {
+        if (metaTitleEl) metaTitleEl.value = initialTitle;
+        if (metaDescEl) metaDescEl.value = initialDesc;
+        if (metaPatEl) {
+          metaPatEl.value = initialPat;
+          metaPatEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        syncMetaDirty();
+      });
+    }
   }
 
   // Smart SMBIOS model matching + common prefix grouping.
@@ -1419,14 +1436,14 @@
           nonASCIIWarnEl.textContent = '';
         }
       }
-      if (infBadgeEl) infBadgeEl.textContent = (data.inf_count || 0) + ' INF';
+      if (infBadgeEl) infBadgeEl.textContent = String(data.inf_count || 0);
       if (typeof data.pack_enabled === 'boolean') {
         applyPackEnabledUI(data.pack_enabled, (data.inf_count || 0) === 0);
       }
       if (activeBadgeEl) {
         var totalDirs = typeof data.total_dirs === 'number' ? data.total_dirs : (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;
         var activeDirs = typeof data.active_dirs === 'number' ? data.active_dirs : totalDirs;
-        if (totalDirs > 0 && activeDirs < totalDirs) {
+        if (totalDirs > 0) {
           activeBadgeEl.hidden = false;
           activeBadgeEl.textContent = activeDirs + ' ' + (contentsRoot.dataset.txtDirsOf || 'of') + ' ' + totalDirs + ' ' + (contentsRoot.dataset.txtDirsActiveFmt || 'on');
         } else {
@@ -1436,10 +1453,11 @@
       }
       if (summaryEl) {
         var dirCount = (data.entries || []).filter(function (e) { return e.kind === 'dir'; }).length;
-        summaryEl.textContent = (dirCount > 0 ? dirCount + ' ' + (contentsRoot.dataset.txtFolders || 'folders') + ' · ' : '') +
-          (data.inf_count || 0) + ' INF · ' +
-          (data.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' +
-          formatSize(data.size_bytes || 0);
+        var parts = [];
+        if (dirCount > 0) parts.push(dirCount + ' ' + (contentsRoot.dataset.txtFolders || 'folders'));
+        parts.push((data.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files'));
+        parts.push(formatSize(data.size_bytes || 0));
+        summaryEl.textContent = parts.join(' · ');
       }
     }
 
@@ -1534,19 +1552,38 @@
       updateHeaderSummary(contentsState);
       var dupInfo = analyzePackDuplicates(entries);
       var cmpBtn = contentsRoot.querySelector('[data-driver-compare-open]');
+      var dupBadge = document.getElementById('os-contents-dup-badge');
       if (cmpBtn) {
-        if (!cmpBtn.dataset.baseLabel) cmpBtn.dataset.baseLabel = cmpBtn.textContent.trim();
         cmpBtn.classList.toggle('btn-has-dups', dupInfo.groupCount > 0);
-        cmpBtn.textContent = dupInfo.groupCount > 0
-          ? (cmpBtn.dataset.baseLabel + ' · ' + dupInfo.groupCount)
-          : cmpBtn.dataset.baseLabel;
+        if (dupBadge) {
+          dupBadge.hidden = dupInfo.groupCount === 0;
+          dupBadge.textContent = String(dupInfo.groupCount);
+        } else {
+          if (!cmpBtn.dataset.baseLabel) cmpBtn.dataset.baseLabel = cmpBtn.textContent.trim();
+          cmpBtn.textContent = dupInfo.groupCount > 0
+            ? (cmpBtn.dataset.baseLabel + ' · ' + dupInfo.groupCount)
+            : cmpBtn.dataset.baseLabel;
+        }
       }
 
       if (entries.length === 0) {
         if (splitEl) splitEl.hidden = true;
         if (statusEl) {
           statusEl.hidden = false;
-          statusEl.textContent = contentsRoot.dataset.txtEmpty || 'No files yet.';
+          statusEl.innerHTML = '';
+          var emptyTxt = document.createElement('span');
+          emptyTxt.textContent = contentsRoot.dataset.txtEmpty || 'No files yet.';
+          statusEl.appendChild(emptyTxt);
+          if (canRename) {
+            var emptyNewBtn = document.createElement('button');
+            emptyNewBtn.type = 'button';
+            emptyNewBtn.className = 'btn btn-sm os-contents-empty-new-btn';
+            emptyNewBtn.textContent = contentsRoot.dataset.txtNewFolder || 'New folder…';
+            emptyNewBtn.addEventListener('click', function () {
+              if (typeof openCreateFolderDialog === 'function') openCreateFolderDialog();
+            });
+            statusEl.appendChild(emptyNewBtn);
+          }
         }
         return;
       }
@@ -1612,12 +1649,6 @@
         main.className = 'os-contents-item-main';
         var nm = document.createElement('span');
         nm.className = 'os-contents-item-name';
-        if (isDir) {
-          var stDot = document.createElement('span');
-          stDot.className = 'dot ' + (isDisabled || isEmptyDir ? 'dot-off' : 'dot-ok') + ' os-contents-item-dot';
-          stDot.title = isDisabled ? (contentsRoot.dataset.txtDirDisabled || 'Disabled') : (isEmptyDir ? (contentsRoot.dataset.txtEmptyBadge || 'Empty') : (contentsRoot.dataset.txtDirEnabled || 'Enabled'));
-          nm.appendChild(stDot);
-        }
         if ((entry.non_ascii_count || 0) > 0) {
           var warnDot = document.createElement('span');
           warnDot.className = 'dot dot-accent os-contents-item-dot';
@@ -1628,31 +1659,12 @@
         nmText.className = 'os-contents-item-label';
         nmText.textContent = isDir ? entry.name + '/' : entry.name;
         nm.appendChild(nmText);
-        if (eDup) {
-          var dupChip = document.createElement('span');
-          dupChip.className = 'chip chip-accent os-contents-dup-chip';
-          var enLang = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
-          dupChip.textContent = eDup.kind === 'exact'
-            ? (enLang ? 'duplicate' : 'дубликат')
-            : (enLang ? 'overlap' : 'версии');
-          dupChip.title = (enLang ? 'Matches: ' : 'Совпадает с: ') + eDup.others.join(', ');
-          nm.appendChild(dupChip);
-        }
         var sub = document.createElement('span');
         sub.className = 'os-contents-item-sub';
-        var entryDateLabel = '';
-        if (entry.driver_date && /^\d{4}-\d{2}-\d{2}/.test(entry.driver_date)) {
-          entryDateLabel = entry.driver_date.slice(8, 10) + '.' + entry.driver_date.slice(5, 7) + '.' + entry.driver_date.slice(0, 4);
-        } else if (entry.mod_time) {
-          var mtD = new Date(entry.mod_time);
-          if (!isNaN(mtD.getTime()) && mtD.getFullYear() >= 1980) {
-            entryDateLabel = String(mtD.getDate()).padStart(2, '0') + '.' + String(mtD.getMonth() + 1).padStart(2, '0') + '.' + mtD.getFullYear();
-          }
-        }
         if (isDir) {
           if (isEmptyDir) {
             sub.textContent = (contentsRoot.dataset.txtEmptyFolder || 'empty folder') +
-              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
+              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDisabledShort || 'disabled') : '');
           } else {
             var infLabel = (entry.inf_count || 0) + ' INF';
             if (tokens.length > 0 && entry.infs && entry.infs.length > 0) {
@@ -1662,21 +1674,29 @@
               }
             }
             sub.textContent = infLabel + ' · ' + (entry.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') +
-              (entryDateLabel ? ' · ' + entryDateLabel : '') +
-              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDirDisabled || 'Disabled') : '');
+              ' · ' + formatSize(entry.size_bytes || 0) +
+              (isDisabled ? ' · ' + (contentsRoot.dataset.txtDisabledShort || 'disabled') : '');
           }
         } else {
-          sub.textContent = (contentsRoot.dataset.txtRootFile || 'Root file') + (entryDateLabel ? ' · ' + entryDateLabel : '');
+          sub.textContent = (contentsRoot.dataset.txtRootFile || 'Root file') + ' · ' + formatSize(entry.size_bytes || 0);
         }
         main.appendChild(nm);
         main.appendChild(sub);
-
-        var sz = document.createElement('span');
-        sz.className = 'os-contents-item-size';
-        sz.textContent = formatSize(entry.size_bytes || 0);
+        if (eDup) {
+          var tags = document.createElement('span');
+          tags.className = 'os-contents-item-tags';
+          var dupChip = document.createElement('span');
+          dupChip.className = 'chip chip-accent os-contents-dup-chip';
+          var enLang = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
+          dupChip.textContent = eDup.kind === 'exact'
+            ? (enLang ? 'duplicate' : 'дубликат')
+            : (enLang ? 'overlap' : 'версии');
+          dupChip.title = (enLang ? 'Matches: ' : 'Совпадает с: ') + eDup.others.join(', ');
+          tags.appendChild(dupChip);
+          main.appendChild(tags);
+        }
 
         btn.appendChild(main);
-        btn.appendChild(sz);
         btn.addEventListener('click', function () {
           if (selectedEntryName !== entry.name) {
             selectedINFPaths = Object.create(null);
@@ -1760,13 +1780,14 @@
       h3.appendChild(h3Name);
       if (cur.kind === 'dir') {
         var curDisabled = !!cur.disabled || (cur.inf_count || 0) === 0;
-        var stChip = document.createElement('span');
-        stChip.className = 'chip' + (curDisabled ? '' : ' chip-ok');
-        stChip.textContent = curDisabled
-          ? (contentsRoot.dataset.txtDirDisabled || 'Disabled')
-          : (contentsRoot.dataset.txtDirEnabled || 'Enabled');
-        h3.appendChild(stChip);
-        if ((cur.file_count || 0) === 0 && (cur.inf_count || 0) === 0) {
+        var curEmpty = (cur.file_count || 0) === 0 && (cur.inf_count || 0) === 0;
+        if (curDisabled) {
+          var stChip = document.createElement('span');
+          stChip.className = 'chip';
+          stChip.textContent = contentsRoot.dataset.txtDirDisabled || 'Disabled';
+          h3.appendChild(stChip);
+        }
+        if (curEmpty) {
           var emptyChip = document.createElement('span');
           emptyChip.className = 'chip';
           emptyChip.textContent = contentsRoot.dataset.txtEmptyBadge || 'Empty';
@@ -1778,15 +1799,13 @@
         ? allInfs.filter(function (inf) { return infMatchesTokens(inf, tokens); })
         : allInfs;
       var infs = (tokens.length > 0 && matchedInfs.length > 0) ? matchedInfs : allInfs;
-      var curInfLabel = (tokens.length > 0 && matchedInfs.length > 0 && matchedInfs.length < allInfs.length)
-        ? (matchedInfs.length + ' / ' + allInfs.length + ' INF')
-        : ((cur.inf_count || 0) + ' INF');
       var meta = document.createElement('p');
-      meta.className = 'hint';
-      meta.textContent = 'Y:\\os-drivers\\' + packSlug + '\\' + cur.name + ' · ' +
-        curInfLabel + ' · ' +
-        (cur.file_count || 0) + ' ' + (contentsRoot.dataset.txtFiles || 'files') + ' · ' +
-        formatSize(cur.size_bytes || 0);
+      meta.className = 'hint mono os-contents-detail-path';
+      var detailPath = 'Y:\\os-drivers\\' + packSlug + '\\' + cur.name + (cur.kind === 'dir' ? '\\' : '');
+      if (tokens.length > 0 && matchedInfs.length > 0 && matchedInfs.length < allInfs.length) {
+        detailPath += ' · ' + matchedInfs.length + ' / ' + allInfs.length + ' INF';
+      }
+      meta.textContent = detailPath;
       hLeft.appendChild(h3);
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
@@ -2138,11 +2157,8 @@
         var th1 = document.createElement('th');
         th1.textContent = contentsRoot.dataset.txtInfCol || 'INF';
         var thVer = document.createElement('th');
-        thVer.className = 'col-mid';
+        thVer.className = 'col-right';
         thVer.textContent = contentsRoot.dataset.txtVerCol || 'DriverVer';
-        var thDate = document.createElement('th');
-        thDate.className = 'col-mid';
-        thDate.textContent = contentsRoot.dataset.txtDateCol || 'File date';
         var thSha = document.createElement('th');
         thSha.className = 'col-mid';
         thSha.textContent = 'SHA-256';
@@ -2151,7 +2167,6 @@
         th2.textContent = contentsRoot.dataset.txtSizeCol || 'Size';
         htr.appendChild(th1);
         htr.appendChild(thVer);
-        htr.appendChild(thDate);
         htr.appendChild(thSha);
         htr.appendChild(th2);
         var showInfActions = canDelete || (canMove && cur.kind === 'dir');
@@ -2231,18 +2246,52 @@
             tr.appendChild(tdChk);
           }
           var td1 = document.createElement('td');
+          var displayInfPath = inf.path || '';
+          var dirPrefix = cur.kind === 'dir' ? (cur.name + '/') : '';
+          if (dirPrefix && displayInfPath.indexOf(dirPrefix) === 0 && displayInfPath.length > dirPrefix.length) {
+            displayInfPath = displayInfPath.slice(dirPrefix.length);
+          }
           var infName = document.createElement('span');
-          infName.className = 'mono';
-          infName.textContent = inf.path;
+          infName.className = 'mono os-inf-name';
+          infName.textContent = displayInfPath;
+          if (inf.mod_time) {
+            var mdTip = new Date(inf.mod_time);
+            if (!isNaN(mdTip.getTime()) && mdTip.getFullYear() >= 1980) {
+              infName.title = (contentsRoot.dataset.txtDateCol || 'File date') + ': ' + mdTip.toLocaleString();
+            }
+          }
           td1.appendChild(infName);
+          var metaParts = [];
+          if (inf.class) metaParts.push(inf.class);
+          if (inf.provider) metaParts.push(inf.provider);
+          if (inf.hardware_ids && inf.hardware_ids.length) {
+            var displayHw = inf.hardware_ids[0];
+            if (tokens.length > 0) {
+              var matchedHw = inf.hardware_ids.find(function (id) {
+                var low = id.toLowerCase();
+                return tokens.some(function (t) { return low.indexOf(t) !== -1; });
+              });
+              if (matchedHw) displayHw = matchedHw;
+            }
+            metaParts.push(displayHw + (inf.hardware_ids.length > 1 ? ' (+' + (inf.hardware_ids.length - 1) + ')' : ''));
+          }
+          if (metaParts.length) {
+            var metaSm = document.createElement('small');
+            metaSm.className = 'muted mono';
+            metaSm.textContent = metaParts.join(' · ');
+            if (inf.hardware_ids && inf.hardware_ids.length) metaSm.title = inf.hardware_ids.join('\n');
+            td1.appendChild(metaSm);
+          }
           if (infDup && infDup.others.length) {
             var enLang2 = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0;
+            var dupWrap = document.createElement('div');
+            dupWrap.className = 'os-inf-dup-wrap';
             var dupBtn = document.createElement('button');
             dupBtn.type = 'button';
             dupBtn.className = 'os-inf-dup-chip';
             dupBtn.textContent = (infDup.kind === 'exact'
-              ? (enLang2 ? 'duplicate in ' : 'дубликат в ')
-              : (enLang2 ? 'other version in ' : 'другая версия в ')) + infDup.others[0] + (infDup.others.length > 1 ? ' +' + (infDup.others.length - 1) : '');
+              ? (enLang2 ? 'duplicate · ' : 'дубликат · ')
+              : (enLang2 ? 'other version · ' : 'версия · ')) + infDup.others[0] + (infDup.others.length > 1 ? ' +' + (infDup.others.length - 1) : '');
             dupBtn.title = infDup.others.join(', ');
             dupBtn.addEventListener('click', function () {
               var targetName = infDup.others[0];
@@ -2267,67 +2316,33 @@
               confirmDeleteEntry = null;
               renderContents();
             });
-            td1.appendChild(document.createTextNode(' '));
-            td1.appendChild(dupBtn);
-          }
-          var metaParts = [];
-          if (inf.class) metaParts.push(inf.class);
-          if (inf.provider) metaParts.push(inf.provider);
-          if (inf.hardware_ids && inf.hardware_ids.length) {
-            var displayHw = inf.hardware_ids[0];
-            if (tokens.length > 0) {
-              var matchedHw = inf.hardware_ids.find(function (id) {
-                var low = id.toLowerCase();
-                return tokens.some(function (t) { return low.indexOf(t) !== -1; });
-              });
-              if (matchedHw) displayHw = matchedHw;
-            }
-            metaParts.push(displayHw + (inf.hardware_ids.length > 1 ? ' (+' + (inf.hardware_ids.length - 1) + ')' : ''));
-          }
-          if (metaParts.length) {
-            var metaSm = document.createElement('small');
-            metaSm.className = 'muted mono';
-            metaSm.textContent = metaParts.join(' · ');
-            if (inf.hardware_ids && inf.hardware_ids.length) metaSm.title = inf.hardware_ids.join('\n');
-            td1.appendChild(metaSm);
+            dupWrap.appendChild(dupBtn);
+            td1.appendChild(dupWrap);
           }
 
           var tdVer = document.createElement('td');
-          tdVer.className = 'col-mid nowrap';
-          if (inf.driver_date || inf.driver_version) {
+          tdVer.className = 'col-right nowrap os-inf-ver-cell';
+          if (inf.driver_version || inf.driver_date) {
             var dFmt = inf.driver_date && /^\d{4}-\d{2}-\d{2}/.test(inf.driver_date)
               ? (inf.driver_date.slice(8, 10) + '.' + inf.driver_date.slice(5, 7) + '.' + inf.driver_date.slice(0, 4))
-              : (inf.driver_date || '—');
-            var dSp = document.createElement('span');
-            dSp.textContent = dFmt;
-            tdVer.appendChild(dSp);
-            if (inf.driver_version) {
-              var vSm = document.createElement('small');
-              vSm.className = 'mono muted';
-              vSm.textContent = inf.driver_version;
-              tdVer.appendChild(vSm);
+              : (inf.driver_date || '');
+            var vTop = document.createElement('span');
+            vTop.className = 'mono';
+            vTop.textContent = inf.driver_version || dFmt || '—';
+            tdVer.appendChild(vTop);
+            if (inf.driver_version && dFmt) {
+              var dSub = document.createElement('small');
+              dSub.className = 'mono muted';
+              dSub.textContent = dFmt;
+              tdVer.appendChild(dSub);
             }
           } else {
-            tdVer.className = 'col-mid muted';
+            tdVer.className = 'col-right muted';
             tdVer.textContent = '—';
           }
 
-          var tdDate = document.createElement('td');
-          tdDate.className = 'col-mid mono muted nowrap';
-          if (inf.mod_time) {
-            var md = new Date(inf.mod_time);
-            if (!isNaN(md.getTime()) && md.getFullYear() >= 1980) {
-              tdDate.textContent = String(md.getDate()).padStart(2, '0') + '.' + String(md.getMonth() + 1).padStart(2, '0') + '.' + md.getFullYear();
-              tdDate.title = md.toLocaleString();
-            } else {
-              tdDate.textContent = '—';
-            }
-          } else {
-            tdDate.textContent = '—';
-          }
-
           var tdSha = document.createElement('td');
-          tdSha.className = 'col-mid';
+          tdSha.className = 'col-mid nowrap';
           if (inf.sha256) {
             if (typeof window !== 'undefined' && typeof window.ombCreateSHAChip === 'function') {
               tdSha.appendChild(window.ombCreateSHAChip(inf.sha256));
@@ -2346,7 +2361,6 @@
           td2.textContent = formatSize(inf.size_bytes || 0);
           tr.appendChild(td1);
           tr.appendChild(tdVer);
-          tr.appendChild(tdDate);
           tr.appendChild(tdSha);
           tr.appendChild(td2);
           if (showInfActions) {

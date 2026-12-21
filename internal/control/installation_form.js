@@ -1499,6 +1499,8 @@
         if (swSelect.selectedIndex > 0 && swSelect.options[swSelect.selectedIndex].disabled) {
           swSelect.value = "";
         }
+        var swAddBtnEl = document.getElementById("sw-picker-add");
+        if (swAddBtnEl) swAddBtnEl.disabled = !swSelect.value;
       }
       if (swList) {
         var rows = swList.querySelectorAll("[data-sw-row]");
@@ -1631,6 +1633,17 @@
     });
   }
 
+  var optDlgBackdropDown = null;
+  form.addEventListener("mousedown", function (e) {
+    if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
+      var r = e.target.getBoundingClientRect();
+      var outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      optDlgBackdropDown = outside ? e.target : null;
+    } else {
+      optDlgBackdropDown = null;
+    }
+  });
+
   form.addEventListener("click", function (e) {
     var openOptBtn = e.target.closest("[data-opt-dialog-open]");
     if (openOptBtn) {
@@ -1648,8 +1661,16 @@
       return;
     }
     if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
-      e.target.close();
-      update();
+      var targetDlg = e.target;
+      var wasBackdrop = optDlgBackdropDown === targetDlg;
+      optDlgBackdropDown = null;
+      if (wasBackdrop && (e.clientX !== 0 || e.clientY !== 0)) {
+        var rect = targetDlg.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+          targetDlg.close();
+          update();
+        }
+      }
       return;
     }
     var modeBtn = e.target.closest("[data-source-mode]");

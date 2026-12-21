@@ -325,7 +325,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	if i := strings.Index(body, "<form id=\"installation-form\""); i >= 0 {
 		formBody = body[i:]
 	}
-	for _, searchID := range []string{`id="boot-profile-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
+	for _, searchID := range []string{`id="iso-picker-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
 		if !strings.Contains(formBody, searchID) {
 			t.Fatalf("missing search input %s", searchID)
 		}
@@ -347,7 +347,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	}
 	bodyMany := libraryGet(t, s, "/installations/new?boot_profile_id=50")
 	for _, want := range []string{
-		`data-step-more="boot-profiles"`,
+		`id="iso-picker-dialog"`,
 		`data-step-more="windows-drivers"`,
 		`data-step-more="windows-answers"`,
 		`data-step-more="ubuntu-autoinstall"`,
@@ -356,7 +356,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 			t.Fatalf(">5 items form lacks %q", want)
 		}
 	}
-	for _, searchPrefix := range []string{`id="boot-profile-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
+	for _, searchPrefix := range []string{`id="iso-picker-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
 		idx := strings.Index(bodyMany, searchPrefix)
 		if idx < 0 {
 			t.Fatalf("missing %s", searchPrefix)
@@ -811,13 +811,14 @@ func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) 
 
 	body := libraryGet(t, s, "/installations/new")
 	for _, want := range []string{
-		`class="choices choices-iso" data-step-list="boot-profiles"`,
-		`class="choice choice-iso choice-off"`,
-		`<span class="choice-title-text">unverified.iso</span>`,
-		`<span class="iso-row-storage" title="NFS">NFS</span>`,
-		`<span class="dot dot-off"></span><span class="iso-row-status-text">Не проверено</span>`,
-		`<span class="dot dot-error"></span><span class="iso-row-status-text">Не поддерживается</span>`,
-		`<span class="iso-row-action"><button type="submit" class="btn btn-sm iso-inspect-btn" form="inspect-ubuntu-`,
+		`id="iso-selected-slot"`,
+		`id="iso-picker-dialog"`,
+		`class="wim-picker-list" id="iso-picker-list"`,
+		`class="iso-picker-row choice-off"`,
+		`<span class="wim-picker-title">unverified.iso</span>`,
+		`<span class="iso-picker-storage" title="NFS">NFS</span>`,
+		`<span class="dot dot-error"></span><span>Не поддерживается</span>`,
+		`<button type="submit" class="btn btn-sm iso-inspect-btn" form="inspect-ubuntu-`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected /installations/new to contain %q", want)

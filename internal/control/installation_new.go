@@ -160,6 +160,90 @@ func filterISOBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	return out
 }
 
+func isoChoiceCategory(c bootProfileChoice) string {
+	switch c.Kind {
+	case BootProfileWindowsISO:
+		return "windows"
+	case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
+		return "linux"
+	case BootProfileLinuxISO:
+		if strings.HasPrefix(c.LinuxFamily, "live_") {
+			return "tools"
+		}
+		return "linux"
+	default:
+		return "tools"
+	}
+}
+
+func isoChoiceTypeLabel(c bootProfileChoice) string {
+	switch c.Kind {
+	case BootProfileWindowsISO:
+		return "Windows"
+	case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
+		return "Ubuntu"
+	case BootProfileCustomWinPEISO:
+		return "WinPE · как есть"
+	case BootProfileWinPEISO:
+		return "WinPE"
+	case BootProfileMemtestISO:
+		return "Memtest86+"
+	case BootProfileLinuxISO:
+		switch c.LinuxFamily {
+		case "live_sysrescue":
+			return "SystemRescue · Live"
+		case "live_clonezilla":
+			return "Clonezilla · Live"
+		case "live_gparted":
+			return "GParted · Live"
+		case "live_debian":
+			return "Debian · Live"
+		case "rhel_anaconda":
+			switch c.LinuxDistro {
+			case "redos":
+				return "РЕД ОС · Anaconda"
+			case "rocky":
+				return "Rocky Linux · Anaconda"
+			case "almalinux":
+				return "AlmaLinux · Anaconda"
+			case "fedora":
+				return "Fedora · Anaconda"
+			case "centos":
+				return "CentOS Stream · Anaconda"
+			default:
+				return "RHEL · Anaconda"
+			}
+		case "astra_installer":
+			return "Astra Linux · Preseed"
+		case "alt_propagator":
+			return "ALT Linux · Alterator"
+		default:
+			return "Debian · netboot"
+		}
+	default:
+		if c.State == "unverified" {
+			return "Не проверено"
+		}
+		if c.State == "unsupported" {
+			return "Не поддерживается"
+		}
+		return "ISO"
+	}
+}
+
+func findSelectedISOChoice(choices []bootProfileChoice, form url.Values) *bootProfileChoice {
+	if form != nil {
+		if want := form.Get("boot_profile_id"); want != "" {
+			for i := range choices {
+				if choices[i].Value == want {
+					return &choices[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 	out := make([]bootProfileChoice, 0, len(choices))
 	for _, c := range choices {

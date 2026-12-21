@@ -904,6 +904,7 @@
     var packDisabledBanner = document.getElementById('os-pack-disabled-banner');
     var packDisabledBannerText = document.getElementById('os-pack-disabled-banner-text');
     var packReenableBtn = document.getElementById('os-pack-reenable-btn');
+    var packMenuToggleBtn = document.getElementById('os-pack-menu-toggle');
     var activeBadgeEl = document.getElementById('os-contents-active-badge');
     var nonASCIIWarnEl = document.getElementById('os-contents-nonascii-warn');
     var statusEl = document.getElementById('os-contents-status');
@@ -1127,6 +1128,15 @@
           : (packDisabledBanner.dataset.txtOff || 'This pack is disabled and skipped during Windows setup.');
       }
       if (packReenableBtn) packReenableBtn.hidden = empty;
+      if (packMenuToggleBtn) {
+        packMenuToggleBtn.disabled = empty;
+        packMenuToggleBtn.textContent = active
+          ? (packMenuToggleBtn.dataset.txtDisable || 'Disable pack')
+          : (packMenuToggleBtn.dataset.txtEnable || 'Enable pack');
+        packMenuToggleBtn.title = empty
+          ? (packMenuToggleBtn.dataset.txtEmptyTip || 'Add drivers (.inf) first')
+          : '';
+      }
     }
 
     function setPackEnabled(enabled) {
@@ -1138,6 +1148,7 @@
       togglingPack = true;
       if (packToggleInput) packToggleInput.disabled = true;
       if (packReenableBtn) packReenableBtn.disabled = true;
+      if (packMenuToggleBtn) packMenuToggleBtn.disabled = true;
       var body = new URLSearchParams();
       body.set('csrf', csrfToken);
       body.set('enabled', enabled ? '1' : '0');
@@ -1153,18 +1164,22 @@
         return r.json().then(function (d) { return { ok: r.ok, data: d }; });
       }).then(function (res) {
         togglingPack = false;
-        if (packToggleInput) packToggleInput.disabled = false;
+        var isEmpty = !!(contentsState && (contentsState.inf_count || 0) === 0);
+        if (packToggleInput) packToggleInput.disabled = isEmpty;
         if (packReenableBtn) packReenableBtn.disabled = false;
+        if (packMenuToggleBtn) packMenuToggleBtn.disabled = isEmpty;
         if (res.ok && res.data && res.data.ok) {
-          applyPackEnabledUI(!!res.data.enabled);
+          applyPackEnabledUI(!!res.data.enabled, isEmpty);
         } else {
-          applyPackEnabledUI(!enabled);
+          applyPackEnabledUI(!enabled, isEmpty);
         }
       }).catch(function () {
         togglingPack = false;
-        if (packToggleInput) packToggleInput.disabled = false;
+        var isEmpty = !!(contentsState && (contentsState.inf_count || 0) === 0);
+        if (packToggleInput) packToggleInput.disabled = isEmpty;
         if (packReenableBtn) packReenableBtn.disabled = false;
-        applyPackEnabledUI(!enabled);
+        if (packMenuToggleBtn) packMenuToggleBtn.disabled = isEmpty;
+        applyPackEnabledUI(!enabled, isEmpty);
       });
     }
 
@@ -1176,6 +1191,12 @@
     if (packReenableBtn && canToggle) {
       packReenableBtn.addEventListener('click', function () {
         setPackEnabled(true);
+      });
+    }
+    if (packMenuToggleBtn && canToggle) {
+      packMenuToggleBtn.addEventListener('click', function () {
+        var curActive = packToggleInput ? packToggleInput.checked : false;
+        setPackEnabled(!curActive);
       });
     }
 
@@ -1621,12 +1642,13 @@
       hLeft.appendChild(meta);
       head.appendChild(hLeft);
 
-        var canSelect = canDelete || canMove;
+      var canSelect = canDelete || canMove;
       var showSelect = canSelect && infs.length > 0;
       var showAddHere = canRename && cur.kind === 'dir';
+      var showToggleDir = canToggle && cur.kind === 'dir';
       var showRename = canRename && cur.kind === 'dir';
       var showExport = canExport && (cur.kind === 'file' || (cur.file_count || 0) > 0);
-      if (showSelect || showAddHere || showRename || showExport || canDelete) {
+      if (showSelect || showAddHere || showToggleDir || showRename || showExport || canDelete) {
         var hActs = document.createElement('div');
         hActs.className = 'os-pack-actions';
         if (showSelect) {
@@ -1644,7 +1666,7 @@
           });
           hActs.appendChild(selToggleBtn);
         }
-        if (showAddHere || showRename || showExport || canDelete) {
+        if (showAddHere || showToggleDir || showRename || showExport || canDelete) {
           var menuID = 'os-entry-menu';
           var menuBtn = document.createElement('button');
           menuBtn.type = 'button';
@@ -1675,6 +1697,27 @@
             });
             pop.appendChild(addItem);
           }
+          if (showToggleDir) {
+            var curHasNoINF = (cur.inf_count || 0) === 0;
+            var curDirDisabled = !!cur.disabled || curHasNoINF;
+            var toggleDirItem = document.createElement('button');
+            toggleDirItem.type = 'button';
+            toggleDirItem.className = 'row-menu-item';
+            toggleDirItem.setAttribute('role', 'menuitem');
+            toggleDirItem.setAttribute('data-close-popover', '');
+            toggleDirItem.disabled = curHasNoINF;
+            toggleDirItem.textContent = curDirDisabled
+              ? (contentsRoot.dataset.txtEnableFolder || 'Enable folder')
+              : (contentsRoot.dataset.txtDisableFolder || 'Disable folder');
+            if (curHasNoINF) {
+              toggleDirItem.title = contentsRoot.dataset.txtNeedInf || 'Add drivers (.inf) first';
+            }
+            toggleDirItem.addEventListener('click', function () {
+              if (curHasNoINF) return;
+              toggleDirEntry(cur.name, curDirDisabled, null);
+            });
+            pop.appendChild(toggleDirItem);
+          }
           if (showRename) {
             var renItem = document.createElement('button');
             renItem.type = 'button';
@@ -1696,7 +1739,7 @@
             pop.appendChild(dlLink);
           }
           if (canDelete) {
-            if (showAddHere || showRename || showExport) {
+            if (showAddHere || showToggleDir || showRename || showExport) {
               var sep = document.createElement('hr');
               sep.className = 'row-menu-sep';
               pop.appendChild(sep);

@@ -11,6 +11,7 @@
 <button type="button" class="btn row-menu-btn os-pack-menu-btn" data-row-menu popovertarget="os-pack-header-menu" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия с пакетом"}}">{{template "row_menu_icon"}}</button>{{else}}<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>{{end}}
 </div>
 {{if ne .Info.User.Role "observer"}}<div id="os-pack-header-menu" class="row-menu-popover" popover role="menu">
+<button type="button" id="os-pack-menu-toggle" class="row-menu-item" role="menuitem" data-close-popover data-txt-enable="{{t "Включить пакет"}}" data-txt-disable="{{t "Отключить пакет"}}" data-txt-empty-tip="{{t "Сначала добавьте драйверы (.inf)"}}"{{if eq .OSDriverPack.INFCount 0}} disabled title="{{t "Сначала добавьте драйверы (.inf)"}}"{{end}}>{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}}{{t "Отключить пакет"}}{{else}}{{t "Включить пакет"}}{{end}}</button>
 <button type="button" class="row-menu-item" role="menuitem" data-close-popover data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>
 <a id="os-pack-download-btn" class="row-menu-item row-menu-item-icon" role="menuitem" href="/drivers/os/{{.OSDriverPack.ID}}/export" download data-close-popover{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>
 {{if eq .Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
@@ -101,6 +102,8 @@
   data-txt-dir-enabled="{{t "Включена"}}"
   data-txt-dir-disabled="{{t "Отключена"}}"
   data-txt-dir-toggle-title="{{t "Включить или отключить подпапку"}}"
+  data-txt-enable-folder="{{t "Включить папку"}}"
+  data-txt-disable-folder="{{t "Отключить папку"}}"
   data-txt-need-inf="{{t "Сначала добавьте драйверы (.inf)"}}"
   data-txt-dir-off-notice="{{t "Эта подпапка отключена и не будет устанавливаться через DISM."}}"
   data-txt-dirs-active-fmt="{{t "вкл."}}"

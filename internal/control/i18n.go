@@ -4369,4 +4369,6 @@ var englishMessages = map[string]string{
 	"Нельзя включить пустые пакеты — сначала добавьте драйверы (.inf)": "Cannot enable empty packs — add drivers (.inf) first",
 	"Нельзя включить пустую папку — сначала добавьте драйверы (.inf)": "Cannot enable an empty folder — add drivers (.inf) first",
 	" (пропущено пустых: %d)":                               " (empty skipped: %d)",
+	"Включить папку":                                        "Enable folder",
+	"Отключить папку":                                       "Disable folder",
 }

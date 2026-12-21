@@ -2423,6 +2423,9 @@ func TestOSDriverEmptyPackAndFolderDisabledByDefaultAndLocked(t *testing.T) {
 	if !strings.Contains(packHTML, `id="os-pack-toggle-input" disabled`) || !strings.Contains(packHTML, `id="os-pack-reenable-btn" hidden`) {
 		t.Fatalf("expected empty pack page to disable header switch and hide reenable button")
 	}
+	if !strings.Contains(packHTML, `id="os-pack-menu-toggle"`) || !strings.Contains(packHTML, `data-txt-enable="Включить пакет"`) {
+		t.Fatalf("expected header sandwich menu toggle button on pack page")
+	}
 	if !strings.Contains(packHTML, `Пакет пуст и отключён до добавления драйверов (.inf).`) {
 		t.Fatalf("expected empty pack banner copy on pack detail page")
 	}
@@ -2468,7 +2471,7 @@ function findAll(node, pred, out = []) {
 }
 const byId = Object.create(null);
 function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
-reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: '_common', canToggle: '1', canRename: '1', canDelete: '1', txtDirDisabled: 'Отключена', txtDirEnabled: 'Включена', txtNeedInf: 'Сначала добавьте драйверы (.inf)' } });
+reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: '_common', canToggle: '1', canRename: '1', canDelete: '1', txtDirDisabled: 'Отключена', txtDirEnabled: 'Включена', txtEnableFolder: 'Включить папку', txtDisableFolder: 'Отключить папку', txtNeedInf: 'Сначала добавьте драйверы (.inf)' } });
 const packSwitch = reg('os-pack-toggle-input', { disabled: false, checked: true });
 reg('os-pack-toggle-wrap', { dataset: { txtOn: 'Пакет включён', txtOff: 'Пакет отключён', txtEmptyTip: 'Сначала добавьте драйверы (.inf)' } });
 reg('os-pack-toggle-label');
@@ -2476,6 +2479,7 @@ const offChip = reg('os-pack-disabled-chip', { hidden: true });
 const offBanner = reg('os-pack-disabled-banner', { hidden: true, dataset: { txtEmpty: 'empty', txtOff: 'off' } });
 const offBannerTxt = reg('os-pack-disabled-banner-text');
 const reenableBtn = reg('os-pack-reenable-btn', { hidden: false });
+const menuToggleBtn = reg('os-pack-menu-toggle', { disabled: false, dataset: { txtEnable: 'Включить пакет', txtDisable: 'Отключить пакет', txtEmptyTip: 'Сначала добавьте драйверы (.inf)' } });
 reg('os-contents-status'); reg('os-contents-split', { hidden: true });
 const listEl = reg('os-contents-list');
 const detailEl = reg('os-contents-detail');
@@ -2507,10 +2511,15 @@ setImmediate(() => {
   assert.strictEqual(offBanner.hidden, false, 'banner must be visible for empty pack');
   assert.strictEqual(offBannerTxt.textContent, 'empty', 'banner must use empty pack text');
   assert.strictEqual(reenableBtn.hidden, true, 'reenable button must be hidden for empty pack');
+  assert.strictEqual(menuToggleBtn.disabled, true, 'header menu toggle must be disabled for empty pack');
+  assert.strictEqual(menuToggleBtn.textContent, 'Включить пакет', 'header menu toggle must show Enable pack');
   const swInputs = findAll(listEl, n => n.tagName === 'INPUT' && n.type === 'checkbox');
   assert.strictEqual(swInputs.length, 1, 'subfolder switch must render');
   assert.strictEqual(swInputs[0].checked, false, 'empty subfolder switch must be unchecked');
   assert.strictEqual(swInputs[0].disabled, true, 'empty subfolder switch must be disabled');
+  const folderMenuToggle = findAll(detailEl, n => n.tagName === 'BUTTON' && n.textContent === 'Включить папку');
+  assert.strictEqual(folderMenuToggle.length, 1, 'folder sandwich menu must include Enable folder button');
+  assert.strictEqual(folderMenuToggle[0].disabled, true, 'folder sandwich menu enable button must be disabled for empty folder');
   const chips = findAll(detailEl, n => n.textContent === 'Отключена');
   assert.strictEqual(chips.length, 1, 'empty subfolder detail must show Отключена chip');
   process.exit(0);

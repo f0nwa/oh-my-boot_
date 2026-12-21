@@ -1082,6 +1082,11 @@ func TestOSDriverINFDeleteUIAndScript(t *testing.T) {
 		if hasDlg != tc.want {
 			t.Fatalf("role=%s: has #os-driver-inf-delete-dialog = %v, want %v", tc.role, hasDlg, tc.want)
 		}
+		hasMoveDlg := strings.Contains(rec.Body.String(), `id="os-driver-inf-move-dialog"`)
+		wantMoveDlg := tc.role != "observer"
+		if hasMoveDlg != wantMoveDlg {
+			t.Fatalf("role=%s: has #os-driver-inf-move-dialog = %v, want %v", tc.role, hasMoveDlg, wantMoveDlg)
+		}
 	}
 
 	node, err := exec.LookPath("node")
@@ -1223,8 +1228,10 @@ const sandbox = {
 vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
 
 setImmediate(() => {
-  const delBtns = findAll(detailEl, n => n.className === 'os-inf-del-btn');
-  assert.strictEqual(delBtns.length, 2, 'expected 2 per-row delete buttons');
+  const menuBtns = findAll(detailEl, n => n.className && n.className.includes('os-inf-menu-btn'));
+  assert.strictEqual(menuBtns.length, 2, 'expected 2 per-row sandwich menu buttons');
+  const delBtns = findAll(detailEl, n => n.className && n.className.includes('row-menu-danger') && n.textContent === 'Delete');
+  assert.strictEqual(delBtns.length, 2, 'expected 2 per-row delete menu items');
   assert.strictEqual(findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox').length, 0, 'multi-select checkboxes must be hidden by default');
 
   const toggleBtns = findAll(detailEl, n => n.className && n.className.includes('os-inf-select-toggle'));
@@ -1240,7 +1247,7 @@ setImmediate(() => {
   assert.strictEqual(bulkBars.length, 1, 'expected bulk bar when 1 row checked');
   assert(collectText(bulkBars[0]).includes('Удалить выбранные (1)'));
 
-  const delBtns2 = findAll(detailEl, n => n.className === 'os-inf-del-btn');
+  const delBtns2 = findAll(detailEl, n => n.className && n.className.includes('row-menu-danger') && n.textContent === 'Delete');
   delBtns2[0].dispatch('click');
   assert.strictEqual(dlg.open, true, 'delete dialog must open');
   assert.strictEqual(dlgLead.textContent, 'Будет удалена папка с диска');
@@ -1257,7 +1264,7 @@ setImmediate(() => {
     assert(!txt.includes('balloon.inf'), 'deleted balloon.inf must disappear');
     assert(txt.includes('shared.inf'), 'remaining shared.inf must stay');
 
-    const remBtn = findAll(detailEl, n => n.className === 'os-inf-del-btn')[0];
+    const remBtn = findAll(detailEl, n => n.className && n.className.includes('row-menu-danger') && n.textContent === 'Delete')[0];
     remBtn.dispatch('click');
     assert.strictEqual(dlgLead.textContent, 'Будет удалён только файл, папка сохранится');
   });
@@ -1384,6 +1391,7 @@ function makeEl(tag, id, extra) {
     type: '',
     className: '',
     draggable: false,
+    open: false,
     hidden: false,
     disabled: false,
     checked: false,
@@ -1403,6 +1411,8 @@ function makeEl(tag, id, extra) {
     setAttribute() {},
     appendChild(child) { children.push(child); return child; },
     querySelectorAll() { return []; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     dispatch(type, ev) { (listeners[type] || []).forEach(fn => fn(ev || { target: this, preventDefault() {}, stopPropagation() {} })); },
   }, extra || {});
@@ -1441,6 +1451,8 @@ reg('os-pack-contents-root', {
     txtFiles: 'файлов', txtFolders: 'папок', txtNoInf: 'NO_INF',
     txtDropHere: '→ сюда', txtDragHint: 'перетащите за ⋮⋮ на папку слева',
     txtMoveBtn: 'Перенести', txtMoveTarget: 'Целевая папка',
+    txtMoveInfMenu: 'Переместить…', txtMoveInfSubmit: 'Переместить',
+    txtMovePreview: 'Путь после переноса:', txtEmptyShort: 'пустая',
     txtSelected: 'Выбрано:', txtClearSel: 'Снять выбор',
     txtMoved: 'Перенесено', txtMoveErr: 'Не удалось перенести драйверы'
   },
@@ -1453,6 +1465,14 @@ const detailEl = reg('os-contents-detail');
 reg('os-contents-inf-badge');
 reg('os-contents-summary');
 reg('os-contents-q');
+const moveDlg = reg('os-driver-inf-move-dialog');
+const moveForm = reg('os-driver-inf-move-form');
+const moveSrcPath = reg('os-inf-move-src-path');
+reg('os-inf-move-src-meta');
+const moveTargetSel = reg('os-inf-move-target');
+const movePreview = reg('os-inf-move-preview');
+reg('os-inf-move-error', { hidden: true });
+reg('os-inf-move-submit');
 
 const initial = {
   slug: 'qemu', inf_count: 3, file_count: 9, size_bytes: 3072,
@@ -1512,8 +1532,23 @@ const sandbox = {
 vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), sandbox);
 
 setImmediate(() => {
-  // Operator gets drag handles, NO delete buttons, and checkboxes hidden by default.
-  assert.strictEqual(findAll(detailEl, n => n.className === 'os-inf-del-btn').length, 0, 'operator must not see delete buttons');
+  // Operator gets drag handles + row sandwich menu with Move (NO delete items), and checkboxes hidden by default.
+  assert.strictEqual(findAll(detailEl, n => n.className && n.className.includes('row-menu-danger')).length, 0, 'operator must not see delete menu items');
+  const rowMenus = findAll(detailEl, n => n.className && n.className.includes('os-inf-menu-btn'));
+  assert.strictEqual(rowMenus.length, 3, 'operator must see 3 row sandwich menus');
+  const moveMenuItems = findAll(detailEl, n => n.className === 'row-menu-item' && n.textContent === 'Переместить…');
+  assert.strictEqual(moveMenuItems.length, 3, 'expected 3 Move menu items');
+  assert.strictEqual(moveMenuItems[0].disabled, false, 'Balloon Move item must be enabled');
+  assert.strictEqual(moveMenuItems[2].disabled, true, 'shared NDIS68/net1.inf Move item must be disabled');
+
+  // Test opening the Move dialog from the row sandwich menu and checking preview + target select.
+  moveMenuItems[0].dispatch('click');
+  assert.strictEqual(moveDlg.open, true, 'move dialog must open from row menu');
+  assert.strictEqual(moveSrcPath.textContent, 'src/Balloon/balloon.inf');
+  assert.strictEqual(moveTargetSel.value, 'dst');
+  assert(collectText(movePreview).includes('Y:\\os-drivers\\qemu\\dst\\Balloon\\'), 'preview must show target path, got: ' + collectText(movePreview));
+  moveDlg.close();
+
   assert.strictEqual(findAll(detailEl, n => n.tagName === 'INPUT' && n.type === 'checkbox').length, 0, 'checkboxes must be hidden by default');
   const handles = findAll(detailEl, n => n.className && n.className.includes('os-inf-drag-handle'));
   assert.strictEqual(handles.length, 3, 'expected 3 drag handles');

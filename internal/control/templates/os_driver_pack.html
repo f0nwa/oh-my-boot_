@@ -158,6 +158,15 @@
   data-txt-move-err="{{t "Не удалось перенести драйверы"}}"
   data-txt-move-btn="{{t "Перенести"}}"
   data-txt-move-target="{{t "Целевая папка"}}"
+  data-txt-inf-actions="{{t "Действия с драйвером"}}"
+  data-txt-move-inf-menu="{{t "Переместить…"}}"
+  data-txt-move-inf-submit="{{t "Переместить"}}"
+  data-txt-moving="{{t "Перемещение..."}}"
+  data-txt-move-no-dirs="{{t "В пакете нет других папок — сначала создайте новую папку"}}"
+  data-txt-move-preview="{{t "Путь после переноса:"}}"
+  data-txt-empty-short="{{t "пустая"}}"
+  data-txt-disabled-short="{{t "отключена"}}"
+  data-txt-del-short="{{t "Удалить"}}"
   data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
   data-txt-nonascii-hint="{{t "В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей."}}">
 <div class="os-contents-head">
@@ -279,6 +288,25 @@
 <div id="os-driver-rename-preview" class="os-rename-preview mono"></div>
 <p id="os-driver-rename-error" class="notice error mt-8" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-rename-submit">{{t "Переименовать"}}</button></div>
+</form>
+</dialog>
+
+<dialog id="os-driver-inf-move-dialog" class="user-dialog os-inf-move-dialog" aria-labelledby="os-inf-move-title">
+<div class="user-dialog-head"><h2 id="os-inf-move-title">{{t "Переместить драйвер"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<form id="os-driver-inf-move-form">
+<div class="os-inf-move-source">
+<span id="os-inf-move-src-path" class="mono"></span>
+<span id="os-inf-move-src-meta" class="chip"></span>
+</div>
+<label for="os-inf-move-target" class="os-field-label">{{t "Целевая папка"}}</label>
+<select id="os-inf-move-target" class="mono"></select>
+<div id="os-inf-move-preview" class="os-rename-preview mono"></div>
+<p class="hint">{{t "Будет перенесена папка драйвера со всеми сопутствующими файлами (.sys, .cat, .inf)."}}</p>
+<p id="os-inf-move-error" class="notice error mt-8" role="alert" hidden></p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary" id="os-inf-move-submit">{{t "Переместить"}}</button>
+</div>
 </form>
 </dialog>
 {{end}}

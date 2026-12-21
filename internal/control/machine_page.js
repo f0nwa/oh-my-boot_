@@ -22,6 +22,34 @@
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
+  setupDialog('[data-machine-os-drivers-open]', 'machine-os-drivers-dialog');
+
+  var osDrvDlg = document.getElementById('machine-os-drivers-dialog');
+  if (osDrvDlg) {
+    var osDrvLogBtn = osDrvDlg.querySelector('[data-toggle-dialog-drivers-log]');
+    var osDrvLogPre = osDrvDlg.querySelector('[data-dialog-drivers-log-pre]');
+    if (osDrvLogBtn && osDrvLogPre) {
+      var showLabel = osDrvLogPre.hidden ? osDrvLogBtn.textContent : '';
+      var hideLabel = !osDrvLogPre.hidden ? osDrvLogBtn.textContent : '';
+      var reportPanelEl = document.getElementById('machine-install-report-panel');
+      if (reportPanelEl) {
+        showLabel = reportPanelEl.getAttribute('data-i18n-drv-log-show') || showLabel || 'Show omb-drivers.log';
+        hideLabel = reportPanelEl.getAttribute('data-i18n-drv-log-hide') || hideLabel || 'Hide omb-drivers.log';
+      }
+      osDrvLogBtn.addEventListener('click', function() {
+        osDrvLogPre.hidden = !osDrvLogPre.hidden;
+        if (showLabel && hideLabel) {
+          osDrvLogBtn.textContent = osDrvLogPre.hidden ? showLabel : hideLabel;
+        }
+      });
+    }
+    osDrvDlg.querySelectorAll('[data-open-report-tab]').forEach(function(link) {
+      link.addEventListener('click', function() {
+        if (typeof osDrvDlg.close === 'function') osDrvDlg.close();
+        else osDrvDlg.removeAttribute('open');
+      });
+    });
+  }
 
   var historyClearDlg = document.getElementById('machine-history-clear-dialog');
   if (historyClearDlg) {
@@ -347,7 +375,17 @@
         });
       }
 
-      function renderDrivers(drivers, osDriverRuns, osDriversLog) {
+      function lookupOSDriverPack(packLinks, rawPack) {
+        if (!packLinks || !rawPack) return null;
+        var s = String(rawPack).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (!s) return null;
+        var slash = s.indexOf('/');
+        if (slash >= 0) s = s.slice(0, slash);
+        s = s.toLowerCase();
+        return packLinks[s] || null;
+      }
+
+      function renderDrivers(drivers, osDriverRuns, osDriversLog, osDriverPacks) {
         driversPanel.replaceChildren();
         var runs = Array.isArray(osDriverRuns) ? osDriverRuns : [];
         var drvLog = osDriversLog || '';
@@ -375,7 +413,19 @@
             var rTbody = document.createElement('tbody');
             runs.forEach(function(r) {
               var tr = document.createElement('tr');
-              tr.appendChild(dashCell(r.pack, 'mono'));
+              var packTd = el('td', 'mono');
+              var pLink = lookupOSDriverPack(osDriverPacks, r.pack);
+              if (pLink && pLink.id > 0 && r.pack) {
+                var pa = el('a', 'pack-link', r.pack);
+                pa.href = '/drivers/os/' + pLink.id;
+                if (pLink.title) pa.title = pLink.title;
+                packTd.appendChild(pa);
+              } else if (r.pack) {
+                packTd.textContent = r.pack;
+              } else {
+                packTd.appendChild(el('span', 'muted', '—'));
+              }
+              tr.appendChild(packTd);
               var stTd = document.createElement('td');
               if (r.status === 'ok') {
                 stTd.appendChild(el('span', 'pill pill-ok', i18n.drvOk));
@@ -703,7 +753,7 @@
         } else {
           renderProblems(problems);
           renderHardware(data.hardware || null);
-          renderDrivers(drivers, osDriverRuns, osDriversLog);
+          renderDrivers(drivers, osDriverRuns, osDriversLog, data.os_driver_packs || null);
           renderLog(logText, hasSetupErr);
           switchReportTab(activeTab);
         }

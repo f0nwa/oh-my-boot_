@@ -1062,6 +1062,17 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	}
 	attnPolicy := s.machineAttentionPolicy(r.Context())
 	data.AttentionPolicy = attnPolicy
+	var osDriverPacks []OSDriverPack
+	if ds := s.osDriverStore(); ds != nil {
+		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {
+			osDriverPacks = list
+		}
+	}
+	packLinks := buildOSDriverPackLinkMap(osDriverPacks)
+	if len(packLinks) > 0 {
+		data.MachineOSDriverPackLinks = packLinks
+	}
+	data.MachineOSDrivers = buildMachineOSDriversSummary(data.MachineInstallReport, httpEvents, packLinks)
 	lang := normalizeLanguage(data.Info.User.Language)
 	if data.Machine != nil {
 		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, attnPolicy, lang)
@@ -1129,6 +1140,238 @@ type machineCard struct {
 	DHCPFlood      bool
 	DHCPFloodCount int
 	Attention      MachineAttentionState
+}
+
+type machineOSDriverPackLink struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+type machineOSDriverRunView struct {
+	Pack        string `json:"pack"`
+	PackID      int64  `json:"pack_id,omitempty"`
+	PackTitle   string `json:"pack_title,omitempty"`
+	Status      string `json:"status"` // "ok", "error", "missing", "matched"
+	ExitCode    int    `json:"exit_code,omitempty"`
+	HasExitCode bool   `json:"has_exit_code,omitempty"`
+}
+
+type machineOSDriversSummary struct {
+	Source         string // "report" | "winpe"
+	ObservedAt     time.Time
+	Total          int
+	OKCount        int
+	ErrCount       int
+	Items          []machineOSDriverRunView
+	Preview        []machineOSDriverRunView
+	RemainingCount int
+	HasLog         bool
+	Log            string
+	HasReport      bool
+}
+
+func splitOSDriverPackSlug(raw string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func buildOSDriverPackLinkMap(packs []OSDriverPack) map[string]machineOSDriverPackLink {
+	if len(packs) == 0 {
+		return nil
+	}
+	out := make(map[string]machineOSDriverPackLink, len(packs))
+	for _, p := range packs {
+		slug := strings.ToLower(strings.TrimSpace(p.Slug))
+		if slug == "" || p.ID <= 0 {
+			continue
+		}
+		out[slug] = machineOSDriverPackLink{ID: p.ID, Title: strings.TrimSpace(p.Title)}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func lookupOSDriverPackLink(links map[string]machineOSDriverPackLink, raw string) machineOSDriverPackLink {
+	if len(links) == 0 {
+		return machineOSDriverPackLink{}
+	}
+	slug := splitOSDriverPackSlug(raw)
+	if slug == "" {
+		return machineOSDriverPackLink{}
+	}
+	return links[slug]
+}
+
+const machineOSDriversPreviewLimit = 3
+
+func buildMachineOSDriversSummary(rep *boot.InstallReportRecord, httpEvents []boot.Event, links map[string]machineOSDriverPackLink) *machineOSDriversSummary {
+	var summary machineOSDriversSummary
+	if rep != nil && len(rep.Detail.OSDriverRuns) > 0 {
+		summary.Source = "report"
+		summary.ObservedAt = rep.CreatedAt
+		summary.HasReport = true
+		summary.Log = rep.Detail.OSDriversLog
+		summary.HasLog = strings.TrimSpace(rep.Detail.OSDriversLog) != ""
+		summary.Items = make([]machineOSDriverRunView, 0, len(rep.Detail.OSDriverRuns))
+		for _, r := range rep.Detail.OSDriverRuns {
+			pack := strings.TrimSpace(r.Pack)
+			if pack == "" {
+				continue
+			}
+			link := lookupOSDriverPackLink(links, pack)
+			st := strings.ToLower(strings.TrimSpace(r.Status))
+			if st != "ok" && st != "missing" {
+				st = "error"
+			}
+			summary.Items = append(summary.Items, machineOSDriverRunView{
+				Pack:        pack,
+				PackID:      link.ID,
+				PackTitle:   link.Title,
+				Status:      st,
+				ExitCode:    r.ExitCode,
+				HasExitCode: true,
+			})
+		}
+	} else if len(httpEvents) > 0 {
+		// Fallback to the latest WinPE attempt's os_drivers_run / os_drivers events.
+		var latestAt time.Time
+		for _, e := range httpEvents {
+			if e.Kind == "os_drivers_run" || e.Kind == "os_drivers" {
+				if e.At.After(latestAt) {
+					latestAt = e.At
+				}
+			}
+		}
+		if !latestAt.IsZero() {
+			windowStart := latestAt.Add(-bootSessionGap)
+			type winpeEv struct {
+				at   time.Time
+				kind string
+				path string
+			}
+			var recent []winpeEv
+			for _, e := range httpEvents {
+				if (e.Kind == "os_drivers_run" || e.Kind == "os_drivers") && !e.At.Before(windowStart) {
+					recent = append(recent, winpeEv{at: e.At, kind: e.Kind, path: e.Path})
+				}
+			}
+			sort.SliceStable(recent, func(i, j int) bool {
+				return recent[i].at.Before(recent[j].at)
+			})
+			byPack := make(map[string]int)
+			hasRun := false
+			for _, ev := range recent {
+				if ev.kind != "os_drivers_run" {
+					continue
+				}
+				_, rawQ, _ := strings.Cut(ev.path, "?")
+				q, err := url.ParseQuery(rawQ)
+				if err != nil {
+					continue
+				}
+				pack := strings.TrimSpace(q.Get("pack"))
+				if pack == "" {
+					continue
+				}
+				hasRun = true
+				rawSt := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				st := "error"
+				switch rawSt {
+				case "ok":
+					st = "ok"
+				case "missing":
+					st = "missing"
+				}
+				code := 0
+				hasCode := false
+				if rawCode := strings.TrimSpace(q.Get("code")); rawCode != "" {
+					if n, err := strconv.Atoi(rawCode); err == nil {
+						code = n
+						hasCode = true
+					}
+				}
+				link := lookupOSDriverPackLink(links, pack)
+				item := machineOSDriverRunView{
+					Pack:        pack,
+					PackID:      link.ID,
+					PackTitle:   link.Title,
+					Status:      st,
+					ExitCode:    code,
+					HasExitCode: hasCode,
+				}
+				key := strings.ToLower(strings.ReplaceAll(pack, `\`, "/"))
+				if idx, ok := byPack[key]; ok {
+					summary.Items[idx] = item
+				} else {
+					byPack[key] = len(summary.Items)
+					summary.Items = append(summary.Items, item)
+				}
+			}
+			if !hasRun {
+				for _, ev := range recent {
+					if ev.kind != "os_drivers" {
+						continue
+					}
+					_, rawQ, _ := strings.Cut(ev.path, "?")
+					q, err := url.ParseQuery(rawQ)
+					if err != nil {
+						continue
+					}
+					for _, raw := range strings.Split(q.Get("packs"), ",") {
+						pack := strings.TrimSpace(raw)
+						if pack == "" {
+							continue
+						}
+						key := strings.ToLower(strings.ReplaceAll(pack, `\`, "/"))
+						if _, ok := byPack[key]; ok {
+							continue
+						}
+						link := lookupOSDriverPackLink(links, pack)
+						byPack[key] = len(summary.Items)
+						summary.Items = append(summary.Items, machineOSDriverRunView{
+							Pack:      pack,
+							PackID:    link.ID,
+							PackTitle: link.Title,
+							Status:    "matched",
+						})
+					}
+				}
+			}
+			if len(summary.Items) > 0 {
+				summary.Source = "winpe"
+				summary.ObservedAt = latestAt
+				summary.HasReport = rep != nil
+			}
+		}
+	}
+	if len(summary.Items) == 0 {
+		return nil
+	}
+	summary.Total = len(summary.Items)
+	for _, it := range summary.Items {
+		switch it.Status {
+		case "ok":
+			summary.OKCount++
+		case "error", "missing":
+			summary.ErrCount++
+		}
+	}
+	if len(summary.Items) > machineOSDriversPreviewLimit {
+		summary.Preview = summary.Items[:machineOSDriversPreviewLimit]
+		summary.RemainingCount = len(summary.Items) - machineOSDriversPreviewLimit
+	} else {
+		summary.Preview = summary.Items
+	}
+	return &summary
 }
 
 // cleanMachineText trims a field typed into the machine form and checks its
@@ -1232,9 +1475,10 @@ type machineInstallReportPayload struct {
 	Serial           string                   `json:"serial"`
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
-	HasSetupErr      bool                     `json:"has_setup_err"`
-	Hardware         *machineHardwareView     `json:"hardware,omitempty"`
-	Detail           boot.InstallReportDetail `json:"detail"`
+	HasSetupErr      bool                               `json:"has_setup_err"`
+	Hardware         *machineHardwareView               `json:"hardware,omitempty"`
+	OSDriverPacks    map[string]machineOSDriverPackLink `json:"os_driver_packs,omitempty"`
+	Detail           boot.InstallReportDetail           `json:"detail"`
 }
 
 // machineInstallReportByID returns a single saved OS installation report as
@@ -1272,6 +1516,12 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 	if rc, ok := r.Context().Value(ctxKey{}).(requestContext); ok {
 		lang = normalizeLanguage(rc.User.Language)
 	}
+	var osDriverPacks map[string]machineOSDriverPackLink
+	if ds := s.osDriverStore(); ds != nil {
+		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {
+			osDriverPacks = buildOSDriverPackLinkMap(list)
+		}
+	}
 	payload := machineInstallReportPayload{
 		ID:               rep.ID,
 		MAC:              rep.MAC,
@@ -1283,6 +1533,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		DownloadURL:      fmt.Sprintf("/events/machines/%d/install-report.json?id=%d", machineID, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
 		Hardware:         buildHardwareView(rep.Detail.Hardware, lang, s.machineAttentionPolicy(r.Context()).EffectiveBatteryWearThresholdPct()),
+		OSDriverPacks:    osDriverPacks,
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

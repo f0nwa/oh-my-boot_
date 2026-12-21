@@ -324,6 +324,8 @@ type pageData struct {
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport     *boot.InstallReportRecord
 	MachineInstallReports    []boot.InstallReportSummary
+	MachineOSDrivers         *machineOSDriversSummary
+	MachineOSDriverPackLinks map[string]machineOSDriverPackLink
 	PrevInstallReportsCount  int
 	HardwareChanges          []MachineHardwareChange
 	HardwareChangeCategories []hardwareHistoryCategoryFilter
@@ -546,6 +548,9 @@ func parsePages(lang string) *template.Template {
 		"hwView":              func(hw *boot.InstallReportHardware, threshold ...int) *machineHardwareView { return buildHardwareView(hw, lang, threshold...) },
 		"hwHasData":           func(hw *boot.InstallReportHardware) bool { return !hw.IsEmpty() },
 		"hwDiffLabel":         func(field string) string { return hardwareDiffFieldLabel(field, lang) },
+		"osDriverPackLink": func(links map[string]machineOSDriverPackLink, raw string) machineOSDriverPackLink {
+			return lookupOSDriverPackLink(links, raw)
+		},
 		"machineImportFields": func() []string { return []string{"name", "manufacturer", "product", "note"} },
 		"deref":               func(v *bool) bool { return v != nil && *v },
 		"dict": func(kv ...any) map[string]any {

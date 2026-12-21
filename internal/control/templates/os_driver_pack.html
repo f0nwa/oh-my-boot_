@@ -23,7 +23,7 @@
 </div>
 
 <div class="os-pack-layout">
-<section class="os-pack-contents-section" id="os-pack-contents-root"
+<section class="card os-pack-contents-section" id="os-pack-contents-root"
   data-pack-id="{{.OSDriverPack.ID}}"
   data-pack-slug="{{.OSDriverPack.Slug}}"
   data-can-export="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
@@ -117,7 +117,7 @@
 </div>
 <div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>
-<div id="os-contents-split" class="card os-contents-split" hidden>
+<div id="os-contents-split" class="os-contents-split" hidden>
 <div class="os-contents-pane-list">
 <div class="os-contents-list-head"><span>{{t "Папки"}}</span><span class="os-contents-active-meta" id="os-contents-active-badge" hidden></span></div>
 <div class="os-contents-list" id="os-contents-list"></div>

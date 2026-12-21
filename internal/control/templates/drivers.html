@@ -267,12 +267,16 @@
   <div class="dc-dup-tools" data-dc-dup-tools>
     <button type="button" class="btn btn-sm" data-dc-pick-old>{{t "Выбрать старые"}}</button>
     <button type="button" class="btn btn-sm" data-dc-pick-new>{{t "Выбрать новые"}}</button>
-    <button type="button" class="btn btn-sm btn-danger" data-dc-delete disabled>{{t "Удалить выбранные"}} (0)</button>
-    <span class="dc-dup-hint" data-dc-hint></span>
+    <button type="button" class="btn btn-sm" data-dc-pick-none>{{t "Снять выбор"}}</button>
   </div>
   {{end}}
   <p class="muted" data-dc-status hidden></p>
   <div class="dc-body" data-dc-body></div>
-  <div class="dc-del-preview" data-dc-preview hidden></div>
-  <div class="user-dialog-actions"><button type="button" class="btn" data-dc-close>{{t "Закрыть"}}</button></div>
+  <div class="dc-dlg-foot">
+    <div class="dc-foot-summary" data-dc-foot-summary></div>
+    <div class="dc-foot-actions">
+      <button type="button" class="btn" data-dc-close>{{t "Закрыть"}}</button>
+      {{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger" data-dc-delete disabled>{{t "Удалить выбранные"}} (0)</button>{{end}}
+    </div>
+  </div>
 </dialog>{{end}}

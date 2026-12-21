@@ -272,7 +272,12 @@
       }
       tdInf.appendChild(infName);
 
-      if (g.kind === 'hardware_id' && g.key) {
+      if ((g.kind === 'sha256' || g.kind === 'folder_duplicate') && g.key) {
+        var shaSub = document.createElement('div');
+        shaSub.className = 'dc-pair-inf-sub';
+        shaSub.appendChild(makeSHAChip(g.key));
+        tdInf.appendChild(shaSub);
+      } else if (g.kind === 'hardware_id' && g.key) {
         var infSub = document.createElement('div');
         infSub.className = 'dc-pair-inf-sub mono';
         infSub.textContent = g.key + (g.extra_keys > 0 ? ' +' + g.extra_keys : '');

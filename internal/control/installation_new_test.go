@@ -764,8 +764,11 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 	}
 	// Starting directly on windows_wim profile activates WIM assembly mode.
 	wimBody := libraryGet(t, s, "/installations/new?boot_profile_id=55")
-	if !strings.Contains(wimBody, "Компоненты сборки Windows") {
-		t.Fatalf("expected WIM assembly heading when boot_profile_id points to windows_wim")
+	if strings.Contains(wimBody, `wim-panel-iso-collapsed" id="windows-wim-components"`) {
+		t.Fatalf("expected #windows-wim-components visible when boot_profile_id points to windows_wim")
+	}
+	if !strings.Contains(wimBody, `id="wim-boot-slot"`) || !strings.Contains(wimBody, `id="wim-install-slot"`) {
+		t.Fatalf("expected WIM assembly slots when boot_profile_id points to windows_wim")
 	}
 	if !strings.Contains(wimBody, `id="iso-source-section" hidden`) {
 		t.Fatalf("expected #iso-source-section hidden when starting in windows_wim mode")

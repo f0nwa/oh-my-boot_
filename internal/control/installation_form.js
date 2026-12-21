@@ -486,61 +486,36 @@
     container.textContent = "";
     container.className = "wim-slot" +
       (opts.isOverride ? " is-override" : "") +
-      (opts.isEmpty ? " is-empty" : "") +
-      (opts.inline ? " wim-slot-inline" : "");
+      (opts.isEmpty ? " is-empty" : "");
+    container.title = opts.tooltip || "";
 
-    if (!opts.inline && (opts.roleName || opts.roleFile)) {
-      var role = el("div", "wim-slot-role");
-      if (opts.roleName) {
-        role.appendChild(el("span", "wim-slot-role-name", opts.roleName));
-      }
-      if (opts.roleFile) {
-        role.appendChild(el("span", "wim-slot-role-file", opts.roleFile));
-      }
-      container.appendChild(role);
+    var role = el("div", "wim-slot-role");
+    if (opts.roleName) {
+      role.appendChild(el("span", "wim-slot-role-name", opts.roleName));
     }
+    if (opts.roleFile) {
+      role.appendChild(el("span", "wim-slot-role-file", opts.roleFile));
+    }
+    container.appendChild(role);
 
     var main = el("div", "wim-slot-main");
-    var top = el("div", "wim-slot-top");
-    top.appendChild(el("span", "wim-slot-title" + (opts.isEmpty ? " muted" : ""), opts.title));
-    if (opts.originText) {
-      top.appendChild(el("span", "chip " + (opts.originClass || ""), opts.originText));
-    }
-    main.appendChild(top);
-
-    var specItems = [];
-    if (opts.pathLine) {
-      specItems.push({ kind: "path", text: opts.pathLine });
-    }
-    if (opts.specs && opts.specs.length) {
-      opts.specs.forEach(function (sp) {
-        if (sp && sp.text) specItems.push(sp);
-      });
-    }
-    if (specItems.length) {
-      var specs = el("div", "wim-slot-specs");
-      specItems.forEach(function (sp, idx) {
-        if (idx > 0) {
-          specs.appendChild(el("span", "wim-spec-sep", "·"));
-        }
-        if (sp.kind === "path") {
-          var pEl = el("span", "mono wim-spec-path", sp.text);
-          pEl.title = sp.text;
-          specs.appendChild(pEl);
-        } else if (sp.dot) {
-          var wrap = el("span", sp.dot === "warn" ? "wim-spec-warn" : "wim-spec-status");
-          wrap.appendChild(el("span", "dot " + (sp.dot === "warn" ? "dot-accent" : "dot-ok")));
-          wrap.appendChild(el("span", sp.mono ? "mono" : "", sp.text));
-          specs.appendChild(wrap);
-        } else {
-          var tEl = el("span", sp.mono ? "mono" : "", sp.text);
-          if (sp.title) tEl.title = sp.title;
-          specs.appendChild(tEl);
-        }
-      });
-      main.appendChild(specs);
+    main.appendChild(el("span", "wim-slot-title", opts.title));
+    if (opts.fileLine) {
+      main.appendChild(el("span", "wim-slot-file", opts.fileLine));
     }
     container.appendChild(main);
+
+    var meta = el("span", "wim-slot-meta" + (opts.metaState === "warn" ? " is-warn" : (opts.metaState === "bad" ? " is-bad" : "")));
+    if (opts.metaState === "warn") {
+      meta.appendChild(el("span", "dot dot-accent"));
+      meta.appendChild(el("span", "", opts.metaText || ""));
+    } else if (opts.metaState === "bad") {
+      meta.appendChild(el("span", "dot dot-error"));
+      meta.appendChild(el("span", "", opts.metaText || ""));
+    } else if (opts.metaText) {
+      meta.textContent = opts.metaText;
+    }
+    container.appendChild(meta);
 
     var actions = el("div", "wim-slot-actions");
     if (opts.canReset) {
@@ -563,9 +538,7 @@
     if (opts.fixedNote) {
       actions.appendChild(el("span", "muted wim-slot-fixed", opts.fixedNote));
     }
-    if (actions.childNodes.length) {
-      container.appendChild(actions);
-    }
+    container.appendChild(actions);
   }
 
   function syncModeUI() {
@@ -671,18 +644,21 @@
       bootInput.value = String(bootItem.id);
     }
     if (bootItem) {
-      var specs = [];
-      var ab = formatArchBuild(bootItem.arch, bootItem.build);
-      if (ab) specs.push({ text: ab, mono: true });
-      specs.push({ text: en ? "As-is" : "Как есть", dot: "ok" });
+      var cParts = [];
+      var cAB = formatArchBuildShort(bootItem.arch, bootItem.build);
+      if (cAB) cParts.push(cAB);
+      if (bootItem.storage_name) cParts.push(bootItem.storage_name);
+      var cFileParts = [];
+      if (bootItem.path) cFileParts.push(bootItem.path);
+      if (bootItem.size_text) cFileParts.push(bootItem.size_text);
       renderSlotCard(customWinPESlot, {
         kind: "custom_boot",
-        inline: true,
+        roleName: en ? "Boot environment" : "Среда загрузки",
+        roleFile: "boot.wim",
         title: bootItem.title,
-        originText: en ? "Standalone file" : "Отдельный файл",
-        originClass: "chip-file",
-        pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
-        specs: specs,
+        fileLine: cFileParts.join(" · "),
+        metaText: cParts.join(" · "),
+        tooltip: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
         canPick: !isEditPage,
         pickLabel: en ? "Change…" : "Изменить…",
         fixedNote: isEditPage ? (en ? "Fixed for this entry" : "Закреплён за загрузкой") : ""
@@ -690,11 +666,14 @@
     } else {
       renderSlotCard(customWinPESlot, {
         kind: "custom_boot",
-        inline: true,
-        title: en ? "No standalone boot.wim uploaded" : "Нет загруженных отдельных boot.wim",
+        roleName: en ? "Boot environment" : "Среда загрузки",
+        roleFile: "boot.wim",
+        title: en ? "No standalone boot.wim uploaded" : "Нет загруженных boot.wim",
+        metaText: en ? "required" : "обязательно",
+        metaState: "bad",
         isEmpty: true,
         emptyLinkHref: "/images?tab=boot",
-        emptyLinkLabel: en ? "Upload boot.wim" : "Загрузить boot.wim"
+        emptyLinkLabel: en ? "Upload…" : "Загрузить…"
       });
     }
     return bootItem;
@@ -735,50 +714,46 @@
       activeWIM = parseJSON(profile.dataset.wim, null);
     }
 
-    text("wim-panel-title", isBareWim
-      ? (en ? "Windows assembly components" : "Компоненты сборки Windows")
-      : (en ? "Windows components" : "Компоненты Windows"));
-    text("wim-panel-sub", isBareWim
-      ? (en ? "Select a boot.wim environment and an install.wim / .esd image" : "Выберите среду загрузки boot.wim и образ установки install.wim / .esd")
-      : (en ? "Taken from the selected ISO by default" : "По умолчанию берутся из выбранного ISO"));
-
     var isoMeta = !isBareWim ? findISOBootMeta(profile) : null;
     var bootSlot = document.getElementById("wim-boot-slot");
     var instSlot = document.getElementById("wim-install-slot");
 
     if (bootItem) {
-      var bSpecs = [];
-      var bAB = formatArchBuild(bootItem.arch, bootItem.build);
-      if (bAB) bSpecs.push({ text: bAB, mono: true });
-      bSpecs.push(bootItem.has_setup_exe
-        ? { text: "setup.exe", dot: "ok", mono: true }
-        : { text: en ? "WinPE only · no setup.exe" : "Только WinPE · без setup.exe", dot: "warn" });
-      if (bootItem.size_text) bSpecs.push({ text: bootItem.size_text, mono: true });
+      var bMetaParts = [];
+      var bAB = formatArchBuildShort(bootItem.arch, bootItem.build);
+      if (bAB) bMetaParts.push(bAB);
+      bMetaParts.push(bootItem.source_kind === "file" ? (en ? "File" : "Файл") : "ISO");
+      if (bootItem.storage_name) bMetaParts.push(bootItem.storage_name);
+      var bFileParts = [];
+      if (bootItem.path) bFileParts.push(bootItem.path);
+      if (bootItem.size_text) bFileParts.push(bootItem.size_text);
       renderSlotCard(bootSlot, {
         kind: "boot",
         roleName: en ? "Boot environment" : "Среда загрузки",
         roleFile: "boot.wim",
-        originText: bootItem.source_kind === "file" ? (en ? "Standalone file" : "Отдельный файл") : (en ? "From ISO" : "Из ISO"),
-        originClass: bootItem.source_kind === "file" ? "chip-file" : "",
         title: bootItem.title,
-        pathLine: formatPathStorage(bootItem.path, bootItem.storage_name, ""),
-        specs: bSpecs,
+        fileLine: bFileParts.join(" · "),
+        metaText: bootItem.has_setup_exe ? bMetaParts.join(" · ") : (en ? "WinPE only" : "только WinPE"),
+        metaState: bootItem.has_setup_exe ? "" : "warn",
+        tooltip: formatPathStorage(bootItem.path, bootItem.storage_name, bootItem.size_text),
         isOverride: !isBareWim,
         canPick: true,
         pickLabel: en ? "Change…" : "Изменить…",
         canReset: !isBareWim
       });
     } else if (!isBareWim) {
-      var curSpecs = [];
-      var curAB = isoMeta ? formatArchBuild(isoMeta.arch, isoMeta.build) : "";
-      if (curAB) curSpecs.push({ text: curAB, mono: true });
-      curSpecs.push({ text: "setup.exe", dot: "ok", mono: true });
+      var curMetaParts = [];
+      var curAB = isoMeta ? formatArchBuildShort(isoMeta.arch, isoMeta.build) : "";
+      if (curAB) curMetaParts.push(curAB);
+      if (isoMeta && isoMeta.storage_name) curMetaParts.push(isoMeta.storage_name);
       renderSlotCard(bootSlot, {
         kind: "boot",
         roleName: en ? "Boot environment" : "Среда загрузки",
         roleFile: "boot.wim",
-        title: en ? "From selected ISO" : "Из выбранного ISO",
-        specs: curSpecs,
+        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
+        fileLine: isoMeta ? (isoMeta.path || "") : "",
+        metaText: curMetaParts.join(" · ") || (en ? "default" : "по умолчанию"),
+        tooltip: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
         canPick: bootCatalog.length > 0,
         pickLabel: en ? "Replace…" : "Заменить…"
       });
@@ -787,35 +762,37 @@
         kind: "boot",
         roleName: en ? "Boot environment" : "Среда загрузки",
         roleFile: "boot.wim",
-        originText: en ? "Required" : "Обязательно",
-        originClass: "chip-warn",
         title: en ? "No ready boot.wim available" : "Нет готового boot.wim",
-        pathLine: en ? "Upload or inspect a boot.wim (or Windows ISO) in Images" : "Загрузите и проверьте boot.wim (или Windows ISO) в разделе «Образы»",
+        metaText: en ? "required" : "обязательно",
+        metaState: "bad",
         isEmpty: true,
         canPick: bootCatalog.length > 0,
         pickLabel: en ? "Select…" : "Выбрать…",
         emptyLinkHref: bootCatalog.length === 0 ? "/images?tab=boot" : "",
-        emptyLinkLabel: en ? "Open Images" : "Открыть «Образы»"
+        emptyLinkLabel: en ? "Upload…" : "Загрузить…"
       });
     }
 
     if (instItem) {
-      var iSpecs = [];
-      var iAB = formatArchBuild(instItem.arch, instItem.build);
-      if (iAB) iSpecs.push({ text: iAB, mono: true });
+      var iMetaParts = [];
+      var iAB = formatArchBuildShort(instItem.arch, instItem.build);
+      if (iAB) iMetaParts.push(iAB);
+      iMetaParts.push(instItem.install_file === "install.esd" ? ".esd" : ".wim");
+      if (instItem.storage_name) iMetaParts.push(instItem.storage_name);
       var edLbl = editionsLabel(instItem.edition_count, instItem.editions_summary);
-      if (edLbl) iSpecs.push({ text: edLbl, title: instItem.editions_summary || "" });
-      if (instItem.size_text) iSpecs.push({ text: instItem.size_text, mono: true });
+      var iFileParts = [];
+      if (edLbl) iFileParts.push(edLbl);
+      if (instItem.path) iFileParts.push(instItem.path);
+      if (instItem.size_text) iFileParts.push(instItem.size_text);
       var canPickInst = !(isEditPage && isBareWim);
       renderSlotCard(instSlot, {
         kind: "install",
         roleName: en ? "Install image" : "Образ установки",
         roleFile: instItem.install_file || "install.wim",
-        originText: instItem.install_file || "install.wim",
-        originClass: "chip-file",
         title: instItem.title,
-        pathLine: formatPathStorage(instItem.path, instItem.storage_name, ""),
-        specs: iSpecs,
+        fileLine: iFileParts.join(" · "),
+        metaText: iMetaParts.join(" · "),
+        tooltip: formatPathStorage(instItem.path, instItem.storage_name, instItem.size_text),
         isOverride: !isBareWim,
         canPick: canPickInst,
         pickLabel: en ? "Change…" : "Изменить…",
@@ -824,22 +801,27 @@
       });
     } else if (!isBareWim) {
       var isoWIM = profile && profile.dataset.wim ? parseJSON(profile.dataset.wim, null) : null;
-      var isoInstSpecs = [];
+      var isoInstMeta = [];
       var isoArchs = uniqueWIMArchs(isoWIM);
       var isoBuild = maxWIMBuild(isoWIM);
-      var isoAB = formatArchBuild(isoArchs.length ? isoArchs[0] : "", isoBuild);
-      if (isoAB) isoInstSpecs.push({ text: isoAB, mono: true });
+      var isoAB = formatArchBuildShort(isoArchs.length ? isoArchs[0] : "", isoBuild);
+      if (isoAB) isoInstMeta.push(isoAB);
+      if (isoMeta && isoMeta.storage_name) isoInstMeta.push(isoMeta.storage_name);
+      var isoEdLine = [];
       if (isoWIM && isoWIM.images && isoWIM.images.length) {
         var names = uniqueNonEmpty(isoWIM.images.map(function (im) { return im.display_name || im.name || im.edition_id; }));
         var shortNames = names.slice(0, 2).join(", ") + (names.length > 2 ? "…" : "");
-        isoInstSpecs.push({ text: editionsLabel(isoWIM.images.length, shortNames), title: names.join(", ") });
+        isoEdLine.push(editionsLabel(isoWIM.images.length, shortNames));
       }
+      if (isoMeta && isoMeta.path) isoEdLine.push(isoMeta.path);
       renderSlotCard(instSlot, {
         kind: "install",
         roleName: en ? "Install image" : "Образ установки",
         roleFile: "install.wim",
-        title: en ? "From selected ISO" : "Из выбранного ISO",
-        specs: isoInstSpecs,
+        title: (isoMeta && isoMeta.title) ? isoMeta.title : (en ? "From selected ISO" : "Из выбранного ISO"),
+        fileLine: isoEdLine.join(" · "),
+        metaText: isoInstMeta.join(" · ") || (en ? "default" : "по умолчанию"),
+        tooltip: isoMeta ? formatPathStorage(isoMeta.path, isoMeta.storage_name, "") : "",
         canPick: installCatalog.length > 0,
         pickLabel: en ? "Replace…" : "Заменить…"
       });
@@ -848,15 +830,14 @@
         kind: "install",
         roleName: en ? "Install image" : "Образ установки",
         roleFile: "install.wim / .esd",
-        originText: en ? "Required" : "Обязательно",
-        originClass: "chip-warn",
-        title: en ? "No ready install.wim / .esd available" : "Нет готовых install.wim / .esd",
-        pathLine: en ? "Upload and inspect an install.wim or install.esd in Images" : "Загрузите и проверьте install.wim или install.esd в разделе «Образы»",
+        title: en ? "No ready install.wim / .esd available" : "Нет загруженных образов",
+        metaText: en ? "required" : "обязательно",
+        metaState: "bad",
         isEmpty: true,
         canPick: installCatalog.length > 0,
         pickLabel: en ? "Select…" : "Выбрать…",
         emptyLinkHref: installCatalog.length === 0 ? "/images?tab=install" : "",
-        emptyLinkLabel: en ? "Upload install.wim" : "Загрузить install.wim"
+        emptyLinkLabel: en ? "Upload…" : "Загрузить…"
       });
     }
 
@@ -917,22 +898,22 @@
     else if (res.warnings.length) res.status = "warning";
 
     if (strip) {
-      if (!isBareWim && !hasBootOverride && !hasInstOverride) {
-        strip.hidden = true;
-      } else {
+      var bannerErrors = res.errors.filter(function (msg) {
+        if (!isBareWim) return true;
+        if (!hasInstOverride && msg.indexOf("install.wim") !== -1 && (msg.indexOf("Upload") !== -1 || msg.indexOf("Загрузите") !== -1)) return false;
+        if (!hasBootOverride && msg.indexOf("boot.wim") !== -1 && (msg.indexOf("Select") !== -1 || msg.indexOf("Выберите") !== -1)) return false;
+        return true;
+      });
+      if (bannerErrors.length) {
         strip.hidden = false;
-        if (res.status === "incompatible") {
-          strip.className = "compat-strip compat-bad";
-          strip.textContent = "✕ " + res.errors.join("; ");
-        } else if (res.status === "warning") {
-          strip.className = "compat-strip compat-warn";
-          strip.textContent = "⚠ " + res.warnings.join("; ");
-        } else {
-          strip.className = "compat-strip compat-ok";
-          strip.textContent = isBareWim
-            ? (en ? "✓ Compatible: WinPE with setup.exe → standalone install.wim." : "✓ Совместимо: WinPE (с setup.exe) → отдельный install.wim.")
-            : (en ? "✓ Compatible: selected boot.wim and install.wim match." : "✓ Совместимо: выбранные boot.wim и install.wim подходят друг к другу.");
-        }
+        strip.className = "compat-strip compat-bad";
+        strip.textContent = "✕ " + bannerErrors.join("; ");
+      } else if (res.warnings.length) {
+        strip.hidden = false;
+        strip.className = "compat-strip compat-warn";
+        strip.textContent = "⚠ " + res.warnings.join("; ");
+      } else {
+        strip.hidden = true;
       }
     }
     return res;

@@ -1713,32 +1713,24 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .boot-source-tab.is-active .tab-count{background:var(--chip);border-color:var(--line-strong);color:var(--text)}
 .wim-panel{margin:10px 0 0;padding:0;border:0;background:transparent}
 #iso-source-section:not([hidden]) ~ #windows-wim-components{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.wim-panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
-.wim-panel-head h3{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .wim-slots-grid{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
-.wim-slot{display:grid;grid-template-columns:168px minmax(0,1fr) auto;align-items:center;gap:14px;padding:11px 14px;background:var(--panel);min-width:0}
+.wim-slot{display:grid;grid-template-columns:140px minmax(0,1fr) auto auto;align-items:center;gap:14px;min-height:54px;padding:10px 14px;background:var(--panel);min-width:0}
 .wim-slot+.wim-slot{border-top:1px solid var(--line)}
-.wim-slot.is-override{background:var(--draft-bg)}
-.wim-slot.is-empty{background:transparent}
-.wim-slot.wim-slot-inline{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:11px 14px}
-.wim-slot.wim-slot-inline.is-empty{border-style:dashed;border-color:var(--line-strong);background:transparent}
-.wim-slot.wim-slot-inline .wim-slot-main{flex:1;min-width:200px}
-.wim-slot.wim-slot-inline .wim-slot-actions{flex:none}
-.wim-slot-role{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wim-slot.is-override{background:var(--draft-bg);box-shadow:inset 2px 0 0 var(--accent)}
+.wim-slot.is-empty{background:var(--bg)}
+.wim-slot-role{display:flex;flex-direction:column;gap:1px;min-width:0}
 .wim-slot-role-name{font-size:12.5px;font-weight:500;color:var(--text-2)}
-.wim-slot-role-file{font:11px/1.2 var(--mono);color:var(--muted)}
+.wim-slot-role-file{font:11px/1.2 var(--mono);color:var(--faint)}
 .wim-slot-main{display:flex;flex-direction:column;gap:2px;min-width:0}
-.wim-slot-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
-.wim-slot-title{font-size:13px;font-weight:500;color:var(--text);overflow-wrap:anywhere}
-.wim-slot.is-override .wim-slot-title,.wim-slot.wim-slot-inline .wim-slot-title{font-weight:600}
-.wim-slot-specs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px;color:var(--muted);min-width:0}
-.wim-spec-sep{color:var(--line-strong)}
-.wim-spec-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-.wim-spec-status{display:inline-flex;align-items:center;gap:5px;color:var(--text-2)}
-.wim-spec-warn{display:inline-flex;align-items:center;gap:5px;color:var(--accent-ink)}
+.wim-slot-title{font-size:13px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wim-slot.is-empty .wim-slot-title{color:var(--muted);font-weight:400}
+.wim-slot-file{font:11px/1.35 var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wim-slot-meta{display:inline-flex;align-items:center;gap:6px;font:12px/1.2 var(--sans);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.wim-slot-meta.is-warn{color:var(--accent-ink)}
+.wim-slot-meta.is-bad{color:var(--bad-text)}
 .wim-slot-actions{display:flex;align-items:center;gap:6px;flex:none}
 .wim-slot-fixed{font-size:11.5px}
-@media (max-width:720px){.wim-slot{grid-template-columns:1fr;gap:8px}}
+@media (max-width:720px){.wim-slot{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}.wim-slot-role{grid-column:1/-1;flex-direction:row;gap:6px;align-items:baseline}}
 .chip-file{background:var(--draft-bg);border:1px solid var(--draft-line);color:var(--accent-ink)}
 .chip-mono{font-family:var(--mono);font-weight:400}
 .wim-picker-dialog{width:min(740px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:0;overflow:hidden}

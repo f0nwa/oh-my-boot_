@@ -135,6 +135,7 @@
   function onDialogOpen(dlg) {
     if (!dlg) return;
     enableLightDismiss(dlg);
+    captureDialogSnapshot(dlg);
     var blocks = dlg.querySelectorAll('[data-async-url]');
     blocks.forEach(function (el) {
       if (el.dataset.loaded !== 'true' && el.dataset.loading !== 'true') {
@@ -145,11 +146,75 @@
 
   var supportsClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
   var backdropDownDialog = null;
+  var dialogSnapshots = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  function getEditableFields(dlg) {
+    if (!dlg || typeof dlg.querySelectorAll !== 'function') return [];
+    var nodes = dlg.querySelectorAll('input, select, textarea');
+    var fields = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var type = (el.type || '').toLowerCase();
+      if (type === 'hidden' || type === 'search' || type === 'submit' || type === 'button' || type === 'reset') continue;
+      if (el.disabled) continue;
+      fields.push(el);
+    }
+    return fields;
+  }
+
+  function hasEditableFields(dlg) {
+    if (!dlg || dlg.tagName !== 'DIALOG') return false;
+    if (typeof dlg.getAttribute === 'function' && dlg.getAttribute('data-light-dismiss') === 'always') return false;
+    return getEditableFields(dlg).length > 0;
+  }
+
+  function captureDialogSnapshot(dlg) {
+    if (!dialogSnapshots || !dlg) return;
+    var fields = getEditableFields(dlg);
+    if (!fields.length) {
+      dialogSnapshots.delete(dlg);
+      return;
+    }
+    var snap = [];
+    for (var i = 0; i < fields.length; i++) {
+      var el = fields[i];
+      var type = (el.type || '').toLowerCase();
+      snap.push({
+        el: el,
+        isToggle: type === 'checkbox' || type === 'radio',
+        isFile: type === 'file',
+        checked: !!el.checked,
+        value: el.value || '',
+        fileCount: (type === 'file' && el.files) ? el.files.length : 0
+      });
+    }
+    dialogSnapshots.set(dlg, snap);
+  }
+
+  function isDialogDirty(dlg) {
+    if (!dlg) return false;
+    if (typeof dlg._ombIsDirty === 'function' && dlg._ombIsDirty()) return true;
+    if (!dialogSnapshots) return false;
+    var snap = dialogSnapshots.get(dlg);
+    if (!snap) return false;
+    for (var i = 0; i < snap.length; i++) {
+      var item = snap[i];
+      if (item.isToggle) {
+        if (!!item.el.checked !== item.checked) return true;
+      } else if (item.isFile) {
+        var curFiles = item.el.files ? item.el.files.length : 0;
+        if (curFiles !== item.fileCount || (item.el.value || '') !== item.value) return true;
+      } else {
+        if ((item.el.value || '') !== item.value) return true;
+      }
+    }
+    return false;
+  }
 
   function enableLightDismiss(dlg) {
     if (!dlg || dlg.tagName !== 'DIALOG') return;
     if (supportsClosedBy && typeof dlg.hasAttribute === 'function' && !dlg.hasAttribute('closedby')) {
-      dlg.setAttribute('closedby', 'any');
+      dlg.setAttribute('closedby', hasEditableFields(dlg) ? 'closerequest' : 'any');
     }
   }
 
@@ -186,6 +251,7 @@
 
   function onDialogClose(dlg) {
     if (!dlg) return;
+    if (dialogSnapshots) dialogSnapshots.delete(dlg);
     var blocks = dlg.querySelectorAll('[data-async-url]');
     blocks.forEach(function (el) {
       cancelAsyncBlock(el);
@@ -281,6 +347,7 @@
       if (supportsClosedBy && ev.target.closedBy === 'any') return;
       if (typeof ev.target.getAttribute === 'function' && ev.target.getAttribute('closedby') === 'none') return;
       if (ev.target === downDlg && isBackdropPoint(ev.target, ev)) {
+        if (isDialogDirty(ev.target)) return;
         var cancelEv = typeof Event === 'function' ? new Event('cancel', { cancelable: true }) : null;
         if (!cancelEv || ev.target.dispatchEvent(cancelEv)) {
           if (typeof ev.target.close === 'function') ev.target.close();

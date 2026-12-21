@@ -1776,20 +1776,10 @@
   }
 
   form.querySelectorAll("dialog.opt-dialog").forEach(function (dlg) {
+    dlg._ombIsDirty = function () { return isOptDialogDirty(dlg); };
     dlg.addEventListener("cancel", function () {
       restoreOptDialogSnapshot(dlg);
     });
-  });
-
-  var optDlgBackdropDown = null;
-  form.addEventListener("mousedown", function (e) {
-    if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
-      var r = e.target.getBoundingClientRect();
-      var outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-      optDlgBackdropDown = outside ? e.target : null;
-    } else {
-      optDlgBackdropDown = null;
-    }
   });
 
   form.addEventListener("click", function (e) {
@@ -1822,21 +1812,6 @@
       if (cancelDlg) {
         restoreOptDialogSnapshot(cancelDlg);
         cancelDlg.close();
-      }
-      return;
-    }
-    if (e.target && e.target.tagName === "DIALOG" && e.target.classList.contains("opt-dialog")) {
-      e.stopPropagation();
-      var targetDlg = e.target;
-      var wasBackdrop = optDlgBackdropDown === targetDlg;
-      optDlgBackdropDown = null;
-      if (wasBackdrop && (e.clientX !== 0 || e.clientY !== 0) && !isOptDialogDirty(targetDlg)) {
-        var rect = targetDlg.getBoundingClientRect();
-        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
-          optDialogSnapshots.delete(targetDlg);
-          targetDlg.close();
-          update();
-        }
       }
       return;
     }

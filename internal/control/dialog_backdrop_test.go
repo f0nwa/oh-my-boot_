@@ -182,6 +182,27 @@ function makeEnv({ withClosedBy }) {
   pointerDown(dlg, 20, 20, 0);
   click(dlg, 20, 20);
   assert.strictEqual(dlg.closeCalls, 0, 'JS fallback must defer to native closedby="any"');
+
+  // Editable dialog must get closedby="closerequest" and guard dirty backdrop clicks.
+  const formDlg = new FakeHTMLDialogElement();
+  const field = { type: 'text', value: 'initial', checked: false, disabled: false };
+  formDlg.querySelectorAll = (sel) => (sel.includes('input') ? [field] : []);
+  formDlg.showModal();
+  assert.strictEqual(formDlg.getAttribute('closedby'), 'closerequest', 'editable dialog must use closedby="closerequest"');
+
+  // Dirty form dialog: backdrop click must be ignored.
+  field.value = 'edited';
+  pointerDown(formDlg, 20, 20, 0);
+  click(formDlg, 20, 20);
+  assert.strictEqual(formDlg.open, true, 'dirty dialog must stay open on backdrop click');
+  assert.strictEqual(formDlg.closeCalls, 0);
+
+  // Clean form dialog (reverted to initial value): backdrop click must close.
+  field.value = 'initial';
+  pointerDown(formDlg, 20, 20, 0);
+  click(formDlg, 20, 20);
+  assert.strictEqual(formDlg.open, false, 'clean editable dialog must close on backdrop click');
+  assert.strictEqual(formDlg.closeCalls, 1);
 }
 
 console.log('DIALOG_BACKDROP_OK');

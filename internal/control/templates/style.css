@@ -2485,7 +2485,8 @@ table[data-rows="Components"] .ed-file{margin-top:8px}
 .sw-fchip .mono{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .sw-search-inp{max-width:none;min-height:34px;margin:0;flex:none}
 .sw-cat-list{border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow-y:auto;flex:1;min-height:0}
-.sw-cat-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:38px;padding:4px 12px;margin:0;cursor:pointer;font-weight:400;color:var(--text)}
+.user-dialog label.sw-cat-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:38px;padding:4px 12px;margin:0;cursor:pointer;font-weight:400;color:var(--text)}
+.user-dialog label.sw-cat-row[hidden]{display:none}
 .sw-cat-row:not([hidden])~.sw-cat-row:not([hidden]){border-top:1px solid var(--line)}
 .sw-cat-row:hover{background:var(--bg)}
 .sw-cat-row.is-picked{background:var(--chip);box-shadow:inset 2px 0 0 var(--accent)}

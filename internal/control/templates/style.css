@@ -2196,6 +2196,7 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .os-inf-table tr.is-dragging td{opacity:.42;background:var(--chip)}
 .os-contents-row.is-drop-target{background:var(--draft-bg)!important;box-shadow:inset 0 0 0 1.5px var(--accent)!important}
 .os-contents-row.is-empty{border:1px dashed var(--line-strong)}
+.os-contents-toolbar>.btn{min-height:36px;margin-top:0}
 .os-contents-new-folder-btn{margin-left:auto}
 .os-empty-folder{padding:24px 16px;text-align:center;border:1px dashed var(--line-strong);border-radius:8px;color:var(--muted)}
 .os-empty-folder p{margin:0 0 12px}

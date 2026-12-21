@@ -173,10 +173,10 @@
 <h2>{{t "Состав и файлы"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}} INF</span> <span class="tab-count" id="os-contents-active-badge" hidden></span></h2>
 <div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.INFCount}} INF · {{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
 </div>
-<div class="toolbar">
+<div class="toolbar os-contents-toolbar">
 <form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Папка, INF, Hardware ID, SHA-256 или версия"}}" autocomplete="off"></form>
-<button type="button" class="btn btn-sm" data-driver-compare-open data-compare-scope="os" data-compare-pack-id="{{.OSDriverPack.ID}}">{{t "Сравнение и дубликаты"}}</button>
-{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm os-contents-new-folder-btn" id="os-contents-new-folder">{{t "Новая папка"}}</button>{{end}}
+<button type="button" class="btn" data-driver-compare-open data-compare-scope="os" data-compare-pack-id="{{.OSDriverPack.ID}}">{{t "Сравнение и дубликаты"}}</button>
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn os-contents-new-folder-btn" id="os-contents-new-folder">{{t "Новая папка"}}</button>{{end}}
 </div>
 <div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>

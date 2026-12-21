@@ -258,6 +258,32 @@
       infs.forEach(function (inf) { if (inf.checked) selected++; });
       pkg.checked = infs.length > 0 && selected === infs.length;
       pkg.indeterminate = selected > 0 && selected < infs.length;
+      var cntEl = form.querySelector('[data-pkg-inf-count="' + pkg.value + '"]');
+      if (cntEl) {
+        var total = parseInt(cntEl.dataset.pkgInfTotal || String(infs.length), 10) || infs.length;
+        cntEl.textContent = selected > 0 ? (selected + " / " + total + " INF") : (total + " INF");
+      }
+    });
+    var drvCountEl = document.getElementById("winpe-drv-count");
+    var drvClearBtn = document.getElementById("winpe-drv-clear");
+    if (drvCountEl || drvClearBtn) {
+      var checkedInfs = form.querySelectorAll('#windows-drivers input[name="inf"]:checked').length;
+      if (drvCountEl) {
+        drvCountEl.textContent = checkedInfs > 0 ? ((en ? "Selected INF: " : "Выбрано INF: ") + checkedInfs) : "";
+      }
+      if (drvClearBtn) {
+        drvClearBtn.hidden = checkedInfs === 0;
+      }
+    }
+  }
+  var winpeDrvClearBtn = document.getElementById("winpe-drv-clear");
+  if (winpeDrvClearBtn) {
+    winpeDrvClearBtn.addEventListener("click", function () {
+      form.querySelectorAll('#windows-drivers input[name="inf"], #windows-drivers input[name="package"]').forEach(function (cb) {
+        cb.checked = false;
+        cb.indeterminate = false;
+      });
+      update();
     });
   }
 

@@ -34,7 +34,7 @@ func installationFormScript(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(installationFormJS)
 }
 
-type infChoice struct{ Value, Label string }
+type infChoice struct{ Value, Label, File, Class string }
 
 type installationEditorActions struct {
 	ID                int64
@@ -96,7 +96,7 @@ func packageChoices(packages []DriverPackage) []packageChoice {
 			if inf.Class != "" {
 				label += " · " + inf.Class
 			}
-			choice.INFs = append(choice.INFs, infChoice{Value: pkg.SHA256 + ":" + inf.Path, Label: label})
+			choice.INFs = append(choice.INFs, infChoice{Value: pkg.SHA256 + ":" + inf.Path, Label: label, File: inf.Path, Class: inf.Class})
 		}
 		if len(choice.INFs) == 0 {
 			continue

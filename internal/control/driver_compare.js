@@ -255,7 +255,9 @@
 
       var trEl = document.createElement('tr');
       var tdInf = document.createElement('td');
-      var infName = document.createElement('div');
+      var infRow = document.createElement('div');
+      infRow.className = 'dc-pair-inf-row';
+      var infName = document.createElement('span');
       infName.className = 'dc-pair-inf-name';
       if (g.kind === 'folder_duplicate') {
         var names = leftIt.inf_names || [];
@@ -270,19 +272,20 @@
         if (g.key) tipParts.push(g.key);
         infName.title = tipParts.join(' · ');
       }
-      tdInf.appendChild(infName);
+      infRow.appendChild(infName);
 
       if ((g.kind === 'sha256' || g.kind === 'folder_duplicate') && g.key) {
-        var shaSub = document.createElement('div');
-        shaSub.className = 'dc-pair-inf-sub';
-        shaSub.appendChild(makeSHAChip(g.key));
-        tdInf.appendChild(shaSub);
-      } else if (g.kind === 'hardware_id' && g.key) {
-        var infSub = document.createElement('div');
-        infSub.className = 'dc-pair-inf-sub mono';
-        infSub.textContent = g.key + (g.extra_keys > 0 ? ' +' + g.extra_keys : '');
-        infSub.title = g.key;
-        tdInf.appendChild(infSub);
+        infRow.appendChild(makeSHAChip(g.key));
+        tdInf.appendChild(infRow);
+      } else {
+        tdInf.appendChild(infRow);
+        if (g.kind === 'hardware_id' && g.key) {
+          var infSub = document.createElement('div');
+          infSub.className = 'dc-pair-inf-sub mono';
+          infSub.textContent = g.key + (g.extra_keys > 0 ? ' +' + g.extra_keys : '');
+          infSub.title = g.key;
+          tdInf.appendChild(infSub);
+        }
       }
       trEl.appendChild(tdInf);
 

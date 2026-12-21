@@ -268,9 +268,11 @@
     <button type="button" class="btn btn-sm" data-dc-pick-old>{{t "Выбрать старые"}}</button>
     <button type="button" class="btn btn-sm" data-dc-pick-new>{{t "Выбрать новые"}}</button>
     <button type="button" class="btn btn-sm btn-danger" data-dc-delete disabled>{{t "Удалить выбранные"}} (0)</button>
+    <span class="dc-dup-hint" data-dc-hint></span>
   </div>
   {{end}}
   <p class="muted" data-dc-status hidden></p>
   <div class="dc-body" data-dc-body></div>
+  <div class="dc-del-preview" data-dc-preview hidden></div>
   <div class="user-dialog-actions"><button type="button" class="btn" data-dc-close>{{t "Закрыть"}}</button></div>
 </dialog>{{end}}

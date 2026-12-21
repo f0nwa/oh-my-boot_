@@ -13,6 +13,8 @@
   var pickNewBtn = dlg.querySelector('[data-dc-pick-new]');
   var delBtn = dlg.querySelector('[data-dc-delete]');
   var dupTools = dlg.querySelector('[data-dc-dup-tools]');
+  var dupHintEl = dlg.querySelector('[data-dc-hint]');
+  var previewEl = dlg.querySelector('[data-dc-preview]');
   var bodyEl = dlg.querySelector('[data-dc-body]');
   var statusEl = dlg.querySelector('[data-dc-status]');
   var summaryEl = dlg.querySelector('[data-dc-summary]');
@@ -68,9 +70,104 @@
     return s.length > 8 ? s.slice(0, 4) + '…' + s.slice(-4) : s;
   }
 
-  function itemKey(it) {
-    if (it.scope === 'os') return 'os:' + it.pack_id + ':' + it.entry_name;
+  function groupDeleteMode(g, it) {
+    if (g && g.delete_mode) return g.delete_mode;
+    if (it && it.scope !== 'os') return 'winpe';
+    if (g && g.kind === 'folder_duplicate') return 'folder';
+    return 'inf';
+  }
+
+  function itemKey(g, it) {
+    if (it.scope === 'os') {
+      if (groupDeleteMode(g, it) === 'folder') {
+        return 'os:folder:' + it.pack_id + ':' + it.entry_name;
+      }
+      return 'os:inf:' + it.pack_id + ':' + it.entry_name + ':' + (it.inf_path || '');
+    }
     return 'winpe:' + it.pkg_sha256;
+  }
+
+  function fmtFiles(n) {
+    if (!n || n <= 0) return '';
+    if (en) return n === 1 ? '1 file' : n + ' files';
+    var mod10 = n % 10, mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return n + ' файл';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return n + ' файла';
+    return n + ' файлов';
+  }
+
+  function trimEntryPrefix(entryName, p) {
+    if (!p) return '';
+    if (entryName && p.indexOf(entryName + '/') === 0) {
+      return p.slice(entryName.length + 1);
+    }
+    return p;
+  }
+
+  function formatNameList(names, maxShow) {
+    if (!names || !names.length) return '';
+    var shown = names.slice(0, maxShow).join(', ');
+    if (names.length > maxShow) shown += ' +' + (names.length - maxShow);
+    return shown;
+  }
+
+  function renderDeletePreview() {
+    if (!previewEl) return;
+    var keys = Object.keys(state.selected);
+    if (state.mode !== 'dups' || keys.length === 0) {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      return;
+    }
+    previewEl.hidden = false;
+    previewEl.innerHTML = '';
+    var title = document.createElement('div');
+    title.className = 'dc-del-preview-title';
+    title.textContent = tr('Будет удалено', 'Will be deleted') + ' (' + keys.length + '):';
+    previewEl.appendChild(title);
+
+    var ul = document.createElement('ul');
+    ul.className = 'dc-del-preview-list';
+    keys.forEach(function (k) {
+      var sel = state.selected[k];
+      if (!sel || !sel.item) return;
+      var it = sel.item;
+      var mode = sel.mode;
+      var li = document.createElement('li');
+      var filesStr = fmtFiles(it.delete_file_count || it.folder_file_count || 1);
+      var sizeStr = fmtSize(it.delete_size_bytes || it.size_bytes);
+      var meta = [filesStr, sizeStr].filter(Boolean).join(' · ');
+      if (it.scope === 'os' && mode === 'folder') {
+        li.appendChild(document.createTextNode(tr('Папка целиком ', 'Entire folder ')));
+        var sF = document.createElement('strong');
+        sF.className = 'mono';
+        sF.textContent = (it.entry_name || it.delete_target || '') + '/';
+        li.appendChild(sF);
+        if (meta) li.appendChild(document.createTextNode(' (' + meta + ')'));
+      } else if (it.scope === 'os' && it.delete_kind === 'dir') {
+        li.appendChild(document.createTextNode(tr('Подпапка драйвера ', 'Driver subfolder ')));
+        var sD = document.createElement('strong');
+        sD.className = 'mono';
+        sD.textContent = (it.delete_target || it.inf_path || '') + '/';
+        li.appendChild(sD);
+        li.appendChild(document.createTextNode(' (' + (meta ? meta + '; ' : '') + tr('остальные драйверы папки останутся', 'other drivers in the folder will remain') + ')'));
+      } else if (it.scope === 'os') {
+        li.appendChild(document.createTextNode(tr('Только файл ', 'File only ')));
+        var sI = document.createElement('strong');
+        sI.className = 'mono';
+        sI.textContent = it.delete_target || it.inf_path || '';
+        li.appendChild(sI);
+        li.appendChild(document.createTextNode(' (' + (meta ? meta + '; ' : '') + tr('рядом есть другие INF', 'other INFs share this directory') + ')'));
+      } else {
+        li.appendChild(document.createTextNode(tr('Пакет WinPE ', 'WinPE package ')));
+        var sW = document.createElement('strong');
+        sW.textContent = it.pack_title || '';
+        li.appendChild(sW);
+        if (meta) li.appendChild(document.createTextNode(' (' + meta + ')'));
+      }
+      ul.appendChild(li);
+    });
+    previewEl.appendChild(ul);
   }
 
   function syncButtons() {
@@ -81,9 +178,16 @@
       delBtn.textContent = tr('Удалить выбранные', 'Delete selected') + ' (' + cnt + ')';
     }
     if (dupTools) dupTools.hidden = state.mode !== 'dups';
+    if (dupHintEl) {
+      dupHintEl.textContent = tr(
+        'Чекбокс выбирает объект, указанный в колонке «Драйвер и что удалится»',
+        'Checkbox selects the target shown in “Driver & delete target”'
+      );
+    }
     modeBtns.forEach(function (b) {
       b.classList.toggle('is-active', b.dataset.dcMode === state.mode);
     });
+    renderDeletePreview();
   }
 
   function render() {
@@ -126,13 +230,14 @@
         head.className = 'dc-group-head';
         var title = document.createElement('div');
         title.className = 'dc-group-title';
+        var delMode = groupDeleteMode(g, g.items && g.items[0]);
         var kindChip = document.createElement('span');
         var infCnt = (g.items && g.items[0] && g.items[0].inf_count) || 0;
         if (g.kind === 'folder_duplicate') {
-          kindChip.className = 'chip chip-danger';
+          kindChip.className = 'chip chip-bad';
           kindChip.textContent = tr('Полный дубликат папки', 'Exact folder duplicate') + (infCnt > 1 ? ' · ' + infCnt + ' INF' : '');
         } else if (g.kind === 'sha256') {
-          kindChip.className = 'chip chip-danger';
+          kindChip.className = 'chip chip-bad';
           kindChip.textContent = tr('Одинаковый INF · SHA-256', 'Exact INF · SHA-256');
         } else {
           kindChip.className = 'chip chip-accent';
@@ -167,10 +272,31 @@
           title.appendChild(sp);
         }
         head.appendChild(title);
+
+        var rightWrap = document.createElement('div');
+        rightWrap.className = 'dc-group-right';
+        var scopeHint = document.createElement('span');
+        scopeHint.className = 'dc-del-scope';
+        var scopeDot = document.createElement('span');
+        if (delMode === 'folder') {
+          scopeDot.className = 'dot dot-error';
+          scopeHint.appendChild(scopeDot);
+          scopeHint.appendChild(document.createTextNode(tr('Удаляется вся папка', 'Deletes entire folder')));
+        } else if (delMode === 'inf') {
+          scopeDot.className = 'dot dot-accent';
+          scopeHint.appendChild(scopeDot);
+          scopeHint.appendChild(document.createTextNode(tr('Удаляется только этот драйвер (INF)', 'Deletes only this driver (INF)')));
+        } else {
+          scopeDot.className = 'dot dot-error';
+          scopeHint.appendChild(scopeDot);
+          scopeHint.appendChild(document.createTextNode(tr('Удаляется пакет WinPE', 'Deletes WinPE package')));
+        }
+        rightWrap.appendChild(scopeHint);
         var scChip = document.createElement('span');
         scChip.className = 'chip';
         scChip.textContent = g.scope === 'os' ? tr('Драйверы ОС', 'OS drivers') : 'WinPE';
-        head.appendChild(scChip);
+        rightWrap.appendChild(scChip);
+        head.appendChild(rightWrap);
         card.appendChild(head);
 
         var wrap = document.createElement('div');
@@ -179,17 +305,17 @@
         tbl.className = 'lib-table dc-table';
         tbl.innerHTML = '<thead><tr>' +
           (canDelete ? '<th class="col-check"></th>' : '') +
-          '<th>' + tr('Пакет / папка', 'Pack / folder') + '</th>' +
-          '<th>INF / SHA-256</th>' +
+          '<th>' + tr('Папка и её состав', 'Folder & contents') + '</th>' +
+          '<th>' + tr('Драйвер и что удалится', 'Driver & delete target') + '</th>' +
           '<th class="col-mid">' + tr('Версия (DriverVer)', 'DriverVer') + '</th>' +
           '<th class="col-mid">' + tr('Дата файла', 'File date') + '</th>' +
-          '<th class="col-mid">' + tr('Загружен', 'Uploaded') + '</th>' +
           '<th class="col-mid">' + tr('Статус', 'Status') + '</th>' +
           '</tr></thead>';
         var tbody = document.createElement('tbody');
         (g.items || []).forEach(function (it) {
-          var k = itemKey(it);
+          var k = itemKey(g, it);
           var trEl = document.createElement('tr');
+          if (state.selected[k]) trEl.classList.add('is-checked');
           if (canDelete) {
             var tdC = document.createElement('td');
             tdC.className = 'col-check';
@@ -199,12 +325,15 @@
             if (!it.can_delete && it.delete_reason) cb.title = it.delete_reason;
             cb.checked = !!state.selected[k];
             cb.addEventListener('change', function () {
-              if (cb.checked) state.selected[k] = it; else delete state.selected[k];
+              if (cb.checked) state.selected[k] = { mode: delMode, item: it };
+              else delete state.selected[k];
+              trEl.classList.toggle('is-checked', cb.checked);
               syncButtons();
             });
             tdC.appendChild(cb);
             trEl.appendChild(tdC);
           }
+
           var tdP = document.createElement('td');
           if (it.scope === 'os' && it.pack_id) {
             var a = document.createElement('a');
@@ -223,38 +352,114 @@
             tdP.appendChild(document.createTextNode(' '));
             tdP.appendChild(cm);
           }
-          if (it.entry_name) {
-            var sm = document.createElement('small');
-            sm.className = 'mono';
-            sm.textContent = it.entry_name;
-            tdP.appendChild(sm);
+          if (it.entry_name || it.inf_count > 0) {
+            var fMeta = document.createElement('div');
+            fMeta.className = 'dc-folder-meta';
+            if (it.entry_name) {
+              var enSp = document.createElement('span');
+              enSp.className = 'mono';
+              enSp.textContent = it.entry_name;
+              fMeta.appendChild(enSp);
+            }
+            if (it.inf_count > 0) {
+              var cntBadge = document.createElement('span');
+              cntBadge.className = 'dc-inf-badge';
+              cntBadge.textContent = it.inf_count + ' INF · ' + fmtSize(it.size_bytes);
+              fMeta.appendChild(cntBadge);
+            }
+            tdP.appendChild(fMeta);
+          }
+          var sharedINFs = it.shared_infs || [];
+          var uniqueINFs = it.unique_infs || [];
+          if (g.kind === 'folder_duplicate' && sharedINFs.length > 0) {
+            var fCompAll = document.createElement('div');
+            fCompAll.className = 'dc-folder-comp';
+            fCompAll.appendChild(document.createTextNode(tr('Все ' + it.inf_count + ' INF идентичны: ', 'All ' + it.inf_count + ' INFs match: ')));
+            var sList = document.createElement('span');
+            sList.className = 'dc-comp-shared mono';
+            sList.textContent = formatNameList(sharedINFs, 4);
+            sList.title = sharedINFs.join('\n');
+            fCompAll.appendChild(sList);
+            tdP.appendChild(fCompAll);
+          } else if (uniqueINFs.length > 0 || sharedINFs.length > 0) {
+            var fComp = document.createElement('div');
+            fComp.className = 'dc-folder-comp';
+            if (uniqueINFs.length > 0) {
+              fComp.appendChild(document.createTextNode(tr('уникальны в папке: ', 'unique in folder: ')));
+              var uSp = document.createElement('span');
+              uSp.className = 'dc-comp-uniq mono';
+              uSp.textContent = formatNameList(uniqueINFs, 4);
+              uSp.title = uniqueINFs.join('\n');
+              fComp.appendChild(uSp);
+            } else {
+              fComp.appendChild(document.createTextNode(tr('уникальных INF нет', 'no unique INFs')));
+            }
+            if (sharedINFs.length > 0) {
+              fComp.appendChild(document.createTextNode(tr(' · ещё общие: ', ' · also shared: ')));
+              var oSp = document.createElement('span');
+              oSp.className = 'dc-comp-shared mono';
+              oSp.textContent = formatNameList(sharedINFs, 3);
+              oSp.title = sharedINFs.join('\n');
+              fComp.appendChild(oSp);
+            }
+            tdP.appendChild(fComp);
           }
           trEl.appendChild(tdP);
 
           var tdI = document.createElement('td');
+          var infMain = document.createElement('div');
+          infMain.className = 'dc-inf-main';
           var infSpan = document.createElement('span');
-          infSpan.className = 'mono';
+          infSpan.className = 'mono dc-inf-name';
           if (g.kind === 'folder_duplicate' && it.inf_names && it.inf_names.length > 1) {
-            var shown = it.inf_names.slice(0, 3).join(', ');
-            infSpan.textContent = it.inf_names.length + ' INF: ' + shown + (it.inf_names.length > 3 ? ' +' + (it.inf_names.length - 3) : '');
+            infSpan.textContent = it.inf_names.length + ' INF: ' + formatNameList(it.inf_names, 3);
             infSpan.title = it.inf_names.join('\n');
           } else {
             infSpan.textContent = it.inf_path ? it.inf_path.split('/').pop() : '—';
             infSpan.title = it.inf_path || '';
           }
-          tdI.appendChild(infSpan);
+          infMain.appendChild(infSpan);
           var shaVal = g.kind === 'folder_duplicate' ? it.content_sha256 : (it.inf_sha256 || it.content_sha256);
-          var shaSm = document.createElement('small');
-          shaSm.className = 'dc-sha-meta mono';
           if (shaVal) {
-            shaSm.appendChild(makeSHAChip(shaVal));
-            var sepSz = document.createElement('span');
-            sepSz.textContent = '· ' + fmtSize(it.size_bytes);
-            shaSm.appendChild(sepSz);
-          } else {
-            shaSm.textContent = fmtSize(it.size_bytes);
+            infMain.appendChild(makeSHAChip(shaVal));
           }
-          tdI.appendChild(shaSm);
+          tdI.appendChild(infMain);
+
+          var tgtLine = document.createElement('div');
+          tgtLine.className = 'dc-target-line';
+          var tgtTag = document.createElement('span');
+          var tgtPath = document.createElement('span');
+          tgtPath.className = 'mono';
+          var delFilesStr = fmtFiles(it.delete_file_count || it.folder_file_count || 1);
+          var delSizeStr = fmtSize(it.delete_size_bytes || it.size_bytes);
+          if (it.scope === 'os' && delMode === 'folder') {
+            tgtTag.className = 'dc-target-tag dc-target-tag-bad';
+            tgtTag.textContent = tr('вся папка', 'entire folder');
+            tgtPath.textContent = (it.entry_name || '') + '/';
+          } else if (it.scope === 'os' && it.delete_kind === 'dir') {
+            tgtTag.className = 'dc-target-tag';
+            tgtTag.textContent = tr('подпапка INF', 'INF subfolder');
+            tgtPath.textContent = trimEntryPrefix(it.entry_name, it.delete_target || '') + '/';
+            tgtPath.title = (it.delete_target || '') + '/';
+          } else if (it.scope === 'os') {
+            tgtTag.className = 'dc-target-tag dc-target-tag-accent';
+            tgtTag.textContent = tr('только .inf', '.inf only');
+            tgtPath.textContent = it.inf_path ? it.inf_path.split('/').pop() : (it.delete_target || '');
+            tgtPath.title = it.delete_target || it.inf_path || '';
+          } else {
+            tgtTag.className = 'dc-target-tag dc-target-tag-bad';
+            tgtTag.textContent = tr('пакет WinPE', 'WinPE package');
+            tgtPath.textContent = '';
+          }
+          tgtLine.appendChild(tgtTag);
+          if (tgtPath.textContent) tgtLine.appendChild(tgtPath);
+          var delMeta = [delFilesStr, delSizeStr].filter(Boolean).join(' · ');
+          if (delMeta) {
+            var mSp = document.createElement('span');
+            mSp.textContent = (tgtPath.textContent ? '· ' : '') + delMeta;
+            tgtLine.appendChild(mSp);
+          }
+          tdI.appendChild(tgtLine);
           trEl.appendChild(tdI);
 
           var tdV = document.createElement('td');
@@ -273,12 +478,10 @@
           var tdM = document.createElement('td');
           tdM.className = 'col-mid mono nowrap';
           tdM.textContent = fmtDateTime(it.file_mtime);
+          if (it.uploaded_at) {
+            tdM.title = tr('Загружен: ', 'Uploaded: ') + fmtDateTime(it.uploaded_at);
+          }
           trEl.appendChild(tdM);
-
-          var tdU = document.createElement('td');
-          tdU.className = 'col-mid mono nowrap';
-          tdU.textContent = fmtDateTime(it.uploaded_at);
-          trEl.appendChild(tdU);
 
           var tdS = document.createElement('td');
           tdS.className = 'col-mid nowrap';
@@ -496,10 +699,11 @@
     if (!state.data) return;
     state.selected = {};
     (state.data.groups || []).forEach(function (g) {
+      var delMode = groupDeleteMode(g, g.items && g.items[0]);
       (g.items || []).forEach(function (it) {
         if (!it.can_delete) return;
         var match = wantOld ? (it.age_status === 'older' || it.age_status === 'same') : (it.age_status === 'newest');
-        if (match) state.selected[itemKey(it)] = it;
+        if (match) state.selected[itemKey(g, it)] = { mode: delMode, item: it };
       });
     });
     render();
@@ -511,10 +715,15 @@
   if (delBtn) {
     delBtn.addEventListener('click', function () {
       var items = Object.keys(state.selected).map(function (k) {
-        var it = state.selected[k];
-        return it.scope === 'os'
-          ? { scope: 'os', pack_id: it.pack_id, entry_name: it.entry_name }
-          : { scope: 'winpe', pkg_sha256: it.pkg_sha256 };
+        var sel = state.selected[k];
+        var it = sel.item;
+        if (it.scope === 'os') {
+          if (sel.mode === 'folder') {
+            return { scope: 'os', delete_mode: 'folder', pack_id: it.pack_id, entry_name: it.entry_name };
+          }
+          return { scope: 'os', delete_mode: 'inf', pack_id: it.pack_id, entry_name: it.entry_name, inf_path: it.inf_path };
+        }
+        return { scope: 'winpe', pkg_sha256: it.pkg_sha256 };
       });
       if (!items.length) return;
       delBtn.disabled = true;

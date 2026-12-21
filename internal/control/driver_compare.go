@@ -34,25 +34,33 @@ type DriverCompareEntry struct {
 	DriverVersion string    `json:"driver_version,omitempty"`
 	FileModTime   time.Time `json:"file_mtime,omitempty"`
 	UploadedAt    time.Time `json:"uploaded_at,omitempty"`
-	SizeBytes     int64     `json:"size_bytes,omitempty"`
-	INFCount      int       `json:"inf_count,omitempty"`
-	INFNames      []string  `json:"inf_names,omitempty"`
-	HardwareIDs   []string  `json:"hardware_ids,omitempty"`
-	AgeStatus     string    `json:"age_status,omitempty"` // "newest", "older", "same"
-	AgeReason     string    `json:"age_reason,omitempty"` // "driver_ver", "file_mtime", "uploaded_at", "same"
-	CanDelete     bool      `json:"can_delete"`
-	InUse         bool      `json:"in_use,omitempty"`
-	DeleteReason  string    `json:"delete_reason,omitempty"`
+	SizeBytes       int64     `json:"size_bytes,omitempty"`
+	FolderFileCount int       `json:"folder_file_count,omitempty"`
+	INFCount        int       `json:"inf_count,omitempty"`
+	INFNames        []string  `json:"inf_names,omitempty"`
+	SharedINFs      []string  `json:"shared_infs,omitempty"`
+	UniqueINFs      []string  `json:"unique_infs,omitempty"`
+	DeleteKind      string    `json:"delete_kind,omitempty"` // "folder", "dir", "file", "pkg"
+	DeleteTarget    string    `json:"delete_target,omitempty"`
+	DeleteFileCount int       `json:"delete_file_count,omitempty"`
+	DeleteSizeBytes int64     `json:"delete_size_bytes,omitempty"`
+	HardwareIDs     []string  `json:"hardware_ids,omitempty"`
+	AgeStatus       string    `json:"age_status,omitempty"` // "newest", "older", "same"
+	AgeReason       string    `json:"age_reason,omitempty"` // "driver_ver", "file_mtime", "uploaded_at", "same"
+	CanDelete       bool      `json:"can_delete"`
+	InUse           bool      `json:"in_use,omitempty"`
+	DeleteReason    string    `json:"delete_reason,omitempty"`
 }
 
 type DriverCompareGroup struct {
-	Kind        string               `json:"kind"`  // "sha256" or "hardware_id"
-	Scope       string               `json:"scope"` // "os" or "winpe"
-	Key         string               `json:"key"`
-	ExtraKeys   int                  `json:"extra_keys,omitempty"`
-	Label       string               `json:"label,omitempty"`
-	SamePack    bool                 `json:"same_pack,omitempty"`
-	Items       []DriverCompareEntry `json:"items"`
+	Kind       string               `json:"kind"`        // "folder_duplicate", "sha256", or "hardware_id"
+	Scope      string               `json:"scope"`       // "os" or "winpe"
+	DeleteMode string               `json:"delete_mode"` // "folder", "inf", or "winpe"
+	Key        string               `json:"key"`
+	ExtraKeys  int                  `json:"extra_keys,omitempty"`
+	Label      string               `json:"label,omitempty"`
+	SamePack   bool                 `json:"same_pack,omitempty"`
+	Items      []DriverCompareEntry `json:"items"`
 }
 
 type DriverCompareSummary struct {
@@ -68,11 +76,18 @@ type DriverCompareResult struct {
 	Summary DriverCompareSummary `json:"summary"`
 }
 
-func driverCompareItemKey(e DriverCompareEntry) string {
+func driverCompareFolderKey(e DriverCompareEntry) string {
 	if e.Scope == "os" {
 		return "os:" + strconv.FormatInt(e.PackID, 10) + ":" + e.EntryName
 	}
 	return "winpe:" + e.PkgSHA256
+}
+
+func driverCompareINFKey(e DriverCompareEntry) string {
+	if e.Scope == "os" {
+		return "os:" + strconv.FormatInt(e.PackID, 10) + ":" + e.EntryName + ":" + e.INFPath
+	}
+	return "winpe:" + e.PkgSHA256 + ":" + e.INFPath
 }
 
 func compareEntryFreshnessReason(a, b DriverCompareEntry) (int, string) {
@@ -182,36 +197,145 @@ func groupLabel(items []DriverCompareEntry) string {
 	return ""
 }
 
-func memberSignature(scope string, items []DriverCompareEntry) string {
+func memberFolderSignature(scope string, items []DriverCompareEntry) string {
+	seen := map[string]bool{}
 	keys := make([]string, 0, len(items))
 	for _, it := range items {
-		keys = append(keys, driverCompareItemKey(it))
+		k := driverCompareFolderKey(it)
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
 	}
 	sort.Strings(keys)
 	return scope + "|" + strings.Join(keys, ",")
 }
 
-// CompareDrivers groups exact SHA-256 duplicates and Hardware ID overlaps across
-// OS driver entries and WinPE driver packages, ranking each group from newest to oldest.
+func memberINFSignature(scope string, items []DriverCompareEntry) string {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, driverCompareINFKey(it))
+	}
+	sort.Strings(keys)
+	return scope + "|" + strings.Join(keys, ",")
+}
+
+func dedupeNamesPreserveOrder(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		low := strings.ToLower(strings.TrimSpace(n))
+		if low == "" || seen[low] {
+			continue
+		}
+		seen[low] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+func populateGroupFolderDiff(items []DriverCompareEntry, groupKind string) {
+	if len(items) == 0 {
+		return
+	}
+	if groupKind == "folder_duplicate" {
+		for i := range items {
+			items[i].SharedINFs = dedupeNamesPreserveOrder(items[i].INFNames)
+			items[i].UniqueINFs = nil
+			if items[i].Scope == "os" {
+				items[i].DeleteKind = "folder"
+				items[i].DeleteTarget = items[i].EntryName
+				items[i].DeleteFileCount = items[i].FolderFileCount
+				items[i].DeleteSizeBytes = items[i].SizeBytes
+			}
+		}
+		return
+	}
+	for i := range items {
+		if len(items[i].INFNames) == 0 {
+			continue
+		}
+		myFolder := driverCompareFolderKey(items[i])
+		peerNames := map[string]bool{}
+		hasPeerFolder := false
+		for j := range items {
+			if driverCompareFolderKey(items[j]) == myFolder {
+				continue
+			}
+			hasPeerFolder = true
+			for _, n := range items[j].INFNames {
+				peerNames[strings.ToLower(strings.TrimSpace(n))] = true
+			}
+		}
+		if !hasPeerFolder {
+			continue
+		}
+		curINF := strings.ToLower(path.Base(items[i].INFPath))
+		var shared, uniq []string
+		for _, n := range dedupeNamesPreserveOrder(items[i].INFNames) {
+			low := strings.ToLower(strings.TrimSpace(n))
+			if peerNames[low] {
+				if low != curINF {
+					shared = append(shared, n)
+				}
+			} else {
+				uniq = append(uniq, n)
+			}
+		}
+		items[i].SharedINFs = shared
+		items[i].UniqueINFs = uniq
+	}
+}
+
+func groupDeleteMode(scope, kind string) string {
+	if scope != "os" {
+		return "winpe"
+	}
+	if kind == "folder_duplicate" {
+		return "folder"
+	}
+	return "inf"
+}
+
+func groupKindOrder(kind string) int {
+	switch kind {
+	case "folder_duplicate":
+		return 0
+	case "sha256":
+		return 1
+	default:
+		return 2
+	}
+}
+
+// CompareDrivers groups exact folder duplicates, per-INF SHA-256 duplicates, and
+// Hardware ID overlaps across OS driver entries and WinPE driver packages,
+// ranking each group from newest to oldest.
 func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 	res := DriverCompareResult{
 		Groups:  []DriverCompareGroup{},
 		Entries: entries,
 	}
-	seenMemberSigs := map[string]bool{}
+	folderDupSigs := map[string]bool{}
+	seenINFSigs := map[string]bool{}
 
-	// 1. Exact duplicates by ContentSHA256 (OS subfolders) and INFSHA256.
+	// 1a. Exact folder duplicates by ContentSHA256 (OS subfolders / WinPE packages).
 	byContent := map[string]map[string]DriverCompareEntry{}
+	// 1b. Exact per-INF duplicates by INFSHA256.
 	byINFSHA := map[string]map[string]DriverCompareEntry{}
 	for _, e := range entries {
-		itemKey := driverCompareItemKey(e)
+		folderKey := driverCompareFolderKey(e)
+		infKey := driverCompareINFKey(e)
 		if e.ContentSHA256 != "" {
 			k := e.Scope + "|" + e.ContentSHA256
 			if byContent[k] == nil {
 				byContent[k] = map[string]DriverCompareEntry{}
 			}
-			if _, ok := byContent[k][itemKey]; !ok {
-				byContent[k][itemKey] = e
+			if _, ok := byContent[k][folderKey]; !ok {
+				byContent[k][folderKey] = e
 			}
 		}
 		if e.INFSHA256 != "" {
@@ -219,53 +343,89 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 			if byINFSHA[k] == nil {
 				byINFSHA[k] = map[string]DriverCompareEntry{}
 			}
-			if _, ok := byINFSHA[k][itemKey]; !ok {
-				byINFSHA[k][itemKey] = e
+			if _, ok := byINFSHA[k][infKey]; !ok {
+				byINFSHA[k][infKey] = e
 			}
 		}
 	}
 
-	addSHAGroups := func(buckets map[string]map[string]DriverCompareEntry, kind string) {
-		keys := make([]string, 0, len(buckets))
-		for k := range buckets {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			m := buckets[k]
-			if len(m) < 2 {
-				continue
-			}
-			parts := strings.SplitN(k, "|", 2)
-			scope, hash := parts[0], parts[1]
-			items := make([]DriverCompareEntry, 0, len(m))
-			for _, it := range m {
-				items = append(items, it)
-			}
-			sig := memberSignature(scope, items)
-			if seenMemberSigs[sig] {
-				continue
-			}
-			seenMemberSigs[sig] = true
-			ranked := rankCompareGroupItems(items)
-			res.Groups = append(res.Groups, DriverCompareGroup{
-				Kind:     kind,
-				Scope:    scope,
-				Key:      hash,
-				Label:    groupLabel(ranked),
-				SamePack: groupSamePack(ranked),
-				Items:    ranked,
-			})
-			res.Summary.SHAGroups++
-		}
+	contentKeys := make([]string, 0, len(byContent))
+	for k := range byContent {
+		contentKeys = append(contentKeys, k)
 	}
-	addSHAGroups(byContent, "folder_duplicate")
-	addSHAGroups(byINFSHA, "sha256")
+	sort.Strings(contentKeys)
+	for _, k := range contentKeys {
+		m := byContent[k]
+		if len(m) < 2 {
+			continue
+		}
+		parts := strings.SplitN(k, "|", 2)
+		scope, hash := parts[0], parts[1]
+		items := make([]DriverCompareEntry, 0, len(m))
+		for _, it := range m {
+			items = append(items, it)
+		}
+		folderSig := memberFolderSignature(scope, items)
+		if folderDupSigs[folderSig] {
+			continue
+		}
+		folderDupSigs[folderSig] = true
+		ranked := rankCompareGroupItems(items)
+		populateGroupFolderDiff(ranked, "folder_duplicate")
+		res.Groups = append(res.Groups, DriverCompareGroup{
+			Kind:       "folder_duplicate",
+			Scope:      scope,
+			DeleteMode: groupDeleteMode(scope, "folder_duplicate"),
+			Key:        hash,
+			Label:      groupLabel(ranked),
+			SamePack:   groupSamePack(ranked),
+			Items:      ranked,
+		})
+		res.Summary.SHAGroups++
+	}
 
-	// 2. Hardware ID overlaps (collapse identical member sets into one group).
+	infSHAKeys := make([]string, 0, len(byINFSHA))
+	for k := range byINFSHA {
+		infSHAKeys = append(infSHAKeys, k)
+	}
+	sort.Strings(infSHAKeys)
+	for _, k := range infSHAKeys {
+		m := byINFSHA[k]
+		if len(m) < 2 {
+			continue
+		}
+		parts := strings.SplitN(k, "|", 2)
+		scope, hash := parts[0], parts[1]
+		items := make([]DriverCompareEntry, 0, len(m))
+		for _, it := range m {
+			items = append(items, it)
+		}
+		if folderDupSigs[memberFolderSignature(scope, items)] {
+			continue
+		}
+		infSig := memberINFSignature(scope, items)
+		if seenINFSigs[infSig] {
+			continue
+		}
+		seenINFSigs[infSig] = true
+		ranked := rankCompareGroupItems(items)
+		populateGroupFolderDiff(ranked, "sha256")
+		res.Groups = append(res.Groups, DriverCompareGroup{
+			Kind:       "sha256",
+			Scope:      scope,
+			DeleteMode: groupDeleteMode(scope, "sha256"),
+			Key:        hash,
+			Label:      groupLabel(ranked),
+			SamePack:   groupSamePack(ranked),
+			Items:      ranked,
+		})
+		res.Summary.SHAGroups++
+	}
+
+	// 2. Hardware ID overlaps (collapse identical INF member sets into one group).
 	byHWID := map[string]map[string]DriverCompareEntry{}
 	for _, e := range entries {
-		itemKey := driverCompareItemKey(e)
+		infKey := driverCompareINFKey(e)
 		for _, hwid := range e.HardwareIDs {
 			hwid = strings.ToUpper(strings.TrimSpace(hwid))
 			if hwid == "" {
@@ -275,9 +435,9 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 			if byHWID[k] == nil {
 				byHWID[k] = map[string]DriverCompareEntry{}
 			}
-			prev, exists := byHWID[k][itemKey]
+			prev, exists := byHWID[k][infKey]
 			if !exists || compareEntryFreshness(e, prev) > 0 {
-				byHWID[k][itemKey] = e
+				byHWID[k][infKey] = e
 			}
 		}
 	}
@@ -304,14 +464,17 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 		for _, it := range m {
 			items = append(items, it)
 		}
-		sig := memberSignature(scope, items)
-		if seenMemberSigs[sig] {
+		if folderDupSigs[memberFolderSignature(scope, items)] {
 			continue
 		}
-		cl := clusters[sig]
+		infSig := memberINFSignature(scope, items)
+		if seenINFSigs[infSig] {
+			continue
+		}
+		cl := clusters[infSig]
 		if cl == nil {
 			cl = &hwidCluster{scope: scope, items: items}
-			clusters[sig] = cl
+			clusters[infSig] = cl
 		}
 		cl.hwids = append(cl.hwids, hwid)
 	}
@@ -324,14 +487,16 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 		cl := clusters[sig]
 		sort.Strings(cl.hwids)
 		ranked := rankCompareGroupItems(cl.items)
+		populateGroupFolderDiff(ranked, "hardware_id")
 		res.Groups = append(res.Groups, DriverCompareGroup{
-			Kind:      "hardware_id",
-			Scope:     cl.scope,
-			Key:       cl.hwids[0],
-			ExtraKeys: len(cl.hwids) - 1,
-			Label:     groupLabel(ranked),
-			SamePack:  groupSamePack(ranked),
-			Items:     ranked,
+			Kind:       "hardware_id",
+			Scope:      cl.scope,
+			DeleteMode: groupDeleteMode(cl.scope, "hardware_id"),
+			Key:        cl.hwids[0],
+			ExtraKeys:  len(cl.hwids) - 1,
+			Label:      groupLabel(ranked),
+			SamePack:   groupSamePack(ranked),
+			Items:      ranked,
 		})
 		res.Summary.HWIDGroups++
 	}
@@ -340,8 +505,9 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 		if res.Groups[i].SamePack != res.Groups[j].SamePack {
 			return res.Groups[i].SamePack
 		}
-		if res.Groups[i].Kind != res.Groups[j].Kind {
-			return res.Groups[i].Kind == "sha256"
+		oi, oj := groupKindOrder(res.Groups[i].Kind), groupKindOrder(res.Groups[j].Kind)
+		if oi != oj {
+			return oi < oj
 		}
 		return res.Groups[i].Key < res.Groups[j].Key
 	})
@@ -409,29 +575,50 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 					}
 					for _, inf := range entry.INFs {
 						id := "os:" + strconv.FormatInt(pack.ID, 10) + ":" + entry.Name + ":" + inf.Path
+						delKind := inf.DeleteKind
+						if delKind == "" {
+							delKind = "file"
+						}
+						delTarget := inf.DeleteTarget
+						if delTarget == "" {
+							delTarget = inf.Path
+						}
+						delFiles := inf.DeleteFileCount
+						if delFiles <= 0 {
+							delFiles = 1
+						}
+						delSize := inf.DeleteSizeBytes
+						if delSize <= 0 {
+							delSize = inf.SizeBytes
+						}
 						out = append(out, DriverCompareEntry{
-							ID:            id,
-							Scope:         "os",
-							PackID:        pack.ID,
-							PackTitle:     packTitle,
-							PackSlug:      pack.Slug,
-							IsCommon:      pack.IsCommon,
-							EntryName:     entry.Name,
-							INFPath:       inf.Path,
-							INFSHA256:     inf.SHA256,
-							ContentSHA256: entry.ContentSHA256,
-							Class:         inf.Class,
-							Provider:      inf.Provider,
-							Architecture:  inf.Architecture,
-							DriverDate:    inf.DriverDate,
-							DriverVersion: inf.DriverVersion,
-							FileModTime:   inf.ModTime,
-							UploadedAt:    pack.CreatedAt,
-							SizeBytes:     entry.SizeBytes,
-							INFCount:      len(entry.INFs),
-							INFNames:      infNames,
-							HardwareIDs:   inf.HardwareIDs,
-							CanDelete:     isAdmin,
+							ID:              id,
+							Scope:           "os",
+							PackID:          pack.ID,
+							PackTitle:       packTitle,
+							PackSlug:        pack.Slug,
+							IsCommon:        pack.IsCommon,
+							EntryName:       entry.Name,
+							INFPath:         inf.Path,
+							INFSHA256:       inf.SHA256,
+							ContentSHA256:   entry.ContentSHA256,
+							Class:           inf.Class,
+							Provider:        inf.Provider,
+							Architecture:    inf.Architecture,
+							DriverDate:      inf.DriverDate,
+							DriverVersion:   inf.DriverVersion,
+							FileModTime:     inf.ModTime,
+							UploadedAt:      pack.CreatedAt,
+							SizeBytes:       entry.SizeBytes,
+							FolderFileCount: entry.FileCount,
+							INFCount:        len(entry.INFs),
+							INFNames:        infNames,
+							DeleteKind:      delKind,
+							DeleteTarget:    delTarget,
+							DeleteFileCount: delFiles,
+							DeleteSizeBytes: delSize,
+							HardwareIDs:     inf.HardwareIDs,
+							CanDelete:       isAdmin,
 						})
 					}
 				}
@@ -462,6 +649,10 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 				}
 				pkgTitle = short
 			}
+			winpeINFNames := make([]string, 0, len(pkg.Inventory.INFs))
+			for _, x := range pkg.Inventory.INFs {
+				winpeINFNames = append(winpeINFNames, path.Base(x.Path))
+			}
 			for _, inf := range pkg.Inventory.INFs {
 				infSHA := inf.SHA256
 				infMT := inf.ModTime
@@ -479,25 +670,32 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 					}
 				}
 				out = append(out, DriverCompareEntry{
-					ID:            "winpe:" + pkg.SHA256 + ":" + inf.Path,
-					Scope:         "winpe",
-					PackTitle:     pkgTitle,
-					PkgSHA256:     pkg.SHA256,
-					INFPath:       inf.Path,
-					INFSHA256:     infSHA,
-					ContentSHA256: pkg.SHA256,
-					Class:         inf.Class,
-					Provider:      inf.Provider,
-					Architecture:  inf.Architecture,
-					DriverDate:    inf.DriverDate,
-					DriverVersion: inf.DriverVersion,
-					FileModTime:   infMT,
-					UploadedAt:    pkg.CreatedAt,
-					SizeBytes:     pkg.TotalSize(),
-					HardwareIDs:   inf.HardwareIDs,
-					CanDelete:     isAdmin && !inUse,
-					InUse:         inUse,
-					DeleteReason:  reason,
+					ID:              "winpe:" + pkg.SHA256 + ":" + inf.Path,
+					Scope:           "winpe",
+					PackTitle:       pkgTitle,
+					PkgSHA256:       pkg.SHA256,
+					INFPath:         inf.Path,
+					INFSHA256:       infSHA,
+					ContentSHA256:   pkg.SHA256,
+					Class:           inf.Class,
+					Provider:        inf.Provider,
+					Architecture:    inf.Architecture,
+					DriverDate:      inf.DriverDate,
+					DriverVersion:   inf.DriverVersion,
+					FileModTime:     infMT,
+					UploadedAt:      pkg.CreatedAt,
+					SizeBytes:       pkg.TotalSize(),
+					FolderFileCount: len(pkg.Inventory.Files),
+					INFCount:        len(pkg.Inventory.INFs),
+					INFNames:        winpeINFNames,
+					DeleteKind:      "pkg",
+					DeleteTarget:    pkgTitle,
+					DeleteFileCount: len(pkg.Inventory.Files),
+					DeleteSizeBytes: pkg.TotalSize(),
+					HardwareIDs:     inf.HardwareIDs,
+					CanDelete:       isAdmin && !inUse,
+					InUse:           inUse,
+					DeleteReason:    reason,
 				})
 			}
 		}
@@ -541,10 +739,12 @@ func (s *Server) driverCompareJSON(w http.ResponseWriter, r *http.Request) {
 
 type driverCompareDeleteRequest struct {
 	Items []struct {
-		Scope     string `json:"scope"`
-		PackID    int64  `json:"pack_id,omitempty"`
-		EntryName string `json:"entry_name,omitempty"`
-		PkgSHA256 string `json:"pkg_sha256,omitempty"`
+		Scope      string `json:"scope"`
+		DeleteMode string `json:"delete_mode,omitempty"` // "folder" or "inf"
+		PackID     int64  `json:"pack_id,omitempty"`
+		EntryName  string `json:"entry_name,omitempty"`
+		INFPath    string `json:"inf_path,omitempty"`
+		PkgSHA256  string `json:"pkg_sha256,omitempty"`
 	} `json:"items"`
 }
 
@@ -573,21 +773,39 @@ func (s *Server) driverCompareDelete(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
 	resp := driverCompareDeleteResponse{}
 
-	osByPack := map[int64][]string{}
-	seenOS := map[string]bool{}
+	osFoldersByPack := map[int64][]string{}
+	osINFsByPack := map[int64][]string{}
+	seenOSFolder := map[string]bool{}
+	seenOSINF := map[string]bool{}
 	seenWinPE := map[string]bool{}
 	var winpeSHAs []string
 	for _, it := range req.Items {
 		switch it.Scope {
 		case "os":
+			if it.PackID <= 0 {
+				continue
+			}
+			infPath := strings.TrimSpace(it.INFPath)
+			mode := strings.TrimSpace(it.DeleteMode)
+			if mode == "inf" || (mode == "" && infPath != "") {
+				if infPath == "" {
+					continue
+				}
+				k := strconv.FormatInt(it.PackID, 10) + ":" + infPath
+				if !seenOSINF[k] {
+					seenOSINF[k] = true
+					osINFsByPack[it.PackID] = append(osINFsByPack[it.PackID], infPath)
+				}
+				continue
+			}
 			name := strings.TrimSpace(it.EntryName)
-			if it.PackID <= 0 || name == "" {
+			if name == "" {
 				continue
 			}
 			k := strconv.FormatInt(it.PackID, 10) + ":" + name
-			if !seenOS[k] {
-				seenOS[k] = true
-				osByPack[it.PackID] = append(osByPack[it.PackID], name)
+			if !seenOSFolder[k] {
+				seenOSFolder[k] = true
+				osFoldersByPack[it.PackID] = append(osFoldersByPack[it.PackID], name)
 			}
 		case "winpe":
 			sha := strings.TrimSpace(it.PkgSHA256)
@@ -601,13 +819,14 @@ func (s *Server) driverCompareDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if len(osByPack) > 0 {
+	if len(osFoldersByPack) > 0 || len(osINFsByPack) > 0 {
 		osStore := s.osDriverStore()
 		api := s.osDriverAPI()
 		if osStore == nil || api == nil {
 			resp.Errors = append(resp.Errors, "Служба драйверов ОС недоступна")
 		} else {
-			for packID, names := range osByPack {
+			policyChanged := false
+			for packID, names := range osFoldersByPack {
 				pack, err := osStore.OSDriverPack(r.Context(), packID)
 				if err != nil {
 					resp.Errors = append(resp.Errors, "Пакет драйверов ОС не найден")
@@ -624,8 +843,37 @@ func (s *Server) driverCompareDelete(w http.ResponseWriter, r *http.Request) {
 						_, _ = osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, pruned)
 					}
 				}
+				policyChanged = true
 				_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_items", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(names, ","), scan.INFCount, scan.FileCount, scan.SizeBytes))
 				resp.Deleted += len(names)
+			}
+			for packID, paths := range osINFsByPack {
+				pack, err := osStore.OSDriverPack(r.Context(), packID)
+				if err != nil {
+					resp.Errors = append(resp.Errors, "Пакет драйверов ОС не найден")
+					continue
+				}
+				delRes, err := api.DeleteOSDriverINFs(r.Context(), pack.Slug, paths)
+				if err != nil {
+					resp.Errors = append(resp.Errors, pack.Slug+": "+err.Error())
+					continue
+				}
+				updated, uErr := osStore.UpdateOSDriverPackStats(r.Context(), pack.ID, delRes.Scan)
+				if uErr == nil && len(updated.DisabledEntries) > 0 {
+					if pruned, changed := pruneDisabledEntries(updated.DisabledEntries, delRes.Scan.DirNames); changed {
+						_, _ = osStore.SetOSDriverPackDisabledEntries(r.Context(), pack.ID, pruned)
+					}
+				}
+				policyChanged = true
+				deletedList := delRes.Deleted
+				if len(deletedList) == 0 {
+					deletedList = paths
+				}
+				_ = s.Store.Audit(r.Context(), info.User.ID, "os_drivers.delete_infs", "ok", fmt.Sprintf("id=%d slug=%s deleted=%s inf=%d files=%d size=%d", pack.ID, pack.Slug, strings.Join(deletedList, ","), delRes.Scan.INFCount, delRes.Scan.FileCount, delRes.Scan.SizeBytes))
+				resp.Deleted += len(deletedList)
+			}
+			if policyChanged {
+				_ = s.SyncOSDriversPolicy(r.Context())
 			}
 		}
 	}

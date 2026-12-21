@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/drivers"
@@ -764,5 +765,59 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 	}
 	if !strings.Contains(wimBody, `id="iso-source-section" hidden`) {
 		t.Fatalf("expected #iso-source-section hidden when starting in windows_wim mode")
+	}
+}
+
+type staticCatalogImages struct {
+	ImagesAPI
+	catalog images.Catalog
+}
+
+func (c staticCatalogImages) Catalog(context.Context) (images.Catalog, error) {
+	return c.catalog, nil
+}
+
+func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) {
+	s, store := newInstallServer(t)
+	mod := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	s.Images = staticCatalogImages{
+		catalog: images.Catalog{
+			Storages: []images.Storage{
+				{ID: 7, Name: "NFS", Kind: "nfs", State: "ready", Root: "/mnt/nfs"},
+			},
+			Images: []images.Image{
+				{StorageID: 7, Path: "unverified.iso", Kind: "iso", Size: 100, Present: true, Modified: mod},
+				{StorageID: 7, Path: "unsupported.iso", Kind: "iso", Size: 200, Present: true, Modified: mod},
+			},
+		},
+	}
+	store.inspections = map[string]ImageInspection{
+		imageAuthorKey(7, "unsupported.iso"): {
+			StorageID:   7,
+			StorageRoot: "/mnt/nfs",
+			Path:        "unsupported.iso",
+			Size:        200,
+			Modified:    mod,
+			Kind:        "unsupported",
+		},
+	}
+
+	body := libraryGet(t, s, "/installations/new")
+	for _, want := range []string{
+		`class="choice choice-dense choice-iso choice-off"`,
+		`<span class="choice-title-text">unverified.iso</span>`,
+		`<span class="chip" title="Сначала проверьте ISO">Не проверено</span>`,
+		`<span class="chip chip-bad" title="Поддерживаемая структура ISO не найдена">Не поддерживается</span>`,
+		`</span></span><button type="submit" class="btn btn-sm choice-inspect-btn" form="inspect-ubuntu-`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected /installations/new to contain %q", want)
+		}
+	}
+	if strings.Contains(body, `>проверить</small>`) {
+		t.Fatalf("expected no duplicate 'проверить' note next to 'Проверить ISO' button")
+	}
+	if strings.Contains(body, `class="secondary" form="inspect-ubuntu-`) {
+		t.Fatalf("expected inspect button to use 'btn btn-sm choice-inspect-btn', not full-width borderless 'secondary'")
 	}
 }

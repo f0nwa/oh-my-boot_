@@ -339,6 +339,14 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .choice-body{flex:1;display:flex;flex-direction:column;min-width:0}
 .choice-title{font-weight:500}.choice-note{color:var(--muted)}
 .choice-dense{padding:8px 12px}
+.choice-iso{min-height:44px;padding:6px 12px;gap:10px}
+.choice-iso input[type=radio]{flex:none;margin:0}
+.choice-iso .choice-title{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+.choice-iso .choice-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.choice-iso .chip{flex:none;margin-left:0}
+.choice-iso .choice-note{flex:none;white-space:nowrap;font-size:12px}
+.choice-inspect-btn{margin:0;flex:none;white-space:nowrap}
+@media(max-width:600px){.choice-iso{flex-wrap:wrap}.choice-iso .choice-title{flex-wrap:wrap;white-space:normal}.choice-iso .choice-title-text{white-space:normal;overflow-wrap:anywhere}.choice-iso .choice-inspect-btn,.choice-iso .choice-note{margin-left:26px}}
 .choice-note-warn{color:var(--accent-ink)}
 .wim-panel-iso-collapsed{display:none}
 .extra-opts-list{display:flex;flex-direction:column}

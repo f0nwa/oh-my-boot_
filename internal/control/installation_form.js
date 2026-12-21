@@ -1659,6 +1659,7 @@
         btn.textContent = btn.dataset.defaultLabel || btn.textContent;
       }
     });
+    syncOptDialogApplyButtons();
   }
 
   var swCtxFilter = "all";
@@ -1775,6 +1776,13 @@
     update();
   }
 
+  function syncOptDialogApplyButtons() {
+    form.querySelectorAll("dialog.opt-dialog").forEach(function (dlg) {
+      var btn = dlg.querySelector("[data-opt-dialog-apply]");
+      if (btn) btn.disabled = !isOptDialogDirty(dlg);
+    });
+  }
+
   form.querySelectorAll("dialog.opt-dialog").forEach(function (dlg) {
     dlg._ombIsDirty = function () { return isOptDialogDirty(dlg); };
     dlg.addEventListener("cancel", function () {
@@ -1789,6 +1797,7 @@
       var optDlg = document.getElementById(openOptBtn.dataset.optDialogOpen);
       if (optDlg && typeof optDlg.showModal === "function") {
         optDialogSnapshots.set(optDlg, captureOptDialogSnapshot(optDlg));
+        syncOptDialogApplyButtons();
         optDlg.showModal();
       }
       return;

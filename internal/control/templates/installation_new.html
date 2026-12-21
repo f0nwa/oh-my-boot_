@@ -111,7 +111,7 @@
     <div class="choices" data-step-list="windows-drivers">{{range $i, $pkg := .PackageChoices}}{{$pkgSelected := formHas $.Form "package" $pkg.SHA256}}{{if not $pkgSelected}}{{range $pkg.INFs}}{{if formHas $.Form "inf" .Value}}{{$pkgSelected = true}}{{end}}{{end}}{{end}}{{if eq (len $pkg.INFs) 1}}{{$inf := index $pkg.INFs 0}}<label class="choice choice-dense" data-step-item="windows-drivers" data-search="{{$pkg.Title}} {{$pkg.Description}} {{$pkg.Label}} {{$inf.Label}} {{$pkg.SHA256}}"{{if and (ge $i 5) (not $pkgSelected)}} data-collapsed="true" hidden{{end}}><input type="checkbox" name="inf" value="{{$inf.Value}}"{{if formHas $.Form "inf" $inf.Value}} checked{{end}}><span class="choice-body">{{if $pkg.Title}}<span class="choice-title">{{$pkg.Title}}</span>{{else}}<span class="choice-title mono">{{$pkg.Label}}</span>{{end}}{{if $pkg.Description}}<small class="choice-desc">{{$pkg.Description}}</small>{{end}}<small class="mono">{{$inf.Label}}</small></span></label>{{else}}<div class="choice choice-group" data-step-item="windows-drivers" data-search="{{$pkg.Title}} {{$pkg.Description}} {{$pkg.Label}} {{$pkg.SHA256}}{{range $pkg.INFs}} {{.Label}}{{end}}"{{if and (ge $i 5) (not $pkgSelected)}} data-collapsed="true" hidden{{end}}><label class="choice-head"><input type="checkbox" name="package" value="{{$pkg.SHA256}}"{{if formHas $.Form "package" $pkg.SHA256}} checked{{end}}><span class="choice-body">{{if $pkg.Title}}<span class="choice-title">{{$pkg.Title}}</span>{{else}}<span class="choice-title mono">{{$pkg.Label}}</span>{{end}}{{if $pkg.Description}}<small class="choice-desc">{{$pkg.Description}}</small>{{end}}</span><small class="choice-note mono">{{len $pkg.INFs}} INF</small></label><div class="choice-infs">{{range $pkg.INFs}}<label class="check"><input type="checkbox" data-package="{{$pkg.SHA256}}" name="inf" value="{{.Value}}"{{if formHas $.Form "inf" .Value}} checked{{end}}> <span class="mono">{{.Label}}</span></label>{{end}}</div></div>{{end}}{{else}}<p class="muted">{{t "Пакетов драйверов пока нет."}}</p>{{end}}</div>
     {{if gt (len .PackageChoices) 5}}<button type="button" class="secondary step-more-btn" data-step-more="windows-drivers" data-more-label="{{t "Показать ещё"}}" data-less-label="{{t "Свернуть"}}">{{t "Показать ещё"}} {{stepMoreCount (len .PackageChoices) 5}}</button>{{end}}
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
+  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div>
 </dialog>
 
 {{$osDrvMode := "off"}}{{if and .Form (.Form.Get "os_drivers_mode")}}{{$osDrvMode = .Form.Get "os_drivers_mode"}}{{end}}
@@ -121,7 +121,7 @@
     <div class="ai-rows"><div class="ai-row"><div class="ai-row-meta"><span class="ai-row-title">{{t "Режим подстановки драйверов"}}</span><small class="muted">{{t "Вшиваются на проходе offlineServicing без пересборки WinPE."}}</small></div><div class="ai-row-ctrl"><div class="seg-control" role="radiogroup" aria-label="{{t "Режим подстановки драйверов"}}"><label class="seg-opt"><input type="radio" name="os_drivers_mode" value="off"{{if eq $osDrvMode "off"}} checked{{end}}><span>{{t "Выключено"}}</span></label><label class="seg-opt" title="{{t "Подключаются пакет _common и пакеты, шаблоны которых совпали с моделью машины из SMBIOS."}}"><input type="radio" name="os_drivers_mode" value="auto"{{if eq $osDrvMode "auto"}} checked{{end}}><span>{{t "Авто по модели"}}</span></label><label class="seg-opt"><input type="radio" name="os_drivers_mode" value="manual"{{if eq $osDrvMode "manual"}} checked{{end}}><span>{{t "Выбрать вручную"}}</span></label></div></div></div></div>
     <div id="os-drivers-manual-list" class="choices mt-10"{{if ne $osDrvMode "manual"}} hidden{{end}}>{{if .OSDriverPacks}}{{range .OSDriverPacks}}<label class="choice choice-dense{{if not .Enabled}} choice-off{{end}}"><input type="checkbox" name="os_driver_pack_ids" value="{{.ID}}"{{if formHas $.Form "os_driver_pack_ids" (fmtInt64 .ID)}} checked{{end}}><span class="choice-body"><span class="choice-title">{{if .Title}}{{.Title}}{{else}}{{.Slug}}{{end}}{{if .IsCommon}} <span class="chip chip-accent">_common</span>{{end}}{{if not .Enabled}} <span class="chip">{{t "Отключён"}}</span>{{else if .DisabledEntries}} <span class="chip">{{len .DisabledEntries}} {{t "откл."}}</span>{{end}}</span><small class="mono">{{.INFCount}} INF · {{size .SizeBytes}}</small>{{if not .Enabled}}<small>{{t "Пакет отключён в каталоге «Драйверы ОС» и будет пропущен при установке."}}</small>{{end}}</span></label>{{end}}{{else}}<p class="hint">{{t "Пакетов драйверов ОС пока нет."}} <a href="/drivers?tab=os">{{t "Добавить пакеты"}}</a></p>{{end}}</div>
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
+  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div>
 </dialog>
 
 <dialog id="dlg-software" class="user-dialog opt-dialog sw-picker-dialog" closedby="closerequest" aria-labelledby="dlg-sw-title">
@@ -179,7 +179,7 @@
     <p class="hint">{{t "Пакетов ПО пока нет."}} <a href="/software">{{t "Добавить пакеты"}}</a></p>
     {{end}}
   </fieldset>
-  <div class="user-dialog-actions sw-dlg-foot"><span class="muted sw-dlg-foot-info">{{t "Выполняются в указанном порядке при первом старте ОС"}}</span><div class="sw-dlg-foot-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div></div>
+  <div class="user-dialog-actions sw-dlg-foot"><span class="muted sw-dlg-foot-info">{{t "Выполняются в указанном порядке при первом старте ОС"}}</span><div class="sw-dlg-foot-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div></div>
 </dialog>
 
 {{$aiSrv := "inherit"}}{{if and .Form (.Form.Get "after_install_server")}}{{$aiSrv = .Form.Get "after_install_server"}}{{end}}{{$aiCli := "inherit"}}{{if and .Form (.Form.Get "after_install_client")}}{{$aiCli = .Form.Get "after_install_client"}}{{end}}{{$winNoAns := and (or (eq .SelectedBootKind "windows_iso") (eq .SelectedBootKind "windows_wim")) (or (not .Form) (eq (.Form.Get "answer_id") "") (eq (.Form.Get "answer_id") "0"))}}
@@ -192,7 +192,7 @@
     </div>
     <div class="ai-hints"><p class="hint" id="after-install-win-no-answer-hint"{{if not $winNoAns}} hidden{{end}}>{{t "Для смены порядка загрузки UEFI в Windows нужен скрипт установки (файл ответов)."}}</p></div>
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
+  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div>
 </dialog>
 
 <dialog id="dlg-memtest" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-memtest-title">
@@ -214,7 +214,7 @@
     <div class="memtest-sb-strip memtest-sb-warn"><span class="dot dot-accent"></span><div><strong>Secure Boot (UEFI):</strong> {{t "собственный сертификат UEFI CA не настроен —"}} <span class="mono">memtest64.efi</span> {{t "отдаётся без подписи (запустится в Legacy BIOS или в UEFI с выключенным Secure Boot)."}} <a href="/certificates">{{t "Настроить в «Сертификаты»"}} →</a></div></div>
     {{end}}
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
+  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div>
 </dialog>
 
 <dialog id="dlg-linux-options" class="user-dialog opt-dialog" closedby="closerequest" aria-labelledby="dlg-linux-opts-title">
@@ -251,7 +251,7 @@
     <div class="memtest-sb-strip memtest-sb-warn"><span class="dot dot-accent"></span><div><strong>Secure Boot (UEFI):</strong> {{t "собственный сертификат UEFI CA не настроен —"}} <span class="mono">bootx64.efi</span> {{t "отдаётся со штатной подписью Debian (Microsoft 3rd Party UEFI CA)."}} <a href="/certificates">{{t "Настроить в «Сертификаты»"}} →</a></div></div>
     {{end}}
   </fieldset>
-  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply>{{t "Применить"}}</button></div>
+  <div class="user-dialog-actions"><button type="button" class="btn btn-ghost" data-opt-dialog-cancel>{{t "Отмена"}}</button><button type="button" class="btn btn-primary" data-opt-dialog-apply disabled>{{t "Применить"}}</button></div>
 </dialog>
 
 <aside class="new-install-side"><fieldset class="step new-install-menu-fields"><legend>{{t "Название в меню"}}</legend><div class="new-install-field"><label for="i-title">{{t "Название"}}</label><input id="i-title" class="mono" name="title" value="{{if .Form}}{{.Form.Get "title"}}{{end}}" placeholder="Windows 11 x64" maxlength="80" data-ascii-field="title" aria-describedby="i-title-error"><p class="field-error" id="i-title-error" role="alert" hidden></p></div><div class="new-install-field"><label for="i-folder">{{t "Каталог"}}</label><input id="i-folder" class="mono" name="folder" value="{{if .Form}}{{.Form.Get "folder"}}{{end}}" placeholder="{{t "Главное меню"}}"{{if .MenuFolders}} list="menu-folders-list"{{end}} data-ascii-field="folder" aria-describedby="i-folder-error"><p class="field-error" id="i-folder-error" role="alert" hidden></p></div>{{if .MenuFolders}}<datalist id="menu-folders-list">{{range .MenuFolders}}<option value="{{.}}"></option>{{end}}</datalist>{{end}}</fieldset>

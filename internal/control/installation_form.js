@@ -919,7 +919,11 @@
   var pickerList = document.getElementById("wim-picker-list");
   var pickerCount = document.getElementById("wim-picker-count");
   var pickerApply = document.getElementById("wim-picker-apply");
-  var pickerState = { kind: "boot", filter: "all", selected: "0" };
+  var pickerState = { kind: "boot", filter: "all", selected: "0", initialSelected: "0" };
+
+  function syncPickerApplyButton() {
+    if (pickerApply) pickerApply.disabled = pickerState.selected === pickerState.initialSelected;
+  }
 
   function renderPickerDialog() {
     if (!pickerDialog || !pickerList) return;
@@ -972,6 +976,7 @@
         pickerState.selected = cfg.value;
         pickerList.querySelectorAll(".choice").forEach(function (c) { c.classList.remove("is-selected"); });
         label.classList.add("is-selected");
+        syncPickerApplyButton();
       });
       if (!cfg.disabled) {
         label.addEventListener("dblclick", function () {
@@ -1089,11 +1094,13 @@
     pickerState.kind = kind;
     pickerState.filter = "all";
     pickerState.selected = (kind === "boot" || kind === "custom_boot") ? (bootInput ? bootInput.value : "0") : (instInput ? instInput.value : "0");
+    pickerState.initialSelected = pickerState.selected;
     if (pickerSearch) pickerSearch.value = "";
     text("wim-picker-title", (kind === "boot" || kind === "custom_boot")
       ? (en ? "Select boot environment (boot.wim)" : "Выбор среды загрузки (boot.wim)")
       : (en ? "Select install image (install.wim / .esd)" : "Выбор образа установки (install.wim / .esd)"));
     renderPickerDialog();
+    syncPickerApplyButton();
     pickerDialog.showModal();
     if (pickerSearch) pickerSearch.focus();
   }
@@ -1120,11 +1127,9 @@
   }
 
   if (pickerDialog) {
+    pickerDialog._ombIsDirty = function () { return pickerState.selected !== pickerState.initialSelected; };
     pickerDialog.querySelectorAll("[data-wim-picker-close]").forEach(function (btn) {
       btn.addEventListener("click", function () { pickerDialog.close(); });
-    });
-    pickerDialog.addEventListener("click", function (e) {
-      if (e.target === pickerDialog) pickerDialog.close();
     });
     if (pickerSearch) pickerSearch.addEventListener("input", renderPickerDialog);
     if (pickerApply) pickerApply.addEventListener("click", applyPickerSelection);

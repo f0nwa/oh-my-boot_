@@ -830,3 +830,22 @@ func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) 
 		t.Fatalf("expected inspect button to use 'btn btn-sm iso-inspect-btn', not full-width borderless 'secondary'")
 	}
 }
+
+func TestEditInstallationHeaderShowsCurrentTitle(t *testing.T) {
+	s, store := newInstallServer(t)
+	store.installations = []Installation{
+		{ID: 100, BootProfileID: 51, Title: "Windows 11 Pro 24H2", Folder: "Windows"},
+	}
+
+	editBody := libraryGet(t, s, "/installations/100/edit")
+	want := `<h1>Редактировать загрузку <span class="muted">·</span> Windows 11 Pro 24H2</h1>`
+	if !strings.Contains(editBody, want) {
+		t.Fatalf("expected edit header %q in response", want)
+	}
+
+	newBody := libraryGet(t, s, "/installations/new")
+	wantNew := `<h1>Новая загрузка</h1>`
+	if !strings.Contains(newBody, wantNew) {
+		t.Fatalf("expected new header %q in response", wantNew)
+	}
+}

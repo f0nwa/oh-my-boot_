@@ -2404,11 +2404,6 @@ button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--
 .pill-bad{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad-line)}
 .machine-history-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:0 0 16px}
 .machine-history-bar .machine-history-tabs{border-bottom:0;margin:0}
-.machine-history-bar-single{padding-bottom:8px}
-.machine-history-bar-single h2{margin:0;display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
-.machine-history-actions{margin-left:auto;padding-bottom:6px;display:flex;align-items:center;gap:8px}
-.machine-history-bar-single .machine-history-actions{padding-bottom:0}
-.machine-history-actions .btn{margin:0}
 .machine-history-clear-dialog{width:min(500px,calc(100vw - 32px));padding:0;overflow:hidden}
 .mhc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 22px 14px;border-bottom:1px solid var(--line)}
 .mhc-head h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}

@@ -104,8 +104,10 @@ func TestMachinePageNetworkDriver(t *testing.T) {
 						t.Fatalf("machine_over_prefix missing override details")
 					}
 				}
-				editRE := regexp.MustCompile(`(?s)<form[^>]*action="/events/machines/10/edit"[^>]*>(.*?)</form>`)
-				if m := editRE.FindStringSubmatch(body); len(m) != 2 || strings.Contains(m[1], "network_driver") {
+				if !strings.Contains(body, `data-edit-url="/events/machines/10/edit"`) {
+					t.Fatal("ordinary inline edit URL missing")
+				}
+				if strings.Contains(body, `data-ie-field="network_driver"`) {
 					t.Fatal("ordinary edit contains driver")
 				}
 				book.user.Role = "observer"

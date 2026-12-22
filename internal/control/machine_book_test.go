@@ -2,7 +2,9 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -166,7 +168,7 @@ func TestMachinePageNamesAndEditsAMachine(t *testing.T) {
 	}}
 	s := &Server{Store: store}
 	page := libraryGet(t, s, "/events/machines/7")
-	for _, want := range []string{"Standard PC (Q35 &#43; ICH9, 2009)", "SN1", "Proxmox Server Solutions GmbH", `action="/events/machines/7/edit"`} {
+	for _, want := range []string{"Standard PC (Q35 &#43; ICH9, 2009)", "SN1", "Proxmox Server Solutions GmbH", `data-edit-url="/events/machines/7/edit"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q: %s", want, page)
 		}
@@ -178,8 +180,24 @@ func TestMachinePageNamesAndEditsAMachine(t *testing.T) {
 	if res.Code != http.StatusSeeOther || store.machines[mac].Name != "test-vm-17" || store.machines[mac].Model() != "Lab VM" {
 		t.Fatalf("edit: %d %+v", res.Code, store.machines[mac])
 	}
-	if page := libraryGet(t, s, "/events/machines/7"); !strings.Contains(page, "<h1>test-vm-17</h1>") {
+	if page := libraryGet(t, s, "/events/machines/7"); !strings.Contains(page, `>test-vm-17</h1>`) {
 		t.Fatalf("named page: %s", page)
+	}
+	// Inline AJAX edit returns JSON with updated effective and BIOS fields.
+	form := url.Values{"name": {"test-vm-18"}, "manufacturer": {"Proxmox"}, "product": {""}, "note": {"новая заметка"}}
+	req := accountRequest(http.MethodPost, "/events/machines/7/edit", form)
+	req.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("inline JSON edit: status=%d body=%s", w.Code, w.Body.String())
+	}
+	var payload machineEditJSONResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode JSON edit: %v", err)
+	}
+	if !payload.OK || payload.Name != "test-vm-18" || payload.Maker != "Proxmox" || payload.Manufacturer != "QEMU" || payload.Model != "Standard PC (Q35 + ICH9, 2009)" || payload.ProductOverride != "" || payload.Note != "новая заметка" {
+		t.Fatalf("unexpected JSON edit payload: %+v", payload)
 	}
 	if res := menuPost(t, s, "/events/machines/7/edit", url.Values{"name": {strings.Repeat("x", 81)}}); res.Code != http.StatusBadRequest {
 		t.Fatalf("long name: %d", res.Code)

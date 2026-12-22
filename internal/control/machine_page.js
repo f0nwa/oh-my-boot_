@@ -16,7 +16,6 @@
       });
     });
   }
-  setupDialog('[data-machine-edit-open]', 'machine-edit-dialog');
   setupDialog('[data-machine-mark-adapter-open]', 'machine-mark-adapter-dialog');
   setupDialog('[data-machine-delete-open]', 'machine-delete-dialog');
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
@@ -830,66 +829,387 @@
     }
   }
 
-  var editDlg = document.getElementById('machine-edit-dialog');
-  if (editDlg) {
-    var editForm = editDlg.querySelector('form');
-    var editSaveBtn = editDlg.querySelector('[data-machine-edit-save]') || editDlg.querySelector('button.btn-primary');
-    var nameInput = document.getElementById('m-name');
-    var makerInput = document.getElementById('m-maker');
-    var modelInput = document.getElementById('m-model');
-    var noteInput = document.getElementById('m-note');
+  var inlineCard = document.querySelector('[data-machine-inline-edit]');
+  if (inlineCard) {
+    var editUrl = inlineCard.getAttribute('data-edit-url') || '';
+    var csrfToken = inlineCard.getAttribute('data-csrf') || '';
+    var titleWrap = document.getElementById('machine-title-wrap');
+    var leadMeta = document.getElementById('machine-lead-meta');
+    var historyTrigger = document.querySelector('#machine-header-menu [data-entity-history-open]');
+    var pencilSVG = '<svg class="ie-pencil-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5a1.5 1.5 0 0 1 2.1 2.1L5.4 12.8 2 14l1.2-3.4z"/></svg>';
 
-    function getInitial() {
-      return {
-        name: nameInput ? nameInput.defaultValue : '',
-        maker: makerInput ? makerInput.defaultValue : '',
-        model: modelInput ? modelInput.defaultValue : '',
-        note: noteInput ? noteInput.defaultValue : ''
+    var ieState = {
+      name: inlineCard.getAttribute('data-name') || '',
+      osHostname: inlineCard.getAttribute('data-os-hostname') || '',
+      mac: inlineCard.getAttribute('data-mac') || '',
+      manufacturer: inlineCard.getAttribute('data-manufacturer') || '',
+      manufacturerOverride: inlineCard.getAttribute('data-manufacturer-override') || '',
+      product: inlineCard.getAttribute('data-product') || '',
+      productOverride: inlineCard.getAttribute('data-product-override') || '',
+      note: inlineCard.getAttribute('data-note') || '',
+      label: ''
+    };
+
+    var ieI18n = {
+      save: inlineCard.getAttribute('data-i18n-save') || 'Save',
+      saving: inlineCard.getAttribute('data-i18n-saving') || 'Saving…',
+      cancel: inlineCard.getAttribute('data-i18n-cancel') || 'Cancel',
+      saved: inlineCard.getAttribute('data-i18n-saved') || 'Saved',
+      manual: inlineCard.getAttribute('data-i18n-manual') || 'manual',
+      ownName: inlineCard.getAttribute('data-i18n-own-name') || 'own name',
+      setOwnName: inlineCard.getAttribute('data-i18n-set-own-name') || 'Set own name',
+      fromBios: inlineCard.getAttribute('data-i18n-from-bios') || 'from BIOS',
+      fromBiosColon: inlineCard.getAttribute('data-i18n-from-bios-colon') || 'from BIOS:',
+      resetBios: inlineCard.getAttribute('data-i18n-reset-bios') || 'Use BIOS value',
+      resetClear: inlineCard.getAttribute('data-i18n-reset-clear') || 'Clear',
+      resetShort: inlineCard.getAttribute('data-i18n-reset-short') || 'reset',
+      resetHost: inlineCard.getAttribute('data-i18n-reset-host') || 'Reset to hostname',
+      resetMac: inlineCard.getAttribute('data-i18n-reset-mac') || 'Reset to MAC',
+      editTitle: inlineCard.getAttribute('data-i18n-edit-title') || 'Click to edit',
+      namePlaceholder: inlineCard.getAttribute('data-i18n-name-placeholder') || '',
+      nameHintHost: inlineCard.getAttribute('data-i18n-name-hint-host') || '',
+      nameHintMac: inlineCard.getAttribute('data-i18n-name-hint-mac') || '',
+      makerEmpty: inlineCard.getAttribute('data-i18n-maker-empty') || '',
+      modelEmpty: inlineCard.getAttribute('data-i18n-model-empty') || '',
+      noteEmpty: inlineCard.getAttribute('data-i18n-note-empty') || '',
+      notePlaceholder: inlineCard.getAttribute('data-i18n-note-placeholder') || '',
+      noteHint: inlineCard.getAttribute('data-i18n-note-hint') || '',
+      asReported: inlineCard.getAttribute('data-i18n-as-reported') || '',
+      biosHintPrefix: inlineCard.getAttribute('data-i18n-bios-hint-prefix') || '',
+      biosHintEmpty: inlineCard.getAttribute('data-i18n-bios-hint-empty') || '',
+      biosNone: inlineCard.getAttribute('data-i18n-bios-none') || '',
+      saveError: inlineCard.getAttribute('data-i18n-save-error') || 'Could not save changes.'
+    };
+
+    var activeField = null;
+    var activeSnapshot = null;
+    var savingNow = false;
+    var savedTimers = {};
+
+    function escHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function flashSaved(field) {
+      if (savedTimers[field]) clearTimeout(savedTimers[field]);
+      var badge = document.querySelector('[data-ie-saved="' + field + '"]');
+      if (!badge) return;
+      badge.hidden = false;
+      savedTimers[field] = setTimeout(function() {
+        var b = document.querySelector('[data-ie-saved="' + field + '"]');
+        if (b) b.hidden = true;
+      }, 1800);
+    }
+
+    function renderHeadingView() {
+      if (!titleWrap) return;
+      var headingText = ieState.name || ieState.osHostname || ieState.mac;
+      var headingCls = (ieState.name ? '' : 'mono-title ') + 'ie-title-editable';
+      titleWrap.innerHTML =
+        '<h1 id="machine-heading" class="' + headingCls + '" tabindex="0" role="button" data-ie-open="name" title="' + escHtml(ieI18n.editTitle) + '">' + escHtml(headingText) + '</h1>' +
+        '<span class="chip chip-accent" data-ie-own-name-chip' + (ieState.name ? '' : ' hidden') + '>' + escHtml(ieI18n.ownName) + '</span>' +
+        '<button type="button" class="ie-title-hint" data-ie-open="name"' + (ieState.name ? ' hidden' : '') + '>' + escHtml(ieI18n.setOwnName) + '</button>' +
+        '<span class="ie-saved-pill" data-ie-saved="name" hidden>' + escHtml(ieI18n.saved) + '</span>';
+      if (historyTrigger) {
+        historyTrigger.setAttribute('data-eh-title', ieState.name || ieState.mac);
+      }
+    }
+
+    function renderLeadMeta(label) {
+      if (!leadMeta) return;
+      var parts = [];
+      if (ieState.name) {
+        parts.push('<span class="mono">' + escHtml(ieState.mac) + '</span>');
+        if (ieState.osHostname) parts.push('<span class="mono">' + escHtml(ieState.osHostname) + '</span>');
+        if (label) parts.push(escHtml(label));
+      } else if (ieState.osHostname) {
+        parts.push('<span class="mono">' + escHtml(ieState.mac) + '</span>');
+        if (label) parts.push(escHtml(label));
+      } else if (label) {
+        parts.push(escHtml(label));
+      }
+      leadMeta.innerHTML = parts.join(' · ');
+      leadMeta.hidden = parts.length === 0;
+    }
+
+    function renderFieldView(field) {
+      if (field === 'name') {
+        renderHeadingView();
+        return;
+      }
+      var dd = inlineCard.querySelector('[data-ie-field="' + field + '"]');
+      if (!dd) return;
+
+      if (field === 'manufacturer' || field === 'product') {
+        var isMaker = field === 'manufacturer';
+        var overrideVal = isMaker ? ieState.manufacturerOverride : ieState.productOverride;
+        var biosVal = isMaker ? ieState.manufacturer : ieState.product;
+        var effVal = overrideVal || biosVal;
+        var emptyLabel = isMaker ? ieI18n.makerEmpty : ieI18n.modelEmpty;
+        var badgeHtml = '';
+        if (overrideVal) {
+          badgeHtml = '<span class="chip chip-accent">' + escHtml(ieI18n.manual) + '</span>';
+          if (biosVal) badgeHtml += '<small class="muted">(' + escHtml(ieI18n.fromBiosColon) + ' ' + escHtml(biosVal) + ')</small>';
+        } else if (biosVal) {
+          badgeHtml = '<small class="muted">' + escHtml(ieI18n.fromBios) + '</small>';
+        }
+        var resetHtml = overrideVal
+          ? '<button type="button" class="ie-reset-link" data-ie-quick-reset="' + field + '">↺ ' + escHtml(biosVal ? ieI18n.fromBios : ieI18n.resetShort) + '</button>'
+          : '';
+        dd.innerHTML =
+          '<div class="ie-view is-editable' + (effVal ? '' : ' is-empty') + '" tabindex="0" role="button" data-ie-open="' + field + '" title="' + escHtml(ieI18n.editTitle) + '">' +
+            (effVal ? '<span>' + escHtml(effVal) + '</span>' : '<span class="ie-empty-text">' + escHtml(emptyLabel) + '</span>') +
+            badgeHtml +
+            '<span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span>' +
+            '<span class="ie-saved-pill" data-ie-saved="' + field + '" hidden>' + escHtml(ieI18n.saved) + '</span>' +
+          '</div>' + resetHtml;
+        return;
+      }
+
+      if (field === 'note') {
+        dd.innerHTML =
+          '<div class="ie-view is-editable' + (ieState.note ? '' : ' is-empty') + '" tabindex="0" role="button" data-ie-open="note" title="' + escHtml(ieI18n.editTitle) + '">' +
+            (ieState.note ? '<span class="pre">' + escHtml(ieState.note) + '</span>' : '<span class="ie-empty-text">' + escHtml(ieI18n.noteEmpty) + '</span>') +
+            '<span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span>' +
+            '<span class="ie-saved-pill" data-ie-saved="note" hidden>' + escHtml(ieI18n.saved) + '</span>' +
+          '</div>';
+      }
+    }
+
+    function cancelActive(restoreFocus) {
+      if (!activeField) return;
+      var prev = activeField;
+      activeField = null;
+      activeSnapshot = null;
+      renderFieldView(prev);
+      if (restoreFocus) {
+        var opener = prev === 'name'
+          ? (titleWrap ? titleWrap.querySelector('[data-ie-open="name"]') : null)
+          : inlineCard.querySelector('[data-ie-field="' + prev + '"] [data-ie-open="' + prev + '"]');
+        if (opener && typeof opener.focus === 'function') opener.focus();
+      }
+    }
+
+    function submitField(field, nextValue, errSlot, saveBtn) {
+      if (savingNow || !editUrl) return;
+      var trimmed = String(nextValue || '').trim();
+      var currentRaw = field === 'name' ? ieState.name
+        : field === 'manufacturer' ? ieState.manufacturerOverride
+        : field === 'product' ? ieState.productOverride
+        : ieState.note;
+      if (trimmed === currentRaw && activeField === field) {
+        cancelActive(true);
+        return;
+      }
+
+      var payload = {
+        name: ieState.name,
+        manufacturer: ieState.manufacturerOverride,
+        product: ieState.productOverride,
+        note: ieState.note
       };
-    }
-    var initial = getInitial();
+      payload[field] = trimmed;
 
-    function syncEditSave() {
-      if (!editSaveBtn) return;
-      var curName = (nameInput ? nameInput.value : '').trim();
-      var curMaker = (makerInput ? makerInput.value : '').trim();
-      var curModel = (modelInput ? modelInput.value : '').trim();
-      var curNote = (noteInput ? noteInput.value : '').trim();
+      savingNow = true;
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = ieI18n.saving;
+      }
+      if (errSlot) {
+        errSlot.hidden = true;
+        errSlot.textContent = '';
+      }
 
-      var initName = (initial.name || '').trim();
-      var initMaker = (initial.maker || '').trim();
-      var initModel = (initial.model || '').trim();
-      var initNote = (initial.note || '').trim();
+      var body = new URLSearchParams();
+      body.append('csrf', csrfToken);
+      body.append('name', payload.name);
+      body.append('manufacturer', payload.manufacturer);
+      body.append('product', payload.product);
+      body.append('note', payload.note);
 
-      var isDirty = curName !== initName ||
-                    curMaker !== initMaker ||
-                    curModel !== initModel ||
-                    curNote !== initNote;
-      editSaveBtn.disabled = !isDirty;
-    }
+      fetch(editUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'Accept': 'application/json',
+          'X-Requested-With': 'fetch'
+        },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() {
+          return { ok: false, error: ieI18n.saveError };
+        }).then(function(data) {
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || ieI18n.saveError);
+          }
+          return data;
+        });
+      }).then(function(data) {
+        ieState.name = data.name || '';
+        ieState.osHostname = data.os_hostname || ieState.osHostname;
+        ieState.manufacturer = data.manufacturer || '';
+        ieState.manufacturerOverride = data.manufacturer_override || '';
+        ieState.product = data.product || '';
+        ieState.productOverride = data.product_override || '';
+        ieState.note = data.note || '';
+        ieState.label = data.label || '';
 
-    if (editForm) {
-      editForm.addEventListener('input', syncEditSave);
-      editForm.addEventListener('change', syncEditSave);
-      editForm.addEventListener('submit', function(ev) {
-        syncEditSave();
-        if (editSaveBtn && editSaveBtn.disabled) {
-          ev.preventDefault();
+        activeField = null;
+        activeSnapshot = null;
+        renderFieldView(field);
+        if (field === 'name' || field === 'manufacturer' || field === 'product') {
+          renderLeadMeta(ieState.label);
         }
+        flashSaved(field);
+      }).catch(function(err) {
+        if (errSlot) {
+          errSlot.hidden = false;
+          errSlot.textContent = (err && err.message) ? err.message : ieI18n.saveError;
+        }
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = ieI18n.save;
+        }
+      }).finally(function() {
+        savingNow = false;
       });
     }
 
-    var editOpenBtn = document.querySelector('[data-machine-edit-open]');
-    if (editOpenBtn) {
-      editOpenBtn.addEventListener('click', function() {
-        if (editForm && typeof editForm.reset === 'function') {
-          editForm.reset();
+    function openFieldEditor(field) {
+      if (savingNow) return;
+      if (activeField && activeField !== field) {
+        cancelActive(false);
+      }
+      if (activeField === field) return;
+      activeField = field;
+
+      var container = field === 'name'
+        ? titleWrap
+        : inlineCard.querySelector('[data-ie-field="' + field + '"]');
+      if (!container) return;
+
+      var rawVal = '';
+      var maxLen = 120;
+      var placeholder = '';
+      var hintHtml = '';
+      var resetBtnHtml = '';
+      var isTextarea = false;
+      var isTitle = field === 'name';
+
+      if (field === 'name') {
+        rawVal = ieState.name;
+        maxLen = 80;
+        placeholder = ieI18n.namePlaceholder;
+        hintHtml = escHtml(ieState.osHostname ? ieI18n.nameHintHost : ieI18n.nameHintMac);
+        if (ieState.name) {
+          resetBtnHtml = '<button type="button" class="ie-reset-link" data-ie-reset="name">↺ ' + escHtml(ieState.osHostname ? ieI18n.resetHost : ieI18n.resetMac) + '</button>';
         }
-        syncEditSave();
-      });
+      } else if (field === 'manufacturer' || field === 'product') {
+        var biosVal = field === 'manufacturer' ? ieState.manufacturer : ieState.product;
+        rawVal = field === 'manufacturer' ? ieState.manufacturerOverride : ieState.productOverride;
+        maxLen = 120;
+        placeholder = biosVal || ieI18n.asReported;
+        hintHtml = biosVal
+          ? escHtml(ieI18n.biosHintPrefix) + ' <strong>' + escHtml(biosVal) + '</strong>. ' + escHtml(ieI18n.biosHintEmpty)
+          : escHtml(ieI18n.biosNone);
+        if (rawVal) {
+          resetBtnHtml = '<button type="button" class="ie-reset-link" data-ie-reset="' + field + '">↺ ' + escHtml(biosVal ? ieI18n.resetBios : ieI18n.resetClear) + '</button>';
+        }
+      } else if (field === 'note') {
+        rawVal = ieState.note;
+        maxLen = 500;
+        placeholder = ieI18n.notePlaceholder;
+        hintHtml = escHtml(ieI18n.noteHint);
+        isTextarea = true;
+      }
+
+      activeSnapshot = rawVal;
+      var inputHtml = isTextarea
+        ? '<textarea class="ie-textarea" data-ie-input maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">' + escHtml(rawVal) + '</textarea>'
+        : '<input type="text" class="ie-input' + (isTitle ? ' ie-input-title' : '') + '" data-ie-input value="' + escHtml(rawVal) + '" maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">';
+
+      container.innerHTML =
+        '<div class="ie-editor" data-ie-editor="' + field + '">' +
+          '<div class="ie-editor-row">' + inputHtml + '</div>' +
+          '<div class="ie-editor-row">' +
+            '<button type="button" class="btn btn-primary btn-sm" data-ie-save="' + field + '">' + escHtml(ieI18n.save) + '</button>' +
+            '<button type="button" class="btn btn-sm" data-ie-cancel>' + escHtml(ieI18n.cancel) + '</button>' +
+            resetBtnHtml +
+          '</div>' +
+          (hintHtml ? '<div class="ie-meta">' + hintHtml + '</div>' : '') +
+          '<div class="ie-error" data-ie-error hidden></div>' +
+        '</div>';
+
+      var inputEl = container.querySelector('[data-ie-input]');
+      var saveBtn = container.querySelector('[data-ie-save]');
+      var cancelBtn = container.querySelector('[data-ie-cancel]');
+      var resetBtn = container.querySelector('[data-ie-reset]');
+      var errSlot = container.querySelector('[data-ie-error]');
+
+      if (inputEl) {
+        inputEl.focus();
+        if (typeof inputEl.setSelectionRange === 'function') {
+          var len = inputEl.value.length;
+          inputEl.setSelectionRange(len, len);
+        }
+        inputEl.addEventListener('keydown', function(ev) {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            cancelActive(true);
+          } else if (ev.key === 'Enter' && (!isTextarea || ev.metaKey || ev.ctrlKey)) {
+            ev.preventDefault();
+            submitField(field, inputEl.value, errSlot, saveBtn);
+          }
+        });
+      }
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function() {
+          submitField(field, inputEl ? inputEl.value : '', errSlot, saveBtn);
+        });
+      }
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', function() {
+          cancelActive(true);
+        });
+      }
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function() {
+          submitField(field, '', errSlot, saveBtn);
+        });
+      }
     }
 
-    syncEditSave();
+    document.addEventListener('click', function(ev) {
+      var resetEl = ev.target.closest('[data-ie-quick-reset]');
+      if (resetEl && inlineCard.contains(resetEl)) {
+        ev.preventDefault();
+        var rField = resetEl.getAttribute('data-ie-quick-reset');
+        if (rField) submitField(rField, '', null, null);
+        return;
+      }
+      var openEl = ev.target.closest('[data-ie-open]');
+      if (openEl && (inlineCard.contains(openEl) || (titleWrap && titleWrap.contains(openEl)))) {
+        ev.preventDefault();
+        var oField = openEl.getAttribute('data-ie-open');
+        if (oField) openFieldEditor(oField);
+      }
+    });
+
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var openEl = ev.target && ev.target.closest ? ev.target.closest('[data-ie-open]') : null;
+      if (!openEl || openEl.tagName === 'BUTTON') return;
+      if (inlineCard.contains(openEl) || (titleWrap && titleWrap.contains(openEl))) {
+        ev.preventDefault();
+        var oField = openEl.getAttribute('data-ie-open');
+        if (oField) openFieldEditor(oField);
+      }
+    });
   }
   var mailDialog = document.getElementById('machine-mail-report-dialog');
   var mailForm = document.getElementById('machine-mail-report-form');

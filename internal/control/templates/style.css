@@ -744,8 +744,34 @@ button[disabled]{opacity:.45;cursor:default}
 .clear-keep-hint{font-size:11.5px;color:var(--muted);margin:8px 0 0}
 /* The «Машина» block of a machine's page */
 .machine-card{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin-bottom:20px;display:flex;flex-direction:column;gap:12px}
-.machine-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;margin:0}
-.machine-facts dt{color:var(--muted)}.machine-facts dd{margin:0;overflow-wrap:anywhere}.machine-facts .pre{white-space:pre-wrap}
+.machine-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;margin:0;align-items:start}
+.machine-facts dt{color:var(--muted);padding:3px 0}.machine-facts dd{margin:0;padding:3px 0;overflow-wrap:anywhere}.machine-facts .pre{white-space:pre-wrap}
+.page-head-main{min-width:0;flex:1}
+.ie-title-wrap{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ie-title-editable{display:inline-flex;align-items:center;gap:8px;padding:2px 8px 2px 6px;margin-left:-6px;border-radius:6px;border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s}
+.ie-title-editable:hover{background:var(--chip);border-color:var(--line)}
+.ie-title-editable:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.ie-title-hint{font:inherit;font-size:12px;font-weight:400;color:var(--muted);padding:2px 8px;border-radius:4px;border:1px dashed var(--line-strong);background:transparent;cursor:pointer}
+.ie-title-hint:hover{color:var(--text);border-color:var(--muted);background:var(--chip)}
+.machine-facts dd.ie-dd{padding:0}
+.ie-view{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:3px 8px 3px 6px;margin-left:-6px;border-radius:6px;border:1px solid transparent;max-width:100%;transition:background .12s,border-color .12s}
+.ie-view.is-editable{cursor:pointer}
+.ie-view.is-editable:hover{background:var(--chip);border-color:var(--line)}
+.ie-view.is-editable:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.ie-pencil{opacity:0;color:var(--muted);display:inline-flex;align-items:center;transition:opacity .12s;flex:none}
+.ie-view.is-editable:hover .ie-pencil,.ie-view.is-editable:focus-visible .ie-pencil,.ie-view.is-empty .ie-pencil{opacity:.85}
+.ie-empty-text{color:var(--faint)}
+.ie-editor{display:flex;flex-direction:column;gap:6px;max-width:540px;padding:2px 0}
+.ie-editor-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ie-input,.ie-textarea{width:100%;max-width:380px;min-height:32px;padding:5px 9px;border-radius:6px;border:1px solid var(--focus);background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+.ie-input:focus,.ie-textarea:focus{outline:2px solid var(--focus);outline-offset:1px}
+.ie-input-title{font-size:17px;font-weight:600;max-width:340px;min-height:36px}
+.ie-textarea{max-width:520px;min-height:68px;resize:vertical;line-height:1.45}
+.ie-meta{font-size:12px;color:var(--muted)}
+.ie-error{font-size:12px;color:var(--bad)}
+.ie-reset-link{border:0;background:transparent;color:var(--accent-ink);font:inherit;font-size:12px;padding:1px 6px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.ie-reset-link:hover{background:var(--draft-bg)}
+.ie-saved-pill{font-size:11.5px;color:var(--ok);background:var(--ok-bg);border:1px solid var(--ok-line);padding:1px 7px;border-radius:4px;white-space:nowrap}
 .machine-hw-section{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .machine-hw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .machine-hw-title{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}

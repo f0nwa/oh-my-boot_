@@ -176,29 +176,35 @@ func TestMachinePageHasNoDetails(t *testing.T) {
 		t.Fatalf("machine page must not contain <summary>: %s", body)
 	}
 	for _, want := range []string{
-		`id="machine-edit-dialog"`,
+		`data-machine-inline-edit`,
 		`id="machine-delete-dialog"`,
-		"data-machine-edit-open",
+		`data-ie-open="name"`,
+		`data-ie-open="manufacturer"`,
+		`data-ie-open="product"`,
+		`data-ie-open="note"`,
+		`data-ie-quick-reset="manufacturer"`,
+		`data-ie-quick-reset="product"`,
 		"data-machine-delete-open",
-		"data-machine-edit-save",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("machine page lacks %q: %s", want, body)
 		}
 	}
-	if !strings.Contains(body, `<button class="btn btn-primary" data-machine-edit-save disabled>`) {
-		t.Fatalf("machine page must render disabled save button initially in machine-edit-dialog")
+	for _, forbidden := range []string{`id="machine-edit-dialog"`, "data-machine-edit-open"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("machine page must not contain %q", forbidden)
+		}
 	}
 }
 
-func TestMachinePageDialogScriptHandlesDirtySave(t *testing.T) {
+func TestMachinePageInlineEditScript(t *testing.T) {
 	s := &Server{}
 	js := libraryGet(t, s, "/assets/machine-page.js")
 	for _, want := range []string{
-		"data-machine-edit-save",
-		"syncEditSave",
-		"isDirty",
-		"data-machine-edit-open",
+		"data-machine-inline-edit",
+		"openFieldEditor",
+		"submitField",
+		"data-ie-quick-reset",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("/assets/machine-page.js missing %q", want)
@@ -615,7 +621,8 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 
 	body := libraryGet(t, s, "/events/machines/15?tab=reports")
 	for _, want := range []string{
-		`<h1 class="mono-title">ubuntu-lab-02</h1>`,
+		`id="machine-heading" class="mono-title ie-title-editable"`,
+		`>ubuntu-lab-02</h1>`,
 		`Имя хоста (ОС)`,
 		`S/N VM-LAB-002`,
 		`Первый запуск Ubuntu подтверждён.`,
@@ -1176,7 +1183,7 @@ func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
 		return d
 	}
 
-	// Admin (normal): sandwich trigger + Logs & Management categories + Delete
+	// Admin (normal): sandwich trigger + Logs & Management categories + Delete (no edit-dialog item)
 	adminBody := renderPage("machine", makeData(langRU, "admin", false))
 	for _, want := range []string{
 		`popovertarget="machine-header-menu"`,
@@ -1186,13 +1193,15 @@ func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
 		`data-entity-history-open`,
 		`href="/events?tab=requests&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
 		`href="/events?tab=dhcp&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
-		`data-machine-edit-open`,
 		`data-machine-dhcp-ignore-open`,
 		`data-machine-delete-open`,
 	} {
 		if !strings.Contains(adminBody, want) {
 			t.Fatalf("admin machine header menu missing %q", want)
 		}
+	}
+	if strings.Contains(adminBody, `data-machine-edit-open`) {
+		t.Fatalf("admin machine header menu must not contain removed edit dialog trigger")
 	}
 
 	// Admin (DHCP ignored): shows Allow in DHCP form inside menu
@@ -1201,27 +1210,27 @@ func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
 		t.Fatalf("ignored admin machine header menu must render allow-in-DHCP item")
 	}
 
-	// Operator: Logs + Management (edit only), no DHCP ignore, no Delete
+	// Operator without local-boot: Logs only (inline editing lives on the card), no DHCP ignore, no Delete
 	opBody := renderPage("machine", makeData(langRU, "operator", false))
-	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`} {
+	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `data-machine-inline-edit`} {
 		if !strings.Contains(opBody, want) {
-			t.Fatalf("operator machine header menu missing %q", want)
+			t.Fatalf("operator machine page missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{`data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
 		if strings.Contains(opBody, forbidden) {
 			t.Fatalf("operator machine header menu must not contain %q", forbidden)
 		}
 	}
 
-	// Observer: only Logs, no Management category, no Delete
+	// Observer: only Logs, no Management category, no inline edit, no Delete
 	obsBody := renderPage("machine", makeData(langRU, "observer", false))
 	if !strings.Contains(obsBody, `<div class="row-menu-title">Журналы</div>`) {
 		t.Fatalf("observer machine header menu missing Logs category")
 	}
-	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-inline-edit`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
 		if strings.Contains(obsBody, forbidden) {
-			t.Fatalf("observer machine header menu must not contain %q", forbidden)
+			t.Fatalf("observer machine page must not contain %q", forbidden)
 		}
 	}
 

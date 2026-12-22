@@ -1417,29 +1417,91 @@ func parseMachineEdit(r *http.Request) (MachineEdit, bool) {
 	return edit, valid[0] && valid[1] && valid[2] && valid[3]
 }
 
+type machineEditJSONResponse struct {
+	OK                   bool   `json:"ok"`
+	Error                string `json:"error,omitempty"`
+	Name                 string `json:"name"`
+	OSHostname           string `json:"os_hostname"`
+	MAC                  string `json:"mac"`
+	Manufacturer         string `json:"manufacturer"`
+	ManufacturerOverride string `json:"manufacturer_override"`
+	Product              string `json:"product"`
+	ProductOverride      string `json:"product_override"`
+	Maker                string `json:"maker"`
+	Model                string `json:"model"`
+	Label                string `json:"label"`
+	Note                 string `json:"note"`
+}
+
+func writeMachineEditJSON(w http.ResponseWriter, status int, payload machineEditJSONResponse) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
 // machineEdit stores a machine's name, note and maker or model override.
 func (s *Server) machineEdit(w http.ResponseWriter, r *http.Request) {
+	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("X-Requested-With") == "fetch"
+	lang := normalizeLanguage(requestInfo(r).User.Language)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
 	if err != nil || id <= 0 || !ok {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusBadRequest, machineEditJSONResponse{Error: translate(lang, "Неверный идентификатор машины")})
+			return
+		}
 		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
 	machine, _, found := s.findMachineByID(r.Context(), id)
 	if !found {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusNotFound, machineEditJSONResponse{Error: translate(lang, "Машина не найдена")})
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
 	edit, valid := parseMachineEdit(r)
 	if !valid {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusBadRequest, machineEditJSONResponse{Error: translate(lang, "Слишком длинный текст или недопустимые символы")})
+			return
+		}
 		http.Error(w, "Слишком длинный текст или недопустимые символы", http.StatusBadRequest)
 		return
 	}
 	if err := book.EditMachine(r.Context(), id, edit); err != nil {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusServiceUnavailable, machineEditJSONResponse{Error: translate(lang, "Не удалось сохранить машину")})
+			return
+		}
 		http.Error(w, "Не удалось сохранить машину", http.StatusServiceUnavailable)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", machine.MAC)
+	if wantJSON {
+		updated := machine
+		updated.Name = edit.Name
+		updated.ManufacturerOverride = edit.Manufacturer
+		updated.ProductOverride = edit.Product
+		updated.Note = edit.Note
+		writeMachineEditJSON(w, http.StatusOK, machineEditJSONResponse{
+			OK:                   true,
+			Name:                 updated.Name,
+			OSHostname:           updated.OSHostname,
+			MAC:                  updated.MAC,
+			Manufacturer:         updated.Manufacturer,
+			ManufacturerOverride: updated.ManufacturerOverride,
+			Product:              updated.Product,
+			ProductOverride:      updated.ProductOverride,
+			Maker:                updated.Maker(),
+			Model:                updated.Model(),
+			Label:                translate(lang, machineLabel(&updated, updated.MAC)),
+			Note:                 updated.Note,
+		})
+		return
+	}
 	msg := fmt.Sprintf("Машина %s сохранена", machine.MAC)
 	if edit.Name != "" {
 		msg = fmt.Sprintf("Машина «%s» (%s) сохранена", edit.Name, machine.MAC)

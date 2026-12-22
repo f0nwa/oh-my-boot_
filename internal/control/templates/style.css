@@ -2409,15 +2409,31 @@ button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--
 .machine-history-actions{margin-left:auto;padding-bottom:6px;display:flex;align-items:center;gap:8px}
 .machine-history-bar-single .machine-history-actions{padding-bottom:0}
 .machine-history-actions .btn{margin:0}
-.machine-history-clear-dialog{width:min(520px,calc(100vw - 32px))}
-.machine-clear-options{display:flex;flex-direction:column;gap:8px;margin:10px 0 14px}
-.user-dialog label.machine-clear-option{margin:0}
-.user-dialog label.machine-clear-option:not(.is-disabled):has(input:checked){border-color:var(--line-strong);box-shadow:inset 2px 0 0 var(--accent)}
-.machine-clear-option.is-disabled{opacity:.55;cursor:default}
-.machine-clear-option .machine-clear-option-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
-.machine-clear-option .machine-clear-option-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-weight:500;color:var(--text)}
-.machine-clear-option .machine-clear-option-title .tab-count{display:inline-flex;align-items:center;justify-content:center;width:auto;font-size:11px;font-weight:500;color:var(--muted)}
-.machine-clear-option .machine-clear-option-desc{display:block;font-size:12px;font-weight:400;color:var(--muted);line-height:1.45}
+.machine-history-clear-dialog{width:min(500px,calc(100vw - 32px));padding:0;overflow:hidden}
+.mhc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 22px 14px;border-bottom:1px solid var(--line)}
+.mhc-head h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.mhc-sub{margin:3px 0 0;font-size:12px;color:var(--muted)}
+.mhc-body{padding:16px 22px;display:flex;flex-direction:column;gap:14px}
+.mhc-sec-label{margin:0 0 6px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.mhc-list{border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden}
+.user-dialog label.mhc-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:start;gap:10px;padding:11px 14px;margin:0;font-weight:400;cursor:pointer;position:relative;transition:background .12s}
+.user-dialog label.mhc-row+.mhc-row{border-top:1px solid var(--line)}
+.user-dialog label.mhc-row:not(.is-disabled):hover{background:var(--panel)}
+.user-dialog label.mhc-row:not(.is-disabled):has(input:checked){background:var(--panel);box-shadow:inset 2px 0 0 var(--accent)}
+.user-dialog label.mhc-row:not(.is-disabled):has(input:checked) .tab-count{border-color:var(--draft-line);background:var(--draft-bg);color:var(--accent-ink)}
+.user-dialog label.mhc-row.is-disabled{opacity:.48;cursor:default}
+.user-dialog label.mhc-row input[type=checkbox]{width:15px;height:15px;min-height:0;margin:2px 0 0;padding:0;flex:none;accent-color:var(--accent);cursor:pointer}
+.user-dialog label.mhc-row.is-disabled input[type=checkbox]{cursor:default}
+.mhc-row-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mhc-row-title{font-size:13px;font-weight:500;color:var(--text);line-height:1.35}
+.mhc-row-desc{font-size:12px;font-weight:400;color:var(--muted);line-height:1.4}
+.mhc-row-right{display:flex;align-items:center;padding-top:1px;font-size:11.5px}
+.mhc-danger{margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.mhc-danger-head{margin:0;display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--bad-text)}
+.user-dialog .mhc-danger label{margin:0;gap:5px;font-size:12px;font-weight:500;color:var(--text-2)}
+.user-dialog .mhc-danger input{min-height:34px;margin:0;max-width:none}
+.mhc-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:14px 22px;border-top:1px solid var(--line);background:var(--bg)}
+.mhc-foot .btn{margin:0}
 .machine-history-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:0 0 16px}
 .machine-history-tab{display:inline-flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text-2);padding:10px 12px;margin:0 0 -1px;min-height:0;cursor:pointer;font-size:13px;font-weight:400}
 .machine-history-tab:hover{color:var(--text);background:transparent}

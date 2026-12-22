@@ -622,7 +622,7 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 	body := libraryGet(t, s, "/events/machines/15?tab=reports")
 	for _, want := range []string{
 		`id="machine-heading" class="mono-title ie-title-editable"`,
-		`>ubuntu-lab-02</h1>`,
+		`><span>ubuntu-lab-02</span>`,
 		`Имя хоста (ОС)`,
 		`S/N VM-LAB-002`,
 		`Первый запуск Ubuntu подтверждён.`,

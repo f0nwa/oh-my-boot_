@@ -180,7 +180,7 @@ func TestMachinePageNamesAndEditsAMachine(t *testing.T) {
 	if res.Code != http.StatusSeeOther || store.machines[mac].Name != "test-vm-17" || store.machines[mac].Model() != "Lab VM" {
 		t.Fatalf("edit: %d %+v", res.Code, store.machines[mac])
 	}
-	if page := libraryGet(t, s, "/events/machines/7"); !strings.Contains(page, `>test-vm-17</h1>`) {
+	if page := libraryGet(t, s, "/events/machines/7"); !strings.Contains(page, `><span>test-vm-17</span>`) {
 		t.Fatalf("named page: %s", page)
 	}
 	// Inline AJAX edit returns JSON with updated effective and BIOS fields.

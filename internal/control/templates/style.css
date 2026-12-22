@@ -751,8 +751,8 @@ button[disabled]{opacity:.45;cursor:default}
 .ie-title-editable{display:inline-flex;align-items:center;gap:8px;padding:2px 8px 2px 6px;margin-left:-6px;border-radius:6px;border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s}
 .ie-title-editable:hover{background:var(--chip);border-color:var(--line)}
 .ie-title-editable:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-.ie-title-hint{font:inherit;font-size:12px;font-weight:400;color:var(--muted);padding:2px 8px;border-radius:4px;border:1px dashed var(--line-strong);background:transparent;cursor:pointer}
-.ie-title-hint:hover{color:var(--text);border-color:var(--muted);background:var(--chip)}
+.ie-title-editable .ie-pencil{opacity:.42}
+.ie-title-editable:hover .ie-pencil,.ie-title-editable:focus-visible .ie-pencil{opacity:.9}
 .machine-facts dd.ie-dd{padding:0}
 .ie-view{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:3px 8px 3px 6px;margin-left:-6px;border-radius:6px;border:1px solid transparent;max-width:100%;transition:background .12s,border-color .12s}
 .ie-view.is-editable{cursor:pointer}

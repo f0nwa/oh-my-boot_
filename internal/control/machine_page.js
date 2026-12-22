@@ -910,9 +910,8 @@
       var headingText = ieState.name || ieState.osHostname || ieState.mac;
       var headingCls = (ieState.name ? '' : 'mono-title ') + 'ie-title-editable';
       titleWrap.innerHTML =
-        '<h1 id="machine-heading" class="' + headingCls + '" tabindex="0" role="button" data-ie-open="name" title="' + escHtml(ieI18n.editTitle) + '">' + escHtml(headingText) + '</h1>' +
+        '<h1 id="machine-heading" class="' + headingCls + '" tabindex="0" role="button" data-ie-open="name" title="' + escHtml(ieI18n.editTitle) + '"><span>' + escHtml(headingText) + '</span><span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span></h1>' +
         '<span class="chip chip-accent" data-ie-own-name-chip' + (ieState.name ? '' : ' hidden') + '>' + escHtml(ieI18n.ownName) + '</span>' +
-        '<button type="button" class="ie-title-hint" data-ie-open="name"' + (ieState.name ? ' hidden' : '') + '>' + escHtml(ieI18n.setOwnName) + '</button>' +
         '<span class="ie-saved-pill" data-ie-saved="name" hidden>' + escHtml(ieI18n.saved) + '</span>';
       if (historyTrigger) {
         historyTrigger.setAttribute('data-eh-title', ieState.name || ieState.mac);

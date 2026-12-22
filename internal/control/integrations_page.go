@@ -35,11 +35,12 @@ type KeycloakIntegrationView struct {
 	LastTestDetail   string
 }
 
-// IntegrationsView holds auth providers and mail connector for /integrations.
+// IntegrationsView holds auth providers, mail connector, and device API connector for /integrations.
 type IntegrationsView struct {
-	LDAP     LDAPIntegrationView
-	Keycloak KeycloakIntegrationView
-	Mail     MailIntegrationView
+	LDAP      LDAPIntegrationView
+	Keycloak  KeycloakIntegrationView
+	Mail      MailIntegrationView
+	DeviceAPI DeviceAPIIntegrationView
 }
 
 func (s *Server) buildIntegrationsView(ctx context.Context, lang ...string) IntegrationsView {
@@ -49,6 +50,7 @@ func (s *Server) buildIntegrationsView(ctx context.Context, lang ...string) Inte
 	}
 	var v IntegrationsView
 	v.Mail = s.buildMailIntegrationView(ctx, l)
+	v.DeviceAPI = s.buildDeviceAPIIntegrationView(ctx, l)
 	es := s.externalAuthStore()
 	if es == nil {
 		return v

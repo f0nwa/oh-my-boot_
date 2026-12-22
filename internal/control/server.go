@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"omb/internal/agent"
+	"omb/internal/apiconnector"
 	"omb/internal/boot"
 	"omb/internal/drivers"
 	"omb/internal/images"
@@ -226,6 +227,8 @@ type Server struct {
 	SecretsKeyPath    string
 	ExternalChecker   ExternalAuthChecker
 	MailSendFunc      func(context.Context, mailclient.Config, mailclient.Message) (mailclient.SendResult, error)
+	DeviceAPISendFunc func(context.Context, apiconnector.ClientConfig, string, string, []byte, time.Time) (apiconnector.SendResult, error)
+	deviceAPIWorker   *DeviceSyncWorker
 	secretsMu         sync.Mutex
 	extAuthCache      externalAuthCache
 	ListenAddr        string
@@ -286,6 +289,20 @@ func (s *Server) releaseInfo() ReleaseInfo {
 		s.releaseCached = LoadReleaseInfo(s.ReleaseInfoPath)
 	})
 	return s.releaseCached
+}
+
+func (s *Server) SetDeviceAPIWorker(w *DeviceSyncWorker) {
+	if s == nil {
+		return
+	}
+	s.deviceAPIWorker = w
+}
+
+func (s *Server) WakeDeviceAPIWorker() {
+	if s == nil || s.deviceAPIWorker == nil {
+		return
+	}
+	s.deviceAPIWorker.Wake()
 }
 
 type ctxKey struct{}
@@ -402,6 +419,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events/machines/{id}", s.protect("view", s.machinePage))
 	mux.HandleFunc("GET /events/machines/{id}/install-report.json", s.protect("view", s.machineInstallReportJSON))
 	mux.HandleFunc("POST /events/machines/{id}/mail-report", s.protect("images", s.machineMailReport))
+	mux.HandleFunc("POST /events/machines/{id}/send-api", s.protect("images", s.machineSendDeviceAPI))
 	mux.HandleFunc("GET /events/machines/{id}/install-reports/{report_id}", s.protect("view", s.machineInstallReportByID))
 	mux.HandleFunc("POST /events/machines/{id}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{id}/mark-adapter", s.protect("images", withPageErrors(s.machinePage, s.machineMarkSharedAdapter)))
@@ -478,6 +496,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /integrations/mail/test", s.protect("admin", s.integrationMailTest))
 	mux.HandleFunc("POST /integrations/mail/toggle", s.protect("admin", s.integrationMailToggle))
 	mux.HandleFunc("GET /integrations/mail/deliveries", s.protect("admin", s.integrationMailDeliveries))
+	mux.HandleFunc("POST /integrations/device-api/save", s.protect("admin", s.integrationDeviceAPISave))
+	mux.HandleFunc("POST /integrations/device-api/test", s.protect("admin", s.integrationDeviceAPITest))
+	mux.HandleFunc("POST /integrations/device-api/toggle", s.protect("admin", s.integrationDeviceAPIToggle))
+	mux.HandleFunc("POST /integrations/device-api/sync-all", s.protect("admin", s.integrationDeviceAPISyncAll))
+	mux.HandleFunc("POST /integrations/device-api/outbox/{id}/retry", s.protect("admin", s.integrationDeviceAPIRetry))
+	mux.HandleFunc("GET /integrations/device-api/deliveries", s.protect("admin", s.integrationDeviceAPIDeliveries))
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))

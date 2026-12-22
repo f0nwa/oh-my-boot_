@@ -326,6 +326,7 @@ type pageData struct {
 	MailReportAvailable      bool
 	MailReportDefaultTo      string
 	MailReportModeLabel      string
+	DeviceAPIEnabled         bool
 	MachineInstallReports    []boot.InstallReportSummary
 	MachineOSDrivers         *machineOSDriversSummary
 	MachineOSDriverPackLinks map[string]machineOSDriverPackLink

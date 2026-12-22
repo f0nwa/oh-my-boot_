@@ -1338,6 +1338,61 @@
     });
   }
 
+  var apiSendBtn = document.getElementById('machine-api-send-btn');
+  var apiSendStatus = document.getElementById('machine-api-send-status');
+  if (apiSendBtn) {
+    apiSendBtn.addEventListener('click', function() {
+      if (apiSendBtn.disabled) return;
+      var url = apiSendBtn.getAttribute('data-url') || '';
+      if (!url) return;
+      var csrf = apiSendBtn.getAttribute('data-csrf') || '';
+      var origLabel = apiSendBtn.textContent;
+      var sendingLabel = apiSendBtn.getAttribute('data-i18n-sending') || origLabel;
+      var sentLabel = apiSendBtn.getAttribute('data-i18n-sent') || 'Sent to API';
+      var queuedLabel = apiSendBtn.getAttribute('data-i18n-queued') || 'Queued for retry';
+      var errLabel = apiSendBtn.getAttribute('data-i18n-error') || 'Send error';
+      var panel = document.getElementById('machine-install-report-panel');
+      var reportId = panel ? (panel.getAttribute('data-current-report-id') || '') : '';
+      var body = new URLSearchParams();
+      if (reportId) body.append('report_id', reportId);
+
+      apiSendBtn.disabled = true;
+      apiSendBtn.textContent = sendingLabel;
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': csrf
+        },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() { return { ok: false, detail: 'HTTP ' + resp.status }; });
+      }).then(function(data) {
+        if (!apiSendStatus) return;
+        apiSendStatus.hidden = false;
+        if (data && data.ok) {
+          apiSendStatus.className = 'chip chip-ok';
+          apiSendStatus.textContent = data.detail ? (sentLabel + ' (' + data.detail + ')') : sentLabel;
+        } else if (data && data.queued) {
+          apiSendStatus.className = 'chip chip-accent';
+          apiSendStatus.textContent = data.detail ? (queuedLabel + ': ' + data.detail) : queuedLabel;
+        } else {
+          apiSendStatus.className = 'chip chip-bad';
+          apiSendStatus.textContent = (data && (data.detail || data.error)) || errLabel;
+        }
+      }).catch(function(err) {
+        if (!apiSendStatus) return;
+        apiSendStatus.hidden = false;
+        apiSendStatus.className = 'chip chip-bad';
+        apiSendStatus.textContent = String(err);
+      }).finally(function() {
+        apiSendBtn.disabled = false;
+        apiSendBtn.textContent = origLabel;
+      });
+    });
+  }
+
   var retry = document.querySelector('[data-events-retry]');
   if (retry) {
     retry.addEventListener('click', function() {

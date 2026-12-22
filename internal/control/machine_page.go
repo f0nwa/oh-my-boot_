@@ -1078,6 +1078,7 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 			data.MailReportModeLabel = "EWS"
 		}
 	}
+	data.DeviceAPIEnabled = s.deviceAPIEnabled(r.Context())
 	var osDriverPacks []OSDriverPack
 	if ds := s.osDriverStore(); ds != nil {
 		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {

@@ -4610,4 +4610,6 @@ var englishMessages = map[string]string{
 	"Действия с машиной":                                    "Machine actions",
 	"Журналы":                                               "Logs",
 	"Управление":                                            "Management",
+	"Вернуть меню PXE":                                      "Return PXE menu",
+	"Снять пометку загрузки с диска":                        "Clear local disk boot mark",
 }

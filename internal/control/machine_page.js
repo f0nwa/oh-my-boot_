@@ -1214,6 +1214,46 @@
       }
     });
   }
+  var drvView = document.getElementById('machine-driver-view');
+  var drvForm = document.getElementById('machine-driver-form');
+  if (drvView && drvForm) {
+    var drvSelect = document.getElementById('m-network-driver');
+    var drvCancel = drvForm.querySelector('[data-driver-edit-cancel]');
+    function openDrvEditor() {
+      drvView.hidden = true;
+      drvForm.hidden = false;
+      if (drvSelect && typeof drvSelect.focus === 'function') drvSelect.focus();
+    }
+    function closeDrvEditor(restoreFocus) {
+      if (typeof drvForm.reset === 'function') drvForm.reset();
+      drvForm.hidden = true;
+      drvView.hidden = false;
+      if (restoreFocus && typeof drvView.focus === 'function') drvView.focus();
+    }
+    drvView.addEventListener('click', function(ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('a')) return;
+      ev.preventDefault();
+      openDrvEditor();
+    });
+    drvView.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openDrvEditor();
+      }
+    });
+    if (drvCancel) {
+      drvCancel.addEventListener('click', function() {
+        closeDrvEditor(true);
+      });
+    }
+    drvForm.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeDrvEditor(true);
+      }
+    });
+  }
+
   var mailDialog = document.getElementById('machine-mail-report-dialog');
   var mailForm = document.getElementById('machine-mail-report-form');
   var mailOpenBtn = document.querySelector('[data-machine-mail-open]');

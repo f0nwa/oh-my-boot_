@@ -1210,14 +1210,14 @@ func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
 		t.Fatalf("ignored admin machine header menu must render allow-in-DHCP item")
 	}
 
-	// Operator without local-boot: Logs only (inline editing lives on the card), no DHCP ignore, no Delete
+	// Operator without local-boot: Logs + Management (mark shared adapter) + inline edit, no DHCP ignore, no Delete
 	opBody := renderPage("machine", makeData(langRU, "operator", false))
-	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `data-machine-inline-edit`} {
+	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `<div class="row-menu-title">Управление</div>`, `data-machine-mark-adapter-open`, `data-machine-inline-edit`, `data-driver-edit-open`} {
 		if !strings.Contains(opBody, want) {
 			t.Fatalf("operator machine page missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+	for _, forbidden := range []string{`data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
 		if strings.Contains(opBody, forbidden) {
 			t.Fatalf("operator machine header menu must not contain %q", forbidden)
 		}
@@ -1228,7 +1228,7 @@ func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
 	if !strings.Contains(obsBody, `<div class="row-menu-title">Журналы</div>`) {
 		t.Fatalf("observer machine header menu missing Logs category")
 	}
-	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-inline-edit`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-inline-edit`, `data-driver-edit-open`, `data-machine-mark-adapter-open`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
 		if strings.Contains(obsBody, forbidden) {
 			t.Fatalf("observer machine page must not contain %q", forbidden)
 		}

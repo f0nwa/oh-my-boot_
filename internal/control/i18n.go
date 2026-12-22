@@ -1492,6 +1492,7 @@ var englishMessages = map[string]string{
 	"Задать своё имя":         "Set own name",
 	"Нажмите, чтобы задать или изменить своё имя": "Click to set or change own name",
 	"Нажмите, чтобы изменить": "Click to edit",
+	"Нажмите, чтобы изменить сетевой драйвер": "Click to change network driver",
 	"Сохранено":               "Saved",
 	"Сохранение…":             "Saving…",
 	"Как по BIOS":             "Use BIOS value",

@@ -173,14 +173,17 @@
       btn.classList.toggle('is-on', validMax && Number(btn.getAttribute('data-policy-preset')) === maxVal);
     });
     policyDialog.querySelectorAll('input[name="totp_policy"]').forEach(function (radio) {
-      var card = radio.closest ? radio.closest('.radio-card') : null;
+      var card = radio.closest ? radio.closest('.radio-card, .policy-radio-row') : null;
       if (card) card.classList.toggle('is-selected', radio.checked);
     });
     if (policyWarnInput) {
       policyWarnInput.readOnly = disabled;
       policyWarnInput.disabled = false;
     }
-    if (policyWarnWrap && policyWarnWrap.style) policyWarnWrap.style.opacity = disabled ? '0.45' : '1';
+    if (policyWarnWrap) {
+      if (policyWarnWrap.classList) policyWarnWrap.classList.toggle('is-dim', disabled);
+      if (policyWarnWrap.style) policyWarnWrap.style.opacity = disabled ? '0.45' : '1';
+    }
     if (policySubmitBtn) {
       var validWarn = disabled || (!isNaN(warnVal) && warnVal >= 0 && warnVal <= 90);
       var dirty = validMax && validWarn && (maxVal !== policyInitial.max || (!disabled && warnVal !== policyInitial.warn) || totpVal !== policyInitial.totp);

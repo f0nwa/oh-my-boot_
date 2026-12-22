@@ -1546,8 +1546,39 @@ button.user-fs-chip-btn:hover{filter:brightness(1.08);border-color:var(--line-st
 .setup-2fa-card{max-width:520px}
 .user-2fa-status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .user-2fa-status .dot{margin-right:0}
-.policy-section{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
-.policy-section:last-of-type{border-bottom:0;padding-bottom:0}
+.policy-section{display:flex;flex-direction:column;gap:10px}
+.user-dialog.policy-dialog{width:min(520px,calc(100vw - 32px));padding:0;overflow:hidden}
+.policy-dialog form{gap:0}
+.policy-dialog label{margin:0}
+.policy-dialog-head{align-items:flex-start;padding:18px 20px 14px;margin:0;border-bottom:1px solid var(--line)}
+.policy-dialog-head h2{margin:0;font-size:16px}
+.policy-dialog-head .hint{margin:4px 0 0;line-height:1.4}
+.policy-dialog-body{padding:18px 20px;display:flex;flex-direction:column;gap:16px}
+.policy-dialog .policy-field-title{font-size:12.5px;font-weight:600;color:var(--text);margin:0}
+.policy-seg{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);overflow:hidden}
+.policy-seg-btn{border:0;border-left:1px solid var(--line-strong);border-radius:0;background:transparent;color:var(--text-2);min-height:30px;padding:0 6px;margin:0;font-size:12px;font-weight:400;white-space:nowrap;cursor:pointer}
+.policy-seg-btn:first-child{border-left:0}
+.policy-seg-btn:hover{color:var(--text);background:var(--panel)}
+.policy-seg-btn.is-on{background:var(--chip);color:var(--text);font-weight:600}
+.policy-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.policy-dialog label.policy-field{display:flex;flex-direction:column;gap:5px;margin:0;font-size:12px;font-weight:500;color:var(--text-2)}
+.policy-dialog label.policy-field.is-dim{opacity:.45}
+.policy-field-lbl{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.policy-field-range{font-size:11px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+.policy-dialog label.policy-field input[type="number"]{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.policy-hint{margin:-2px 0 0;font-size:11.5px;color:var(--muted);line-height:1.4}
+.policy-divider{height:1px;background:var(--line)}
+.policy-radio-list{border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);overflow:hidden}
+.policy-dialog label.policy-radio-row{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:10px 12px;margin:0;font-weight:400;cursor:pointer;border-top:1px solid var(--line);transition:background .1s ease}
+.policy-dialog label.policy-radio-row:first-child{border-top:0}
+.policy-dialog label.policy-radio-row:hover{background:var(--panel)}
+.policy-dialog label.policy-radio-row.is-selected{background:var(--chip);box-shadow:inset 2px 0 0 var(--accent)}
+.policy-dialog label.policy-radio-row input[type="radio"]{width:16px;height:16px;flex:none;margin:2px 0 0;accent-color:var(--accent)}
+.policy-dialog label.policy-radio-row span{display:flex;flex-direction:column;gap:2px}
+.policy-dialog label.policy-radio-row strong{font-size:13px;font-weight:500;color:var(--text)}
+.policy-dialog label.policy-radio-row small{font-size:12px;color:var(--muted);line-height:1.35}
+.policy-dialog-foot{padding:14px 20px;margin:0;border-top:1px solid var(--line);background:var(--panel)}
+@media(max-width:480px){.policy-grid-2{grid-template-columns:1fr}.policy-seg{grid-template-columns:repeat(3,1fr)}.policy-seg-btn:nth-child(n+4){border-top:1px solid var(--line-strong)}.policy-seg-btn:nth-child(4){border-left:0}}
 .chan-pill{display:inline-flex;align-items:center;gap:5px;font:600 10.5px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:4px;border:1px solid var(--line);text-decoration:none}
 .chan-pill.is-dev{background:var(--draft-bg);border-color:var(--draft-line);color:var(--accent-ink)}
 .chan-pill.is-stable{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}

@@ -1650,6 +1650,7 @@ var englishMessages = map[string]string{
 	"↑↓ выбрать · Enter открыть · Esc закрыть":                       "↑↓ choose · Enter open · Esc close",
 	"Машины по MAC и IP, загрузки, образы, файлы ответов и разделы.": "Machines by MAC and IP, boot entries, images, answer files and pages.",
 	"Установка":           "Installation",
+	"Выполнение":          "Execution",
 	"Раздел":              "Page",
 	"iPXE запущен":                      "iPXE started",
 	"iPXE запросил адрес":               "iPXE asked for an address",

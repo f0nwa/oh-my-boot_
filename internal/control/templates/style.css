@@ -2410,11 +2410,14 @@ button.os-model-suggest-btn.is-added{background:var(--ok-bg);border-color:var(--
 .machine-history-bar-single .machine-history-actions{padding-bottom:0}
 .machine-history-actions .btn{margin:0}
 .machine-history-clear-dialog{width:min(520px,calc(100vw - 32px))}
-.machine-clear-options{display:flex;flex-direction:column;gap:8px}
+.machine-clear-options{display:flex;flex-direction:column;gap:8px;margin:10px 0 14px}
+.user-dialog label.machine-clear-option{margin:0}
+.user-dialog label.machine-clear-option:not(.is-disabled):has(input:checked){border-color:var(--line-strong);box-shadow:inset 2px 0 0 var(--accent)}
 .machine-clear-option.is-disabled{opacity:.55;cursor:default}
-.machine-clear-option-body{display:flex;flex-direction:column;gap:2px;min-width:0}
-.machine-clear-option-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-weight:500;color:var(--text)}
-.machine-clear-option-desc{font-size:12px;color:var(--muted);line-height:1.4}
+.machine-clear-option .machine-clear-option-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.machine-clear-option .machine-clear-option-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-weight:500;color:var(--text)}
+.machine-clear-option .machine-clear-option-title .tab-count{display:inline-flex;align-items:center;justify-content:center;width:auto;font-size:11px;font-weight:500;color:var(--muted)}
+.machine-clear-option .machine-clear-option-desc{display:block;font-size:12px;font-weight:400;color:var(--muted);line-height:1.45}
 .machine-history-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:0 0 16px}
 .machine-history-tab{display:inline-flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text-2);padding:10px 12px;margin:0 0 -1px;min-height:0;cursor:pointer;font-size:13px;font-weight:400}
 .machine-history-tab:hover{color:var(--text);background:transparent}

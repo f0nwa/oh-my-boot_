@@ -178,6 +178,50 @@
     var boxEWS = document.getElementById("mail-box-ews");
     var boxSMTP = document.getElementById("mail-box-smtp");
     var logBody = document.getElementById("mail-deliveries-body");
+    var saveBtns = form.querySelectorAll("[data-mail-save]");
+    var testBtn = document.getElementById("mail-test-btn");
+
+    function valOf(name) {
+      var el = form.elements[name];
+      return el ? String(el.value || "").trim() : "";
+    }
+
+    function isMailMinValid() {
+      var mode = (modeInput && modeInput.value) || "ews";
+      var needEWS = (mode === "ews" || mode === "ews_smtp");
+      var needSMTP = (mode === "smtp" || mode === "ews_smtp");
+      if (needEWS) {
+        var ewsURL = valOf("ews_url");
+        var ewsUser = valOf("ews_username");
+        if (!/^https:\/\/[^/\s]+/i.test(ewsURL) || !ewsUser) {
+          return false;
+        }
+      }
+      if (needSMTP) {
+        var host = valOf("smtp_host");
+        var port = parseInt(valOf("smtp_port"), 10);
+        var from = valOf("smtp_from");
+        if (!host || isNaN(port) || port < 1 || port > 65535 || from.indexOf("@") <= 0) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function syncMailButtons() {
+      var ok = isMailMinValid();
+      for (var i = 0; i < saveBtns.length; i++) {
+        saveBtns[i].disabled = !ok;
+      }
+      if (testBtn) {
+        var rcpt = valOf("test_recipient") || valOf("default_recipients");
+        testBtn.disabled = !(ok && rcpt.indexOf("@") > 0);
+      }
+      var weekdayWrap = document.getElementById("mail-digest-weekday-wrap");
+      if (weekdayWrap) {
+        weekdayWrap.hidden = valOf("digest_schedule") !== "weekly";
+      }
+    }
 
     function syncMode(mode) {
       if (modeInput) modeInput.value = mode;
@@ -186,7 +230,17 @@
       });
       if (boxEWS) boxEWS.hidden = (mode === "smtp");
       if (boxSMTP) boxSMTP.hidden = (mode === "ews");
+      syncMailButtons();
     }
+
+    form.addEventListener("input", syncMailButtons);
+    form.addEventListener("change", syncMailButtons);
+    form.addEventListener("submit", function (ev) {
+      syncMailButtons();
+      if (!isMailMinValid()) {
+        ev.preventDefault();
+      }
+    });
 
     function kindLabel(kind) {
       var map = {

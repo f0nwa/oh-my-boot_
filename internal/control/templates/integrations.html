@@ -267,16 +267,16 @@
       <h2>{{t "Настройка почты (EWS / SMTP)"}}</h2>
       <p class="hint">{{t "Отправка отчётов OMBReport, системных инцидентов и дайджестов. Пароли шифруются через SecretBox."}}</p>
     </div>
-    <div class="tabs mail-dlg-tabs" role="tablist">
-      <button type="button" class="is-active" role="tab" aria-selected="true" data-mail-dtab="transport">{{t "Транспорт"}}</button>
-      <button type="button" role="tab" aria-selected="false" data-mail-dtab="triggers">{{t "Уведомления"}} <span class="tab-count">{{.Integrations.Mail.ActiveTriggers}}</span></button>
-      <button type="button" role="tab" aria-selected="false" data-mail-dtab="log">{{t "Журнал доставки"}}</button>
+    <div class="mail-dlg-tabs" role="tablist">
+      <button type="button" class="mail-dlg-tab is-active" role="tab" aria-selected="true" data-mail-dtab="transport">{{t "Транспорт"}}</button>
+      <button type="button" class="mail-dlg-tab" role="tab" aria-selected="false" data-mail-dtab="triggers">{{t "Уведомления"}} <span class="tab-count">{{.Integrations.Mail.ActiveTriggers}}</span></button>
+      <button type="button" class="mail-dlg-tab" role="tab" aria-selected="false" data-mail-dtab="log">{{t "Журнал доставки"}}</button>
     </div>
     <div class="integration-dialog-body">
       <div data-mail-dpanel="transport">
-        <div class="integration-section">
+        <div class="integration-section mail-mode-section">
           <h3>{{t "Режим доставки"}}</h3>
-          <div class="seg-control mail-mode-seg" role="group" aria-label="{{t "Режим доставки"}}">
+          <div class="mail-mode-seg" role="group" aria-label="{{t "Режим доставки"}}">
             <button type="button"{{if eq .Integrations.Mail.Mode "ews"}} class="is-active"{{end}} data-mail-mode="ews">{{t "Только EWS"}}</button>
             <button type="button"{{if eq .Integrations.Mail.Mode "smtp"}} class="is-active"{{end}} data-mail-mode="smtp">{{t "Только SMTP"}}</button>
             <button type="button"{{if eq .Integrations.Mail.Mode "ews_smtp"}} class="is-active"{{end}} data-mail-mode="ews_smtp">{{t "EWS → SMTP (резерв)"}}</button>
@@ -385,7 +385,7 @@
               <label>{{t "Час отправки (0–23)"}}<input type="number" name="digest_hour" class="mono" min="0" max="23" value="{{.Integrations.Mail.Config.DigestHour}}"></label>
             </div>
             <div class="integration-row mail-trigger-opts">
-              <label>{{t "День недели (для еженедельного, 1=Пн..7=Вс)"}}<input type="number" name="digest_weekday" class="mono" min="1" max="7" value="{{.Integrations.Mail.Config.DigestWeekday}}"></label>
+              <label id="mail-digest-weekday-wrap"{{if ne .Integrations.Mail.Config.DigestSchedule "weekly"}} hidden{{end}}>{{t "День недели (для еженедельного, 1=Пн..7=Вс)"}}<input type="number" name="digest_weekday" class="mono" min="1" max="7" value="{{.Integrations.Mail.Config.DigestWeekday}}"></label>
               <label>{{t "Свои получатели (пусто = по умолчанию)"}}<input name="digest_recipients" class="mono" value="{{.Integrations.Mail.Config.DigestRecipients}}" placeholder="lead@example.invalid"></label>
             </div>
           </div>
@@ -414,8 +414,8 @@
     <div class="dialog-actions">
       <button type="button" class="btn" data-dialog-close>{{t "Закрыть"}}</button>
       <div class="integration-actions">
-        <button type="submit" class="btn" name="enable_now" value="0" data-mail-save>{{t "Сохранить"}}</button>
-        <button type="submit" class="btn btn-primary" name="enable_now" value="1" data-mail-save>{{t "Сохранить и включить"}}</button>
+        <button type="submit" class="btn" name="enable_now" value="0" data-mail-save disabled>{{t "Сохранить"}}</button>
+        <button type="submit" class="btn btn-primary" name="enable_now" value="1" data-mail-save disabled>{{t "Сохранить и включить"}}</button>
       </div>
     </div>
   </form>

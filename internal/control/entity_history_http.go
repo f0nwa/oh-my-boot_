@@ -97,6 +97,7 @@ var entityHistoryScopes = map[string]entityHistoryScopeDef{
 		Actions: []string{
 			"integrations.ldap.save", "integrations.ldap.test", "integrations.ldap.toggle",
 			"integrations.keycloak.save", "integrations.keycloak.test", "integrations.keycloak.toggle",
+			"integrations.mail.save", "integrations.mail.test", "integrations.mail.toggle",
 		},
 	},
 	"certificates": {
@@ -203,6 +204,10 @@ var entityHistoryActionLabels = map[string]string{
 	"integrations.keycloak.save":      "Сохранены настройки Keycloak",
 	"integrations.keycloak.test":      "Проверка подключения Keycloak",
 	"integrations.keycloak.toggle":    "Переключена интеграция Keycloak",
+	"integrations.mail.save":          "Сохранены настройки почты (EWS / SMTP)",
+	"integrations.mail.test":          "Тестовая отправка почты",
+	"integrations.mail.toggle":        "Переключён почтовый коннектор",
+	"machine.report.mail":             "Отправлен отчёт установки по почте",
 	"secure_boot.generate":            "Сгенерирован сертификат Secure Boot",
 	"secure_boot.csr":                 "Создан CSR для Secure Boot",
 	"secure_boot.import":              "Импортирован сертификат Secure Boot",

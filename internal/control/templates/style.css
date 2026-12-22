@@ -1518,6 +1518,18 @@ button.user-fs-chip-btn:hover{filter:brightness(1.08);border-color:var(--line-st
 .integration-test-result{margin-top:10px;padding:10px 12px;border-radius:6px;font-size:12px;border:1px solid var(--line);background:var(--bg);word-break:break-word}
 .integration-test-result.is-ok{border-color:color-mix(in srgb,var(--ok) 35%,transparent);background:color-mix(in srgb,var(--ok) 8%,transparent)}
 .integration-test-result.is-error{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad-text)}
+.mail-config-dialog{width:min(780px,calc(100vw - 32px))}
+.mail-dlg-tabs{margin:0 0 12px}
+.mail-mode-seg{margin-top:4px}
+.mail-subcard{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.mail-trigger-list{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}
+.mail-trigger-item{padding:12px 14px;border-top:1px solid var(--line)}
+.mail-trigger-item:first-child{border-top:0}
+.mail-trigger-head{display:flex;align-items:center;gap:8px;margin:0;font-weight:600;font-size:13px;cursor:pointer}
+.mail-trigger-head input[type=checkbox]{width:auto;margin:0}
+.mail-trigger-opts{margin-top:8px}
+.mail-deliveries-table td{font-size:12px}
+.install-report-detail-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:640px){.integrations-grid,.integration-row{grid-template-columns:1fr}}
 
 /* Local 2FA (TOTP) cards, QR setup, recovery codes, and login second step */

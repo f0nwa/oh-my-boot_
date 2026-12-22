@@ -19,6 +19,7 @@ import (
 	"omb/internal/boot"
 	"omb/internal/drivers"
 	"omb/internal/images"
+	"omb/internal/mailclient"
 	"omb/internal/update"
 )
 
@@ -224,6 +225,7 @@ type Server struct {
 	Secrets           *SecretBox
 	SecretsKeyPath    string
 	ExternalChecker   ExternalAuthChecker
+	MailSendFunc      func(context.Context, mailclient.Config, mailclient.Message) (mailclient.SendResult, error)
 	secretsMu         sync.Mutex
 	extAuthCache      externalAuthCache
 	ListenAddr        string
@@ -399,6 +401,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/machines/by-mac/dhcp-ignore", s.protect("network", withPageErrors(s.machineByMACPage, s.machineDHCPIgnoreByMAC)))
 	mux.HandleFunc("GET /events/machines/{id}", s.protect("view", s.machinePage))
 	mux.HandleFunc("GET /events/machines/{id}/install-report.json", s.protect("view", s.machineInstallReportJSON))
+	mux.HandleFunc("POST /events/machines/{id}/mail-report", s.protect("images", s.machineMailReport))
 	mux.HandleFunc("GET /events/machines/{id}/install-reports/{report_id}", s.protect("view", s.machineInstallReportByID))
 	mux.HandleFunc("POST /events/machines/{id}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{id}/mark-adapter", s.protect("images", withPageErrors(s.machinePage, s.machineMarkSharedAdapter)))
@@ -471,6 +474,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /integrations/keycloak/save", s.protect("admin", s.integrationKeycloakSave))
 	mux.HandleFunc("POST /integrations/keycloak/test", s.protect("admin", s.integrationKeycloakTest))
 	mux.HandleFunc("POST /integrations/keycloak/toggle", s.protect("admin", s.integrationKeycloakToggle))
+	mux.HandleFunc("POST /integrations/mail/save", s.protect("admin", s.integrationMailSave))
+	mux.HandleFunc("POST /integrations/mail/test", s.protect("admin", s.integrationMailTest))
+	mux.HandleFunc("POST /integrations/mail/toggle", s.protect("admin", s.integrationMailToggle))
+	mux.HandleFunc("GET /integrations/mail/deliveries", s.protect("admin", s.integrationMailDeliveries))
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))

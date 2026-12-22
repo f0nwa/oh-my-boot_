@@ -891,6 +891,69 @@
 
     syncEditSave();
   }
+  var mailDialog = document.getElementById('machine-mail-report-dialog');
+  var mailForm = document.getElementById('machine-mail-report-form');
+  var mailOpenBtn = document.querySelector('[data-machine-mail-open]');
+  if (mailDialog && mailForm && mailOpenBtn) {
+    var mailReportId = document.getElementById('machine-mail-report-id');
+    var mailSub = document.getElementById('machine-mail-report-sub');
+    var mailRes = document.getElementById('machine-mail-report-result');
+    var mailSubmit = document.getElementById('machine-mail-report-submit');
+    mailOpenBtn.addEventListener('click', function() {
+      var panel = document.getElementById('machine-install-report-panel');
+      if (panel && mailReportId) {
+        mailReportId.value = panel.getAttribute('data-current-report-id') || '';
+      }
+      if (panel && mailSub) {
+        var meta = panel.querySelector('[data-report-meta]');
+        mailSub.textContent = meta ? meta.textContent : '';
+      }
+      if (mailRes) {
+        mailRes.hidden = true;
+        mailRes.textContent = '';
+        mailRes.className = 'integration-test-result';
+      }
+      if (typeof mailDialog.showModal === 'function') {
+        mailDialog.showModal();
+      } else {
+        mailDialog.setAttribute('open', '');
+      }
+    });
+    mailForm.addEventListener('submit', function(ev) {
+      ev.preventDefault();
+      if (!mailSubmit || mailSubmit.disabled) return;
+      var origLabel = mailSubmit.textContent;
+      mailSubmit.disabled = true;
+      mailSubmit.textContent = mailSubmit.getAttribute('data-sending-label') || origLabel;
+      var fd = new FormData(mailForm);
+      var body = new URLSearchParams();
+      fd.forEach(function(val, key) { body.append(key, String(val)); });
+      fetch(mailForm.getAttribute('action') || '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() { return { ok: false, detail: 'HTTP ' + resp.status }; });
+      }).then(function(data) {
+        if (mailRes) {
+          mailRes.hidden = false;
+          mailRes.className = data.ok ? 'integration-test-result is-ok' : 'integration-test-result is-error';
+          mailRes.textContent = data.detail || (data.ok ? 'OK' : 'Error');
+        }
+      }).catch(function(err) {
+        if (mailRes) {
+          mailRes.hidden = false;
+          mailRes.className = 'integration-test-result is-error';
+          mailRes.textContent = String(err);
+        }
+      }).finally(function() {
+        mailSubmit.disabled = false;
+        mailSubmit.textContent = origLabel;
+      });
+    });
+  }
+
   var retry = document.querySelector('[data-events-retry]');
   if (retry) {
     retry.addEventListener('click', function() {

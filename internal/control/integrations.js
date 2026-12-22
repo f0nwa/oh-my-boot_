@@ -169,11 +169,164 @@
     });
   }
 
+  function wireMailDialog() {
+    var dialog = document.getElementById("mail-config-dialog");
+    var form = document.getElementById("mail-config-form");
+    if (!dialog || !form) return;
+
+    var modeInput = document.getElementById("mail-mode-input");
+    var boxEWS = document.getElementById("mail-box-ews");
+    var boxSMTP = document.getElementById("mail-box-smtp");
+    var logBody = document.getElementById("mail-deliveries-body");
+
+    function syncMode(mode) {
+      if (modeInput) modeInput.value = mode;
+      dialog.querySelectorAll("[data-mail-mode]").forEach(function (b) {
+        b.classList.toggle("is-active", b.getAttribute("data-mail-mode") === mode);
+      });
+      if (boxEWS) boxEWS.hidden = (mode === "smtp");
+      if (boxSMTP) boxSMTP.hidden = (mode === "ews");
+    }
+
+    function kindLabel(kind) {
+      var map = {
+        test: dialog.getAttribute("data-i18n-kind-test") || "Тест",
+        report: dialog.getAttribute("data-i18n-kind-report") || "OMBReport",
+        incident: dialog.getAttribute("data-i18n-kind-incident") || "Инцидент",
+        digest: dialog.getAttribute("data-i18n-kind-digest") || "Дайджест",
+        manual_report: dialog.getAttribute("data-i18n-kind-manual") || "Ручная отправка"
+      };
+      return map[kind] || kind;
+    }
+
+    function loadDeliveries() {
+      if (!logBody) return;
+      logBody.innerHTML = "";
+      var trLoad = document.createElement("tr");
+      var tdLoad = document.createElement("td");
+      tdLoad.colSpan = 5;
+      tdLoad.className = "muted";
+      tdLoad.textContent = dialog.getAttribute("data-i18n-loading") || "Загрузка…";
+      trLoad.appendChild(tdLoad);
+      logBody.appendChild(trLoad);
+
+      fetch("/integrations/mail/deliveries", { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          logBody.innerHTML = "";
+          var items = (data && data.items) || [];
+          if (!items.length) {
+            var tr0 = document.createElement("tr");
+            var td0 = document.createElement("td");
+            td0.colSpan = 5;
+            td0.className = "muted";
+            td0.textContent = dialog.getAttribute("data-i18n-empty") || "Отправок пока не было.";
+            tr0.appendChild(td0);
+            logBody.appendChild(tr0);
+            return;
+          }
+          items.forEach(function (it) {
+            var tr = document.createElement("tr");
+            var tdTime = document.createElement("td");
+            tdTime.className = "mono";
+            var dt = it.sent_at ? new Date(it.sent_at) : null;
+            tdTime.textContent = dt && !isNaN(dt.getTime()) ? dt.toLocaleString() : "";
+
+            var tdKind = document.createElement("td");
+            tdKind.textContent = kindLabel(it.kind);
+            if (it.subject) tdKind.title = it.subject;
+
+            var tdTr = document.createElement("td");
+            var chip = document.createElement("span");
+            chip.className = "chip";
+            chip.textContent = (it.transport || "—").toUpperCase();
+            tdTr.appendChild(chip);
+            if (it.fallback_used) {
+              var fb = document.createElement("span");
+              fb.className = "chip chip-accent";
+              fb.textContent = dialog.getAttribute("data-i18n-fallback") || "резерв";
+              tdTr.appendChild(document.createTextNode(" "));
+              tdTr.appendChild(fb);
+            }
+
+            var tdRcpt = document.createElement("td");
+            tdRcpt.className = "mono";
+            tdRcpt.textContent = it.recipients || "—";
+
+            var tdSt = document.createElement("td");
+            var dot = document.createElement("span");
+            dot.className = it.status === "ok" ? "dot dot-ok" : "dot dot-error";
+            tdSt.appendChild(dot);
+            tdSt.appendChild(document.createTextNode(" " + (it.status === "ok"
+              ? (dialog.getAttribute("data-i18n-sent") || "Отправлено")
+              : (it.error_detail || dialog.getAttribute("data-i18n-error") || "Ошибка"))));
+            if (it.error_detail) tdSt.title = it.error_detail;
+
+            tr.appendChild(tdTime);
+            tr.appendChild(tdKind);
+            tr.appendChild(tdTr);
+            tr.appendChild(tdRcpt);
+            tr.appendChild(tdSt);
+            logBody.appendChild(tr);
+          });
+        })
+        .catch(function () {});
+    }
+
+    function setTab(name) {
+      dialog.querySelectorAll("[data-mail-dtab]").forEach(function (b) {
+        var active = b.getAttribute("data-mail-dtab") === name;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      dialog.querySelectorAll("[data-mail-dpanel]").forEach(function (p) {
+        p.hidden = p.getAttribute("data-mail-dpanel") !== name;
+      });
+      if (name === "log") {
+        loadDeliveries();
+      }
+    }
+
+    dialog.querySelectorAll("[data-mail-dtab]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        setTab(b.getAttribute("data-mail-dtab") || "transport");
+      });
+    });
+    dialog.querySelectorAll("[data-mail-mode]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        syncMode(b.getAttribute("data-mail-mode") || "ews");
+      });
+    });
+    document.querySelectorAll("[data-mail-config-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var tab = btn.getAttribute("data-mail-tab") || "transport";
+        syncMode((modeInput && modeInput.value) || "ews");
+        setTab(tab);
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+      });
+    });
+    dialog.querySelectorAll("[data-dialog-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (typeof dialog.close === "function") {
+          dialog.close();
+        } else {
+          dialog.removeAttribute("open");
+        }
+      });
+    });
+  }
+
   var ldapGate = wireDirtySubmitGate(document.getElementById("ldap-config-form"));
   var kcGate = wireDirtySubmitGate(document.getElementById("keycloak-config-form"));
   wireDialog("data-ldap-config-open", "ldap-config-dialog", ldapGate);
   wireDialog("data-keycloak-config-open", "keycloak-config-dialog", kcGate);
+  wireMailDialog();
   wireToggleDialog();
   wireTestButton("ldap-test-btn", "ldap-config-form", "/integrations/ldap/test", "ldap-test-result");
   wireTestButton("keycloak-test-btn", "keycloak-config-form", "/integrations/keycloak/test", "keycloak-test-result");
+  wireTestButton("mail-test-btn", "mail-config-form", "/integrations/mail/test", "mail-test-result");
 })();

@@ -1062,6 +1062,22 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	}
 	attnPolicy := s.machineAttentionPolicy(r.Context())
 	data.AttentionPolicy = attnPolicy
+	if rec, mcfg, _, merr := s.loadMailConfigAndSecrets(r.Context()); merr == nil && rec.Enabled {
+		data.MailReportAvailable = true
+		if strings.TrimSpace(mcfg.ReportsRecipients) != "" {
+			data.MailReportDefaultTo = strings.TrimSpace(mcfg.ReportsRecipients)
+		} else {
+			data.MailReportDefaultTo = strings.TrimSpace(mcfg.DefaultRecipients)
+		}
+		switch rec.Mode {
+		case "smtp":
+			data.MailReportModeLabel = "SMTP"
+		case "ews_smtp":
+			data.MailReportModeLabel = "EWS → SMTP"
+		default:
+			data.MailReportModeLabel = "EWS"
+		}
+	}
 	var osDriverPacks []OSDriverPack
 	if ds := s.osDriverStore(); ds != nil {
 		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {

@@ -1,7 +1,7 @@
 {{define "integrations"}}{{template "top" .}}
 <div class="page-head">
   <div>
-    <h1 title="{{t "Внешние источники авторизации. Локальный вход и аварийный локальный администратор остаются активны всегда."}}">{{t "Интеграции входа"}}</h1>
+    <h1 title="{{t "Внешние источники авторизации и почтовые уведомления (EWS / SMTP)."}}">{{t "Интеграции"}}</h1>
   </div>
   <div class="page-head-actions">
     <button type="button" class="btn" data-entity-history-open data-eh-scope="integrations">{{t "История"}}</button>
@@ -83,6 +83,48 @@
         <button type="button" class="btn btn-danger" data-integration-toggle-open data-action="/integrations/keycloak/toggle" data-enabled="0" data-kind="danger" data-token="KEYCLOAK" data-title="{{t "Отключить интеграцию Keycloak?"}}" data-desc="{{t "Все активные сессии пользователей Keycloak будут немедленно завершены."}}" data-btn="{{t "Отключить"}}">{{t "Отключить"}}</button>
         {{else if .Integrations.Keycloak.Config.IssuerURL}}
         <button type="button" class="btn btn-primary" data-integration-toggle-open data-action="/integrations/keycloak/toggle" data-enabled="1" data-kind="warn" data-token="KEYCLOAK" data-title="{{t "Включить интеграцию Keycloak?"}}" data-desc="{{t "Пользователи из настроенного клиента Keycloak смогут входить в панель OMB."}}" data-btn="{{t "Включить"}}">{{t "Включить"}}</button>
+        {{end}}
+      </div>
+    </div>
+  </section>
+
+  <section class="card integration-card">
+    <div class="integration-head">
+      <div>
+        <h2>{{t "Почта (EWS / SMTP)"}}</h2>
+        <p class="hint">{{t "Отчёты установок, системные инциденты и дайджест"}}</p>
+      </div>
+      <span class="integration-status">
+        {{if .Integrations.Mail.Enabled}}<span class="dot dot-ok"></span> {{t "Активна"}}{{else}}<span class="dot dot-off"></span> {{t "Выключена"}}{{end}}
+      </span>
+    </div>
+    <dl class="integration-meta">
+      <dt>{{t "Режим"}}</dt>
+      <dd>{{if eq .Integrations.Mail.Mode "smtp"}}{{t "Только SMTP"}}{{else if eq .Integrations.Mail.Mode "ews_smtp"}}{{t "EWS → SMTP (резерв)"}}{{else}}{{t "Только EWS"}}{{end}}</dd>
+      {{if ne .Integrations.Mail.Mode "smtp"}}
+      <dt>EWS</dt>
+      <dd>{{if .Integrations.Mail.Config.EWSURL}}{{.Integrations.Mail.Config.EWSURL}}{{else}}—{{end}}</dd>
+      {{end}}
+      {{if ne .Integrations.Mail.Mode "ews"}}
+      <dt>SMTP</dt>
+      <dd>{{if .Integrations.Mail.Config.SMTPHost}}{{.Integrations.Mail.Config.SMTPHost}}:{{.Integrations.Mail.Config.SMTPPort}}{{else}}—{{end}}</dd>
+      {{end}}
+      <dt>{{t "Получатели"}}</dt>
+      <dd>{{if .Integrations.Mail.Config.DefaultRecipients}}{{.Integrations.Mail.Config.DefaultRecipients}}{{else}}—{{end}}</dd>
+      <dt>{{t "Триггеры"}}</dt>
+      <dd>{{if .Integrations.Mail.TriggersSummary}}{{.Integrations.Mail.TriggersSummary}}{{else}}{{t "Выключены"}}{{end}}</dd>
+      <dt>{{t "Последняя проверка"}}</dt>
+      <dd>{{if .Integrations.Mail.LastTestDetail}}{{.Integrations.Mail.LastTestDetail}}{{else}}{{t "Не выполнялась"}}{{end}}</dd>
+    </dl>
+    <div class="integration-foot">
+      <span class="hint">{{t "За 24 ч"}}: {{.Integrations.Mail.Sent24h}} {{t "отпр."}} · {{.Integrations.Mail.Errors24h}} {{t "ош."}}</span>
+      <div class="integration-actions">
+        <button type="button" class="btn" data-mail-config-open data-mail-tab="log">{{t "Журнал"}}</button>
+        <button type="button" class="btn" data-mail-config-open data-mail-tab="transport">{{t "Настроить…"}}</button>
+        {{if .Integrations.Mail.Enabled}}
+        <button type="button" class="btn btn-danger" data-integration-toggle-open data-action="/integrations/mail/toggle" data-enabled="0" data-kind="danger" data-token="MAIL" data-title="{{t "Отключить почтовый коннектор?"}}" data-desc="{{t "Автоматическая и ручная отправка писем (отчёты, инциденты, дайджест) будет остановлена."}}" data-btn="{{t "Отключить"}}">{{t "Отключить"}}</button>
+        {{else if .Integrations.Mail.Configured}}
+        <button type="button" class="btn btn-primary" data-integration-toggle-open data-action="/integrations/mail/toggle" data-enabled="1" data-kind="warn" data-token="MAIL" data-title="{{t "Включить почтовый коннектор?"}}" data-desc="{{t "Включатся настроенные почтовые уведомления и ручная отправка отчётов из карточки машины."}}" data-btn="{{t "Включить"}}">{{t "Включить"}}</button>
         {{end}}
       </div>
     </div>
@@ -202,6 +244,178 @@
       <div class="integration-actions">
         <button type="submit" class="btn" name="enable_now" value="0" data-integration-save disabled>{{t "Сохранить"}}</button>
         <button type="submit" class="btn btn-primary" name="enable_now" value="1" data-integration-save disabled>{{t "Сохранить и включить"}}</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="mail-config-dialog" class="user-dialog integration-dialog mail-config-dialog"
+  data-i18n-loading="{{t "Загрузка…"}}"
+  data-i18n-empty="{{t "Отправок пока не было."}}"
+  data-i18n-sent="{{t "Отправлено"}}"
+  data-i18n-error="{{t "Ошибка"}}"
+  data-i18n-fallback="{{t "резерв"}}"
+  data-i18n-kind-test="{{t "Тест"}}"
+  data-i18n-kind-report="OMBReport"
+  data-i18n-kind-incident="{{t "Инцидент"}}"
+  data-i18n-kind-digest="{{t "Дайджест"}}"
+  data-i18n-kind-manual="{{t "Ручная отправка"}}">
+  <form id="mail-config-form" method="post" action="/integrations/mail/save">
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <input type="hidden" name="mode" id="mail-mode-input" value="{{if .Integrations.Mail.Mode}}{{.Integrations.Mail.Mode}}{{else}}ews{{end}}">
+    <div class="dialog-head">
+      <h2>{{t "Настройка почты (EWS / SMTP)"}}</h2>
+      <p class="hint">{{t "Отправка отчётов OMBReport, системных инцидентов и дайджестов. Пароли шифруются через SecretBox."}}</p>
+    </div>
+    <div class="tabs mail-dlg-tabs" role="tablist">
+      <button type="button" class="is-active" role="tab" aria-selected="true" data-mail-dtab="transport">{{t "Транспорт"}}</button>
+      <button type="button" role="tab" aria-selected="false" data-mail-dtab="triggers">{{t "Уведомления"}} <span class="tab-count">{{.Integrations.Mail.ActiveTriggers}}</span></button>
+      <button type="button" role="tab" aria-selected="false" data-mail-dtab="log">{{t "Журнал доставки"}}</button>
+    </div>
+    <div class="integration-dialog-body">
+      <div data-mail-dpanel="transport">
+        <div class="integration-section">
+          <h3>{{t "Режим доставки"}}</h3>
+          <div class="seg-control mail-mode-seg" role="group" aria-label="{{t "Режим доставки"}}">
+            <button type="button"{{if eq .Integrations.Mail.Mode "ews"}} class="is-active"{{end}} data-mail-mode="ews">{{t "Только EWS"}}</button>
+            <button type="button"{{if eq .Integrations.Mail.Mode "smtp"}} class="is-active"{{end}} data-mail-mode="smtp">{{t "Только SMTP"}}</button>
+            <button type="button"{{if eq .Integrations.Mail.Mode "ews_smtp"}} class="is-active"{{end}} data-mail-mode="ews_smtp">{{t "EWS → SMTP (резерв)"}}</button>
+          </div>
+        </div>
+        <div class="integration-section mail-subcard" id="mail-box-ews"{{if eq .Integrations.Mail.Mode "smtp"}} hidden{{end}}>
+          <h3>Exchange Web Services (on-prem EWS)</h3>
+          <div class="integration-row">
+            <label>{{t "URL сервиса EWS"}}<input name="ews_url" class="mono" value="{{.Integrations.Mail.Config.EWSURL}}" placeholder="https://mail.example.invalid/EWS/Exchange.asmx"></label>
+            <label>{{t "Аутентификация"}}
+              <select name="ews_auth">
+                <option value="ntlm"{{if ne .Integrations.Mail.Config.EWSAuth "basic"}} selected{{end}}>NTLM</option>
+                <option value="basic"{{if eq .Integrations.Mail.Config.EWSAuth "basic"}} selected{{end}}>Basic (HTTPS)</option>
+              </select>
+            </label>
+          </div>
+          <div class="integration-row">
+            <label>{{t "Учётная запись (DOMAIN\\user или UPN)"}}<input name="ews_username" class="mono" value="{{.Integrations.Mail.Config.EWSUsername}}" placeholder="EXAMPLE\svc-omb-mail"></label>
+            <label>{{t "Пароль EWS"}}<input type="password" name="ews_password" placeholder="{{if .Integrations.Mail.HasEWSPassword}}{{t "•••• сохранён (оставьте пустым)"}}{{else}}{{t "Введите пароль"}}{{end}}" autocomplete="new-password"></label>
+          </div>
+          <div class="integration-row">
+            <label>{{t "Сохранять в «Отправленных»"}}
+              <select name="ews_save_copy">
+                <option value="0"{{if not .Integrations.Mail.Config.EWSSaveCopy}} selected{{end}}>SendOnly</option>
+                <option value="1"{{if .Integrations.Mail.Config.EWSSaveCopy}} selected{{end}}>SendAndSaveCopy</option>
+              </select>
+            </label>
+            <label>{{t "Адрес ящика EWS (опционально)"}}<input name="ews_from" class="mono" value="{{.Integrations.Mail.Config.EWSFrom}}" placeholder="omb@example.invalid"></label>
+          </div>
+        </div>
+        <div class="integration-section mail-subcard" id="mail-box-smtp"{{if eq .Integrations.Mail.Mode "ews"}} hidden{{end}}>
+          <h3>SMTP</h3>
+          <div class="integration-row">
+            <label>{{t "Сервер SMTP"}}<input name="smtp_host" class="mono" value="{{.Integrations.Mail.Config.SMTPHost}}" placeholder="smtp.example.invalid"></label>
+            <label>{{t "Порт"}}<input type="number" name="smtp_port" class="mono" min="1" max="65535" value="{{.Integrations.Mail.Config.SMTPPort}}"></label>
+          </div>
+          <div class="integration-row">
+            <label>{{t "Шифрование"}}
+              <select name="smtp_tls">
+                <option value="starttls"{{if eq .Integrations.Mail.Config.SMTPTLS "starttls"}} selected{{end}}>STARTTLS (587)</option>
+                <option value="tls"{{if eq .Integrations.Mail.Config.SMTPTLS "tls"}} selected{{end}}>Implicit TLS (465)</option>
+                <option value="plain"{{if eq .Integrations.Mail.Config.SMTPTLS "plain"}} selected{{end}}>{{t "Без TLS (relay)"}}</option>
+              </select>
+            </label>
+            <label>{{t "Отправитель (From)"}}<input name="smtp_from" class="mono" value="{{.Integrations.Mail.Config.SMTPFrom}}" placeholder="omb@example.invalid"></label>
+          </div>
+          <div class="integration-row">
+            <label>{{t "Логин SMTP (опционально)"}}<input name="smtp_username" class="mono" value="{{.Integrations.Mail.Config.SMTPUsername}}" placeholder="svc-omb@example.invalid"></label>
+            <label>{{t "Пароль SMTP"}}<input type="password" name="smtp_password" placeholder="{{if .Integrations.Mail.HasSMTPPassword}}{{t "•••• сохранён (оставьте пустым)"}}{{else}}{{t "Введите пароль"}}{{end}}" autocomplete="new-password"></label>
+          </div>
+        </div>
+        <div class="integration-section">
+          <div class="integration-row">
+            <label>{{t "Публичный адрес OMB (для ссылок в письмах)"}}<input name="public_base_url" class="mono" value="{{.Integrations.Mail.Config.PublicBaseURL}}" placeholder="https://omb.example.invalid"></label>
+            <label>{{t "Доверенный сертификат CA (PEM, опционально)"}}<textarea name="ca_pem" rows="2" class="mono" placeholder="-----BEGIN CERTIFICATE-----">{{.Integrations.Mail.Config.CAPEM}}</textarea></label>
+          </div>
+        </div>
+        <div class="integration-section">
+          <h3>{{t "Проверка и тестовое письмо"}}</h3>
+          <div class="integration-test-row">
+            <label>{{t "Получатель тестового письма"}}<input name="test_recipient" class="mono" value="{{.Integrations.Mail.Config.DefaultRecipients}}" placeholder="admin@example.invalid"></label>
+            <button type="button" class="btn" id="mail-test-btn" data-testing-label="{{t "Отправка…"}}">{{t "Отправить тест"}}</button>
+          </div>
+          <div id="mail-test-result" class="integration-test-result" hidden></div>
+        </div>
+      </div>
+
+      <div data-mail-dpanel="triggers" hidden>
+        <div class="integration-section">
+          <label>{{t "Получатели по умолчанию (через запятую)"}}<input name="default_recipients" class="mono" value="{{.Integrations.Mail.Config.DefaultRecipients}}" placeholder="ops@example.invalid, helpdesk@example.invalid"></label>
+        </div>
+        <div class="mail-trigger-list">
+          <div class="mail-trigger-item">
+            <label class="mail-trigger-head"><input type="checkbox" name="notify_reports" value="1"{{if .Integrations.Mail.Config.NotifyReports}} checked{{end}}> <span>{{t "Отчёты установок ОС (OMBReport)"}}</span></label>
+            <div class="integration-row mail-trigger-opts">
+              <label>{{t "Когда отправлять"}}
+                <select name="reports_attention_only">
+                  <option value="1"{{if .Integrations.Mail.Config.ReportsAttentionOnly}} selected{{end}}>{{t "Только если «Требует внимания»"}}</option>
+                  <option value="0"{{if not .Integrations.Mail.Config.ReportsAttentionOnly}} selected{{end}}>{{t "После каждой установки"}}</option>
+                </select>
+              </label>
+              <label>{{t "Свои получатели (пусто = по умолчанию)"}}<input name="reports_recipients" class="mono" value="{{.Integrations.Mail.Config.ReportsRecipients}}" placeholder="helpdesk@example.invalid"></label>
+            </div>
+          </div>
+          <div class="mail-trigger-item">
+            <label class="mail-trigger-head"><input type="checkbox" name="notify_incidents" value="1"{{if .Integrations.Mail.Config.NotifyIncidents}} checked{{end}}> <span>{{t "Системные инциденты"}}</span></label>
+            <div class="integration-row mail-trigger-opts">
+              <label>{{t "Минимальный уровень"}}
+                <select name="incidents_min_severity">
+                  <option value="warning"{{if ne .Integrations.Mail.Config.IncidentsMinSeverity "error"}} selected{{end}}>{{t "Ошибки и предупреждения"}}</option>
+                  <option value="error"{{if eq .Integrations.Mail.Config.IncidentsMinSeverity "error"}} selected{{end}}>{{t "Только ошибки"}}</option>
+                </select>
+              </label>
+              <label>{{t "Свои получатели (пусто = по умолчанию)"}}<input name="incidents_recipients" class="mono" value="{{.Integrations.Mail.Config.IncidentsRecipients}}" placeholder="ops@example.invalid"></label>
+            </div>
+          </div>
+          <div class="mail-trigger-item">
+            <label class="mail-trigger-head"><input type="checkbox" name="notify_digest" value="1"{{if .Integrations.Mail.Config.NotifyDigest}} checked{{end}}> <span>{{t "Периодическая сводка (дайджест)"}}</span></label>
+            <div class="integration-row mail-trigger-opts">
+              <label>{{t "Периодичность"}}
+                <select name="digest_schedule">
+                  <option value="daily"{{if ne .Integrations.Mail.Config.DigestSchedule "weekly"}} selected{{end}}>{{t "Ежедневно"}}</option>
+                  <option value="weekly"{{if eq .Integrations.Mail.Config.DigestSchedule "weekly"}} selected{{end}}>{{t "Еженедельно"}}</option>
+                </select>
+              </label>
+              <label>{{t "Час отправки (0–23)"}}<input type="number" name="digest_hour" class="mono" min="0" max="23" value="{{.Integrations.Mail.Config.DigestHour}}"></label>
+            </div>
+            <div class="integration-row mail-trigger-opts">
+              <label>{{t "День недели (для еженедельного, 1=Пн..7=Вс)"}}<input type="number" name="digest_weekday" class="mono" min="1" max="7" value="{{.Integrations.Mail.Config.DigestWeekday}}"></label>
+              <label>{{t "Свои получатели (пусто = по умолчанию)"}}<input name="digest_recipients" class="mono" value="{{.Integrations.Mail.Config.DigestRecipients}}" placeholder="lead@example.invalid"></label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div data-mail-dpanel="log" hidden>
+        <div class="table-wrap">
+          <table class="lib-table mail-deliveries-table">
+            <thead>
+              <tr>
+                <th>{{t "Время"}}</th>
+                <th>{{t "Тип"}}</th>
+                <th>{{t "Транспорт"}}</th>
+                <th>{{t "Получатели"}}</th>
+                <th>{{t "Статус"}}</th>
+              </tr>
+            </thead>
+            <tbody id="mail-deliveries-body">
+              <tr><td colspan="5" class="muted">{{t "Загрузка…"}}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-dialog-close>{{t "Закрыть"}}</button>
+      <div class="integration-actions">
+        <button type="submit" class="btn" name="enable_now" value="0" data-mail-save>{{t "Сохранить"}}</button>
+        <button type="submit" class="btn btn-primary" name="enable_now" value="1" data-mail-save>{{t "Сохранить и включить"}}</button>
       </div>
     </div>
   </form>

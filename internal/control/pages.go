@@ -323,6 +323,9 @@ type pageData struct {
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
 	MachineInstallReport     *boot.InstallReportRecord
+	MailReportAvailable      bool
+	MailReportDefaultTo      string
+	MailReportModeLabel      string
 	MachineInstallReports    []boot.InstallReportSummary
 	MachineOSDrivers         *machineOSDriversSummary
 	MachineOSDriverPackLinks map[string]machineOSDriverPackLink

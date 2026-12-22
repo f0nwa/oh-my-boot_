@@ -145,6 +145,9 @@ func TestImageNameOpensImageDetails(t *testing.T) {
 	if !strings.Contains(page, `data-image-dialog=`) || !strings.Contains(page, `>Windows 10</button>`) || !strings.Contains(page, `<dialog`) || !strings.Contains(page, `action="/images/name"`) || !strings.Contains(page, `Windows-new.iso`) {
 		t.Fatal("named ISO must open a dialog with a rename form and original filename")
 	}
+	if !strings.Contains(page, `<button class="btn btn-primary" disabled>Сохранить</button>`) {
+		t.Fatal("image details dialog save button must be initially disabled until name changes")
+	}
 	wantEditLink := fmt.Sprintf(`<div class="image-dialog-downloads"><a href="/installations/%d/edit">Windows 10 Pro PXE</a></div>`, instID)
 	if !strings.Contains(page, wantEditLink) {
 		t.Fatalf("image details dialog must link related boot entries for non-observer; want %s", wantEditLink)

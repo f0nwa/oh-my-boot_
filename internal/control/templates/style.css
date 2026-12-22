@@ -761,15 +761,17 @@ button[disabled]{opacity:.45;cursor:default}
 .ie-pencil{opacity:0;color:var(--muted);display:inline-flex;align-items:center;transition:opacity .12s;flex:none}
 .ie-view.is-editable:hover .ie-pencil,.ie-view.is-editable:focus-visible .ie-pencil,.ie-view.is-empty .ie-pencil{opacity:.85}
 .ie-empty-text{color:var(--faint)}
-.ie-editor{display:flex;flex-direction:column;gap:6px;max-width:540px;padding:2px 0}
-.ie-editor-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.ie-input,.ie-textarea{width:100%;max-width:380px;min-height:32px;padding:5px 9px;border-radius:6px;border:1px solid var(--focus);background:var(--panel);color:var(--text);font:inherit;font-size:13px}
-.ie-input:focus,.ie-textarea:focus{outline:2px solid var(--focus);outline-offset:1px}
-.ie-input-title{font-size:17px;font-weight:600;max-width:340px;min-height:36px}
-.ie-textarea{max-width:520px;min-height:68px;resize:vertical;line-height:1.45}
-.ie-meta{font-size:12px;color:var(--muted)}
+.ie-editor{display:flex;flex-direction:column;gap:6px;max-width:680px;padding:2px 0}
+.ie-editor-title{max-width:none;width:100%;padding:2px 0 8px}
+.ie-editor-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ie-editor-row .btn{margin:0;flex:none}
+.ie-input{width:auto;flex:0 1 320px;min-width:200px;max-width:100%;height:28px;min-height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--line-strong);background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+.ie-input-title{flex:0 1 300px;height:32px;min-height:32px;font-size:14px;font-weight:600}
+.ie-textarea{width:100%;max-width:520px;min-height:68px;padding:6px 10px;border-radius:6px;border:1px solid var(--line-strong);background:var(--panel);color:var(--text);font:inherit;font-size:13px;resize:vertical;line-height:1.45}
+.ie-input:focus,.ie-textarea:focus{outline:none;border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+.ie-meta{font-size:12px;color:var(--muted);line-height:1.4}
 .ie-error{font-size:12px;color:var(--bad)}
-.ie-reset-link{border:0;background:transparent;color:var(--accent-ink);font:inherit;font-size:12px;padding:1px 6px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.ie-reset-link{border:0;background:transparent;color:var(--accent-ink);font:inherit;font-size:12px;padding:2px 6px;border-radius:4px;cursor:pointer;white-space:nowrap}
 .ie-reset-link:hover{background:var(--draft-bg)}
 .ie-saved-pill{font-size:11.5px;color:var(--ok);background:var(--ok-bg);border:1px solid var(--ok-line);padding:1px 7px;border-radius:4px;white-space:nowrap}
 .machine-hw-section{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}

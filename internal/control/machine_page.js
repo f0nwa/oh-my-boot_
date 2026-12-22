@@ -1133,14 +1133,18 @@
         ? '<textarea class="ie-textarea" data-ie-input maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">' + escHtml(rawVal) + '</textarea>'
         : '<input type="text" class="ie-input' + (isTitle ? ' ie-input-title' : '') + '" data-ie-input value="' + escHtml(rawVal) + '" maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">';
 
+      var actionsHtml =
+        '<button type="button" class="btn btn-primary' + (isTitle ? '' : ' btn-sm') + '" data-ie-save="' + field + '">' + escHtml(ieI18n.save) + '</button>' +
+        '<button type="button" class="btn' + (isTitle ? '' : ' btn-sm') + '" data-ie-cancel>' + escHtml(ieI18n.cancel) + '</button>' +
+        resetBtnHtml;
+
+      var controlsHtml = isTextarea
+        ? '<div class="ie-editor-row">' + inputHtml + '</div><div class="ie-editor-row">' + actionsHtml + '</div>'
+        : '<div class="ie-editor-row">' + inputHtml + actionsHtml + '</div>';
+
       container.innerHTML =
-        '<div class="ie-editor" data-ie-editor="' + field + '">' +
-          '<div class="ie-editor-row">' + inputHtml + '</div>' +
-          '<div class="ie-editor-row">' +
-            '<button type="button" class="btn btn-primary btn-sm" data-ie-save="' + field + '">' + escHtml(ieI18n.save) + '</button>' +
-            '<button type="button" class="btn btn-sm" data-ie-cancel>' + escHtml(ieI18n.cancel) + '</button>' +
-            resetBtnHtml +
-          '</div>' +
+        '<div class="ie-editor' + (isTitle ? ' ie-editor-title' : '') + '" data-ie-editor="' + field + '">' +
+          controlsHtml +
           (hintHtml ? '<div class="ie-meta">' + hintHtml + '</div>' : '') +
           '<div class="ie-error" data-ie-error hidden></div>' +
         '</div>';

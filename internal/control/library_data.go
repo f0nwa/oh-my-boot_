@@ -103,13 +103,13 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 		}
 	}
 	data.AnswerFileUsage = s.loadAnswerFileUsage(r.Context())
-	s.loadAnswerChecks(r.Context(), &data)
 
 	if laStore, ok := s.linuxAnswerStore(); ok {
 		if list, lerr := laStore.ListLinuxAnswers(r.Context()); lerr == nil {
 			data.LinuxAnswers = list
 		}
 	}
+	s.loadAnswerScriptStats(r.Context(), &data)
 	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab"))) {
 	case "windows", "ubuntu", "linux":
 		data.AnswerTab = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
@@ -163,15 +163,24 @@ func (s *Server) answersLibraryData(r *http.Request) pageData {
 
 		filteredLinux := []LinuxAnswerRecord{}
 		for _, la := range data.LinuxAnswers {
-			if matchQueryTokensWith(data.Query, []string{la.SHA256}, nil, la.Title, la.Description, la.Format, fmt.Sprintf("№ %d", la.ID), strconv.FormatInt(la.ID, 10)) {
+			fields := []string{
+				la.Title, la.Description, la.Format,
+				la.Author, la.UpdatedByName,
+				fmt.Sprintf("№ %d", la.ID), strconv.FormatInt(la.ID, 10),
+			}
+			for _, dl := range data.AnswerFileUsage.Linux[la.ID].Downloads {
+				fields = append(fields, dl.Title)
+			}
+			if matchQueryTokensWith(data.Query, []string{la.SHA256}, nil, fields...) {
 				filteredLinux = append(filteredLinux, la)
 			}
 		}
 		data.LinuxAnswers = filteredLinux
 	}
 	if data.Sort != "" {
-		sortWindowsAnswers(data.WindowsAnswerVariants, data.AnswerFileUsage, data.Sort, data.Dir)
-		sortUbuntuAutoinstalls(data.UbuntuAutoinstalls, data.AnswerFileUsage, data.Sort, data.Dir)
+		sortWindowsAnswers(data.WindowsAnswerVariants, data.AnswerFileUsage, data.WindowsApplied, data.Sort, data.Dir)
+		sortUbuntuAutoinstalls(data.UbuntuAutoinstalls, data.AnswerFileUsage, data.UbuntuApplied, data.Sort, data.Dir)
+		sortLinuxAnswers(data.LinuxAnswers, data.AnswerFileUsage, data.LinuxApplied, data.Sort, data.Dir)
 	}
 
 	return data
@@ -194,7 +203,21 @@ func compareOptionalTimes(a, b time.Time, desc bool) int {
 	}
 }
 
-func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, sortBy, dir string) {
+func compareAnswerStats(a, b answerScriptStat, desc bool) int {
+	if c := compareInt64s(a.AppliedCount, b.AppliedCount, desc); c != 0 {
+		return c
+	}
+	var ta, tb time.Time
+	if a.LastAppliedAt != nil {
+		ta = *a.LastAppliedAt
+	}
+	if b.LastAppliedAt != nil {
+		tb = *b.LastAppliedAt
+	}
+	return compareOptionalTimes(ta, tb, desc)
+}
+
+func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, applied map[int64]answerScriptStat, sortBy, dir string) {
 	desc := dir == "desc"
 	switch sortBy {
 	case "title":
@@ -243,9 +266,9 @@ func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, sort
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
 		})
-	case "state":
+	case "applied":
 		sort.SliceStable(rows, func(i, j int) bool {
-			if c := compareStrings(rows[i].State, rows[j].State, desc); c != 0 {
+			if c := compareAnswerStats(applied[rows[i].ID], applied[rows[j].ID], desc); c != 0 {
 				return c < 0
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
@@ -260,7 +283,7 @@ func sortWindowsAnswers(rows []WindowsAnswerVariant, usage answerFileUsage, sort
 	}
 }
 
-func sortUbuntuAutoinstalls(rows []UbuntuAutoinstallSummary, usage answerFileUsage, sortBy, dir string) {
+func sortUbuntuAutoinstalls(rows []UbuntuAutoinstallSummary, usage answerFileUsage, applied map[int64]answerScriptStat, sortBy, dir string) {
 	desc := dir == "desc"
 	switch sortBy {
 	case "title":
@@ -300,9 +323,66 @@ func sortUbuntuAutoinstalls(rows []UbuntuAutoinstallSummary, usage answerFileUsa
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
 		})
-	case "state":
+	case "applied":
 		sort.SliceStable(rows, func(i, j int) bool {
-			if c := compareStrings(rows[i].State, rows[j].State, desc); c != 0 {
+			if c := compareAnswerStats(applied[rows[i].ID], applied[rows[j].ID], desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "sha":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].SHA256, rows[j].SHA256, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	}
+}
+
+func sortLinuxAnswers(rows []LinuxAnswerRecord, usage answerFileUsage, applied map[int64]answerScriptStat, sortBy, dir string) {
+	desc := dir == "desc"
+	switch sortBy {
+	case "title":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].Title, rows[j].Title, desc); c != 0 {
+				return c < 0
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "target":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareStrings(rows[i].Format, rows[j].Format, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "created":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareTimes(rows[i].CreatedAt, rows[j].CreatedAt, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "updated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareOptionalTimes(rows[i].UpdatedAt, rows[j].UpdatedAt, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "uses":
+		sort.SliceStable(rows, func(i, j int) bool {
+			uI := len(usage.Linux[rows[i].ID].Downloads)
+			uJ := len(usage.Linux[rows[j].ID].Downloads)
+			if c := compareInts(uI, uJ, desc); c != 0 {
+				return c < 0
+			}
+			return compareStrings(rows[i].Title, rows[j].Title, false) < 0
+		})
+	case "applied":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if c := compareAnswerStats(applied[rows[i].ID], applied[rows[j].ID], desc); c != 0 {
 				return c < 0
 			}
 			return compareStrings(rows[i].Title, rows[j].Title, false) < 0

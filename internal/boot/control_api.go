@@ -402,6 +402,25 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(items)
 	})
+	mux.HandleFunc("GET /answers/stats", func(w http.ResponseWriter, r *http.Request) {
+		statsReader, ok := events.(AnswerScriptStatsReader)
+		if !ok || statsReader == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := statsReader.AnswerScriptStats(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load answer script stats", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []AnswerScriptStats{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
 	mux.HandleFunc("GET /install-reports/summary", func(w http.ResponseWriter, r *http.Request) {
 		dataStore, ok := p.InstallReportTokens().(InstallReportDataStore)
 		if !ok || dataStore == nil {

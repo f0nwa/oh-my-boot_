@@ -104,8 +104,13 @@ func (s PostgresStore) Insert(ctx context.Context, event Event) error {
 		"INSERT INTO boot_events (occurred_at, kind, path, remote_addr, mac, machine_key, status, bytes, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
 		event.At, event.Kind, event.Path, event.RemoteAddr, event.MAC, mk, event.Status, event.Bytes, event.Size,
 	)
-	if err == nil && (event.Kind == "os_drivers" || event.Kind == "os_drivers_run") {
-		s.recordOSDriverEventStats(ctx, event, mk)
+	if err == nil {
+		switch event.Kind {
+		case "os_drivers", "os_drivers_run":
+			s.recordOSDriverEventStats(ctx, event, mk)
+		case "asset":
+			s.recordAnswerScriptEventStats(ctx, event)
+		}
 	}
 	return err
 }

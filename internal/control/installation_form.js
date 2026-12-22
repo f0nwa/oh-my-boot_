@@ -1268,17 +1268,10 @@
     var scored = items.map(function (item) {
       var input = item.querySelector('input[name="answer_id"]');
       var target = parseJSON(item.dataset.target, {});
-      var checks = parseJSON(item.dataset.checks, {});
-      var check = (winProfileID && checks && checks[winProfileID]) ? checks[winProfileID] : null;
       var compat = evaluateCompatibility(target, wim);
-
-      var verifiedMatch = !!(check && check.result === "success" && check.sha256 === input.dataset.sha);
-      var verifiedStale = !!(check && check.sha256 && check.sha256 !== input.dataset.sha);
-      var verifiedFail = !!(check && check.result === "failure" && check.sha256 === input.dataset.sha);
 
       var statusEl = item.querySelector('[data-script-status]');
       var note = item.querySelector('[data-compat-note]');
-      var checkNote = item.querySelector('[data-check-note]');
       var wipes = input.dataset.wipes === "true";
 
       function setScriptStatus(cls, dotCls, label) {
@@ -1333,33 +1326,10 @@
         if (note) { note.textContent = ""; note.hidden = true; }
       }
 
-      if (checkNote) {
-        if (verifiedMatch) {
-          var dt = check.created_at ? check.created_at.slice(0, 10) : "";
-          checkNote.textContent = (en ? "Verified on this image" : "Проверено на этом образе") + (dt ? " · " + dt : "") + (check.author ? " · " + check.author : "");
-          checkNote.className = "script-row-sub is-ok";
-          checkNote.hidden = false;
-        } else if (verifiedFail) {
-          checkNote.textContent = en ? "Previous test on this image failed" : "Ранее была ошибка установки на этом образе";
-          checkNote.className = "script-row-sub is-bad";
-          checkNote.hidden = false;
-        } else if (verifiedStale) {
-          checkNote.textContent = en ? "Script changed after previous check on this image" : "Скрипт изменился после проверки на этом образе";
-          checkNote.className = "script-row-sub is-warn";
-          checkNote.hidden = false;
-        } else {
-          checkNote.textContent = "";
-          checkNote.hidden = true;
-        }
-      }
-
       var rank = 1;
       if (wimKnown) {
         if (compat.status === "incompatible") rank = 3;
         else if (compat.status === "warning") rank = 2;
-        else rank = verifiedMatch ? 0 : 1;
-      } else {
-        rank = verifiedMatch ? 0 : 1;
       }
       return { item: item, input: input, compat: compat, rank: rank, orig: parseInt(item.dataset.origIndex || "0", 10) };
     });

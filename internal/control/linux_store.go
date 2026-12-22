@@ -171,8 +171,12 @@ func (s Store) LinuxSourceByBootProfile(ctx context.Context, bootProfileID int64
 // ListLinuxAnswers returns all stored Linux answer files (Preseed, etc.).
 func (s Store) ListLinuxAnswers(ctx context.Context) ([]LinuxAnswerRecord, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT id,format,title,description,content,sha256,wipes_disk,created_by,updated_by,created_at,updated_at
-		 FROM linux_answers ORDER BY id DESC`,
+		`SELECT la.id,la.format,la.title,la.description,la.content,la.sha256,la.wipes_disk,
+		        la.created_by,la.updated_by,COALESCE(cu.username,''),COALESCE(uu.username,''),la.created_at,la.updated_at
+		 FROM linux_answers la
+		 LEFT JOIN users cu ON cu.id = la.created_by
+		 LEFT JOIN users uu ON uu.id = la.updated_by
+		 ORDER BY la.id DESC`,
 	)
 	if err != nil {
 		return nil, err
@@ -183,7 +187,7 @@ func (s Store) ListLinuxAnswers(ctx context.Context) ([]LinuxAnswerRecord, error
 		var r LinuxAnswerRecord
 		if err := rows.Scan(
 			&r.ID, &r.Format, &r.Title, &r.Description, &r.Content,
-			&r.SHA256, &r.WipesDisk, &r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt,
+			&r.SHA256, &r.WipesDisk, &r.CreatedBy, &r.UpdatedBy, &r.Author, &r.UpdatedByName, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

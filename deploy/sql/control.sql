@@ -432,29 +432,6 @@ CREATE TABLE IF NOT EXISTS image_inspections (
  wim_info JSONB NOT NULL DEFAULT '{}'::jsonb,
  PRIMARY KEY (storage_id,path)
 );
-CREATE TABLE IF NOT EXISTS answer_installation_checks (
- id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- windows_answer_id BIGINT REFERENCES windows_answer_variants(id) ON DELETE CASCADE,
- ubuntu_autoinstall_id BIGINT REFERENCES ubuntu_autoinstall_files(id) ON DELETE CASCADE,
- windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL,
- profile_title TEXT NOT NULL DEFAULT '',
- sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
- result TEXT NOT NULL CHECK (result IN ('success','failure')),
- machine TEXT NOT NULL DEFAULT '' CHECK (char_length(machine) <= 200),
- comment TEXT NOT NULL DEFAULT '' CHECK (char_length(comment) <= 2000),
- user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
- author TEXT NOT NULL,
- created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- updated_at TIMESTAMPTZ,
- CHECK (num_nonnulls(windows_answer_id,ubuntu_autoinstall_id) = 1)
-);
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL;
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS profile_title TEXT NOT NULL DEFAULT '';
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
-CREATE INDEX IF NOT EXISTS answer_checks_windows_idx ON answer_installation_checks (windows_answer_id,id DESC) WHERE windows_answer_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS answer_checks_ubuntu_idx ON answer_installation_checks (ubuntu_autoinstall_id,id DESC) WHERE ubuntu_autoinstall_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS answer_checks_profile_idx ON answer_installation_checks (COALESCE(windows_answer_id,0), COALESCE(ubuntu_autoinstall_id,0), COALESCE(windows_profile_id,0), profile_title, id DESC);
-
 CREATE TABLE IF NOT EXISTS image_migrations (
  id TEXT PRIMARY KEY,
  source_storage_id BIGINT NOT NULL CHECK (source_storage_id > 0),

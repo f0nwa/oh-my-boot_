@@ -38,16 +38,10 @@ In both the Windows and Ubuntu tables, **Created** shows the account, date, and 
 
 ## Compatibility checks with Windows images
 
-When you select a Windows script for a boot entry, OMB compares it against `install.wim` metadata. An architecture, edition, or index mismatch blocks the script selection. Confirm warnings such as a language mismatch or MBR partitioning. OMB also shows the manual check result for the script with the selected image. [Library → Boot entries](/installations).
+When you select a Windows script for a boot entry, OMB compares it against `install.wim` metadata. An architecture, edition, or index mismatch blocks the script selection. Confirm warnings such as a language mismatch or MBR partitioning. [Library → Boot entries](/installations).
 
 Creating a boot also uses smart **“OS + Script”** menu title composition that strips duplicated OS prefixes automatically.
 
-## Manual installation checks
+## Application counter
 
-**Ready** means the file is prepared for use. Windows and Ubuntu test results appear in the **Checks by image** column under [Library → Installation scripts](/answers).
-
-1. After installation, open the script row’s **Actions** menu (☰) and choose **Record result…**. Select **Installation succeeded** or **Installation failed**. For Windows scripts, you can select the image you tested. Add the machine or model and a comment if needed, then select **Record result**.
-2. Select **History** or **more N** in the Checks by image column. To correct an entry, open its **Actions** menu (☰), choose **Edit**, make the changes, and select **Save changes**. The edit date appears alongside the original author and creation date.
-3. To remove an entry, choose **Delete** from its menu and confirm. OMB refreshes the table when you close the dialog. If you delete an image’s latest check, the table shows the previous one, if available.
-
-Administrators can edit or delete any entry. Operators can edit or delete their own entries. Observers can open the history. If the script content changes, test the new version and record a new result. Earlier checks are marked **For earlier content** in the history.
+The **Applications** column on [Library → Installation scripts](/answers) shows the cumulative number of times each script (Windows, Ubuntu, and Linux) was served to machines along with the last applied date (hover for the exact timestamp). Counters are stored independently of the event log and are not cleared by log rotation or machine history cleanup. Click the **Applications** column header to sort.

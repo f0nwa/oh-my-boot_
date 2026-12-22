@@ -502,7 +502,6 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.WindowsAnswerVariants, data.PackageChoices = answers, packageChoices(packages)
 	data.UbuntuAutoinstalls = sources.Autoinstalls
-	s.loadAnswerChecks(r.Context(), &data)
 	if raw := r.PathValue("id"); raw != "" {
 		data.EditInstallationID, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || data.EditInstallationID <= 0 {

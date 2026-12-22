@@ -37,17 +37,19 @@ type LinuxSourceRecord struct {
 
 // LinuxAnswerRecord mirrors one row in linux_answers.
 type LinuxAnswerRecord struct {
-	ID          int64
-	Format      string
-	Title       string
-	Description string
-	Content     string
-	SHA256      string
-	WipesDisk   bool
-	CreatedBy   *int64
-	UpdatedBy   *int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID            int64
+	Format        string
+	Title         string
+	Description   string
+	Content       string
+	SHA256        string
+	WipesDisk     bool
+	CreatedBy     *int64
+	UpdatedBy     *int64
+	Author        string
+	UpdatedByName string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // LinuxPreseedTemplate is a built-in starter template offered in the Preseed editor.

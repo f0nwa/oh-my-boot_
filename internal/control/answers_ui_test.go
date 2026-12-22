@@ -144,8 +144,8 @@ func TestAnswerFilesCommonColumns(t *testing.T) {
 				t.Fatal("missing semantic header")
 			}
 			cols := regexp.MustCompile(`<th(?:\s[^>]*)?>`).FindAllString(head[1], -1)
-			if len(cols) != 11 {
-				t.Fatalf("got %d columns, want 11", len(cols))
+			if len(cols) != 10 {
+				t.Fatalf("got %d columns, want 10", len(cols))
 			}
 			headers = append(headers, regexp.MustCompile(`data-bulk-select-all="[^"]+"`).ReplaceAllString(head[1], `data-bulk-select-all="*"`))
 		}
@@ -216,9 +216,8 @@ func TestAnswersPageSearchByAuthorAndSHA(t *testing.T) {
 	}
 }
 
-func TestAnswersPageUnboundTargetsAndPerImageChecks(t *testing.T) {
+func TestAnswersPageUnboundTargetsAndAppliedStats(t *testing.T) {
 	data := samplePageData(langRU)
-	data.AnswerChecksKnown = true
 	data.WindowsAnswerVariants = []WindowsAnswerVariant{{
 		ID:     5,
 		Title:  "Universal Pro",
@@ -231,38 +230,41 @@ func TestAnswersPageUnboundTargetsAndPerImageChecks(t *testing.T) {
 			ImageLanguage: "ru-RU",
 			Win11Only:     true,
 		},
+	}, {
+		ID:     6,
+		Title:  "Broken Win",
+		State:  "error",
+		Error:  "agent unavailable",
+		SHA256: strings.Repeat("c", 64),
 	}}
 	data.UbuntuAutoinstalls = []UbuntuAutoinstallSummary{{ID: 41, Title: "Ubuntu shared", State: "validated", DiskMode: "interactive", SHA256: strings.Repeat("b", 64)}}
-	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	data.WindowsProfileChecks = map[int64][]AnswerCheck{
-		5: {
-			{ID: 1, Kind: "windows", AnswerID: 5, WindowsProfileID: 11, ProfileTitle: "Win 11 24H2", SHA256: strings.Repeat("a", 64), Result: "success", Author: "op", CreatedAt: now},
-			{ID: 2, Kind: "windows", AnswerID: 5, WindowsProfileID: 12, ProfileTitle: "Win 11 23H2", SHA256: strings.Repeat("a", 64), Result: "success", Author: "op", CreatedAt: now.Add(-time.Hour)},
-			{ID: 3, Kind: "windows", AnswerID: 5, WindowsProfileID: 13, ProfileTitle: "Win 10 22H2", SHA256: strings.Repeat("a", 64), Result: "failure", Author: "op", CreatedAt: now.Add(-2 * time.Hour)},
-			{ID: 4, Kind: "windows", AnswerID: 5, WindowsProfileID: 14, ProfileTitle: "Win 10 LTSC", SHA256: strings.Repeat("a", 64), Result: "success", Author: "op", CreatedAt: now.Add(-3 * time.Hour)},
-		},
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	data.WindowsApplied = map[int64]answerScriptStat{
+		5: {AppliedCount: 14, LastAppliedAt: &now},
+	}
+	data.UbuntuApplied = map[int64]answerScriptStat{
+		41: {AppliedCount: 3, LastAppliedAt: &now},
 	}
 
 	body := renderPage("answers", data)
 	for _, want := range []string{
 		`>Рассчитан на</a></th>`,
-		`>Проверки по образам</th>`,
+		`>Применения</a></th>`,
 		`amd64`,
 		`Win 11`,
 		`Pro`,
 		`ru-RU`,
 		`Ubuntu Desktop`,
-		`Win 11 24H2`,
-		`Win 11 23H2`,
-		`Win 10 22H2`,
-		`ещё 1`,
-		`name="windows_profile_id"`,
+		`answer-applied-total">14</div>`,
+		`answer-applied-total">3</div>`,
+		now.Local().Format("02.01.2006"),
+		`answer-state-inline is-error`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/answers missing %q in:\n%s", want, body)
 		}
 	}
-	for _, forbidden := range []string{`>Образ</th>`, `>Проверка установки</th>`, `Без привязки к ISO`, `Win 10 LTSC`, `name="profile_id"`} {
+	for _, forbidden := range []string{`>Образ</th>`, `>Состояние</th>`, `>Проверки по образам</th>`, `>Проверка установки</th>`, `answer-check-dialog`, `Без привязки к ISO`, `name="profile_id"`} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("/answers contains forbidden %q", forbidden)
 		}
@@ -323,7 +325,7 @@ func TestAnswersPageLastEditedDisplaySearchAndSort(t *testing.T) {
 		{ID: 2, Title: "Older Edit", CreatedAt: created, UpdatedAt: created.Add(time.Hour)},
 		{ID: 3, Title: "Newest Edit", CreatedAt: created, UpdatedAt: edited},
 	}
-	sortWindowsAnswers(winRows, answerFileUsage{}, "updated", "desc")
+	sortWindowsAnswers(winRows, answerFileUsage{}, nil, "updated", "desc")
 	if winRows[0].ID != 3 || winRows[1].ID != 2 || winRows[2].ID != 1 {
 		t.Fatalf("sortWindowsAnswers(updated desc) = %d,%d,%d; want 3,2,1", winRows[0].ID, winRows[1].ID, winRows[2].ID)
 	}
@@ -332,7 +334,7 @@ func TestAnswersPageLastEditedDisplaySearchAndSort(t *testing.T) {
 		{ID: 1, Title: "Unedited", CreatedAt: created},
 		{ID: 2, Title: "Newest Edit", CreatedAt: created, UpdatedAt: edited},
 	}
-	sortUbuntuAutoinstalls(ubRows, answerFileUsage{}, "updated", "desc")
+	sortUbuntuAutoinstalls(ubRows, answerFileUsage{}, nil, "updated", "desc")
 	if ubRows[0].ID != 2 || ubRows[1].ID != 1 {
 		t.Fatalf("sortUbuntuAutoinstalls(updated desc) = %d,%d; want 2,1", ubRows[0].ID, ubRows[1].ID)
 	}

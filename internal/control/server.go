@@ -26,12 +26,6 @@ import (
 
 type Storage interface {
 	FileServerStore
-	SaveAnswerCheck(context.Context, AnswerCheck) error
-	UpdateAnswerCheck(context.Context, AnswerCheck, User) (AnswerCheck, error)
-	DeleteAnswerCheck(context.Context, string, int64, int64, User) (AnswerCheck, error)
-	LatestAnswerChecks(context.Context) ([]AnswerCheck, error)
-	LatestAnswerChecksByProfile(context.Context) ([]AnswerCheck, error)
-	AnswerCheckHistory(context.Context, string, int64, int64) ([]AnswerCheck, error)
 	SetUserLanguage(context.Context, int64, string) error
 	SetUserTheme(context.Context, int64, string) error
 	ChangeOwnPassword(context.Context, int64, string, string, string) (string, error)
@@ -215,6 +209,7 @@ type Server struct {
 	DriverConfigs     DriverConfigAPI
 	OSDrivers         OSDriverAPI
 	OSDriverStats     boot.OSDriverStatsReader
+	AnswerScriptStats boot.AnswerScriptStatsReader
 	Software          SoftwareAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
@@ -315,10 +310,6 @@ func (s *Server) Handler() http.Handler {
 		s.SysMon = NewSystemMonitor(nil)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /answers/{kind}/{id}/checks", s.protect("view", s.answerCheckHistory))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks", s.protect("images", s.answerCheckRecord))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/edit", s.protect("images", s.answerCheckEdit))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/delete", s.protect("images", s.answerCheckDelete))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
@@ -830,15 +821,6 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, maxMachineCSVBytes+(64<<10))
 				err = r.ParseMultipartForm(2 << 20)
-			} else if r.Pattern == "POST /answers/{kind}/{id}/checks" || r.Pattern == "POST /answers/{kind}/{id}/checks/{check_id}/edit" {
-				// 2200 Unicode characters may need 26400 bytes in percent-encoded UTF-8.
-				r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-				err = r.ParseForm()
-				var sizeError *http.MaxBytesError
-				if errors.As(err, &sizeError) {
-					http.Error(w, translate(normalizeLanguage(user.Language), "Форма больше 32 КиБ"), http.StatusRequestEntityTooLarge)
-					return
-				}
 			} else if r.Pattern == "POST /answers/editor" || r.Pattern == "POST /answers/editor/save" {
 				// The editor posts all its settings, kept XML included.
 				r.Body = http.MaxBytesReader(w, r.Body, 2*maxWindowsAnswerBytes+(64<<10))

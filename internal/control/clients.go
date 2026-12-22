@@ -1097,6 +1097,31 @@ func (c *BootClient) OSDriverStats(ctx context.Context) ([]boot.OSDriverPackStat
 	return list, nil
 }
 
+// AnswerScriptStats fetches cumulative installation script application statistics from omb-boot.
+func (c *BootClient) AnswerScriptStats(ctx context.Context) ([]boot.AnswerScriptStats, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/answers/stats", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /answers/stats: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.AnswerScriptStats
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 // SetSoftwarePolicy pushes the post-install software packages and per-installation bindings to omb-boot.
 func (c *BootClient) SetSoftwarePolicy(ctx context.Context, policy boot.SoftwarePolicy) error {
 	body, err := json.Marshal(policy)

@@ -221,14 +221,14 @@ func TestSortAnswers(t *testing.T) {
 
 	// title asc
 	w1 := append([]WindowsAnswerVariant(nil), win...)
-	sortWindowsAnswers(w1, usage, "title", "asc")
+	sortWindowsAnswers(w1, usage, nil, "title", "asc")
 	if w1[0].Title != "Auto Setup" || w1[1].Title != "Win 11 Lab" {
 		t.Fatalf("unexpected title asc: %+v", w1)
 	}
 
 	// uses desc
 	w2 := append([]WindowsAnswerVariant(nil), win...)
-	sortWindowsAnswers(w2, usage, "uses", "desc")
+	sortWindowsAnswers(w2, usage, nil, "uses", "desc")
 	if len(usage.Windows[w2[0].ID].Downloads) != 2 || len(usage.Windows[w2[1].ID].Downloads) != 1 {
 		t.Fatalf("unexpected uses desc: %+v", w2)
 	}

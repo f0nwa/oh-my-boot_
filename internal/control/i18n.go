@@ -478,6 +478,7 @@ var englishMessages = map[string]string{
 	"Для Ubuntu выберите системный источник в разделе «Загрузки»":                 "For Ubuntu, select the system source under Boot entries",
 	"Сервисные образы WinPE пока не поддерживаются":                               "Recovery WinPE images are not supported yet",
 	"Исходный ISO недоступен":                                                     "The source ISO is unavailable",
+	"Выберите драйвер":                                                            "Choose driver",
 	"Выберите исходный ISO":                                                       "Choose a source ISO",
 	"Выберите источник загрузки":                                                  "Choose a boot source",
 	"Источник существующей загрузки нельзя заменить":                              "An existing boot entry’s source cannot be replaced",

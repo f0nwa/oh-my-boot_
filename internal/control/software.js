@@ -277,6 +277,14 @@
           : (en ? "Bundle is empty" : "Набор пока пустой");
       }
       syncBundleHidden();
+      syncBundleSave();
+    }
+
+    var bSubmit = document.getElementById("sw-bundle-submit");
+    function syncBundleSave() {
+      if (!bSubmit) return;
+      var hasName = bName ? bName.value.trim() !== "" : false;
+      bSubmit.disabled = !hasName || currentBundleSnap() === bInitialSnap;
     }
 
     function openBundleDialog(bundleId) {
@@ -299,6 +307,7 @@
       }
       renderBundleEditor();
       bInitialSnap = currentBundleSnap();
+      syncBundleSave();
       if (typeof bundleDlg.showModal === "function") bundleDlg.showModal();
       if (bName) bName.focus();
     }
@@ -315,6 +324,8 @@
       btn.addEventListener("click", function () { bundleDlg.close(); });
     });
     if (bOS) bOS.addEventListener("change", renderBundleEditor);
+    if (bName) bName.addEventListener("input", syncBundleSave);
+    if (bDesc) bDesc.addEventListener("input", syncBundleSave);
     if (bSearch) bSearch.addEventListener("input", renderBundleEditor);
     if (bClearBtn) bClearBtn.addEventListener("click", function () {
       bSelected = [];
@@ -324,6 +335,31 @@
     var autoEditId = Number(bundleDlg.getAttribute("data-edit-bundle-id") || "0");
     if (autoEditId > 0 && bBundleById[String(autoEditId)]) {
       openBundleDialog(autoEditId);
+    }
+  }
+
+  var pkgEditForm = document.querySelector('form[data-sw-form][action$="/update"]');
+  if (pkgEditForm) {
+    var pkgEditSubmit = pkgEditForm.querySelector('button[type="submit"]');
+    if (pkgEditSubmit) {
+      var snapPkgForm = function () {
+        var fd = new FormData(pkgEditForm);
+        var pairs = [];
+        fd.forEach(function (v, k) {
+          if (k === "csrf") return;
+          pairs.push(k + "=" + String(v));
+        });
+        return pairs.join("\n");
+      };
+      var initPkgSnap = snapPkgForm();
+      var syncPkgSave = function () {
+        var nameIn = pkgEditForm.querySelector('input[name="name"]');
+        var hasName = !nameIn || nameIn.value.trim() !== "";
+        pkgEditSubmit.disabled = !hasName || snapPkgForm() === initPkgSnap;
+      };
+      syncPkgSave();
+      pkgEditForm.addEventListener("input", syncPkgSave);
+      pkgEditForm.addEventListener("change", syncPkgSave);
     }
   }
 

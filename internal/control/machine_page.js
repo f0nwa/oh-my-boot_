@@ -1133,7 +1133,7 @@
         : '<input type="text" class="ie-input' + (isTitle ? ' ie-input-title' : '') + '" data-ie-input value="' + escHtml(rawVal) + '" maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">';
 
       var actionsHtml =
-        '<button type="button" class="btn btn-primary' + (isTitle ? '' : ' btn-sm') + '" data-ie-save="' + field + '">' + escHtml(ieI18n.save) + '</button>' +
+        '<button type="button" class="btn btn-primary' + (isTitle ? '' : ' btn-sm') + '" data-ie-save="' + field + '" disabled>' + escHtml(ieI18n.save) + '</button>' +
         '<button type="button" class="btn' + (isTitle ? '' : ' btn-sm') + '" data-ie-cancel>' + escHtml(ieI18n.cancel) + '</button>' +
         resetBtnHtml;
 
@@ -1154,19 +1154,28 @@
       var resetBtn = container.querySelector('[data-ie-reset]');
       var errSlot = container.querySelector('[data-ie-error]');
 
+      function syncInlineSave() {
+        if (!saveBtn || savingNow) return;
+        var cur = inputEl ? String(inputEl.value || '').trim() : '';
+        saveBtn.disabled = cur === String(activeSnapshot || '').trim();
+      }
       if (inputEl) {
         inputEl.focus();
         if (typeof inputEl.setSelectionRange === 'function') {
           var len = inputEl.value.length;
           inputEl.setSelectionRange(len, len);
         }
+        syncInlineSave();
+        inputEl.addEventListener('input', syncInlineSave);
         inputEl.addEventListener('keydown', function(ev) {
           if (ev.key === 'Escape') {
             ev.preventDefault();
             cancelActive(true);
           } else if (ev.key === 'Enter' && (!isTextarea || ev.metaKey || ev.ctrlKey)) {
             ev.preventDefault();
-            submitField(field, inputEl.value, errSlot, saveBtn);
+            if (!saveBtn || !saveBtn.disabled) {
+              submitField(field, inputEl.value, errSlot, saveBtn);
+            }
           }
         });
       }
@@ -1218,17 +1227,29 @@
   var drvForm = document.getElementById('machine-driver-form');
   if (drvView && drvForm) {
     var drvSelect = document.getElementById('m-network-driver');
+    var drvSave = drvForm.querySelector('button[type="submit"]');
     var drvCancel = drvForm.querySelector('[data-driver-edit-cancel]');
+    var initialDrvVal = drvSelect ? drvSelect.value : '';
+    function syncDrvSave() {
+      if (!drvSave || !drvSelect) return;
+      drvSave.disabled = drvSelect.value === initialDrvVal;
+    }
     function openDrvEditor() {
+      if (drvSelect) drvSelect.value = initialDrvVal;
+      syncDrvSave();
       drvView.hidden = true;
       drvForm.hidden = false;
       if (drvSelect && typeof drvSelect.focus === 'function') drvSelect.focus();
     }
     function closeDrvEditor(restoreFocus) {
       if (typeof drvForm.reset === 'function') drvForm.reset();
+      syncDrvSave();
       drvForm.hidden = true;
       drvView.hidden = false;
       if (restoreFocus && typeof drvView.focus === 'function') drvView.focus();
+    }
+    if (drvSelect) {
+      drvSelect.addEventListener('change', syncDrvSave);
     }
     drvView.addEventListener('click', function(ev) {
       if (ev.target && ev.target.closest && ev.target.closest('a')) return;

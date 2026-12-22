@@ -353,4 +353,29 @@
     }
   });
   update();
+
+  var attnForm = document.getElementById('machine-attention-policy-form');
+  var attnSaveBtn = document.getElementById('machine-attention-policy-save');
+  if (attnForm && attnSaveBtn && typeof FormData === 'function') {
+    function snapAttnForm() {
+      var fd = new FormData(attnForm);
+      var pairs = [];
+      fd.forEach(function (v, k) {
+        if (k === 'csrf') return;
+        pairs.push(k + '=' + String(v));
+      });
+      return pairs.join('\n');
+    }
+    var initAttnSnap = snapAttnForm();
+    function syncAttnSave() {
+      attnSaveBtn.disabled = snapAttnForm() === initAttnSnap;
+    }
+    syncAttnSave();
+    document.addEventListener('input', function (ev) {
+      if (ev.target && ev.target.form === attnForm) syncAttnSave();
+    });
+    document.addEventListener('change', function (ev) {
+      if (ev.target && ev.target.form === attnForm) syncAttnSave();
+    });
+  }
 })();

@@ -166,8 +166,25 @@
       if (dfCb) dfCb.checked = false;
     }
 
+    const requireSel = dialog.querySelector('[data-bulk-require-select]');
+    function syncBulkConfirm() {
+      if (!confirmBtn) return;
+      const missingSel = requireSel && (!requireSel.value || requireSel.value === '__unset__');
+      confirmBtn.disabled = activeItems.length === 0 || !!missingSel;
+    }
+    if (requireSel) {
+      requireSel.selectedIndex = 0;
+      if (!requireSel._ombBulkBound) {
+        requireSel._ombBulkBound = true;
+        requireSel.addEventListener('change', function () {
+          if (typeof dialog._ombSyncBulkConfirm === 'function') dialog._ombSyncBulkConfirm();
+        });
+      }
+      dialog._ombSyncBulkConfirm = syncBulkConfirm;
+    }
+
     if (confirmBtn) {
-      confirmBtn.disabled = activeItems.length === 0;
+      syncBulkConfirm();
       if (dialog.dataset.btn) {
         confirmBtn.textContent = formatTemplate(dialog.dataset.btn, activeItems.length);
       }

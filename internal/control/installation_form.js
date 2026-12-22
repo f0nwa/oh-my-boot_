@@ -1803,13 +1803,26 @@
       extraCard.hidden = firstVis;
     }
 
+    var isEditMode = !form.querySelector("#install-submit-menu");
+    var unchangedEdit = isEditMode && installInitialSnap !== null && captureInstallFormSnap() === installInitialSnap;
     submitBtns.forEach(function (btn) {
       if (!btn.dataset.submitting) {
-        btn.disabled = blockedByWIMCompat || blockedByUnconfirmedWarning || hasInvalidMenuFields;
+        btn.disabled = blockedByWIMCompat || blockedByUnconfirmedWarning || hasInvalidMenuFields || unchangedEdit;
         btn.textContent = btn.dataset.defaultLabel || btn.textContent;
       }
     });
     syncOptDialogApplyButtons();
+  }
+
+  var installInitialSnap = null;
+  function captureInstallFormSnap() {
+    var fd = new FormData(form);
+    var pairs = [];
+    fd.forEach(function (v, k) {
+      if (k === "csrf" || k === "add_to_menu") return;
+      pairs.push(k + "=" + String(v));
+    });
+    return pairs.join("\n");
   }
 
   var swCtxFilter = "all";
@@ -2343,4 +2356,8 @@
     });
   });
   update();
+  if (!form.querySelector("#install-submit-menu")) {
+    installInitialSnap = captureInstallFormSnap();
+    update();
+  }
 })();

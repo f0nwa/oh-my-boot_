@@ -10,6 +10,26 @@
     try { templates = JSON.parse(tplDataEl.getAttribute('data-linux-templates') || '{}') || {}; } catch (_) {}
   }
 
+  var submitBtn = form.querySelector('button[type="submit"]');
+  var isEdit = (form.getAttribute('action') || '') !== '/linux-answers';
+  var descInput = form.querySelector('#linux-answer-desc');
+  var noteInput = form.querySelector('#linux-answer-note');
+  function snapLinuxForm() {
+    return JSON.stringify({
+      title: titleInput ? titleInput.value : '',
+      desc: descInput ? descInput.value : '',
+      content: textarea ? textarea.value : '',
+      note: noteInput ? noteInput.value : ''
+    });
+  }
+  var initialSnap = snapLinuxForm();
+  function syncLinuxSave() {
+    if (!submitBtn || !isEdit) return;
+    var hasTitle = !titleInput || titleInput.value.trim() !== '';
+    var hasContent = !textarea || textarea.value.trim() !== '';
+    submitBtn.disabled = !hasTitle || !hasContent || snapLinuxForm() === initialSnap;
+  }
+
   var cmView = null;
   function initCM() {
     if (!cmHost || !textarea || !window.OMBCodeMirror) return;
@@ -20,6 +40,7 @@
         readOnly: textarea.readOnly,
         onChange: function (val) {
           textarea.value = val;
+          syncLinuxSave();
         }
       });
       textarea.hidden = true;
@@ -31,6 +52,11 @@
     document.addEventListener('DOMContentLoaded', initCM);
   } else {
     initCM();
+  }
+  if (isEdit) {
+    syncLinuxSave();
+    form.addEventListener('input', syncLinuxSave);
+    form.addEventListener('change', syncLinuxSave);
   }
 
   form.querySelectorAll('[data-apply-linux-template]').forEach(function (btn) {

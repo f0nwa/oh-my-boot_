@@ -244,7 +244,8 @@ func TestInstallationFormEmptyWIMCatalogsRenderEmptyArrayNotNull(t *testing.T) {
 type duplicateSoftwareStore struct {
 	*newInstallStore
 	packages []SoftwarePackage
-	bindings map[int64][]int64
+	bundles  []SoftwareBundle
+	bindings map[int64][]InstallationSoftwareItem
 }
 
 func (s *duplicateSoftwareStore) ListSoftwarePackages(context.Context) ([]SoftwarePackage, error) {
@@ -271,14 +272,32 @@ func (s *duplicateSoftwareStore) UpdateSoftwarePackageFiles(context.Context, int
 	return SoftwarePackage{}, nil
 }
 func (s *duplicateSoftwareStore) DeleteSoftwarePackage(context.Context, int64) error { return nil }
-func (s *duplicateSoftwareStore) ListInstallationSoftwarePackages(_ context.Context, installationID int64) ([]int64, error) {
-	return append([]int64(nil), s.bindings[installationID]...), nil
+func (s *duplicateSoftwareStore) ListSoftwareBundles(context.Context) ([]SoftwareBundle, error) {
+	return s.bundles, nil
 }
-func (s *duplicateSoftwareStore) ListAllInstallationSoftwareBindings(context.Context) (map[int64][]int64, error) {
+func (s *duplicateSoftwareStore) GetSoftwareBundle(_ context.Context, id int64) (SoftwareBundle, bool, error) {
+	for _, b := range s.bundles {
+		if b.ID == id {
+			return b, true, nil
+		}
+	}
+	return SoftwareBundle{}, false, nil
+}
+func (s *duplicateSoftwareStore) CreateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *duplicateSoftwareStore) DeleteSoftwareBundle(context.Context, int64) error { return nil }
+func (s *duplicateSoftwareStore) ListInstallationSoftwareItems(_ context.Context, installationID int64) ([]InstallationSoftwareItem, error) {
+	return append([]InstallationSoftwareItem(nil), s.bindings[installationID]...), nil
+}
+func (s *duplicateSoftwareStore) ListAllInstallationSoftwareItems(context.Context) (map[int64][]InstallationSoftwareItem, error) {
 	return s.bindings, nil
 }
-func (s *duplicateSoftwareStore) SetInstallationSoftwarePackages(_ context.Context, installationID int64, packageIDs []int64) error {
-	s.bindings[installationID] = append([]int64(nil), packageIDs...)
+func (s *duplicateSoftwareStore) SetInstallationSoftwareItems(_ context.Context, installationID int64, items []InstallationSoftwareItem) error {
+	s.bindings[installationID] = append([]InstallationSoftwareItem(nil), items...)
 	return nil
 }
 
@@ -290,8 +309,15 @@ func TestInstallationDuplicateCopiesSoftwarePackagesInOrder(t *testing.T) {
 			{ID: 11, Name: "7-Zip", Slug: "7zip", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 1024},
 			{ID: 22, Name: "Office", Slug: "office", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 2048},
 		},
-		bindings: map[int64][]int64{
-			5: {22, 11},
+		bundles: []SoftwareBundle{
+			{ID: 3, Name: "Base", TargetOS: "windows", PackageIDs: []int64{11}},
+		},
+		bindings: map[int64][]InstallationSoftwareItem{
+			5: {
+				{Kind: InstallationSoftwareKindBundle, BundleID: 3},
+				{Kind: InstallationSoftwareKindPackage, PackageID: 22},
+				{Kind: InstallationSoftwareKindPackage, PackageID: 11},
+			},
 		},
 	}
 
@@ -300,12 +326,13 @@ func TestInstallationDuplicateCopiesSoftwarePackagesInOrder(t *testing.T) {
 		t.Fatalf("GET /installations/new?from=5: status %d", rec.Code)
 	}
 	body := rec.Body.String()
-	idx22 := strings.Index(body, `data-sw-row="22"`)
-	idx11 := strings.Index(body, `data-sw-row="11"`)
-	if idx22 < 0 || idx11 < 0 {
-		t.Fatalf("duplicate page missing copied software packages: idx22=%d idx11=%d", idx22, idx11)
+	idxB3 := strings.Index(body, `data-sw-row="bundle:3"`)
+	idx22 := strings.Index(body, `data-sw-row="package:22"`)
+	idx11 := strings.Index(body, `data-sw-row="package:11"`)
+	if idxB3 < 0 || idx22 < 0 || idx11 < 0 {
+		t.Fatalf("duplicate page missing copied software items: idxB3=%d idx22=%d idx11=%d", idxB3, idx22, idx11)
 	}
-	if idx22 > idx11 {
-		t.Errorf("software package order not preserved: 22 at %d, 11 at %d", idx22, idx11)
+	if !(idxB3 < idx22 && idx22 < idx11) {
+		t.Errorf("software item order not preserved: b3=%d 22=%d 11=%d", idxB3, idx22, idx11)
 	}
 }

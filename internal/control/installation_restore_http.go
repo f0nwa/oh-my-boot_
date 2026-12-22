@@ -111,8 +111,9 @@ func (s *Server) buildInstallationSnapshotFromData(ctx context.Context, raw Inst
 			})
 		}
 	}
-	if len(raw.SoftwarePackageIDs) > 0 {
-		labels := map[int64]string{}
+	if swItems := raw.EffectiveSoftwareItems(); len(swItems) > 0 {
+		pkgLabels := map[int64]string{}
+		bundleLabels := map[int64]string{}
 		if swStore := s.softwareStore(); swStore != nil {
 			if pkgs, err := swStore.ListSoftwarePackages(ctx); err == nil {
 				for _, p := range pkgs {
@@ -120,25 +121,41 @@ func (s *Server) buildInstallationSnapshotFromData(ctx context.Context, raw Inst
 					if lbl == "" {
 						lbl = p.Slug
 					}
-					labels[p.ID] = lbl
+					pkgLabels[p.ID] = lbl
+				}
+			}
+			if bundles, err := swStore.ListSoftwareBundles(ctx); err == nil {
+				for _, b := range bundles {
+					bundleLabels[b.ID] = strings.TrimSpace(b.Name)
 				}
 			}
 		}
-		for _, pid := range raw.SoftwarePackageIDs {
-			lbl := labels[pid]
-			if lbl == "" {
-				lbl = fmt.Sprintf("#%d", pid)
+		for _, it := range swItems {
+			if it.Kind == InstallationSoftwareKindBundle {
+				lbl := bundleLabels[it.BundleID]
+				if lbl == "" {
+					lbl = fmt.Sprintf("#%d", it.BundleID)
+				}
+				snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
+					Key:   it.Token(),
+					Label: "Набор «" + lbl + "»",
+				})
+			} else {
+				lbl := pkgLabels[it.PackageID]
+				if lbl == "" {
+					lbl = fmt.Sprintf("#%d", it.PackageID)
+				}
+				snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
+					Key:   it.Token(),
+					Label: lbl,
+				})
 			}
-			snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
-				Key:   strconv.FormatInt(pid, 10),
-				Label: lbl,
-			})
 		}
 	}
 	return normalizeSnapshot(snap)
 }
 
-func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang string, cur Installation, curSwIDs []int64, target InstallationRevisionSnapshot) installationRestoreCheckResult {
+func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang string, cur Installation, curSwItems []InstallationSoftwareItem, target InstallationRevisionSnapshot) installationRestoreCheckResult {
 	var res installationRestoreCheckResult
 
 	if target.BootProfileID > 0 && target.BootProfileID != cur.BootProfileID {
@@ -220,18 +237,28 @@ func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang str
 		}
 	}
 
-	if len(target.SoftwarePackageIDs) > 0 {
-		existing := map[int64]bool{}
+	if targetSwItems := target.EffectiveSoftwareItems(); len(targetSwItems) > 0 {
+		existingPkgs := map[int64]bool{}
+		existingBundles := map[int64]bool{}
 		if swStore := s.softwareStore(); swStore != nil {
 			if pkgs, err := swStore.ListSoftwarePackages(ctx); err == nil {
 				for _, p := range pkgs {
-					existing[p.ID] = true
+					existingPkgs[p.ID] = true
+				}
+			}
+			if bundles, err := swStore.ListSoftwareBundles(ctx); err == nil {
+				for _, b := range bundles {
+					existingBundles[b.ID] = true
 				}
 			}
 		}
-		for _, pid := range target.SoftwarePackageIDs {
-			if !existing[pid] {
-				res.Missing = append(res.Missing, fmt.Sprintf(translate(lang, "Пакет ПО #%d удалён"), pid))
+		for _, it := range targetSwItems {
+			if it.Kind == InstallationSoftwareKindBundle {
+				if !existingBundles[it.BundleID] {
+					res.Missing = append(res.Missing, fmt.Sprintf(translate(lang, "Набор ПО #%d удалён"), it.BundleID))
+				}
+			} else if !existingPkgs[it.PackageID] {
+				res.Missing = append(res.Missing, fmt.Sprintf(translate(lang, "Пакет ПО #%d удалён"), it.PackageID))
 			}
 		}
 	}
@@ -254,7 +281,7 @@ func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang str
 		LinuxRepoMode:      cur.LinuxRepoMode,
 		LinuxRepoSourceID:  cur.LinuxRepoSourceID,
 		LinuxMirrorURL:     cur.LinuxMirrorURL,
-		SoftwarePackageIDs: curSwIDs,
+		SoftwareItems:      curSwItems,
 	}
 	curSnap := s.buildInstallationSnapshotFromData(ctx, curRaw)
 	tgtSnap := s.buildInstallationSnapshotFromData(ctx, target)
@@ -274,18 +301,18 @@ func (s *Server) checkInstallationRestorePreflight(ctx context.Context, lang str
 	return res
 }
 
-func (s *Server) loadInstallationByID(ctx context.Context, id int64) (Installation, []int64, error) {
+func (s *Server) loadInstallationByID(ctx context.Context, id int64) (Installation, []InstallationSoftwareItem, error) {
 	items, err := s.Store.Installations(ctx)
 	if err != nil {
 		return Installation{}, nil, err
 	}
 	for _, item := range items {
 		if item.ID == id {
-			var swIDs []int64
+			var swItems []InstallationSoftwareItem
 			if swStore := s.softwareStore(); swStore != nil {
-				swIDs, _ = swStore.ListInstallationSoftwarePackages(ctx, id)
+				swItems, _ = swStore.ListInstallationSoftwareItems(ctx, id)
 			}
-			return item, swIDs, nil
+			return item, swItems, nil
 		}
 	}
 	return Installation{}, nil, fmt.Errorf("not found")
@@ -397,7 +424,7 @@ func (s *Server) installationRevisionRestore(w http.ResponseWriter, r *http.Requ
 	}
 	opts := InstallationSaveOptions{
 		Actor:               info.User,
-		SoftwarePackageIDs:  append([]int64(nil), snap.SoftwarePackageIDs...),
+		SoftwareItems:       append([]InstallationSoftwareItem(nil), snap.EffectiveSoftwareItems()...),
 		HasSoftwarePackages: true,
 		RestoredFromVersion: rev.Version,
 	}

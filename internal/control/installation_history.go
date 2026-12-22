@@ -69,10 +69,11 @@ type InstallationRevisionSnapshot struct {
 	AutoinstallID      int64   `json:"autoinstall_id,omitempty"`
 	OSDriversMode      string  `json:"os_drivers_mode,omitempty"`
 	OSDriverPackIDs    []int64 `json:"os_driver_pack_ids,omitempty"`
-	AfterInstallServer string  `json:"after_install_server,omitempty"`
-	AfterInstallClient string  `json:"after_install_client,omitempty"`
-	SoftwarePackageIDs []int64 `json:"software_package_ids,omitempty"`
-	KernelCmdline      string  `json:"kernel_cmdline,omitempty"`
+	AfterInstallServer string                     `json:"after_install_server,omitempty"`
+	AfterInstallClient string                     `json:"after_install_client,omitempty"`
+	SoftwarePackageIDs []int64                    `json:"software_package_ids,omitempty"`
+	SoftwareItems      []InstallationSoftwareItem `json:"software_items,omitempty"`
+	KernelCmdline      string                     `json:"kernel_cmdline,omitempty"`
 	LinuxAnswerID      int64   `json:"linux_answer_id,omitempty"`
 	LinuxRepoMode      string  `json:"linux_repo_mode,omitempty"`
 	LinuxRepoSourceID  int64   `json:"linux_repo_source_id,omitempty"`
@@ -113,12 +114,30 @@ type InstallationHistoryPage struct {
 	LoadError      bool
 }
 
-// InstallationSaveOptions passes actor, optional menu draft, software packages,
+// EffectiveSoftwareItems returns SoftwareItems if present, or converts legacy SoftwarePackageIDs.
+func (s InstallationRevisionSnapshot) EffectiveSoftwareItems() []InstallationSoftwareItem {
+	if len(s.SoftwareItems) > 0 {
+		return s.SoftwareItems
+	}
+	if len(s.SoftwarePackageIDs) == 0 {
+		return nil
+	}
+	out := make([]InstallationSoftwareItem, 0, len(s.SoftwarePackageIDs))
+	for _, pid := range s.SoftwarePackageIDs {
+		if pid > 0 {
+			out = append(out, InstallationSoftwareItem{Kind: InstallationSoftwareKindPackage, PackageID: pid})
+		}
+	}
+	return out
+}
+
+// InstallationSaveOptions passes actor, optional menu draft, software items,
 // and restore metadata into SaveInstallation.
 type InstallationSaveOptions struct {
 	Actor               User
 	Draft               *MenuDraft
 	SoftwarePackageIDs  []int64
+	SoftwareItems       []InstallationSoftwareItem
 	HasSoftwarePackages bool
 	RestoredFromVersion int64
 }
@@ -541,32 +560,48 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		}
 	}
 
-	var swIDs []int64
+	var swItems []InstallationSoftwareItem
 	swRows, err := tx.Query(ctx, `
-		SELECT isp.package_id, COALESCE(NULLIF(btrim(sp.name), ''), sp.slug)
-		  FROM installation_software_packages isp
-		  LEFT JOIN software_packages sp ON sp.id = isp.package_id
-		 WHERE isp.installation_id = $1
-		 ORDER BY isp.sort_order, isp.package_id`, installationID)
+		SELECT isi.item_kind,
+		       COALESCE(isi.package_id, 0),
+		       COALESCE(isi.bundle_id, 0),
+		       COALESCE(NULLIF(btrim(sp.name), ''), sp.slug, ''),
+		       COALESCE(btrim(sb.name), '')
+		  FROM installation_software_items isi
+		  LEFT JOIN software_packages sp ON sp.id = isi.package_id
+		  LEFT JOIN software_bundles  sb ON sb.id = isi.bundle_id
+		 WHERE isi.installation_id = $1
+		 ORDER BY isi.sort_order, isi.id`, installationID)
 	if err != nil {
 		return installationSnapshot{}, err
 	}
 	for swRows.Next() {
-		var pid int64
-		var label string
-		if err := swRows.Scan(&pid, &label); err != nil {
+		var it InstallationSoftwareItem
+		var pkgLabel, bundleLabel string
+		if err := swRows.Scan(&it.Kind, &it.PackageID, &it.BundleID, &pkgLabel, &bundleLabel); err != nil {
 			swRows.Close()
 			return installationSnapshot{}, err
 		}
-		swIDs = append(swIDs, pid)
-		label = strings.TrimSpace(label)
-		if label == "" {
-			label = fmt.Sprintf("#%d", pid)
+		swItems = append(swItems, it)
+		if it.Kind == InstallationSoftwareKindBundle {
+			lbl := strings.TrimSpace(bundleLabel)
+			if lbl == "" {
+				lbl = fmt.Sprintf("#%d", it.BundleID)
+			}
+			snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
+				Key:   it.Token(),
+				Label: "Набор «" + lbl + "»",
+			})
+		} else {
+			lbl := strings.TrimSpace(pkgLabel)
+			if lbl == "" {
+				lbl = fmt.Sprintf("#%d", it.PackageID)
+			}
+			snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
+				Key:   it.Token(),
+				Label: lbl,
+			})
 		}
-		snap.SoftwarePackages = append(snap.SoftwarePackages, InstallationChangeValue{
-			Key:   strconv.FormatInt(pid, 10),
-			Label: label,
-		})
 	}
 	if err := swRows.Err(); err != nil {
 		swRows.Close()
@@ -587,7 +622,7 @@ func loadInstallationSnapshotTx(ctx context.Context, tx pgx.Tx, installationID i
 		OSDriverPackIDs:    append([]int64(nil), osDriverPackIDs...),
 		AfterInstallServer: afterInstallServer,
 		AfterInstallClient: afterInstallClient,
-		SoftwarePackageIDs: swIDs,
+		SoftwareItems:      swItems,
 		KernelCmdline:      kernelCmdline,
 		LinuxAnswerID:      linuxAnswerID,
 		LinuxRepoMode:      linuxRepoMode,

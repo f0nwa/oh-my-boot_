@@ -18,6 +18,7 @@ var entityHistoryScopes = map[string]entityHistoryScopeDef{
 		Actions: []string{
 			"software.create", "software.update", "software.upload",
 			"software.file_delete", "software.rescan", "software.sync", "software.delete",
+			"software_bundle.create", "software_bundle.update", "software_bundle.delete",
 		},
 	},
 	"os_drivers": {
@@ -116,6 +117,9 @@ var entityHistoryActionLabels = map[string]string{
 	"software.rescan":                 "Пересканирован пакет ПО",
 	"software.sync":                   "Синхронизация каталога ПО с диском",
 	"software.delete":                 "Удалён пакет ПО",
+	"software_bundle.create":          "Создан набор ПО",
+	"software_bundle.update":          "Изменён набор ПО",
+	"software_bundle.delete":          "Удалён набор ПО",
 	"os_drivers.create":               "Создан пакет драйверов ОС",
 	"os_drivers.import":               "Импортирован пакет драйверов ОС",
 	"os_drivers.update":               "Обновлены свойства пакета драйверов ОС",

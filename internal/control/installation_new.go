@@ -779,25 +779,36 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	if swStore := s.softwareStore(); swStore != nil {
 		if pkgs, err := swStore.ListSoftwarePackages(r.Context()); err == nil {
 			data.SoftwarePackages = pkgs
-			byID := make(map[int64]SoftwarePackage, len(pkgs))
+			bundles, _ := swStore.ListSoftwareBundles(r.Context())
+			data.SoftwareBundles = bundles
+			data.SoftwareCatalogJSON = marshalBundleEditorCatalog(data.Info.User.Language, pkgs, bundles)
+			pkgByID := make(map[int64]SoftwarePackage, len(pkgs))
 			for _, p := range pkgs {
-				byID[p.ID] = p
+				pkgByID[p.ID] = p
 			}
-			var selIDs []int64
-			if data.Form != nil && len(data.Form["software_package_ids"]) > 0 {
-				for _, raw := range data.Form["software_package_ids"] {
-					if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
-						selIDs = append(selIDs, pid)
-					}
-				}
+			bundleByID := make(map[int64]SoftwareBundle, len(bundles))
+			for _, b := range bundles {
+				bundleByID[b.ID] = b
+			}
+			var selItems []InstallationSoftwareItem
+			if data.Form != nil && len(data.Form["software_items"]) > 0 {
+				selItems = ParseInstallationSoftwareItemTokens(data.Form["software_items"])
+			} else if data.Form != nil && len(data.Form["software_package_ids"]) > 0 {
+				selItems = ParseInstallationSoftwareItemTokens(data.Form["software_package_ids"])
 			} else if data.EditInstallationID > 0 {
-				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.EditInstallationID)
+				selItems, _ = swStore.ListInstallationSoftwareItems(r.Context(), data.EditInstallationID)
 			} else if data.DuplicateFrom != nil && data.DuplicateFrom.ID > 0 {
-				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.DuplicateFrom.ID)
+				selItems, _ = swStore.ListInstallationSoftwareItems(r.Context(), data.DuplicateFrom.ID)
 			}
-			for _, pid := range selIDs {
-				if p, ok := byID[pid]; ok {
-					data.SelectedSoftware = append(data.SelectedSoftware, p)
+			for _, it := range selItems {
+				if it.Kind == InstallationSoftwareKindBundle {
+					if _, ok := bundleByID[it.BundleID]; ok {
+						data.SelectedSoftwareItems = append(data.SelectedSoftwareItems, it)
+					}
+				} else if it.Kind == InstallationSoftwareKindPackage {
+					if _, ok := pkgByID[it.PackageID]; ok {
+						data.SelectedSoftwareItems = append(data.SelectedSoftwareItems, it)
+					}
 				}
 			}
 		}
@@ -1338,21 +1349,21 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		item.DriverConfigID = selectedConfig.ID
 	}
 
-	var swIDs []int64
-	hasSwIDs := false
+	var swItems []InstallationSoftwareItem
+	hasSwItems := false
 	if s.softwareStore() != nil {
-		hasSwIDs = true
-		for _, raw := range r.Form["software_package_ids"] {
-			if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
-				swIDs = append(swIDs, pid)
-			}
+		hasSwItems = true
+		if len(r.Form["software_items"]) > 0 {
+			swItems = ParseInstallationSoftwareItemTokens(r.Form["software_items"])
+		} else if len(r.Form["software_package_ids"]) > 0 {
+			swItems = ParseInstallationSoftwareItemTokens(r.Form["software_package_ids"])
 		}
 	}
 	if hs := s.installationHistoryStore(); hs != nil {
 		opts := InstallationSaveOptions{
 			Actor:               requestInfo(r).User,
-			SoftwarePackageIDs:  swIDs,
-			HasSoftwarePackages: hasSwIDs,
+			SoftwareItems:       swItems,
+			HasSoftwarePackages: hasSwItems,
 		}
 		if editID > 0 {
 			item.ID = editID
@@ -1426,7 +1437,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	_ = s.SyncBootAfterInstall(r.Context())
 	_ = s.SyncOSDriversPolicy(r.Context())
 	if swStore := s.softwareStore(); swStore != nil && s.installationHistoryStore() == nil {
-		_ = swStore.SetInstallationSoftwarePackages(r.Context(), item.ID, swIDs)
+		_ = swStore.SetInstallationSoftwareItems(r.Context(), item.ID, swItems)
 	}
 	_ = s.SyncSoftwarePolicy(r.Context())
 	if !addToMenu {

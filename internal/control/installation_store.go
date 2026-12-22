@@ -289,23 +289,16 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		}
 	}
 	if opts.HasSoftwarePackages {
-		if _, err := tx.Exec(ctx, `DELETE FROM installation_software_packages WHERE installation_id=$1`, item.ID); err != nil {
-			return Installation{}, false, err
+		items := opts.SoftwareItems
+		if len(items) == 0 && len(opts.SoftwarePackageIDs) > 0 {
+			for _, pid := range opts.SoftwarePackageIDs {
+				if pid > 0 {
+					items = append(items, InstallationSoftwareItem{Kind: InstallationSoftwareKindPackage, PackageID: pid})
+				}
+			}
 		}
-		seen := make(map[int64]bool, len(opts.SoftwarePackageIDs))
-		order := 0
-		for _, pid := range opts.SoftwarePackageIDs {
-			if pid <= 0 || seen[pid] {
-				continue
-			}
-			seen[pid] = true
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO installation_software_packages (installation_id, package_id, sort_order) VALUES ($1, $2, $3)`,
-				item.ID, pid, order,
-			); err != nil {
-				return Installation{}, false, err
-			}
-			order++
+		if err := saveInstallationSoftwareItemsTx(ctx, tx, item.ID, items); err != nil {
+			return Installation{}, false, err
 		}
 	}
 	afterSnap, err := loadInstallationSnapshotTx(ctx, tx, item.ID)

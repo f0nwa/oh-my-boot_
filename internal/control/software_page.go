@@ -48,7 +48,7 @@ func (s *Server) softwareAPI() SoftwareAPI {
 	return nil
 }
 
-// SyncSoftwarePolicy pushes all software packages and per-installation bindings to omb-boot.
+// SyncSoftwarePolicy pushes all software packages and per-installation resolved bindings to omb-boot.
 func (s *Server) SyncSoftwarePolicy(ctx context.Context) error {
 	if s == nil || s.Boot == nil {
 		return nil
@@ -61,14 +61,22 @@ func (s *Server) SyncSoftwarePolicy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	bindings, err := swStore.ListAllInstallationSoftwareBindings(ctx)
+	bundles, err := swStore.ListSoftwareBundles(ctx)
+	if err != nil {
+		return err
+	}
+	allItems, err := swStore.ListAllInstallationSoftwareItems(ctx)
 	if err != nil {
 		return err
 	}
 	byID := make(map[int64]SoftwarePackage, len(pkgs))
+	bundleByID := make(map[int64]SoftwareBundle, len(bundles))
+	for _, b := range bundles {
+		bundleByID[b.ID] = b
+	}
 	policy := boot.SoftwarePolicy{
 		Packages:      make(map[string]boot.SoftwarePolicyPackage, len(pkgs)),
-		Installations: make(map[int64][]string, len(bindings)),
+		Installations: make(map[int64][]string, len(allItems)),
 	}
 	for _, p := range pkgs {
 		byID[p.ID] = p
@@ -95,7 +103,8 @@ func (s *Server) SyncSoftwarePolicy(ctx context.Context) error {
 			Files:          files,
 		}
 	}
-	for instID, pkgIDs := range bindings {
+	for instID, items := range allItems {
+		pkgIDs := ResolveInstallationSoftwareItems(items, bundleByID, byID)
 		var slugs []string
 		for _, pid := range pkgIDs {
 			if p, ok := byID[pid]; ok {
@@ -131,6 +140,7 @@ type softwareRow struct {
 	TotalBytes     int64
 	SizeLabel      string
 	Usages         []softwareUsageRef
+	BundleUsages   []softwareBundleRef
 	CreatedBy      string
 	CreatedAt      time.Time
 	UpdatedBy      string
@@ -139,17 +149,23 @@ type softwareRow struct {
 }
 
 type softwarePageData struct {
-	Show         string
-	Query        string
-	CanEdit      bool
-	CanDelete    bool
-	HasDeletable bool
-	SMBShareHint string
-	TotalAll     int
-	TotalWindows int
-	TotalUbuntu  int
-	TotalAny     int
-	Rows         []softwareRow
+	Tab              string // "packages" | "bundles"
+	Show             string
+	Query            string
+	CanEdit          bool
+	CanDelete        bool
+	HasDeletable     bool
+	SMBShareHint     string
+	TotalPackages    int
+	TotalBundles     int
+	TotalAll         int
+	TotalWindows     int
+	TotalUbuntu      int
+	TotalAny         int
+	Rows             []softwareRow
+	BundleRows       []softwareBundleRow
+	BundleEditorJSON string
+	EditBundleID     int64
 }
 
 type softwareDetailPageData struct {
@@ -159,6 +175,7 @@ type softwareDetailPageData struct {
 	ContextLabel  string
 	ActionLabel   string
 	Usages        []softwareUsageRef
+	BundleUsages  []softwareBundleRef
 	CanEdit       bool
 	CanDelete     bool
 	CanDeleteRole bool
@@ -239,8 +256,8 @@ func (s *Server) buildSoftwareUsages(ctx context.Context) map[int64][]softwareUs
 	if swStore == nil || s.Store == nil {
 		return out
 	}
-	bindings, err := swStore.ListAllInstallationSoftwareBindings(ctx)
-	if err != nil || len(bindings) == 0 {
+	allItems, err := swStore.ListAllInstallationSoftwareItems(ctx)
+	if err != nil || len(allItems) == 0 {
 		return out
 	}
 	installations, err := s.Store.Installations(ctx)
@@ -251,14 +268,18 @@ func (s *Server) buildSoftwareUsages(ctx context.Context) map[int64][]softwareUs
 	for _, inst := range installations {
 		instTitle[inst.ID] = inst.Title
 	}
-	for instID, pkgIDs := range bindings {
+	for instID, items := range allItems {
 		title := instTitle[instID]
 		if title == "" {
 			continue
 		}
 		ref := softwareUsageRef{ID: instID, Title: title}
-		for _, pid := range pkgIDs {
-			out[pid] = append(out[pid], ref)
+		seen := make(map[int64]bool)
+		for _, it := range items {
+			if it.Kind == InstallationSoftwareKindPackage && it.PackageID > 0 && !seen[it.PackageID] {
+				seen[it.PackageID] = true
+				out[it.PackageID] = append(out[it.PackageID], ref)
+			}
 		}
 	}
 	return out
@@ -271,6 +292,10 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 		Message: strings.TrimSpace(r.URL.Query().Get("msg")),
 		Error:   strings.TrimSpace(r.URL.Query().Get("err")),
 	}
+	tab := strings.TrimSpace(r.URL.Query().Get("tab"))
+	if tab != "bundles" {
+		tab = "packages"
+	}
 	show := strings.TrimSpace(r.URL.Query().Get("show"))
 	if show != "windows" && show != "ubuntu" && show != "any" {
 		show = "all"
@@ -278,76 +303,158 @@ func (s *Server) softwarePage(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	sortBy := strings.TrimSpace(r.URL.Query().Get("sort"))
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	editBundleID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("edit")), 10, 64)
 	pd.Query = q
-	if show != "all" {
+	if tab == "bundles" {
+		pd.Tab = "bundles"
+	} else if show != "all" {
 		pd.Tab = show
 	}
 	pd.Sort = sortBy
 	pd.Dir = dir
 	data := softwarePageData{
+		Tab:          tab,
 		Show:         show,
 		Query:        q,
 		CanEdit:      Allowed(info.User.Role, "menu"),
 		CanDelete:    Allowed(info.User.Role, "delete"),
 		SMBShareHint: s.softwareSMBHint(r.Context(), r.Host, ""),
+		EditBundleID: editBundleID,
 	}
 
 	swStore := s.softwareStore()
 	if swStore != nil {
 		pkgs, err := swStore.ListSoftwarePackages(r.Context())
+		bundles, bErr := swStore.ListSoftwareBundles(r.Context())
 		if err != nil {
 			pd.Error = "Не удалось загрузить список пакетов ПО."
+		} else if bErr != nil {
+			pd.Error = "Не удалось загрузить список наборов ПО."
 		} else {
-			usages := s.buildSoftwareUsages(r.Context())
+			data.TotalPackages = len(pkgs)
+			data.TotalBundles = len(bundles)
+			pkgByID := make(map[int64]SoftwarePackage, len(pkgs))
 			for _, p := range pkgs {
-				data.TotalAll++
-				switch p.TargetOS {
-				case SoftwareOSWindows:
-					data.TotalWindows++
-				case SoftwareOSUbuntu:
-					data.TotalUbuntu++
-				default:
-					data.TotalAny++
-				}
-				if show != "all" && p.TargetOS != show {
-					continue
-				}
-				if q != "" {
-					if !matchQueryTokens(q, p.Name, p.Slug, p.Description, p.InstallCommand, p.DestDirWindows, p.DestDirUbuntu, p.CreatedBy, p.UpdatedBy) {
+				pkgByID[p.ID] = p
+			}
+			if tab == "bundles" {
+				bundleUsages := s.buildSoftwareBundleUsages(r.Context())
+				data.BundleEditorJSON = marshalBundleEditorCatalog(info.User.Language, pkgs, bundles)
+				for _, b := range bundles {
+					data.TotalAll++
+					switch b.TargetOS {
+					case SoftwareOSWindows:
+						data.TotalWindows++
+					case SoftwareOSUbuntu:
+						data.TotalUbuntu++
+					default:
+						data.TotalAny++
+					}
+					if show != "all" && b.TargetOS != show {
 						continue
 					}
+					var pkgNames []string
+					var totalBytes int64
+					for _, pid := range b.PackageIDs {
+						if p, ok := pkgByID[pid]; ok {
+							pkgNames = append(pkgNames, p.Name)
+							totalBytes += p.TotalBytes
+						}
+					}
+					if q != "" {
+						fields := append([]string{b.Name, b.Description, b.CreatedBy, b.UpdatedBy}, pkgNames...)
+						if !matchQueryTokens(q, fields...) {
+							continue
+						}
+					}
+					preview := ""
+					if len(pkgNames) > 3 {
+						preview = strings.Join(pkgNames[:3], ", ") + fmt.Sprintf(" +%d", len(pkgNames)-3)
+					} else {
+						preview = strings.Join(pkgNames, ", ")
+					}
+					u := bundleUsages[b.ID]
+					rowCanDelete := data.CanDelete && len(u) == 0
+					if rowCanDelete {
+						data.HasDeletable = true
+					}
+					data.BundleRows = append(data.BundleRows, softwareBundleRow{
+						ID:           b.ID,
+						Name:         b.Name,
+						Description:  b.Description,
+						TargetOS:     b.TargetOS,
+						OSLabel:      softwareOSLabel(b.TargetOS),
+						PackageIDs:   b.PackageIDs,
+						PackageCount: len(b.PackageIDs),
+						TotalBytes:   totalBytes,
+						SizeLabel:    humanSize(info.User.Language, totalBytes),
+						PreviewNames: preview,
+						Usages:       u,
+						CreatedBy:    b.CreatedBy,
+						CreatedAt:    b.CreatedAt,
+						UpdatedBy:    b.UpdatedBy,
+						UpdatedAt:    b.UpdatedAt,
+						CanDelete:    rowCanDelete,
+					})
 				}
-				u := usages[p.ID]
-				rowCanDelete := data.CanDelete && len(u) == 0
-				if rowCanDelete {
-					data.HasDeletable = true
+				if sortBy != "" {
+					sortSoftwareBundleRows(data.BundleRows, sortBy, dir)
 				}
-				data.Rows = append(data.Rows, softwareRow{
-					ID:            p.ID,
-					Slug:          p.Slug,
-					Name:          p.Name,
-					Description:   p.Description,
-					TargetOS:      p.TargetOS,
-					OSLabel:       softwareOSLabel(p.TargetOS),
-					ActionMode:    p.ActionMode,
-					ActionLabel:   softwareActionLabel(p.ActionMode),
-					ActionDetail:  softwareActionDetail(p),
-					ExecContext:   p.ExecContext,
-					ContextLabel:  softwareContextLabel(p.ExecContext),
-					FirstUserOnly: p.FirstUserOnly,
-					FileCount:     p.FileCount,
-					TotalBytes:    p.TotalBytes,
-					SizeLabel:     humanSize(info.User.Language, p.TotalBytes),
-					Usages:        u,
-					CreatedBy:     p.CreatedBy,
-					CreatedAt:     p.CreatedAt,
-					UpdatedBy:     p.UpdatedBy,
-					UpdatedAt:     p.UpdatedAt,
-					CanDelete:     rowCanDelete,
-				})
-			}
-			if sortBy != "" {
-				sortSoftwareRows(data.Rows, sortBy, dir)
+			} else {
+				usages := s.buildSoftwareUsages(r.Context())
+				pkgBundles := buildPackageBundleUsages(bundles)
+				for _, p := range pkgs {
+					data.TotalAll++
+					switch p.TargetOS {
+					case SoftwareOSWindows:
+						data.TotalWindows++
+					case SoftwareOSUbuntu:
+						data.TotalUbuntu++
+					default:
+						data.TotalAny++
+					}
+					if show != "all" && p.TargetOS != show {
+						continue
+					}
+					if q != "" {
+						if !matchQueryTokens(q, p.Name, p.Slug, p.Description, p.InstallCommand, p.DestDirWindows, p.DestDirUbuntu, p.CreatedBy, p.UpdatedBy) {
+							continue
+						}
+					}
+					u := usages[p.ID]
+					bu := pkgBundles[p.ID]
+					rowCanDelete := data.CanDelete && len(u) == 0 && len(bu) == 0
+					if rowCanDelete {
+						data.HasDeletable = true
+					}
+					data.Rows = append(data.Rows, softwareRow{
+						ID:            p.ID,
+						Slug:          p.Slug,
+						Name:          p.Name,
+						Description:   p.Description,
+						TargetOS:      p.TargetOS,
+						OSLabel:       softwareOSLabel(p.TargetOS),
+						ActionMode:    p.ActionMode,
+						ActionLabel:   softwareActionLabel(p.ActionMode),
+						ActionDetail:  softwareActionDetail(p),
+						ExecContext:   p.ExecContext,
+						ContextLabel:  softwareContextLabel(p.ExecContext),
+						FirstUserOnly: p.FirstUserOnly,
+						FileCount:     p.FileCount,
+						TotalBytes:    p.TotalBytes,
+						SizeLabel:     humanSize(info.User.Language, p.TotalBytes),
+						Usages:        u,
+						BundleUsages:  bu,
+						CreatedBy:     p.CreatedBy,
+						CreatedAt:     p.CreatedAt,
+						UpdatedBy:     p.UpdatedBy,
+						UpdatedAt:     p.UpdatedAt,
+						CanDelete:     rowCanDelete,
+					})
+				}
+				if sortBy != "" {
+					sortSoftwareRows(data.Rows, sortBy, dir)
+				}
 			}
 		}
 	}
@@ -399,7 +506,7 @@ func sortSoftwareRows(rows []softwareRow, sortBy, dir string) {
 		})
 	case "uses":
 		sort.SliceStable(rows, func(i, j int) bool {
-			if c := compareInts(len(rows[i].Usages), len(rows[j].Usages), desc); c != 0 {
+			if c := compareInts(len(rows[i].Usages)+len(rows[i].BundleUsages), len(rows[j].Usages)+len(rows[j].BundleUsages), desc); c != 0 {
 				return c < 0
 			}
 			return rows[i].ID < rows[j].ID
@@ -590,8 +697,12 @@ func (s *Server) softwareDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usages := s.buildSoftwareUsages(r.Context())[pkg.ID]
+	var bundleUsages []softwareBundleRef
+	if bundles, err := swStore.ListSoftwareBundles(r.Context()); err == nil {
+		bundleUsages = buildPackageBundleUsages(bundles)[pkg.ID]
+	}
 	canDelRole := Allowed(info.User.Role, "delete")
-	canDel := canDelRole && len(usages) == 0
+	canDel := canDelRole && len(usages) == 0 && len(bundleUsages) == 0
 	pd := pageData{
 		Info:    info,
 		Message: strings.TrimSpace(r.URL.Query().Get("msg")),
@@ -603,6 +714,7 @@ func (s *Server) softwareDetailPage(w http.ResponseWriter, r *http.Request) {
 			ContextLabel:  softwareContextLabel(pkg.ExecContext),
 			ActionLabel:   softwareActionLabel(pkg.ActionMode),
 			Usages:        usages,
+			BundleUsages:  bundleUsages,
 			CanEdit:       Allowed(info.User.Role, "menu"),
 			CanDelete:     canDel,
 			CanDeleteRole: canDelRole,
@@ -642,6 +754,25 @@ func (s *Server) softwareUpdate(w http.ResponseWriter, r *http.Request) {
 	cur.SuccessCodes = r.FormValue("success_codes")
 	cur.TimeoutSeconds = timeoutSec
 	cur.UpdatedBy = info.User.Username
+	if bundles, berr := swStore.ListSoftwareBundles(r.Context()); berr == nil {
+		cleanPreview, perr := normalizeSoftwarePackage(cur)
+		if perr == nil {
+			var conflicts []string
+			for _, b := range bundles {
+				for _, pid := range b.PackageIDs {
+					if pid == cur.ID && !SoftwareBundleAllowsPackageOS(b.TargetOS, cleanPreview.TargetOS) {
+						conflicts = append(conflicts, b.Name)
+						break
+					}
+				}
+			}
+			if len(conflicts) > 0 {
+				sort.Strings(conflicts)
+				http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape("Нельзя сменить ОС пакета: он входит в наборы с другой ОС ("+strings.Join(conflicts, ", ")+").")), http.StatusSeeOther)
+				return
+			}
+		}
+	}
 	updated, err := swStore.UpdateSoftwarePackage(r.Context(), cur)
 	if err != nil {
 		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape(err.Error())), http.StatusSeeOther)
@@ -805,6 +936,10 @@ func (s *Server) softwareDelete(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape("Пакет используется в загрузках. Сначала уберите его из загрузок.")), http.StatusSeeOther)
 		return
 	}
+	if bundles, berr := swStore.ListSoftwareBundles(r.Context()); berr == nil && len(buildPackageBundleUsages(bundles)[pkg.ID]) > 0 {
+		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape("Пакет входит в наборы ПО. Сначала уберите его из наборов.")), http.StatusSeeOther)
+		return
+	}
 	if err := swStore.DeleteSoftwarePackage(r.Context(), pkg.ID); err != nil {
 		http.Redirect(w, r, fmt.Sprintf("/software/%d?err=%s", id, url.QueryEscape(err.Error())), http.StatusSeeOther)
 		return
@@ -827,13 +962,17 @@ func (s *Server) softwareDeleteBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = r.ParseForm()
 	usages := s.buildSoftwareUsages(r.Context())
+	var pkgBundles map[int64][]softwareBundleRef
+	if bundles, berr := swStore.ListSoftwareBundles(r.Context()); berr == nil {
+		pkgBundles = buildPackageBundleUsages(bundles)
+	}
 	deleted, skipped := 0, 0
 	for _, rawID := range r.Form["id"] {
 		id, err := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
 		if err != nil || id <= 0 {
 			continue
 		}
-		if len(usages[id]) > 0 {
+		if len(usages[id]) > 0 || len(pkgBundles[id]) > 0 {
 			skipped++
 			continue
 		}

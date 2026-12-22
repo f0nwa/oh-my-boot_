@@ -55,6 +55,278 @@
 
   // Delete confirmation dialog on /software and /software/{id}
   bindDialogDismiss(document.getElementById("software-bulk-delete-dialog"));
+  bindDialogDismiss(document.getElementById("software-bundle-bulk-delete-dialog"));
+  var bundleDelDlg = document.getElementById("software-bundle-delete-dialog");
+  if (bundleDelDlg) {
+    bindDialogDismiss(bundleDelDlg);
+    var bundleDelName = bundleDelDlg.querySelector("[data-sw-bundle-del-name]");
+    var bundleDelForm = bundleDelDlg.querySelector("[data-sw-bundle-del-form]");
+    document.querySelectorAll("[data-sw-bundle-delete]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-sw-bundle-delete") || "";
+        if (!id) return;
+        if (bundleDelName) bundleDelName.textContent = btn.getAttribute("data-sw-bundle-name") || "";
+        if (bundleDelForm) bundleDelForm.setAttribute("action", "/software-bundles/" + encodeURIComponent(id) + "/delete");
+        if (typeof bundleDelDlg.showModal === "function") bundleDelDlg.showModal();
+      });
+    });
+  }
+
+  // Modal two-column bundle editor on /software?tab=bundles
+  var bundleDlg = document.getElementById("software-bundle-dialog");
+  if (bundleDlg) {
+    var bundleCatalog = { packages: [], bundles: [] };
+    try {
+      bundleCatalog = JSON.parse(bundleDlg.getAttribute("data-catalog") || "{}") || bundleCatalog;
+    } catch (_) {}
+    var bPkgs = Array.isArray(bundleCatalog.packages) ? bundleCatalog.packages : [];
+    var bBundles = Array.isArray(bundleCatalog.bundles) ? bundleCatalog.bundles : [];
+    var bPkgById = {};
+    bPkgs.forEach(function (p) { bPkgById[String(p.id)] = p; });
+    var bBundleById = {};
+    bBundles.forEach(function (b) { bBundleById[String(b.id)] = b; });
+
+    var bForm = document.getElementById("sw-bundle-form");
+    var bTitle = document.getElementById("sw-bundle-dlg-title");
+    var bName = document.getElementById("sw-bundle-name");
+    var bOS = document.getElementById("sw-bundle-os");
+    var bDesc = document.getElementById("sw-bundle-desc");
+    var bSearch = document.getElementById("sw-bundle-search");
+    var bCatCount = document.getElementById("sw-bundle-cat-count");
+    var bOrdCount = document.getElementById("sw-bundle-ord-count");
+    var bCatList = document.getElementById("sw-bundle-cat-list");
+    var bOrdList = document.getElementById("sw-bundle-ord-list");
+    var bClearBtn = document.getElementById("sw-bundle-clear");
+    var bHidden = document.getElementById("sw-bundle-hidden-inputs");
+    var bFootMeta = document.getElementById("sw-bundle-foot-meta");
+
+    var bSelected = [];
+    var bInitialSnap = "";
+
+    function bundleAllowsOS(bundleOS, pkgOS) {
+      if (bundleOS === "windows") return pkgOS === "windows" || pkgOS === "any";
+      if (bundleOS === "ubuntu") return pkgOS === "ubuntu" || pkgOS === "any";
+      return pkgOS === "any";
+    }
+
+    function currentBundleSnap() {
+      return JSON.stringify({
+        name: bName ? bName.value : "",
+        os: bOS ? bOS.value : "windows",
+        desc: bDesc ? bDesc.value : "",
+        ids: bSelected
+      });
+    }
+
+    bundleDlg._ombIsDirty = function () {
+      return currentBundleSnap() !== bInitialSnap;
+    };
+
+    function syncBundleHidden() {
+      if (!bHidden) return;
+      bHidden.textContent = "";
+      bSelected.forEach(function (id) {
+        var inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = "package_id";
+        inp.value = String(id);
+        bHidden.appendChild(inp);
+      });
+    }
+
+    function renderBundleEditor() {
+      var os = bOS ? bOS.value : "windows";
+      var eligible = bPkgs.filter(function (p) { return bundleAllowsOS(os, p.target_os); });
+      var eligSet = {};
+      eligible.forEach(function (p) { eligSet[String(p.id)] = true; });
+      bSelected = bSelected.filter(function (id) { return !!eligSet[String(id)]; });
+
+      var q = bSearch ? bSearch.value.trim().toLowerCase() : "";
+      var filtered = eligible.filter(function (p) {
+        if (!q) return true;
+        return (p.name || "").toLowerCase().indexOf(q) >= 0 || (p.slug || "").toLowerCase().indexOf(q) >= 0;
+      });
+
+      if (bCatCount) bCatCount.textContent = String(filtered.length);
+      if (bOrdCount) bOrdCount.textContent = String(bSelected.length);
+      if (bClearBtn) bClearBtn.disabled = bSelected.length === 0;
+
+      if (bCatList) {
+        bCatList.textContent = "";
+        if (!filtered.length) {
+          var empty = document.createElement("div");
+          empty.className = "sw-empty-msg";
+          empty.textContent = en ? "No compatible packages found." : "Подходящих пакетов не найдено.";
+          bCatList.appendChild(empty);
+        } else {
+          filtered.forEach(function (p) {
+            var idStr = String(p.id);
+            var on = bSelected.indexOf(idStr) >= 0;
+            var lbl = document.createElement("label");
+            lbl.className = "sw-cat-row" + (on ? " is-picked" : "");
+            var cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = on;
+            cb.addEventListener("change", function () {
+              var idx = bSelected.indexOf(idStr);
+              if (cb.checked) {
+                if (idx < 0) bSelected.push(idStr);
+              } else if (idx >= 0) {
+                bSelected.splice(idx, 1);
+              }
+              renderBundleEditor();
+            });
+            var main = document.createElement("span");
+            main.className = "sw-cat-main";
+            var nm = document.createElement("span");
+            nm.className = "sw-cat-name";
+            nm.textContent = p.name || p.slug;
+            var sl = document.createElement("span");
+            sl.className = "sw-cat-slug mono";
+            sl.textContent = p.slug || "";
+            main.appendChild(nm);
+            main.appendChild(sl);
+            var meta = document.createElement("span");
+            meta.className = "sw-cat-meta";
+            meta.textContent = (p.exec_context === "user" ? (en ? "At logon" : "При входе") : (en ? "System" : "Система")) + " · " + (p.size_label || "0 B");
+            lbl.appendChild(cb);
+            lbl.appendChild(main);
+            lbl.appendChild(meta);
+            bCatList.appendChild(lbl);
+          });
+        }
+      }
+
+      if (bOrdList) {
+        bOrdList.textContent = "";
+        if (!bSelected.length) {
+          var emptyOrd = document.createElement("div");
+          emptyOrd.className = "sw-empty-msg";
+          emptyOrd.textContent = en ? "Select packages on the left." : "Отметьте пакеты ПО слева.";
+          bOrdList.appendChild(emptyOrd);
+        } else {
+          bSelected.forEach(function (idStr, idx) {
+            var p = bPkgById[idStr];
+            if (!p) return;
+            var row = document.createElement("div");
+            row.className = "sw-ord-row";
+            var num = document.createElement("span");
+            num.className = "sw-ord-num mono";
+            num.textContent = String(idx + 1);
+            var main = document.createElement("span");
+            main.className = "sw-ord-main";
+            var nm = document.createElement("span");
+            nm.className = "sw-ord-name";
+            nm.textContent = p.name || p.slug;
+            var sub = document.createElement("span");
+            sub.className = "sw-ord-sub";
+            sub.textContent = (p.exec_context === "user" ? (en ? "At logon" : "При входе") : (en ? "System" : "Система")) + " · " + (p.size_label || "0 B");
+            main.appendChild(nm);
+            main.appendChild(sub);
+            var acts = document.createElement("span");
+            acts.className = "sw-ord-acts";
+            var up = document.createElement("button");
+            up.type = "button";
+            up.className = "btn btn-sm";
+            up.textContent = "↑";
+            up.disabled = idx === 0;
+            up.addEventListener("click", function () {
+              var tmp = bSelected[idx - 1];
+              bSelected[idx - 1] = bSelected[idx];
+              bSelected[idx] = tmp;
+              renderBundleEditor();
+            });
+            var dn = document.createElement("button");
+            dn.type = "button";
+            dn.className = "btn btn-sm";
+            dn.textContent = "↓";
+            dn.disabled = idx === bSelected.length - 1;
+            dn.addEventListener("click", function () {
+              var tmp = bSelected[idx + 1];
+              bSelected[idx + 1] = bSelected[idx];
+              bSelected[idx] = tmp;
+              renderBundleEditor();
+            });
+            var rm = document.createElement("button");
+            rm.type = "button";
+            rm.className = "btn btn-sm";
+            rm.textContent = "×";
+            rm.addEventListener("click", function () {
+              bSelected.splice(idx, 1);
+              renderBundleEditor();
+            });
+            acts.appendChild(up);
+            acts.appendChild(dn);
+            acts.appendChild(rm);
+            row.appendChild(num);
+            row.appendChild(main);
+            row.appendChild(acts);
+            bOrdList.appendChild(row);
+          });
+        }
+      }
+
+      if (bFootMeta) {
+        var totalBytes = 0;
+        bSelected.forEach(function (idStr) {
+          var p = bPkgById[idStr];
+          if (p) totalBytes += Number(p.total_bytes) || 0;
+        });
+        bFootMeta.textContent = bSelected.length
+          ? (en ? "In bundle: " : "В наборе: ") + bSelected.length + " · " + formatBytes(totalBytes)
+          : (en ? "Bundle is empty" : "Набор пока пустой");
+      }
+      syncBundleHidden();
+    }
+
+    function openBundleDialog(bundleId) {
+      if (bSearch) bSearch.value = "";
+      if (bundleId && bBundleById[String(bundleId)]) {
+        var b = bBundleById[String(bundleId)];
+        if (bForm) bForm.setAttribute("action", "/software-bundles/" + encodeURIComponent(b.id) + "/edit");
+        if (bTitle) bTitle.textContent = (en ? "Edit bundle · " : "Редактировать набор · ") + (b.name || "");
+        if (bName) bName.value = b.name || "";
+        if (bOS) bOS.value = b.target_os || "windows";
+        if (bDesc) bDesc.value = b.description || "";
+        bSelected = (b.package_ids || []).map(String);
+      } else {
+        if (bForm) bForm.setAttribute("action", "/software-bundles/create");
+        if (bTitle) bTitle.textContent = en ? "Create software bundle" : "Создать набор ПО";
+        if (bName) bName.value = "";
+        if (bOS) bOS.value = "windows";
+        if (bDesc) bDesc.value = "";
+        bSelected = [];
+      }
+      renderBundleEditor();
+      bInitialSnap = currentBundleSnap();
+      if (typeof bundleDlg.showModal === "function") bundleDlg.showModal();
+      if (bName) bName.focus();
+    }
+
+    document.querySelectorAll("[data-sw-bundle-create]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openBundleDialog(0); });
+    });
+    document.querySelectorAll("[data-sw-bundle-edit]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openBundleDialog(btn.getAttribute("data-sw-bundle-edit"));
+      });
+    });
+    bundleDlg.querySelectorAll("[data-sw-bundle-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { bundleDlg.close(); });
+    });
+    if (bOS) bOS.addEventListener("change", renderBundleEditor);
+    if (bSearch) bSearch.addEventListener("input", renderBundleEditor);
+    if (bClearBtn) bClearBtn.addEventListener("click", function () {
+      bSelected = [];
+      renderBundleEditor();
+    });
+
+    var autoEditId = Number(bundleDlg.getAttribute("data-edit-bundle-id") || "0");
+    if (autoEditId > 0 && bBundleById[String(autoEditId)]) {
+      openBundleDialog(autoEditId);
+    }
+  }
+
   var delDlg = document.getElementById("software-delete-dialog");
   if (delDlg) {
     bindDialogDismiss(delDlg);

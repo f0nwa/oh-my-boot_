@@ -121,13 +121,26 @@ func (s *uploadTestStore) UpdateSoftwarePackageFiles(_ context.Context, _ int64,
 }
 
 func (s *uploadTestStore) DeleteSoftwarePackage(context.Context, int64) error { return nil }
-func (s *uploadTestStore) ListInstallationSoftwarePackages(context.Context, int64) ([]int64, error) {
+func (s *uploadTestStore) ListSoftwareBundles(context.Context) ([]SoftwareBundle, error) {
 	return nil, nil
 }
-func (s *uploadTestStore) ListAllInstallationSoftwareBindings(context.Context) (map[int64][]int64, error) {
+func (s *uploadTestStore) GetSoftwareBundle(context.Context, int64) (SoftwareBundle, bool, error) {
+	return SoftwareBundle{}, false, nil
+}
+func (s *uploadTestStore) CreateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *uploadTestStore) UpdateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *uploadTestStore) DeleteSoftwareBundle(context.Context, int64) error { return nil }
+func (s *uploadTestStore) ListInstallationSoftwareItems(context.Context, int64) ([]InstallationSoftwareItem, error) {
 	return nil, nil
 }
-func (s *uploadTestStore) SetInstallationSoftwarePackages(context.Context, int64, []int64) error {
+func (s *uploadTestStore) ListAllInstallationSoftwareItems(context.Context) (map[int64][]InstallationSoftwareItem, error) {
+	return nil, nil
+}
+func (s *uploadTestStore) SetInstallationSoftwareItems(context.Context, int64, []InstallationSoftwareItem) error {
 	return nil
 }
 

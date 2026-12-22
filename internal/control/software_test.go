@@ -116,7 +116,7 @@ func TestSoftwareAndPostScriptsUIButtonsAndDeleteConfirm(t *testing.T) {
 		`data-bulk-select-all="software"`,
 		`data-bulk-select-row data-bulk-group="software"`,
 		`id="software-bulk-delete-dialog"`,
-		`Пакет используется в загрузках — сначала отвяжите его`,
+		`Пакет используется в загрузках или наборах ПО — сначала отвяжите его`,
 	} {
 		if !strings.Contains(swListStr, want) {
 			t.Errorf("software.html missing %q", want)
@@ -142,7 +142,7 @@ func TestSoftwareAndPostScriptsUIButtonsAndDeleteConfirm(t *testing.T) {
 		`data-sw-file-del-path`,
 		`data-sw-file-delete="{{.Path}}"`,
 		`$d.CanDeleteRole`,
-		`Пакет используется в загрузках — сначала отвяжите его`,
+		`Пакет используется в загрузках или наборах ПО — сначала отвяжите его`,
 	} {
 		if !strings.Contains(detailStr, want) {
 			t.Errorf("software_detail.html missing %q", want)

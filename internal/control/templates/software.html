@@ -4,21 +4,233 @@
     <h1>{{t "ПО и файлы"}}</h1>
   </div>
   <div class="page-head-actions">
-    {{if $p.SMBShareHint}}<span class="chip mono" title="{{t "Локальная шара SMB включена"}}">SMB: {{$p.SMBShareHint}}</span>{{end}}
+    {{if and (ne $p.Tab "bundles") $p.SMBShareHint}}<span class="chip mono" title="{{t "Локальная шара SMB включена"}}">SMB: {{$p.SMBShareHint}}</span>{{end}}
     <button type="button" class="btn" data-entity-history-open data-eh-scope="software">{{t "История"}}</button>
     {{if $p.CanEdit}}
-    <form method="post" action="/software/sync" class="inline">
-      <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-      <button type="submit" class="btn">↻ {{t "Синхронизировать с диском"}}</button>
-    </form>
-    <a class="btn btn-primary" href="/software/new">{{t "Создать пакет"}}</a>
+      {{if eq $p.Tab "bundles"}}
+        <button type="button" class="btn btn-primary" data-sw-bundle-create>{{t "Создать набор"}}</button>
+      {{else}}
+        <form method="post" action="/software/sync" class="inline">
+          <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+          <button type="submit" class="btn">↻ {{t "Синхронизировать с диском"}}</button>
+        </form>
+        <a class="btn btn-primary" href="/software/new">{{t "Создать пакет"}}</a>
+      {{end}}
     {{end}}
   </div>
 </div>
 
+<nav class="tabs" aria-label="{{t "Разделы ПО"}}">
+  <a href="/software" class="{{if ne $p.Tab "bundles"}}active{{end}}">{{t "Пакеты ПО"}} <span class="tab-count">{{$p.TotalPackages}}</span></a>
+  <a href="/software?tab=bundles" class="{{if eq $p.Tab "bundles"}}active{{end}}">{{t "Наборы ПО"}} <span class="tab-count">{{$p.TotalBundles}}</span></a>
+</nav>
+
 {{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
 {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
+{{if eq $p.Tab "bundles"}}
+<div class="toolbar">
+  <form method="get" action="/software" class="search search-form">
+    <input type="hidden" name="tab" value="bundles">
+    {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
+    {{if .Sort}}<input type="hidden" name="sort" value="{{.Sort}}">{{end}}
+    {{if .Dir}}<input type="hidden" name="dir" value="{{.Dir}}">{{end}}
+    <input type="search" name="q" value="{{$p.Query}}" placeholder="{{t "Поиск по названию, описанию, пакетам…"}}" aria-label="{{t "Поиск"}}" autocomplete="off">
+  </form>
+  <div class="filters">
+    <a href="/software?tab=bundles{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "all"}} class="active"{{end}}>{{t "Все"}} <span class="mono">{{$p.TotalAll}}</span></a>
+    <a href="/software?tab=bundles&amp;show=windows{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "windows"}} class="active"{{end}}>Windows <span class="mono">{{$p.TotalWindows}}</span></a>
+    <a href="/software?tab=bundles&amp;show=ubuntu{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "ubuntu"}} class="active"{{end}}>Ubuntu <span class="mono">{{$p.TotalUbuntu}}</span></a>
+    <a href="/software?tab=bundles&amp;show=any{{if $p.Query}}&amp;q={{$p.Query | urlquery}}{{end}}"{{if eq $p.Show "any"}} class="active"{{end}}>{{t "Любая"}} <span class="mono">{{$p.TotalAny}}</span></a>
+  </div>
+  {{if $p.CanDelete}}
+  <div class="toolbar-bulk" data-bulk-bar="software-bundles" hidden>
+    <span class="bulk-count" data-bulk-count="software-bundles" data-label="{{t "Выбрано"}}"></span>
+    <button type="button" class="btn btn-ghost" data-bulk-clear="software-bundles">{{t "Сбросить"}}</button>
+    <span class="bulk-sep" aria-hidden="true"></span>
+    <button type="button" class="btn btn-danger" data-bulk-dialog-open="software-bundle-bulk-delete-dialog" data-bulk-group="software-bundles" data-bulk-count-btn data-label="{{t "Удалить"}}">{{t "Удалить"}}</button>
+  </div>
+  {{end}}
+</div>
+
+{{if $p.BundleRows}}
+<div class="table-wrap">
+  <table class="lib-table">
+    <thead>
+      <tr>
+        {{if $p.CanDelete}}<th class="col-check"><input type="checkbox" data-bulk-select-all="software-bundles" aria-label="{{t "Выбрать все доступные наборы"}}"{{if not $p.HasDeletable}} disabled title="{{t "Нет наборов, доступных для удаления"}}"{{end}}></th>{{end}}
+        {{template "sortTh" ($.SortCol "name" "Набор" "asc")}}
+        {{template "sortThMid" ($.SortCol "os" "ОС" "asc")}}
+        {{template "sortTh" ($.SortCol "count" "Состав и размер" "desc")}}
+        {{template "sortThMid" ($.SortCol "uses" "Где используется" "desc")}}
+        {{template "sortThMid" ($.SortCol "created" "Создан" "desc")}}
+        {{template "sortThMid" ($.SortCol "updated" "Изменён" "desc")}}
+        <th class="col-right">{{t "Действия"}}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range $p.BundleRows}}
+      <tr>
+        {{if $p.CanDelete}}
+        <td class="col-check">
+          <input type="checkbox" data-bulk-select-row data-bulk-group="software-bundles" data-bulk-value="{{.ID}}" data-bulk-label="{{.Name}}" aria-label="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Набор используется в загрузках — сначала отвяжите его"}}"{{end}}>
+        </td>
+        {{end}}
+        <td>
+          {{if $p.CanEdit}}
+            <button type="button" class="link-btn lib-title-link" data-sw-bundle-edit="{{.ID}}">{{.Name}}</button>
+          {{else}}
+            <span class="lib-title-link">{{.Name}}</span>
+          {{end}}
+          {{if .Description}}<div class="muted">{{.Description}}</div>{{end}}
+        </td>
+        <td class="col-mid"><span class="chip">{{t .OSLabel}}</span></td>
+        <td>
+          <div><strong>{{.PackageCount}}</strong> · <span class="mono muted">{{.SizeLabel}}</span></div>
+          {{if .PreviewNames}}<div class="muted">{{.PreviewNames}}</div>{{else}}<div class="muted">{{t "Пустой набор"}}</div>{{end}}
+        </td>
+        <td class="col-mid">
+          {{if .Usages}}
+            {{range $i, $u := .Usages}}{{if $i}}, {{end}}<a href="/installations/{{$u.ID}}/edit">{{$u.Title}}</a>{{end}}
+          {{else}}
+            <span class="muted">{{t "Не используется"}}</span>
+          {{end}}
+        </td>
+        <td class="col-mid">
+          <div class="answer-time-cell">{{.CreatedAt.Format "02.01.2006 15:04"}}</div>
+          <div class="answer-who">{{if .CreatedBy}}{{.CreatedBy}}{{else}}—{{end}}</div>
+        </td>
+        <td class="col-mid">
+          {{if .UpdatedAt}}
+            <div class="answer-time-cell">{{.UpdatedAt.Format "02.01.2006 15:04"}}</div>
+            <div class="answer-who">{{if .UpdatedBy}}{{.UpdatedBy}}{{else}}—{{end}}</div>
+          {{else}}
+            <span class="muted">—</span>
+          {{end}}
+        </td>
+        <td class="col-right">
+          {{if or $p.CanEdit $p.CanDelete}}
+          <div class="row-actions-group">
+            <button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="sw-bundle-menu-{{.ID}}" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
+            <div id="sw-bundle-menu-{{.ID}}" class="row-menu-popover" popover>
+              {{if $p.CanEdit}}
+              <button type="button" class="row-menu-item" data-close-popover data-sw-bundle-edit="{{.ID}}">{{t "Изменить"}}</button>
+              {{end}}
+              {{if $p.CanDelete}}
+              {{if $p.CanEdit}}<hr class="row-menu-sep" role="separator">{{end}}
+              <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-sw-bundle-delete="{{.ID}}" data-sw-bundle-name="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Набор используется в загрузках — сначала отвяжите его"}}"{{end}}>{{t "Удалить"}}</button>
+              {{end}}
+            </div>
+          </div>
+          {{else}}
+          <span class="muted">—</span>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<div class="card empty-state">
+  <p>{{t "Наборы ПО ещё не созданы."}}</p>
+  {{if $p.CanEdit}}
+  <p class="muted">{{t "Объедините нужные пакеты ПО в набор, чтобы привязывать их к загрузкам одной ссылкой."}}</p>
+  {{end}}
+</div>
+{{end}}
+
+{{if $p.CanEdit}}
+<dialog id="software-bundle-dialog" class="user-dialog sw-picker-dialog" closedby="closerequest" aria-labelledby="sw-bundle-dlg-title" data-catalog="{{$p.BundleEditorJSON}}" data-edit-bundle-id="{{$p.EditBundleID}}">
+  <form method="post" action="/software-bundles/create" id="sw-bundle-form">
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div class="user-dialog-head">
+      <h2 id="sw-bundle-dlg-title">{{t "Создать набор ПО"}}</h2>
+      <button type="button" class="btn btn-ghost" data-sw-bundle-close aria-label="{{t "Закрыть"}}">✕</button>
+    </div>
+    <div class="sw-bundle-meta-grid">
+      <div class="field">
+        <label for="sw-bundle-name">{{t "Название набора"}}</label>
+        <input id="sw-bundle-name" name="name" type="text" required maxlength="120" placeholder="{{t "Например: Базовый офис"}}">
+      </div>
+      <div class="field">
+        <label for="sw-bundle-os">{{t "Целевая ОС"}}</label>
+        <select id="sw-bundle-os" name="target_os">
+          <option value="windows">Windows</option>
+          <option value="ubuntu">Ubuntu</option>
+          <option value="any">{{t "Любая"}}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="sw-bundle-desc">{{t "Описание"}}</label>
+        <input id="sw-bundle-desc" name="description" type="text" maxlength="400" placeholder="{{t "Кратко: для каких машин"}}">
+      </div>
+    </div>
+    <div class="sw-dual-grid">
+      <div class="sw-dual-col">
+        <div class="sw-dual-head">
+          <span class="sw-dual-title">{{t "Пакеты ПО"}} <span class="tab-count" id="sw-bundle-cat-count">0</span></span>
+        </div>
+        <div class="sw-dual-controls">
+          <input type="search" id="sw-bundle-search" placeholder="{{t "Поиск пакета по названию или slug…"}}" autocomplete="off">
+        </div>
+        <div class="sw-dual-list" id="sw-bundle-cat-list"></div>
+      </div>
+      <div class="sw-dual-col">
+        <div class="sw-dual-head">
+          <span class="sw-dual-title">{{t "Порядок в наборе"}} <span class="tab-count tab-count-accent" id="sw-bundle-ord-count">0</span></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="sw-bundle-clear">{{t "Очистить"}}</button>
+        </div>
+        <div class="sw-dual-list" id="sw-bundle-ord-list"></div>
+      </div>
+    </div>
+    <div id="sw-bundle-hidden-inputs"></div>
+    <div class="sw-bundle-foot">
+      <span class="muted" id="sw-bundle-foot-meta"></span>
+      <div class="user-dialog-actions">
+        <button type="button" class="btn btn-ghost" data-sw-bundle-close>{{t "Отмена"}}</button>
+        <button type="submit" class="btn btn-primary" id="sw-bundle-submit">{{t "Сохранить набор"}}</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{if $p.CanDelete}}
+<dialog id="software-bundle-delete-dialog" class="user-dialog" aria-labelledby="sw-bundle-del-title">
+  <div class="user-dialog-head">
+    <h2 id="sw-bundle-del-title">{{t "Удалить набор ПО"}}</h2>
+    <button type="button" class="btn btn-ghost" data-dialog-close aria-label="{{t "Закрыть"}}">✕</button>
+  </div>
+  <p><strong data-sw-bundle-del-name></strong></p>
+  <p class="hint">{{t "Набор будет удалён. Сами пакеты ПО и их файлы на диске останутся в библиотеке."}}</p>
+  <form method="post" action="" data-sw-bundle-del-form>
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-dialog-close autofocus>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger">{{t "Удалить набор"}}</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="software-bundle-bulk-delete-dialog" class="user-dialog image-bulk-delete-dialog" aria-labelledby="sw-bundle-bulk-del-title" data-input-name="id" data-title="{{t "Удалить выбранные наборы (%d)?"}}" data-summary="{{t "Выбранные наборы (%d) будут удалены. Сами пакеты ПО и их файлы останутся в библиотеке."}}" data-btn="{{t "Удалить наборы (%d)"}}">
+  <div class="user-dialog-head">
+    <h2 id="sw-bundle-bulk-del-title" data-bulk-dlg-title>{{t "Удалить выбранные наборы?"}}</h2>
+    <button type="button" class="btn btn-ghost" data-bulk-dlg-close aria-label="{{t "Закрыть"}}">✕</button>
+  </div>
+  <div data-bulk-dlg-summary></div>
+  <ul class="bulk-dlg-list" data-bulk-dlg-list></ul>
+  <form method="post" action="/software-bundles/delete-batch">
+    <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+    <div data-bulk-dlg-inputs></div>
+    <div class="user-dialog-actions">
+      <button type="button" class="btn" data-bulk-dlg-close autofocus>{{t "Отмена"}}</button>
+      <button type="submit" class="btn btn-danger" data-bulk-dlg-confirm>{{t "Подтвердить удаление"}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{else}}
 <div class="toolbar">
   <form method="get" action="/software" class="search search-form">
     {{if ne $p.Show "all"}}<input type="hidden" name="show" value="{{$p.Show}}">{{end}}
@@ -62,7 +274,7 @@
       <tr>
         {{if $p.CanDelete}}
         <td class="col-check">
-          <input type="checkbox" data-bulk-select-row data-bulk-group="software" data-bulk-value="{{.ID}}" data-bulk-label="{{.Name}}" aria-label="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Пакет используется в загрузках — сначала отвяжите его"}}"{{end}}>
+          <input type="checkbox" data-bulk-select-row data-bulk-group="software" data-bulk-value="{{.ID}}" data-bulk-label="{{.Name}}" aria-label="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Пакет используется в загрузках или наборах ПО — сначала отвяжите его"}}"{{end}}>
         </td>
         {{end}}
           <td>
@@ -82,8 +294,15 @@
             <div class="muted">{{t "Файлов"}}: <span class="mono">{{.FileCount}}</span>{{if .Description}} · {{.Description}}{{end}}</div>
           </td>
           <td class="col-mid">
-            {{if .Usages}}
-              {{range $i, $u := .Usages}}{{if $i}}, {{end}}<a href="/installations/{{$u.ID}}/edit">{{$u.Title}}</a>{{end}}
+            {{if or .Usages .BundleUsages}}
+              {{if .BundleUsages}}
+                <div class="sw-usage-group">
+                  {{range $i, $b := .BundleUsages}}{{if $i}} {{end}}<a class="chip chip-accent" href="/software?tab=bundles&amp;edit={{$b.ID}}" title="{{t "Набор ПО"}}">{{$b.Name}}</a>{{end}}
+                </div>
+              {{end}}
+              {{if .Usages}}
+                <div>{{range $i, $u := .Usages}}{{if $i}}, {{end}}<a href="/installations/{{$u.ID}}/edit">{{$u.Title}}</a>{{end}}</div>
+              {{end}}
             {{else}}
               <span class="muted">{{t "Не используется"}}</span>
             {{end}}
@@ -108,7 +327,7 @@
                 {{if gt .FileCount 0}}<a class="row-menu-item" href="/software/{{.ID}}/export" data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}
                 {{if $p.CanDelete}}
                 <hr class="row-menu-sep" role="separator">
-                <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-sw-pkg-delete="{{.ID}}" data-sw-pkg-name="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Пакет используется в загрузках — сначала отвяжите его"}}"{{end}}>{{t "Удалить"}}</button>
+                <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-sw-pkg-delete="{{.ID}}" data-sw-pkg-name="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Пакет используется в загрузках или наборах ПО — сначала отвяжите его"}}"{{end}}>{{t "Удалить"}}</button>
                 {{end}}
               </div>
             </div>
@@ -159,6 +378,7 @@
   <p class="muted">{{t "Создайте первый пакет или положите папку с файлами в локальную шару SMB и нажмите «Синхронизировать с диском»."}}</p>
   {{end}}
 </div>
+{{end}}
 {{end}}
 
 <script src="/assets/software.js" defer></script>

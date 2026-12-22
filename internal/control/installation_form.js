@@ -1614,19 +1614,25 @@
       }
       if (swCatList && targetOS) {
         var qTokens = swSearch ? swSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
-        var cntAll = 0, cntSys = 0, cntUser = 0, visibleCat = 0;
+        var cntBundles = 0, cntAll = 0, cntSys = 0, cntUser = 0, visibleCat = 0;
         swCatList.querySelectorAll("[data-sw-cat]").forEach(function (catRow) {
+          var rowKind = catRow.dataset.swKind || "package";
           var rowOS = catRow.dataset.os || "any";
           var rowCtx = catRow.dataset.ctx || "system";
           var compat = rowOS === "any" || rowOS === targetOS;
           if (compat) {
-            cntAll++;
-            if (rowCtx === "user") cntUser++; else cntSys++;
+            if (rowKind === "bundle") {
+              cntBundles++;
+            } else {
+              cntAll++;
+              if (rowCtx === "user") cntUser++; else cntSys++;
+            }
           }
           var hay = (catRow.dataset.search || "").toLowerCase();
           var matchesQ = qTokens.every(function (tok) { return hay.indexOf(tok) >= 0; });
-          var matchesCtx = swCtxFilter === "all" || rowCtx === swCtxFilter;
-          var vis = compat && matchesCtx && matchesQ;
+          var matchesMode = (swCatalogMode === "bundles" && rowKind === "bundle") || (swCatalogMode === "packages" && rowKind === "package");
+          var matchesCtx = rowKind !== "package" || swCtxFilter === "all" || rowCtx === swCtxFilter;
+          var vis = compat && matchesMode && matchesCtx && matchesQ;
           catRow.hidden = !vis;
           if (vis) visibleCat++;
           var picked = !!selectedSet[catRow.dataset.swCat];
@@ -1637,8 +1643,12 @@
             cb.disabled = !compat;
           }
         });
-        var catCountEl = document.getElementById("sw-cat-count");
-        if (catCountEl) catCountEl.textContent = String(visibleCat);
+        var modeCounts = { bundles: cntBundles, packages: cntAll };
+        swStep.querySelectorAll("[data-sw-mode-cnt]").forEach(function (el) {
+          el.textContent = String(modeCounts[el.dataset.swModeCnt] || 0);
+        });
+        var ctxFiltersEl = document.getElementById("sw-ctx-filters");
+        if (ctxFiltersEl) ctxFiltersEl.hidden = swCatalogMode !== "packages";
         var catEmptyEl = document.getElementById("sw-catalog-empty");
         if (catEmptyEl) catEmptyEl.hidden = visibleCat > 0;
         var ctxCounts = { all: cntAll, system: cntSys, user: cntUser };
@@ -1649,6 +1659,7 @@
       if (swList) {
         var rows = swList.querySelectorAll("[data-sw-row]");
         rows.forEach(function (row, idx) {
+          populateSoftwareOrderMain(row);
           var numEl = row.querySelector("[data-sw-num]");
           if (numEl) numEl.textContent = String(idx + 1);
           var upBtn = row.querySelector("[data-sw-up]");
@@ -1663,6 +1674,7 @@
         }
         var clearBtn = document.getElementById("sw-clear-all");
         if (clearBtn) clearBtn.hidden = rows.length === 0;
+        renderSoftwareResolved(rows);
       }
     }
 
@@ -1740,9 +1752,24 @@
     setExtraRow("extra-row-osdrv", "extra-val-osdrv", windows, osDrvLabel, osDrvModeVal !== "off");
 
     var swShow = !!(windows || isUbuntu || isLinuxInstaller);
-    var swCount = document.querySelectorAll("#sw-order-list [data-sw-row]").length;
-    var swLabel = swCount > 0 ? (en ? ("packages: " + swCount) : ("пакетов: " + swCount)) : (en ? "none selected" : "не выбрано");
-    setExtraRow("extra-row-sw", "extra-val-sw", swShow, swLabel, swCount > 0);
+    var swOrderRows = document.querySelectorAll("#sw-order-list [data-sw-row]");
+    var swBundleCnt = 0, swPkgCnt = 0;
+    swOrderRows.forEach(function (r) {
+      if (r.dataset.swKind === "bundle") swBundleCnt++;
+      else swPkgCnt++;
+    });
+    var swRes = resolveSoftwareRows(swOrderRows);
+    var swLabel = en ? "none selected" : "не выбрано";
+    if (swOrderRows.length > 0) {
+      var parts = [];
+      if (swBundleCnt > 0) parts.push((en ? "bundles: " : "наборов: ") + swBundleCnt);
+      if (swPkgCnt > 0) parts.push((en ? "packages: " : "пакетов: ") + swPkgCnt);
+      swLabel = parts.join(", ");
+      if (swBundleCnt > 0) {
+        swLabel += (en ? " · total " : " · итого ") + swRes.resolved.length;
+      }
+    }
+    setExtraRow("extra-row-sw", "extra-val-sw", swShow, swLabel, swOrderRows.length > 0);
 
     var afterShow = !(kind === "winpe_iso" || isCustomWinPE || isMemtest);
     var srvV = checked("after_install_server");
@@ -1786,30 +1813,200 @@
   }
 
   var swCtxFilter = "all";
+  var swCatalogMode = (function () {
+    var activeModeBtn = document.querySelector("[data-sw-mode].is-on");
+    return activeModeBtn ? (activeModeBtn.dataset.swMode || "packages") : "packages";
+  })();
+  var swShowResolved = false;
+
+  var swCatalogData = (function () {
+    var step = document.getElementById("software-packages-step");
+    var parsed = { packages: [], bundles: [] };
+    if (step) {
+      try {
+        parsed = JSON.parse(step.getAttribute("data-sw-catalog") || "{}") || parsed;
+      } catch (_) {}
+    }
+    var pkgById = {};
+    (parsed.packages || []).forEach(function (p) { pkgById[String(p.id)] = p; });
+    var bundleById = {};
+    (parsed.bundles || []).forEach(function (b) { bundleById[String(b.id)] = b; });
+    // Hydrate bundle previews & search text in catalog rows.
+    document.querySelectorAll("[data-sw-bundle-preview]").forEach(function (el) {
+      var bid = el.getAttribute("data-sw-bundle-preview");
+      var b = bundleById[bid];
+      if (!b) return;
+      var names = (b.package_ids || []).map(function (pid) {
+        var p = pkgById[String(pid)];
+        return p ? p.name : "";
+      }).filter(Boolean);
+      el.textContent = names.length ? names.join(", ") : (en ? "Empty bundle" : "Пустой набор");
+      el.title = names.join(", ");
+      var catRow = el.closest("[data-sw-cat]");
+      if (catRow && names.length) {
+        catRow.dataset.search = (catRow.dataset.search || "") + " " + names.join(" ");
+      }
+      var metaEl = document.querySelector('[data-sw-bundle-meta="' + bid + '"]');
+      if (metaEl) {
+        var bytes = 0;
+        (b.package_ids || []).forEach(function (pid) {
+          var p = pkgById[String(pid)];
+          if (p) bytes += Number(p.total_bytes) || 0;
+        });
+        metaEl.textContent = String((b.package_ids || []).length) + " · " + formatSWBytes(bytes);
+      }
+    });
+    return { pkgById: pkgById, bundleById: bundleById };
+  })();
+
+  function formatSWBytes(n) {
+    if (!n || n <= 0) return en ? "0 B" : "0 Б";
+    var units = en ? ["B", "KB", "MB", "GB"] : ["Б", "КБ", "МБ", "ГБ"];
+    var idx = 0, val = n;
+    while (val >= 1024 && idx < units.length - 1) { val /= 1024; idx++; }
+    return (idx === 0 ? String(Math.round(val)) : val.toFixed(1)) + " " + units[idx];
+  }
+
+  function resolveSoftwareRows(rows) {
+    var seen = {};
+    var resolved = [];
+    var skipped = 0;
+    var totalBytes = 0;
+    Array.from(rows || []).forEach(function (row) {
+      var kind = row.dataset.swKind || "package";
+      var id = row.dataset.swId || "";
+      if (kind === "bundle") {
+        var b = swCatalogData.bundleById[id];
+        if (!b) return;
+        (b.package_ids || []).forEach(function (pid) {
+          var p = swCatalogData.pkgById[String(pid)];
+          if (!p) return;
+          if (seen[String(pid)]) {
+            skipped++;
+          } else {
+            seen[String(pid)] = true;
+            totalBytes += Number(p.total_bytes) || 0;
+            resolved.push({ pkg: p, from: (en ? "Bundle «" : "Набор «") + b.name + "»" });
+          }
+        });
+      } else {
+        var p = swCatalogData.pkgById[id];
+        if (!p) return;
+        if (seen[id]) {
+          skipped++;
+        } else {
+          seen[id] = true;
+          totalBytes += Number(p.total_bytes) || 0;
+          resolved.push({ pkg: p, from: en ? "individual" : "отдельно" });
+        }
+      }
+    });
+    return { resolved: resolved, skipped: skipped, totalBytes: totalBytes };
+  }
+
+  function renderSoftwareResolved(rows) {
+    var bar = document.getElementById("sw-resolved-bar");
+    var sumEl = document.getElementById("sw-resolved-summary");
+    var toggleBtn = document.getElementById("sw-toggle-resolved");
+    var preview = document.getElementById("sw-resolved-preview");
+    if (!bar || !sumEl || !preview) return;
+    if (!rows || rows.length === 0) {
+      bar.hidden = true;
+      preview.hidden = true;
+      return;
+    }
+    var res = resolveSoftwareRows(rows);
+    bar.hidden = false;
+    var textVal = (en ? "Total packages: " : "Итого пакетов: ") + res.resolved.length + " (" + formatSWBytes(res.totalBytes) + ")";
+    if (res.skipped > 0) {
+      textVal += (en ? " · duplicates skipped: " : " · повторов пропущено: ") + res.skipped;
+    }
+    sumEl.textContent = textVal;
+    if (toggleBtn) {
+      toggleBtn.hidden = res.resolved.length === 0;
+      toggleBtn.textContent = swShowResolved ? (en ? "Hide result" : "Скрыть итог") : (en ? "Show result" : "Показать итог");
+    }
+    preview.hidden = !swShowResolved || res.resolved.length === 0;
+    if (!preview.hidden) {
+      preview.textContent = "";
+      res.resolved.forEach(function (item, idx) {
+        var r = document.createElement("div");
+        r.className = "sw-resolved-item";
+        var n = document.createElement("span");
+        n.className = "sw-num";
+        n.textContent = String(idx + 1);
+        var nm = document.createElement("span");
+        nm.textContent = item.pkg.name || item.pkg.slug;
+        var src = document.createElement("span");
+        src.className = "sw-resolved-src";
+        src.textContent = item.from;
+        r.appendChild(n);
+        r.appendChild(nm);
+        r.appendChild(src);
+        preview.appendChild(r);
+      });
+    }
+  }
+
+  function populateSoftwareOrderMain(row) {
+    var main = row.querySelector("[data-sw-order-main]");
+    if (!main || main.childNodes.length > 0) return;
+    var kind = row.dataset.swKind || "package";
+    var id = row.dataset.swId || "";
+    if (kind === "bundle") {
+      var b = swCatalogData.bundleById[id];
+      var titleWrap = document.createElement("strong");
+      titleWrap.textContent = b ? b.name : ("#" + id);
+      titleWrap.title = b ? b.name : "";
+      var chip = document.createElement("span");
+      chip.className = "chip chip-accent sw-bundle-tag";
+      var cnt = b && b.package_ids ? b.package_ids.length : 0;
+      chip.textContent = (en ? "Bundle · " : "Набор · ") + cnt;
+      titleWrap.appendChild(document.createTextNode(" "));
+      titleWrap.appendChild(chip);
+      var sub = document.createElement("span");
+      sub.className = "sw-order-sub";
+      var names = b ? (b.package_ids || []).map(function (pid) {
+        var p = swCatalogData.pkgById[String(pid)];
+        return p ? p.name : "";
+      }).filter(Boolean) : [];
+      sub.textContent = names.length ? names.join(" → ") : (en ? "Empty bundle" : "Пустой набор");
+      main.appendChild(titleWrap);
+      main.appendChild(sub);
+    } else {
+      var p = swCatalogData.pkgById[id];
+      var strong = document.createElement("strong");
+      strong.textContent = p ? p.name : ("#" + id);
+      strong.title = p ? p.name : "";
+      var subP = document.createElement("span");
+      var isUser = p && p.exec_context === "user";
+      subP.className = "sw-order-sub" + (isUser ? " is-user" : "");
+      subP.textContent = (isUser ? (en ? "On logon" : "При входе") : (en ? "System" : "Система")) + (p && p.size_label ? (" · " + p.size_label) : "");
+      main.appendChild(strong);
+      main.appendChild(subP);
+    }
+  }
+
   function createSoftwareOrderRow(catRow) {
-    var id = catRow.dataset.swCat;
+    var token = catRow.dataset.swCat;
+    var kind = catRow.dataset.swKind || "package";
+    var id = catRow.dataset.swId || "";
     var row = document.createElement("div");
     row.className = "sw-order-row";
-    row.dataset.swRow = id;
+    row.dataset.swRow = token;
+    row.dataset.swKind = kind;
+    row.dataset.swId = id;
     row.dataset.os = catRow.dataset.os || "any";
     var hid = document.createElement("input");
     hid.type = "hidden";
-    hid.name = "software_package_ids";
-    hid.value = id;
+    hid.name = "software_items";
+    hid.value = token;
     var num = document.createElement("span");
     num.className = "sw-num";
     num.setAttribute("data-sw-num", "");
     var main = document.createElement("div");
     main.className = "sw-order-main";
-    var strong = document.createElement("strong");
-    strong.textContent = catRow.dataset.name || "";
-    strong.title = catRow.dataset.name || "";
-    var sub = document.createElement("span");
-    var isUser = catRow.dataset.ctx === "user";
-    sub.className = "sw-order-sub" + (isUser ? " is-user" : "");
-    sub.textContent = isUser ? (en ? "On logon" : "При входе") : (en ? "System" : "Система");
-    main.appendChild(strong);
-    main.appendChild(sub);
+    main.setAttribute("data-sw-order-main", "");
     var acts = document.createElement("div");
     acts.className = "sw-order-actions";
     var bUp = document.createElement("button");
@@ -1837,6 +2034,7 @@
     row.appendChild(num);
     row.appendChild(main);
     row.appendChild(acts);
+    populateSoftwareOrderMain(row);
     return row;
   }
 
@@ -1964,6 +2162,23 @@
       e.preventDefault();
       if (resetBtn.dataset.wimReset === "boot" && bootInput) bootInput.value = "0";
       if (resetBtn.dataset.wimReset === "install" && instInput) instInput.value = "0";
+      update();
+      return;
+    }
+    var swModeBtn = e.target.closest("[data-sw-mode]");
+    if (swModeBtn) {
+      e.preventDefault();
+      swCatalogMode = swModeBtn.dataset.swMode || "packages";
+      form.querySelectorAll("[data-sw-mode]").forEach(function (b) {
+        b.classList.toggle("is-on", b.dataset.swMode === swCatalogMode);
+      });
+      update();
+      return;
+    }
+    var swToggleRes = e.target.closest("#sw-toggle-resolved");
+    if (swToggleRes) {
+      e.preventDefault();
+      swShowResolved = !swShowResolved;
       update();
       return;
     }

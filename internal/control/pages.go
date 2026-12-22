@@ -446,7 +446,9 @@ type pageData struct {
 	ActiveTab              string
 	OSDriverPacks          []OSDriverPack
 	SoftwarePackages       []SoftwarePackage
-	SelectedSoftware       []SoftwarePackage
+	SoftwareBundles        []SoftwareBundle
+	SelectedSoftwareItems  []InstallationSoftwareItem
+	SoftwareCatalogJSON    string
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
 	OSDriverStats          map[string]OSDriverPackStatView

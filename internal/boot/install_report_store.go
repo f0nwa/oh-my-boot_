@@ -119,6 +119,7 @@ type InstallReportSecurity struct {
 // InstallReportBattery describes laptop battery health and wear.
 type InstallReportBattery struct {
 	Name       string `json:"name,omitempty"`
+	Serial     string `json:"serial,omitempty"`
 	DesignMWh  int64  `json:"design_mwh,omitempty"`
 	FullMWh    int64  `json:"full_mwh,omitempty"`
 	HealthPct  int    `json:"health_pct,omitempty"`

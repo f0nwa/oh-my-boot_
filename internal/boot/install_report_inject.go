@@ -286,7 +286,7 @@ $getBattery = {
     & powercfg.exe /batteryreport /xml /output $batXml 2>$null | Out-Null
     if (Test-Path -LiteralPath $batXml) {
       [xml]$bx = Get-Content -LiteralPath $batXml -Raw -EA 0
-      $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''
+      $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''; $bSerials = @()
       foreach ($b in @($bx.BatteryReport.Batteries.Battery)) {
         if (-not $b) { continue }
         [int64]$dv = 0; [int64]$fv = 0
@@ -300,6 +300,8 @@ $getBattery = {
             $mk = ([string]$b.Manufacturer).Trim()
             if ($id) { $bName = $id } elseif ($mk) { $bName = $mk }
           }
+          $sn = ([string]$b.SerialNumber).Trim()
+          if ($sn -and ($bSerials -notcontains $sn)) { $bSerials += $sn }
         }
       }
       if ($sumDes -gt 0 -and $sumFul -gt 0) {
@@ -307,6 +309,7 @@ $getBattery = {
         if ($pct -gt 100) { $pct = 100 }
         return @{
           name        = $bName
+          serial      = ($bSerials -join ', ')
           design_mwh  = $sumDes
           full_mwh    = $sumFul
           health_pct  = $pct
@@ -332,7 +335,7 @@ $getBattery = {
     foreach ($x in $bccList) {
       if ($x -and $x.InstanceName) { $bccMap[[string]$x.InstanceName] = $x }
     }
-    $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''
+    $sumDes = [int64]0; $sumFul = [int64]0; $maxCyc = 0; $bName = ''; $bSerials = @()
     foreach ($sd in $bsdList) {
       if (-not $sd) { continue }
       $des = [int64]$sd.DesignedCapacity
@@ -347,6 +350,10 @@ $getBattery = {
       $sumDes += $des
       $sumFul += $ful
       if (-not $bName -and $sd.DeviceName) { $bName = ([string]$sd.DeviceName).Trim() }
+      if ($sd.SerialNumber) {
+        $sn = ([string]$sd.SerialNumber).Trim()
+        if ($sn -and ($bSerials -notcontains $sn)) { $bSerials += $sn }
+      }
       $cc = $null
       if ($inst -and $bccMap.ContainsKey($inst)) { $cc = $bccMap[$inst] }
       elseif ($bccList.Count -eq 1) { $cc = $bccList[0] }
@@ -357,6 +364,7 @@ $getBattery = {
       if ($pct -gt 100) { $pct = 100 }
       return @{
         name        = $bName
+        serial      = ($bSerials -join ', ')
         design_mwh  = $sumDes
         full_mwh    = $sumFul
         health_pct  = $pct
@@ -899,7 +907,7 @@ def collect_security():
     return None
 
 def collect_battery():
-    sum_des, sum_ful, max_cyc, bname = 0, 0, 0, ""
+    sum_des, sum_ful, max_cyc, bname, bserials = 0, 0, 0, "", []
     for bp in sorted(glob.glob("/sys/class/power_supply/*")):
         if read_text(os.path.join(bp, "type")) != "Battery":
             continue
@@ -924,9 +932,12 @@ def collect_battery():
                 max_cyc = int(cyc_s)
             if not bname:
                 bname = read_text(os.path.join(bp, "model_name")) or os.path.basename(bp)
+            sn = read_text(os.path.join(bp, "serial_number"))
+            if sn and sn not in bserials:
+                bserials.append(sn)
     if sum_des > 0 and sum_ful > 0:
         pct = min(100, int(round(sum_ful * 100.0 / sum_des)))
-        return {"name": bname, "design_mwh": sum_des, "full_mwh": sum_ful, "health_pct": pct, "cycle_count": max_cyc}
+        return {"name": bname, "serial": ", ".join(bserials), "design_mwh": sum_des, "full_mwh": sum_ful, "health_pct": pct, "cycle_count": max_cyc}
     return None
 
 def collect_nics():

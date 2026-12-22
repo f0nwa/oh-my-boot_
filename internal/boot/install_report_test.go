@@ -659,3 +659,36 @@ func TestSanitizeHardwareRAMPartNumberAndSerial(t *testing.T) {
 		t.Fatalf("expected placeholders stripped in module 1, got: %+v", m1)
 	}
 }
+
+func TestSanitizeHardwareBatterySerial(t *testing.T) {
+	// Valid single and dual battery serials (with dedup and whitespace trim).
+	raw := json.RawMessage(`{
+		"battery": {
+			"name": "5B10W518",
+			"serial": " 4182 , 0000 , 4182 , 9B77A1 , N/A , 1234 ",
+			"design_mwh": 57000,
+			"full_mwh": 48200,
+			"health_pct": 85,
+			"cycle_count": 42
+		}
+	}`)
+	hw := sanitizeHardware(raw)
+	if hw == nil || hw.Battery == nil {
+		t.Fatalf("expected sanitized battery, got %+v", hw)
+	}
+	if hw.Battery.Serial != "4182, 9B77A1" {
+		t.Fatalf("battery.Serial = %q, want %q", hw.Battery.Serial, "4182, 9B77A1")
+	}
+
+	// Only vendor placeholders -> stripped to empty string.
+	for _, bogus := range []string{"0", "0000", "FFFFFFFF", "1234", "12345", "12345678", "N/A", "None", "Not Specified", "To be filled by O.E.M."} {
+		braw := json.RawMessage(`{"battery":{"name":"BAT0","serial":"` + bogus + `","design_mwh":50000,"full_mwh":45000,"health_pct":90}}`)
+		bhw := sanitizeHardware(braw)
+		if bhw == nil || bhw.Battery == nil {
+			t.Fatalf("bogus %q: expected battery struct", bogus)
+		}
+		if bhw.Battery.Serial != "" {
+			t.Fatalf("bogus %q: expected empty serial, got %q", bogus, bhw.Battery.Serial)
+		}
+	}
+}

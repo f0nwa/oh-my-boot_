@@ -112,6 +112,7 @@ type rawInstallReportSecurity struct {
 
 type rawInstallReportBattery struct {
 	Name       string `json:"name"`
+	Serial     string `json:"serial"`
 	DesignMWh  int64  `json:"design_mwh"`
 	FullMWh    int64  `json:"full_mwh"`
 	HealthPct  int    `json:"health_pct"`
@@ -350,6 +351,32 @@ func cleanRAMModuleField(raw string, maxLen int) string {
 	return v
 }
 
+func cleanBatterySerial(raw string) string {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, part := range strings.Split(raw, ",") {
+		v := cleanSMBIOSValue(sanitizeReportField(part, 64))
+		if v == "" {
+			continue
+		}
+		lower := strings.ToLower(v)
+		switch lower {
+		case "n/a", "na", "none", "unknown", "default", "not specified", "serial number", "sernum", "empty", "[empty]",
+			"1234", "12345", "123456", "1234567", "12345678", "123456789", "1234567890":
+			continue
+		}
+		if strings.Trim(lower, "0 ") == "" || strings.Trim(lower, "f ") == "" {
+			continue
+		}
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+		out = append(out, v)
+	}
+	return sanitizeReportField(strings.Join(out, ", "), 96)
+}
+
 func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -495,9 +522,11 @@ func sanitizeHardware(raw json.RawMessage) *InstallReportHardware {
 		}
 		cycles := max(0, min(src.Battery.CycleCount, 100000))
 		bname := sanitizeReportField(src.Battery.Name, 96)
+		bserial := cleanBatterySerial(src.Battery.Serial)
 		if design > 0 || full > 0 || pct > 0 {
 			hw.Battery = &InstallReportBattery{
 				Name:       bname,
+				Serial:     bserial,
 				DesignMWh:  design,
 				FullMWh:    full,
 				HealthPct:  pct,

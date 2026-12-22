@@ -38,7 +38,7 @@ type MachineHardwareHistoryStore interface {
 }
 
 var hardwareHistoryCategoryOrder = []string{
-	"cpu", "ram", "disks", "gpus", "bios", "motherboard", "nics", "security",
+	"cpu", "ram", "disks", "gpus", "bios", "motherboard", "nics", "security", "battery",
 }
 
 func canonicalRAMHistoryKey(ram *boot.InstallReportRAM) string {
@@ -224,9 +224,57 @@ func formatSecurityForDiff(sec *boot.InstallReportSecurity, lang string) string 
 	return strings.Join(parts, " · ")
 }
 
-// ComputeHardwareHistoryDiff compares two hardware snapshots across all 8 tracked
+func canonicalBatterySerialKey(b *boot.InstallReportBattery) string {
+	if b == nil {
+		return ""
+	}
+	var items []string
+	seen := make(map[string]struct{})
+	for _, part := range strings.Split(b.Serial, ",") {
+		v := strings.ToLower(strings.TrimSpace(part))
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		items = append(items, v)
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	sort.Strings(items)
+	return strings.Join(items, ",")
+}
+
+func formatBatterySerialForDiff(b *boot.InstallReportBattery) string {
+	if b == nil {
+		return ""
+	}
+	s := strings.TrimSpace(b.Serial)
+	if s == "" {
+		return ""
+	}
+	return "S/N " + s
+}
+
+func batterySerialDiffItem(prev, cur *boot.InstallReportBattery) (MachineHardwareDiffItem, bool) {
+	prevKey := canonicalBatterySerialKey(prev)
+	curKey := canonicalBatterySerialKey(cur)
+	if prevKey == "" || curKey == "" || prevKey == curKey {
+		return MachineHardwareDiffItem{}, false
+	}
+	return MachineHardwareDiffItem{
+		Field:  "battery",
+		Before: formatBatterySerialForDiff(prev),
+		After:  formatBatterySerialForDiff(cur),
+	}, true
+}
+
+// ComputeHardwareHistoryDiff compares two hardware snapshots across all 9 tracked
 // categories (CPU, RAM with module PartNumber/Serial, storage, GPU, BIOS,
-// motherboard, NICs, and Secure Boot/TPM).
+// motherboard, NICs, Secure Boot/TPM, and battery S/N).
 func ComputeHardwareHistoryDiff(prev, cur *boot.InstallReportHardware, lang string) []MachineHardwareDiffItem {
 	if prev.IsEmpty() || cur.IsEmpty() {
 		return nil
@@ -273,6 +321,9 @@ func ComputeHardwareHistoryDiff(prev, cur *boot.InstallReportHardware, lang stri
 			Before: formatSecurityForDiff(prev.Security, lang),
 			After:  formatSecurityForDiff(cur.Security, lang),
 		})
+	}
+	if item, ok := batterySerialDiffItem(prev.Battery, cur.Battery); ok {
+		diff = append(diff, item)
 	}
 	return diff
 }

@@ -248,7 +248,7 @@ func hardwareSearchText(hw *boot.InstallReportHardware) string {
 		}
 	}
 	if hw.Battery != nil {
-		parts = append(parts, hw.Battery.Name, fmt.Sprintf("%d%%", hw.Battery.HealthPct))
+		parts = append(parts, hw.Battery.Name, hw.Battery.Serial, fmt.Sprintf("%d%%", hw.Battery.HealthPct))
 	}
 	for _, n := range hw.NICs {
 		parts = append(parts, n.Name, n.Description, n.MAC, n.MediaType)
@@ -399,6 +399,9 @@ func buildHardwareView(hw *boot.InstallReportHardware, lang string, batteryThres
 		}
 		if hw.Battery.CycleCount > 0 {
 			details = append(details, fmt.Sprintf("%d %s", hw.Battery.CycleCount, translate(lang, "цикл.")))
+		}
+		if hw.Battery.Serial != "" {
+			details = append(details, "S/N "+hw.Battery.Serial)
 		}
 		v.BatteryDetail = strings.Join(details, " · ")
 		threshold := DefaultBatteryWearThresholdPct

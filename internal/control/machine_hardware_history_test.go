@@ -45,7 +45,50 @@ func TestComputeHardwareHistoryDiffAllCategoriesAndNoiseSuppression(t *testing.T
 		t.Fatalf("expected RAM serial change in history diff, got %+v", ramHist)
 	}
 
-	// All 8 categories changed simultaneously + RU/EN localization.
+	// Empty <-> non-empty battery S/N (e.g. first report after upgrade) must NOT trigger diff.
+	cur = sampleTestHardware()
+	prevNoBatSN := sampleTestHardware()
+	prevNoBatSN.Battery.Serial = ""
+	cur.Battery.Serial = "4182"
+	if diff := ComputeHardwareHistoryDiff(prevNoBatSN, cur, langRU); len(diff) != 0 {
+		t.Fatalf("expected empty->serial battery transition to produce no history diff, got %+v", diff)
+	}
+	if diff := ComputeHardwareDiff(prevNoBatSN, cur, langRU); len(diff) != 0 {
+		t.Fatalf("expected empty->serial battery transition to produce no attention diff, got %+v", diff)
+	}
+
+	// Dual battery serial order difference must NOT trigger diff.
+	prevDual := sampleTestHardware()
+	prevDual.Battery.Serial = "AAA1, BBB2"
+	curDual := sampleTestHardware()
+	curDual.Battery.Serial = "bbb2, aaa1"
+	if diff := ComputeHardwareHistoryDiff(prevDual, curDual, langRU); len(diff) != 0 {
+		t.Fatalf("expected dual battery order difference to produce no history diff, got %+v", diff)
+	}
+	if diff := ComputeHardwareDiff(prevDual, curDual, langRU); len(diff) != 0 {
+		t.Fatalf("expected dual battery order difference to produce no attention diff, got %+v", diff)
+	}
+
+	// Replacing a battery with a different non-empty S/N must trigger BOTH history and attention diff.
+	prevBat := sampleTestHardware()
+	prevBat.Battery.Serial = "4182"
+	curBat := sampleTestHardware()
+	curBat.Battery.Serial = "9921"
+	batAtt := ComputeHardwareDiff(prevBat, curBat, langRU)
+	if len(batAtt) != 1 || batAtt[0].Field != "battery" || batAtt[0].Before != "S/N 4182" || batAtt[0].After != "S/N 9921" {
+		t.Fatalf("expected battery S/N change in attention diff, got %+v", batAtt)
+	}
+	batHist := ComputeHardwareHistoryDiff(prevBat, curBat, langRU)
+	if len(batHist) != 1 || batHist[0].Field != "battery" || batHist[0].Before != "S/N 4182" || batHist[0].After != "S/N 9921" {
+		t.Fatalf("expected battery S/N change in history diff, got %+v", batHist)
+	}
+	if hardwareDiffFieldLabel("battery", langRU) != "Аккумулятор" || hardwareDiffFieldLabel("battery", langEN) != "Battery" {
+		t.Fatalf("unexpected battery diff label: RU=%q EN=%q", hardwareDiffFieldLabel("battery", langRU), hardwareDiffFieldLabel("battery", langEN))
+	}
+
+	// All 9 categories changed simultaneously + RU/EN localization.
+	prevFull := sampleTestHardware()
+	prevFull.Battery.Serial = "4182"
 	curFull := sampleTestHardware()
 	curFull.CPU = &boot.InstallReportCPU{Model: "Intel Core Ultra 7 155H", Cores: 16, Threads: 22, Sockets: 1}
 	curFull.RAM.TotalBytes = 64 << 30
@@ -55,13 +98,14 @@ func TestComputeHardwareHistoryDiffAllCategoriesAndNoiseSuppression(t *testing.T
 	curFull.Motherboard = &boot.InstallReportMotherboard{Manufacturer: "LENOVO", Product: "21KV001BUS"}
 	curFull.NICs = append(curFull.NICs, boot.InstallReportNIC{Description: "Realtek USB GbE", MAC: "00:e0:4c:68:01:02", MediaType: "Ethernet"})
 	curFull.Security = &boot.InstallReportSecurity{SecureBoot: "disabled", TPMPresent: true, TPMVersion: "2.0"}
+	curFull.Battery = &boot.InstallReportBattery{Name: "5B10W518", Serial: "9921", HealthPct: 98, FullMWh: 56000, DesignMWh: 57000}
 
-	diffRU := ComputeHardwareHistoryDiff(prev, curFull, langRU)
-	diffEN := ComputeHardwareHistoryDiff(prev, curFull, langEN)
-	if len(diffRU) != 8 || len(diffEN) != 8 {
-		t.Fatalf("expected 8 changed categories, got RU=%d EN=%d", len(diffRU), len(diffEN))
+	diffRU := ComputeHardwareHistoryDiff(prevFull, curFull, langRU)
+	diffEN := ComputeHardwareHistoryDiff(prevFull, curFull, langEN)
+	if len(diffRU) != 9 || len(diffEN) != 9 {
+		t.Fatalf("expected 9 changed categories, got RU=%d EN=%d", len(diffRU), len(diffEN))
 	}
-	wantOrder := []string{"cpu", "ram", "disks", "gpus", "bios", "motherboard", "nics", "security"}
+	wantOrder := []string{"cpu", "ram", "disks", "gpus", "bios", "motherboard", "nics", "security", "battery"}
 	for i, field := range wantOrder {
 		if diffRU[i].Field != field || diffEN[i].Field != field {
 			t.Fatalf("unexpected field at %d: RU=%q EN=%q want %q", i, diffRU[i].Field, diffEN[i].Field, field)
@@ -69,6 +113,9 @@ func TestComputeHardwareHistoryDiffAllCategoriesAndNoiseSuppression(t *testing.T
 	}
 	if !strings.Contains(diffRU[7].After, "выключен") || !strings.Contains(diffEN[7].After, "disabled") {
 		t.Fatalf("unexpected security localization: RU=%+v EN=%+v", diffRU[7], diffEN[7])
+	}
+	if diffRU[8].Before != "S/N 4182" || diffRU[8].After != "S/N 9921" {
+		t.Fatalf("unexpected battery diff: %+v", diffRU[8])
 	}
 }
 

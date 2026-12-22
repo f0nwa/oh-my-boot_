@@ -1157,3 +1157,79 @@ func TestMachinePageOSDriversChipsDialogAndLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
+	mac := "52:54:00:aa:bb:cc"
+	makeData := func(lang, role string, ignored bool) pageData {
+		d := samplePageData(lang)
+		d.Info.User.Role = role
+		d.MACFilter = mac
+		d.Machine = &machineCard{
+			MachineInfo: MachineInfo{
+				ID:          77,
+				MAC:         mac,
+				Name:        "DESKTOP-TEST",
+				DHCPIgnored: ignored,
+			},
+			Known: true,
+		}
+		return d
+	}
+
+	// Admin (normal): sandwich trigger + Logs & Management categories + Delete
+	adminBody := renderPage("machine", makeData(langRU, "admin", false))
+	for _, want := range []string{
+		`popovertarget="machine-header-menu"`,
+		`id="machine-header-menu" class="row-menu-popover machine-header-menu" popover role="menu"`,
+		`<div class="row-menu-title">Журналы</div>`,
+		`<div class="row-menu-title">Управление</div>`,
+		`data-entity-history-open`,
+		`href="/events?tab=requests&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
+		`href="/events?tab=dhcp&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
+		`data-machine-edit-open`,
+		`data-machine-dhcp-ignore-open`,
+		`data-machine-delete-open`,
+	} {
+		if !strings.Contains(adminBody, want) {
+			t.Fatalf("admin machine header menu missing %q", want)
+		}
+	}
+
+	// Admin (DHCP ignored): shows Allow in DHCP form inside menu
+	ignoredBody := renderPage("machine", makeData(langRU, "admin", true))
+	if !strings.Contains(ignoredBody, `class="row-menu-form"`) || !strings.Contains(ignoredBody, `>Разрешить в DHCP</button>`) {
+		t.Fatalf("ignored admin machine header menu must render allow-in-DHCP item")
+	}
+
+	// Operator: Logs + Management (edit only), no DHCP ignore, no Delete
+	opBody := renderPage("machine", makeData(langRU, "operator", false))
+	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`} {
+		if !strings.Contains(opBody, want) {
+			t.Fatalf("operator machine header menu missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{`data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+		if strings.Contains(opBody, forbidden) {
+			t.Fatalf("operator machine header menu must not contain %q", forbidden)
+		}
+	}
+
+	// Observer: only Logs, no Management category, no Delete
+	obsBody := renderPage("machine", makeData(langRU, "observer", false))
+	if !strings.Contains(obsBody, `<div class="row-menu-title">Журналы</div>`) {
+		t.Fatalf("observer machine header menu missing Logs category")
+	}
+	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+		if strings.Contains(obsBody, forbidden) {
+			t.Fatalf("observer machine header menu must not contain %q", forbidden)
+		}
+	}
+
+	// English translations
+	enBody := renderPage("machine", makeData(langEN, "admin", false))
+	for _, want := range []string{`aria-label="Machine actions"`, `<div class="row-menu-title">Logs</div>`, `<div class="row-menu-title">Management</div>`} {
+		if !strings.Contains(enBody, want) {
+			t.Fatalf("EN machine header menu missing %q", want)
+		}
+	}
+}

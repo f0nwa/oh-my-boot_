@@ -4607,4 +4607,7 @@ var englishMessages = map[string]string{
 	"Внимание: %d":                                          "Attention: %d",
 	"Сводка oh my boot_ за ":                                "oh my boot_ summary for ",
 	"Открыть панель OMB":                                    "Open OMB panel",
+	"Действия с машиной":                                    "Machine actions",
+	"Журналы":                                               "Logs",
+	"Управление":                                            "Management",
 }

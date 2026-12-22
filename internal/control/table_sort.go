@@ -2,6 +2,7 @@ package control
 
 import (
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -144,4 +145,159 @@ func compareTimes(a, b time.Time, desc bool) int {
 		return -res
 	}
 	return res
+}
+
+// sortUsers orders users by one of the /users table columns.
+func sortUsers(users []User, pol PasswordPolicy, now time.Time, sortBy, dir string) {
+	if len(users) < 2 {
+		return
+	}
+	desc := dir == "desc"
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	userTieBreak := func(a, b User) bool {
+		if c := compareStrings(a.Username, b.Username, false); c != 0 {
+			return c < 0
+		}
+		return a.ID < b.ID
+	}
+
+	sourceRank := func(u User) int {
+		switch u.AuthSource {
+		case "", AuthSourceLocal:
+			return 0
+		case AuthSourceLDAP:
+			return 1
+		case AuthSourceKeycloak:
+			return 2
+		default:
+			return 3
+		}
+	}
+
+	roleRank := func(role string) int {
+		switch role {
+		case "admin":
+			return 0
+		case "operator":
+			return 1
+		case "observer":
+			return 2
+		default:
+			return 3
+		}
+	}
+
+	// passwordSortKey returns (tier, subRank) where smaller tier = more urgent on asc.
+	passwordSortKey := func(u User) (int, int) {
+		if !u.IsLocal() {
+			return 5, 0
+		}
+		st := EvaluatePasswordState(u, pol, now)
+		switch {
+		case st.Expired:
+			return 0, -st.OverdueDays
+		case st.MustChange:
+			return 1, 0
+		case st.ExpiringSoon:
+			return 2, st.DaysLeft
+		case !st.NeverExpires:
+			return 3, st.DaysLeft
+		default:
+			return 4, 0
+		}
+	}
+
+	totpRank := func(u User) int {
+		if !u.IsLocal() {
+			return -1
+		}
+		if u.TOTPEnabled {
+			return 2
+		}
+		if pol.RequiresTOTP(u) {
+			return 1
+		}
+		return 0
+	}
+
+	fsRank := func(mode string) int {
+		switch mode {
+		case "rw":
+			return 2
+		case "ro":
+			return 1
+		default:
+			return 0
+		}
+	}
+
+	switch sortBy {
+	case "username":
+		sort.SliceStable(users, func(i, j int) bool {
+			if c := compareStrings(users[i].Username, users[j].Username, desc); c != 0 {
+				return c < 0
+			}
+			return users[i].ID < users[j].ID
+		})
+	case "source":
+		sort.SliceStable(users, func(i, j int) bool {
+			if c := compareInts(sourceRank(users[i]), sourceRank(users[j]), desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	case "role":
+		sort.SliceStable(users, func(i, j int) bool {
+			if c := compareInts(roleRank(users[i].Role), roleRank(users[j].Role), desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	case "status":
+		sort.SliceStable(users, func(i, j int) bool {
+			ai, aj := 0, 0
+			if users[i].Enabled {
+				ai = 1
+			}
+			if users[j].Enabled {
+				aj = 1
+			}
+			if c := compareInts(ai, aj, desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	case "password":
+		sort.SliceStable(users, func(i, j int) bool {
+			ti, si := passwordSortKey(users[i])
+			tj, sj := passwordSortKey(users[j])
+			if c := compareInts(ti, tj, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareInts(si, sj, desc); c != 0 {
+				return c < 0
+			}
+			if c := compareTimes(users[i].PasswordChangedAt, users[j].PasswordChangedAt, desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	case "totp":
+		sort.SliceStable(users, func(i, j int) bool {
+			if c := compareInts(totpRank(users[i]), totpRank(users[j]), desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	case "fs":
+		sort.SliceStable(users, func(i, j int) bool {
+			if c := compareInts(fsRank(users[i].FSAccessMode), fsRank(users[j].FSAccessMode), desc); c != 0 {
+				return c < 0
+			}
+			return userTieBreak(users[i], users[j])
+		})
+	}
 }

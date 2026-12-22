@@ -13,7 +13,7 @@
 <div class="toolbar">
 <form class="search user-search" onsubmit="return false;">
 <label for="user-search" class="sr-only">{{t "Поиск"}}</label>
-<input id="user-search" type="search" placeholder="{{t "Поиск по имени, ID или роли"}}" autocomplete="off">
+<input id="user-search" type="search" value="{{.Query}}" placeholder="{{t "Поиск по имени, ID или роли"}}" autocomplete="off">
 </form>
 <span id="user-count" class="muted user-counts" data-label-total="{{t "Всего"}}" data-label-active="{{t "активных"}}">{{t "Всего:"}} {{len .Users}}</span>
 </div>
@@ -22,13 +22,13 @@
 <div class="table-wrap"><table class="user-table">
 <thead>
 <tr>
-<th>{{t "Пользователь"}}</th>
-<th>{{t "Источник"}}</th>
-<th>{{t "Роль"}}</th>
-<th>{{t "Статус"}}</th>
-<th>{{t "Пароль"}}</th>
-<th>{{t "2FA"}}</th>
-<th>{{t "SMB / SFTP"}}</th>
+{{template "sortTh" ($.SortCol "username" "Пользователь" "asc")}}
+{{template "sortTh" ($.SortCol "source" "Источник" "asc")}}
+{{template "sortTh" ($.SortCol "role" "Роль" "asc")}}
+{{template "sortTh" ($.SortCol "status" "Статус" "desc")}}
+{{template "sortTh" ($.SortCol "password" "Пароль" "asc")}}
+{{template "sortTh" ($.SortCol "totp" "2FA" "desc")}}
+{{template "sortTh" ($.SortCol "fs" "SMB / SFTP" "desc")}}
 <th class="user-actions-th"><span class="sr-only">{{t "Действия"}}</span></th>
 </tr>
 </thead>

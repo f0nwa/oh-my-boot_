@@ -1256,11 +1256,26 @@ func (s *Server) imagesScan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
-	data := pageData{Info: info, Message: r.URL.Query().Get("message"), Error: pageError(r), PasswordPolicy: info.PasswordPolicy, NowTime: time.Now()}
+	info.Path = "/users"
+	now := time.Now()
+	q := r.URL.Query()
+	data := pageData{
+		Info:           info,
+		Message:        q.Get("message"),
+		Error:          pageError(r),
+		PasswordPolicy: info.PasswordPolicy,
+		NowTime:        now,
+		Query:          strings.TrimSpace(q.Get("q")),
+		Sort:           strings.TrimSpace(q.Get("sort")),
+		Dir:            strings.TrimSpace(q.Get("dir")),
+	}
 	v, err := s.Store.Users(r.Context())
 	if err != nil {
 		http.Error(w, "Не удалось прочитать пользователей", 500)
 		return
+	}
+	if data.Sort != "" {
+		sortUsers(v, data.PasswordPolicy, now, data.Sort, data.Dir)
 	}
 	data.Users = v
 	data.FileServer = s.localFileServerState(r.Context(), r.Host)

@@ -244,8 +244,25 @@
     expiryForm.addEventListener('change', syncExpiryDialog);
   }
 
+  function syncSortLinks(rawQuery) {
+    var q = (rawQuery || '').trim();
+    document.querySelectorAll('.user-table thead th a[href]').forEach(function (a) {
+      try {
+        var u = new URL(a.getAttribute('href'), window.location.origin);
+        if (q) {
+          u.searchParams.set('q', q);
+        } else {
+          u.searchParams.delete('q');
+        }
+        a.setAttribute('href', u.pathname + u.search);
+      } catch (_) {}
+    });
+  }
+
   function filterUsers() {
-    var query = (searchInput ? searchInput.value : '').toLowerCase().trim();
+    var rawQuery = searchInput ? searchInput.value : '';
+    var query = rawQuery.toLowerCase().trim();
+    syncSortLinks(rawQuery);
     var visible = 0;
     var active = 0;
 

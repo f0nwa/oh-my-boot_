@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -134,9 +135,19 @@ func TestImageNameOpensImageDetails(t *testing.T) {
 	s, base, _ := downloadsServer(t)
 	store := &namedImagesStore{downloadsStore: base, names: map[string]string{imageAuthorKey(7, "Windows-new.iso"): "Windows 10"}}
 	s.Store = store
+	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"iso:7:Windows-new.iso"}, "title": {"Windows 10 Pro PXE"}, "folder": {"Windows"}})
+	waitQueues(t, s)
+	if res.Code != http.StatusSeeOther || len(base.installations) != 1 {
+		t.Fatalf("failed to create test installation: status=%d count=%d", res.Code, len(base.installations))
+	}
+	instID := base.installations[0].ID
 	page := libraryGet(t, s, "/images")
 	if !strings.Contains(page, `data-image-dialog=`) || !strings.Contains(page, `>Windows 10</button>`) || !strings.Contains(page, `<dialog`) || !strings.Contains(page, `action="/images/name"`) || !strings.Contains(page, `Windows-new.iso`) {
 		t.Fatal("named ISO must open a dialog with a rename form and original filename")
+	}
+	wantEditLink := fmt.Sprintf(`<div class="image-dialog-downloads"><a href="/installations/%d/edit">Windows 10 Pro PXE</a></div>`, instID)
+	if !strings.Contains(page, wantEditLink) {
+		t.Fatalf("image details dialog must link related boot entries for non-observer; want %s", wantEditLink)
 	}
 	if strings.Contains(page, "Изменить название образа</summary>") || strings.Contains(page, "Указать название образа</summary>") {
 		t.Fatal("rename control still expands the table row")
@@ -145,5 +156,9 @@ func TestImageNameOpensImageDetails(t *testing.T) {
 	page = libraryGet(t, s, "/images")
 	if !strings.Contains(page, `data-image-dialog=`) || strings.Contains(page, `action="/images/name"`) {
 		t.Fatal("observers should see image details without rename controls")
+	}
+	wantObsLink := fmt.Sprintf(`<div class="image-dialog-downloads"><a href="/installations?q=install_%d">Windows 10 Pro PXE</a></div>`, instID)
+	if !strings.Contains(page, wantObsLink) {
+		t.Fatalf("image details dialog must link related boot entries for observer; want %s", wantObsLink)
 	}
 }

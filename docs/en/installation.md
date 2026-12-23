@@ -23,8 +23,8 @@ On a clean Ubuntu Server installation, UFW is disabled by default so all require
 | Segment | Port | Protocol | Purpose | Requirement |
 | --- | --- | --- | --- | --- |
 | **Management** | `443` (or chosen, e.g. `8443`) | TCP | HTTPS web control panel (`omb-control`) | Required |
-| **Management** | `2022` | TCP | Built-in SFTP server for ISO uploads | Optional (if enabled) |
-| **Management** | `445` | TCP | Samba `[iso]` share for uploading ISOs from workstations | Optional (if enabled) |
+| **Management** | `2022` | TCP | Built-in SFTP server for ISO and OS driver uploads (`/iso`, `/os-drivers`) | Optional (if enabled) |
+| **Management** | `445` | TCP | Samba `[iso]`, `[os-drivers]`, `[software]` shares for uploading from workstations | Optional (if enabled) |
 | **PXE** | `67` | UDP | DHCP (`omb-dnsmasq`, Full DHCP / Proxy DHCP) | Required for PXE |
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Required for Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — stage-1 bootloaders (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) | Required for PXE |
@@ -33,7 +33,8 @@ On a clean Ubuntu Server installation, UFW is disabled by default so all require
 | **Outbound** | `445` | TCP | External SMB storage (NAS) | Optional |
 | **Outbound** | `2049` | TCP | External NFSv4.1 storage (NAS) | Optional |
 | **Outbound** | `389`, `636` | TCP | Active Directory / LDAP (LDAPS) authentication | Optional |
-| **Outbound** | `443` | TCP | Keycloak OIDC sign-in | Optional |
+| **Outbound** | `443` | TCP | Keycloak OIDC sign-in, Exchange Web Services (EWS, HTTPS), and Device API connector (`omb.device.v1`) | Optional |
+| **Outbound** | `587`, `465`, `25` | TCP | SMTP mail notifications (`STARTTLS` / Implicit TLS / `plain` relay) | Optional |
 | **Outbound** | `123` | UDP | NTP time synchronization | Optional |
 
 Example UFW rules for a two-NIC host with Management (`ens18`) and PXE (`ens19`):
@@ -41,9 +42,9 @@ Example UFW rules for a two-NIC host with Management (`ens18`) and PXE (`ens19`)
 ```sh
 # Management interface (ens18)
 sudo ufw allow in on ens18 to any port 443 proto tcp comment 'OMB Control HTTPS'
-# Optional, if SFTP upload or Samba [iso] share is enabled:
+# Optional, if SFTP upload or Samba shares ([iso], [os-drivers], [software]) are enabled:
 # sudo ufw allow in on ens18 to any port 2022 proto tcp comment 'OMB SFTP'
-# sudo ufw allow in on ens18 to any port 445 proto tcp comment 'OMB Samba [iso]'
+# sudo ufw allow in on ens18 to any port 445 proto tcp comment 'OMB Samba shares'
 
 # PXE interface (ens19)
 sudo ufw allow in on ens19 to any port 67 proto udp comment 'OMB DHCP'
@@ -248,7 +249,7 @@ After installation, day-2 server administration is available through the unified
 - `sudo omb update --deb ./omb_<version>_amd64.deb` — update an existing server from a locally copied `.deb` file without internet access: automatically verifies `SHA256SUMS` in the same directory (or via `--checksums <path>`), backs up all 3 PostgreSQL databases and `/etc/omb`, installs the package, applies cumulative SQL migrations, runs `daemon-reload` and restarts services, updates `/var/lib/omb/deployment/`, and verifies HTTPS and `omb-boot` health;
 - `sudo omb reset-password [username]` — recover a forgotten password for `admin` (default) or any local account;
 - `sudo omb reset-2fa [username]` — reset 2FA and revoke trusted browsers for any local account;
-- `sudo omb relocate-data [dir]` — relocate heavy OMB data (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) to another mounted disk (`--status` to inspect, `--cleanup-old` to remove the old backup);
+- `sudo omb relocate-data [dir]` — relocate heavy OMB data (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) to another mounted disk (`--status` to inspect, `--cleanup-old` to remove the old backup);
 - `sudo omb samba-reload` — rebuild `/etc/samba/smb.conf` with custom files from `/etc/samba/omb-custom.d/*.conf` and reload `smbd`;
 - `sudo omb sb-sign <input.efi> [-o output.efi]` — sign an EFI file with OMB's active custom Secure Boot certificate;
 - `sudo omb uninstall [--dry-run]` — cleanly remove OMB (services, 3 DBs, system accounts, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, restore original `smb.conf`; external `--data-dir` and `omb-custom.d` are preserved; `sudo apt purge omb` performs the same cleanup).

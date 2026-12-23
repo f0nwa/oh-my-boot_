@@ -63,8 +63,8 @@
 
 - **Загрузочное меню с черновиком и откатом:** единое меню для Legacy BIOS и UEFI, папки, черновик (клиенты не видят изменения до публикации), история версий и восстановление прошлых снимков.
 - **Каталог образов и хранилища.** ISO, `boot.wim` и `install.wim` / `.esd` на локальном диске, SMB и NFS. Загрузка с компьютера, приём ISO по SMB и SFTP, инспекция версий ISO, пакетные действия, автоматическое сканирование, перенос образов и учёт места.
-- **Установка Windows (x64):** подготовка WinPE при сохранении загрузки, независимая подмена `boot.wim` и `install.wim` / `.esd`, конструктор `autounattend.xml` с полноэкранным редактором CodeMirror 6, пакеты драйверов WinPE и автоматическая установка драйверов целевой ОС Windows по моделям SMBIOS (включая `X:\pe.cmd`).
-- **Пост-скрипты и репозиторий ПО:** общая библиотека переиспользуемых пост-скриптов (`/scripts`) для Windows и Ubuntu с управляемым обновлением в файлах ответов и централизованный репозиторий ПО и файлов (`/software`, контексты `system` и `user` через Active Setup / XDG autostart).
+- **Установка Windows (x64) и драйверы ОС:** подготовка WinPE при сохранении загрузки, независимая подмена `boot.wim` и `install.wim` / `.esd`, конструктор `autounattend.xml` с полноэкранным редактором CodeMirror 6, пакеты драйверов WinPE и автоматическая установка драйверов целевой ОС Windows по моделям SMBIOS (включая `X:\pe.cmd`), индексация `.inf` (`DriverVer`, `SHA-256`, `Hardware ID`), сравнение и дедупликация папок бок о бок, управление составом `.inf` (загрузка `ZIP | Папка | Файлы` в любую папку, перенос и удаление `.inf`, автоотключение пустых папок) и отображение применённых пакетов в карточке машины.
+- **Пост-скрипты, репозиторий и наборы ПО:** общая библиотека переиспользуемых пост-скриптов (`/scripts`) для Windows и Ubuntu с управляемым обновлением в файлах ответов, централизованный репозиторий ПО и файлов (`/software`, контексты `system` и `user` через Active Setup / XDG autostart), **Наборы ПО (`software_bundles`)** с единой очередью и дедупликацией пакетов, а также автоматическая доставка `/software` в дистрибутивах единого Linux-конвейера.
 - **Ubuntu Autoinstall:** конструктор сценариев и загрузка готового `user-data` с ручной разметкой, автоматической очисткой или выбором диска по серийному номеру. [Руководство по панели управления](docs/control-installation.md#ubuntu-autoinstall).
 - **Единый Linux-конвейер (`linux_iso`):** сетевая установка и запуск по HTTP четырёх семейств Linux без дублирования места на диске (`loop-mount` в `/mnt/omb-linux` + автоподпись `bootx64.efi` активным UEFI CA):
   - **Debian 12/13 (`bookworm`/`trixie`):** `mini.iso` + локальный HTTP-репозиторий из `DVD-1.iso`/`netinst.iso` или внешнее зеркало, редактор **Preseed** с 3 стартовыми шаблонами, историей версий и автоматическим `OMBReport` + `/software` + `local_boot`;
@@ -74,8 +74,9 @@
 - **Сервисные и кастомные образы WinPE:** сетевая загрузка Strelec (`SSTR`) с драйверами WinPE и режим «Кастомный WinPE (как есть)» для собственных `boot.wim` / WinPE ISO без подмены `winpeshl.ini`.
 - **Диагностика памяти Memtest86+ (x64):** поддержка официальных ISO (`mt86plus_*_x86_64.iso` и `mt86plus_*_x86_64.grub.iso`) для Legacy BIOS и UEFI, разовое извлечение гибридного бинарника без постоянного монтирования ISO, опциональные параметры запуска (`cmdline`) и автоматическая подпись `memtest64.efi` активным сертификатом UEFI CA OMB при публикации меню.
 - **UEFI Secure Boot и сетевые драйверы:** подписанная цепочка `shim 16.1 → iPXE` (Microsoft UEFI CA 2011 и 2023), собственный сертификат Secure Boot OMB с мультиподписью в «Система → Сертификаты» (`/certificates`, `omb sb-sign`) и выбор драйвера UEFI (`ipxe.efi` или `snponly.efi`) глобально, по машине и по MAC-префиксу без перезапуска DHCP ([подробнее о Secure Boot](docs/secure-boot.md)).
-- **Журнал, инвентаризация и учёт машин:** живой экран «Активность» с цепочкой этапов загрузки и сквозной Центр фоновых операций, аппаратная идентификация машин (`SMBIOS UUID → serial → MAC`, `+N MAC`), расширенный отчёт `OMBReport` со сбором оборудования (CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, батарея, Secure Boot/TPM), маркер «Требует внимания» с диффом «было → стало», история HTTP/DHCP/TFTP и системных событий, CSV и правила по MAC-префиксам.
-- **Безопасность и интеграции:** HTTPS, роли (`admin` / `operator` / `observer`), подтверждение чувствительных операций администратора, локальные учётные записи с политикой паролей и 2FA (TOTP + доверенные браузеры), вход через Active Directory / LDAP и Keycloak (OIDC), встроенная двуязычная Wiki (`/wiki`).
+- **Журнал, инвентаризация и учёт машин:** живой экран «Активность» с цепочкой этапов загрузки и сквозной Центр фоновых операций, аппаратная идентификация машин (`SMBIOS UUID → serial → MAC`, `+N MAC`), расширенный отчёт `OMBReport` со сбором оборудования (CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, батарея включая `S/N`, Secure Boot/TPM), маркер «Требует внимания» с диффом «было → стало», постоянная вкладка **«Изменения оборудования»** в карточке машины (9 категорий включая смену `S/N` аккумулятора в Windows и Linux), режим общих адаптеров / 6-байтных MAC в правилах по префиксам, история HTTP/DHCP/TFTP и системных событий, а также импорт/экспорт CSV.
+- **Исходящие интеграции (почта и API устройств):** **Почтовый коннектор (Exchange EWS NTLMv2/Basic + SMTP)** для автоуведомлений по новым `OMBReport`, системным инцидентам, периодическим дайджестам и ручной отправки отчёта из карточки машины, а также **API-коннектор устройств (`omb.device.v1`)** с универсальными заголовками, подписью `HMAC-SHA256`, персистентной очередью `outbox` с ретраями, синхронизацией по расписанию и ручной отправкой ([контракт `omb.device.v1`](docs/device-api.md)).
+- **Безопасность и аутентификация:** HTTPS, роли (`admin` / `operator` / `observer`), подтверждение чувствительных операций администратора, локальные учётные записи с политикой паролей и 2FA (TOTP + доверенные браузеры), вход через Active Directory / LDAP и Keycloak (OIDC), встроенная двуязычная Wiki (`/wiki`).
 
 > Подробные пошаговые инструкции по всем разделам встроены прямо в панель управления (**Wiki**, `/wiki`) и доступны через глобальный поиск `⌘K`.
 
@@ -119,7 +120,7 @@
 | **Management** | `TCP 443` *(по умолчанию, настраивается)*, `TCP 2022` *(SFTP)*, `TCP 445` *(SMB `[iso]`, `[os-drivers]`, `[software]`)* | Веб-панель `omb-control` (HTTPS) и опциональный локальный файловый сервер |
 | **PXE** | `UDP 67`, `UDP 4011`, `UDP 69`, `TCP 8080`, `TCP 445` | DHCP / Proxy DHCP (`omb-dnsmasq`), TFTP, HTTP-меню (`omb-boot`), Samba `[ombwinpe]` |
 
-Полная таблица (включая исходящие порты NAS / AD / Keycloak / NTP) и готовые правила `ufw` — в [разделе портов и файрвола](docs/installation.md#сетевые-порты-и-файрвол).
+Полная таблица (включая исходящие порты NAS / AD / Keycloak / NTP, почтового коннектора EWS HTTPS `443` / SMTP `587`, `465`, `25` и API-коннектора устройств `omb.device.v1` HTTP/HTTPS) и готовые правила `ufw` — в [разделе портов и файрвола](docs/installation.md#сетевые-порты-и-файрвол).
 
 ### Способы установки
 
@@ -180,20 +181,22 @@ sudo omb uninstall [--dry-run]               # полное аккуратное
 | Раздел | Русский | English |
 | --- | --- | --- |
 | **Установка сервера, порты, `omb-setup` и CLI `omb`** | [docs/installation.md](docs/installation.md) | [docs/en/installation.md](docs/en/installation.md) |
-| **Веб-панель управления, меню, загрузки, роли, 2FA, AD / OIDC** | [docs/control-installation.md](docs/control-installation.md) | [docs/en/control-installation.md](docs/en/control-installation.md) |
+| **Веб-панель управления, меню, загрузки, роли, 2FA, AD / OIDC, почта EWS/SMTP и API устройств (`omb.device.v1`)** | [docs/control-installation.md](docs/control-installation.md) | [docs/en/control-installation.md](docs/en/control-installation.md) |
 | **Каталог ISO, хранилища (Local / SMB / NFS) и профили Windows** | [docs/images-installation.md](docs/images-installation.md) | [docs/en/images-installation.md](docs/en/images-installation.md) |
 | **Редактор файлов ответов (`autounattend.xml`)** | [docs/answer-editor.md](docs/answer-editor.md) | [docs/en/answer-editor.md](docs/en/answer-editor.md) |
 | **Архитектура, службы, базы данных и конвейер загрузки** | [docs/architecture.md](docs/architecture.md) | [docs/en/architecture.md](docs/en/architecture.md) |
-| **Кодовая база: пакеты Go, файлы ответов и инъекции** | [docs/codebase.md](docs/codebase.md) | — |
+| **Кодовая база: пакеты Go, файлы ответов и инъекции** | [docs/codebase.md](docs/codebase.md) | [docs/en/codebase.md](docs/en/codebase.md) |
+| **Исходящий API-коннектор устройств (`omb.device.v1`)** | [docs/device-api.md](docs/device-api.md) | [docs/en/device-api.md](docs/en/device-api.md) |
 | **UEFI Secure Boot: цепочка подписей и диагностика** | [docs/secure-boot.md](docs/secure-boot.md) | [docs/en/secure-boot.md](docs/en/secure-boot.md) |
 | **Маршруты сетевой загрузки (схемы)** | [docs/secure-boot-boot-paths.md](docs/secure-boot-boot-paths.md) | — |
+| **Единый Linux-конвейер (`linux_iso`: Debian, Live, RHEL, РЕД ОС / Astra / ALT)** | [docs/linux-pxe.md](docs/linux-pxe.md) | [docs/en/linux-pxe.md](docs/en/linux-pxe.md) |
 | **Сценарий Ubuntu Desktop PXE** | [docs/ubuntu-desktop-pxe.md](docs/ubuntu-desktop-pxe.md) | [docs/en/ubuntu-desktop-pxe.md](docs/en/ubuntu-desktop-pxe.md) |
 | **Сценарий Windows 10 WinPE** | [docs/windows-winpe-pxe.md](docs/windows-winpe-pxe.md) | [docs/en/windows-winpe-pxe.md](docs/en/windows-winpe-pxe.md) |
 | **Сценарий Windows 11 WinPE** | [docs/windows11-winpe-pxe.md](docs/windows11-winpe-pxe.md) | [docs/en/windows11-winpe-pxe.md](docs/en/windows11-winpe-pxe.md) |
 | **Офлайн-выпуски `.deb`, обновления и откат** | [docs/offline-release.md](docs/offline-release.md) | [docs/en/offline-release.md](docs/en/offline-release.md) |
 | **Комплект для первичной офлайн-установки** | [docs/offline-installation.md](docs/offline-installation.md) | [docs/en/offline-installation.md](docs/en/offline-installation.md) |
 | **Зависимости и сторонние компоненты** | [docs/dependencies.md](docs/dependencies.md) | [docs/en/dependencies.md](docs/en/dependencies.md) |
-| **План архитектуры и приёмки** | — | [docs/en/omb-design.md](docs/en/omb-design.md) |
+| **План архитектуры и приёмки** *(исторический, окт. 2026)* | — | [docs/en/omb-design.md](docs/en/omb-design.md) |
 | **Брендбук: знак, логотипы и правила использования** | [docs/brand/README.md](docs/brand/README.md) | — |
 
 ---

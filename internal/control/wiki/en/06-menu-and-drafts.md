@@ -13,28 +13,38 @@ Network clients never see half-finished edits. All changes to the menu structure
 
 When you add a boot item to the menu, rename an entry, reorder rows, or change the timeout, changes are saved in `menu_draft` and `menu_draft_items` in the `omb_control` database.
 
-Whenever the draft differs from the published version, an amber bar appears at the top of every page (except Activity):
+Whenever the draft differs from the published version, an amber bar appears at the top of every page:
 
 - active version indicator (`v12 → draft`);
 - diff summary: `+N` added, `−N` removed, `~N` modified;
 - actions: “View changes”, “Discard changes”, and “Publish menu”.
 
-Click “Publish menu” and open “Operations” in the header. OMB verifies the version’s dependencies in the background, including the availability of Ubuntu sources, and publishes the menu if the checks pass. If a check fails, open the result in “Operations,” resolve the reported issue, and publish again.
+Click “Publish menu” and open “Operations” in the header. OMB verifies the version’s dependencies in the background, including Ubuntu, `linux_iso`, and `memtest_iso` sources (with automatic `bootx64.efi` and `memtest64.efi` signing using the active UEFI CA certificate when configured), and publishes the menu if the checks pass. If a check fails, open the result in “Operations,” resolve the reported issue, and publish again.
 
 If WinPE is still being built, the draft bar shows the affected entry and what to do below its buttons. Wait for the WinPE build to finish in “Operations,” then click “Publish menu” again.
 
 > [!NOTE]
 > Editing a boot item under [Library → Boot entries](/installations) does not automatically update the live menu — publish the updated draft to push changes to clients.
 
+## Creating and editing a boot entry (`/installations/new` and `/installations/{id}/edit`)
+
+The boot creation and edit form (when editing, the heading reads `Edit boot · <name>`) has no numbered steps and no decorative PXE screen preview:
+
+- **Source selection:** three tabs — **ISO image** (inline searchable list with `All / Windows / Linux / Service` filters), **Windows WIM build**, and **Custom WinPE**.
+- **Package source (Linux):** configures a local ISO repository or an external mirror for Linux families that support network repositories.
+- **Installation script:** clean list of matching answer files for the chosen OS family (Windows, Ubuntu, Linux).
+- **Advanced card:** opens modal dialogs for WIM components, WinPE/OS drivers, software packages and bundles, and Linux/Memtest86+ kernel options. Each dialog has **Cancel** and **Apply** buttons and guards against accidental backdrop dismissal when there are unsaved changes.
+- **Sticky right panel:** **Name** (unified name used across `/installations` and `/menu`), **Folder**, and save actions.
+
 ## Duplicating a boot entry
 
-Under [Library → Boot entries](/installations), open the row’s `☰` menu and choose “Duplicate.” The boot entry editor also has a “Duplicate” button. A new entry form opens with `(copy)` at the end of the title and settings from the original entry. Review the settings and choose a different ISO if needed.
+Under [Library → Boot entries](/installations), open the row’s `☰` menu and choose “Duplicate.” The boot entry editor also has a “Duplicate” button. A new entry form opens with `(copy)` at the end of the title and settings from the original entry, including the queue of software packages and bundles. Review the settings and choose a different ISO if needed.
 
-Click “Create and prepare” to save the copy in the library, or “Create, prepare and add to menu” to add it to the draft as well. Publish the draft after preparation to make the new entry available to network clients.
+Click **“Create and add to menu”** to add the copy straight to the draft, or **“Create without menu”** to save it only in the library. Publish the draft after preparation to make the new entry available to network clients.
 
 ## Boot entry revision history
 
-Every save under [Library → Boot entries](/installations) records a revision with author, timestamp, and changed settings (image, WIM components, installation script, WinPE/OS drivers, software packages). The boot entries table shows **Created** and **Changed** columns; clicking the editor’s name (for `operator` and `admin`) jumps directly to the revision history card in the boot entry editor.
+Every save under [Library → Boot entries](/installations) records a revision with author, timestamp, and changed settings (image, WIM components, installation script, WinPE/OS drivers, software packages and bundles, Linux and Memtest86+ parameters). The boot entries table shows **Created** and **Changed** columns; clicking the editor’s name (for `operator` and `admin`) jumps directly to the revision history card in the boot entry editor, where **“Restore…”** rolls back the boot entry to a previous revision after a pre-flight dependency check.
 
 ## Organizing the menu on `/menu`
 

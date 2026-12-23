@@ -33,10 +33,11 @@ While a folder or ZIP file is uploading, click “Minimize” to follow its prog
 
 ## Attaching drivers and `boot.wim` deduplication
 
-Drivers are selected directly on the [New boot](/installations/new) form:
+Drivers are selected on the [New boot](/installations/new) form using the **“WinPE drivers”** modal table dialog (`#dlg-winpe-drivers`, opened from the **“Advanced”** card):
 
-- if a package contains a single `.inf`, it renders as a single selectable card;
-- if a package contains multiple `.inf` files, you can select the whole package or pick individual `.inf` entries.
+- the table displays columns `[✓] Name | file.inf | Class`;
+- multi-file packages expand an inline nested list where you can select the entire package or pick individual `.inf` files;
+- the dialog footer shows the selected `.inf` counter alongside **“Reset”**, **“Cancel”**, and **“Apply”** buttons.
 
 During the build, `omb-agent` injects the selected drivers into a copy of the active `boot.wim` using `wimlib-imagex` — this works identically for `boot.wim` from the base ISO, when swapping in `boot.wim` from another Windows ISO, or when using a standalone file from the **boot.wim** tab under [Library → Images](/images). Built `boot.wim` files are stored in `/srv/omb/tftp/windows-driver-wims/` with **SHA-256 deduplication** (source `boot.wim` + `.inf` set): if multiple boots share the same `boot.wim` and driver set, the image is neither duplicated on disk nor rebuilt.
 
@@ -62,8 +63,17 @@ In addition to WinPE drivers (network and storage during boot), OMB can automati
 2. Upload driver packs (up to 4 GB each via the Web UI) in any way:
    - via the Web UI (**Upload OS drivers** — one or multiple ZIP archives or a folder; you can create an empty pack or upload additional archives into an existing pack, each ZIP extracts into its own subfolder; a built-in CP866 decoder handles Windows ZIP archives created without the UTF-8 flag);
    - via **SMB** (`\\<server>\os-drivers`) or **SFTP** (`sftp://<server>:<port>/os-drivers`) — enable the local file server in [System → Storages](/storages) first (write access requires the `operator` or `admin` role). Copy unpacked model folders into the `os-drivers/` root and click **Rescan** on `/drivers?tab=os`.
-3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested). Click a pack name (or its `☰` menu) to open `/drivers/os/{id}`, which combines **Models & properties** (with live match counts) and **Contents & files** (uploading/deleting subfolders, non-ASCII path warnings, and ZIP export of a subfolder, a single pack, selected packs, or all packs).
-4. In the Windows boot settings, **Auto by model** selects the enabled common packs and all enabled packs with matching SMBIOS patterns. With **Select manually**, the selected enabled packs apply to every machine that starts that installation.
+3. The `_common` folder is automatically marked for all models. For model-specific packs, assign SMBIOS model patterns (`*` wildcard supported, e.g. `21HD*` or `Latitude 5440`) or pick from models seen in Machines (both `Product` and `Version` are suggested).
+4. Click a pack name (or its `☰` menu) to open `/drivers/os/{id}` in the **two-column layout**:
+   - **Header:** **“Pack enabled”** toggle, **“Add drivers”** button, and the `☰` menu (`Enable/Disable pack`, `History`, `Download ZIP`, and `Delete pack` for `admin`).
+   - **“Contents” workspace (left):** search across folders and the right-hand `.inf` table with an `N / M INF` counter, **“Duplicates”** button with count, subfolder list with toggles, **“New folder…”** button and folder `☰` menu, plus the `.inf` table with interactive chips that jump to duplicates with row highlighting.
+   - **Sticky right sidebar:** **“Models & properties”** (the save button appears when edits are made; `_common` mode is chosen **only when creating a pack** and displayed as a read-only chip) and **“Usage”** (linked boot entries marked `manual`/`auto`, cumulative **“Applied”** statistics from `omb_boot.os_driver_pack_stats`, and a **“Recent machines”** button opening a detail dialog).
+5. **Managing folders and `.inf` files inside a pack:**
+   - create empty subfolders and upload files **into any folder** of the pack using three modes — **`ZIP archives | Folder | Files`** (no archiving required, with file-by-file merge);
+   - **auto-disabling empty packs and folders:** an empty pack or subfolder with zero `.inf` files cannot be toggled on until drivers are added; once `.inf` files are uploaded, they are enabled automatically;
+   - single and bulk `.inf` deletion: if a subfolder contains only one `.inf`, the subfolder is removed as a whole; otherwise only the selected `.inf` file is removed;
+   - move `.inf` files between subfolders by dragging the `⋮⋮` handle, via the bulk bar (**“Select”** → **“Move (N)”**), or via the row menu `☰ → Move…`.
+6. In the Windows boot settings, **Auto by model** selects the enabled common packs and all enabled packs with matching SMBIOS patterns. With **Select manually**, the selected enabled packs apply to every machine that starts that installation.
 
 ### How Windows drivers are installed
 
@@ -82,6 +92,7 @@ dism.exe /Add-Driver /Image:W:\ /Driver:"Y:\os-drivers\<pack>" /Recurse
 
 - **WinPE driver loading.** For Windows Setup, the startup script loads each selected INF from `X:\Windows\System32\omb-drivers\<pack SHA-256>\…` with `drvload` before `wpeinit`. This step logs to `X:\omb-driver.log`.
 - **Adding packages to the image.** During automatic partitioning, OMB captures the DISM output in `W:\Windows\Panther\omb-drivers.log`. After reboot, the file is available at `%WINDIR%\Panther\omb-drivers.log`. Status for a whole pack can appear in Boot history. The server rejects the `pack/subdirectory` label sent for an individual subdirectory, so check the DISM log for that result. When install reporting is enabled and `OMBReport` runs, the OEM driver list and the log tail appear in Report history.
+- **OS drivers.** On the machine card (`/events/machines/{id}`), an **“OS drivers”** row displays link chips to applied `/drivers/os/{id}` packs and opens a dialog with the DISM exit code table and the full `omb-drivers.log`.
 - **Driver selected for a device.** DISM exit code `0` confirms the package was added to the image. Windows Plug and Play selects an INF for the device when Windows starts. Check Device Manager and `%WINDIR%\INF\setupapi.dev.log` for that result. [Microsoft SetupAPI log documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/setupapi-device-installation-log-entries)
 
 ### Folder Rules and Rescan Discovery
@@ -157,3 +168,18 @@ sudo find /var/lib/omb/os-drivers/ -type f -exec chmod 0664 {} +
 
 > [!NOTE]
 > If non-ASCII subfolder names on an SMB share appear as `????????`, the server is missing the `nls_utf8` kernel module. Install `sudo apt-get install -y linux-modules-extra-$(uname -r)` and restart the share `.mount` unit — `omb-agent` automatically enables `iocharset=utf8`. OVA/QCOW2 appliances include `nls_utf8` out of the box.
+
+## Comparing, searching, and deduplicating drivers
+
+When indexing WinPE packages and OS driver packs, OMB automatically parses every `.inf` file and extracts its metadata:
+
+- `DriverVer` (driver date and version), `Provider`, and `Class`;
+- `SHA-256` checksum (rendered as an interactive `.sha-chip`) and file date;
+- all supported `Hardware ID` entries (`PCI`, `USB`, `ACPI`, `HDAUDIO`, `INTELAUDIO`, `HID`, `SCSI`, `BTH`).
+
+Click **“Compare & search”** in the `/drivers` header, or click **“Duplicates”** (with its match counter) on `/drivers/os/{id}`:
+
+- **Duplicate grouping:** groups exact duplicates by `SHA-256` as well as `Hardware ID` overlaps across different versions of the same driver.
+- **Side-by-side folder pair comparison:** lists only matching `.inf` files with their `.sha-chip` on a single line, versions and dates, and `● newer` / `● older` badges. Quick buttons **“Select older”**, **“Select newer”**, and **“Clear selection”** mark redundant copies in one click.
+- **Targeted cleanup (`admin`):** remove duplicate `.inf` files, duplicate OS subfolders, or unused WinPE packages directly from the dialog.
+- **Cross-catalog search:** search across all driver packs by `Hardware ID`, `SHA-256`, driver version, or `.inf` filename.

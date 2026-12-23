@@ -13,14 +13,14 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 | Path | Purpose | Written by |
 | --- | --- | --- |
-| `/usr/local/bin/omb-*` | OMB service binaries and CLI utilities | `omb` package (`.deb`) |
+| `/usr/bin/omb*` | OMB service binaries and CLI utilities (`/usr/local/bin/omb-*` for manual builds) | `omb` package (`.deb`) |
 | `/usr/lib/systemd/system/omb-*.service` | OMB systemd unit files | `omb` package (`.deb`) |
 | `/usr/share/omb/` | `windows-profiles/` templates and `release.json` release metadata | `omb` package (`.deb`) |
 | `/etc/omb/` | Service configs (`boot.env`, `control.env`, `images.env`, `dnsmasq.conf`), encryption key `secrets.key` (`0600`), `omb-iso-password`, `samba-usermap.conf`, `smb/` and `nfs/` credentials, `windows-profiles/omb-setup.cmd.in` template | Administrator / `omb-agent` |
 | `/var/lib/omb/` | Unified traversable root for OMB state directories (`root:root 0755`) | `omb` package (`.deb`) |
 | `/var/lib/omb/agent/` | Network state, WinPE driver packages (`drivers/`), Secure Boot certificates (`secure-boot/`) (`root:omb-control 0750`) | `omb-agent` |
 | `/var/lib/omb/control/` | Web panel TLS certificate and private key (`control.crt`, `control.key` `0600`, `omb-control:omb-control 0700`) | Administrator |
-| `/var/lib/omb/boot/` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json` (`omb-boot:omb-control 0750`) | `omb-boot` |
+| `/var/lib/omb/boot/` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`, `linux-installations.json`, `journal.json` (`omb-boot:omb-control 0750`) | `omb-boot` |
 | `/var/lib/omb/dhcp/hosts` | Per-MAC/OUI UEFI driver rules and `<mac>,ignore` entries (`root:omb-control 0755`) | `omb-agent` |
 | `/var/lib/omb/images/iso/` | Local ISO storage — root for SMB `[iso]` share and SFTP `/iso` (`root:omb-images 2770`) | `omb-images`, `omb-control`, `smbd` |
 | `/var/lib/omb/os-drivers/` | Windows OS driver packs by model (`_common`, `<slug>`) — root for SMB `[os-drivers]` and SFTP `/os-drivers` (`root:omb-images 2775`) | `omb-agent`, `omb-control`, `smbd` |
@@ -35,14 +35,14 @@ Reference map of the OMB server filesystem layout and network ports for administ
 | `/var/backups/omb/` | Pre-update backups (binaries, configs, DB dumps) | `offline-deploy.sh` |
 
 > [!WARNING]
-> `/etc/omb/secrets.key` (32 bytes / 64 hex chars, mode `0600 omb-control:omb-control`) encrypts AD/LDAP and Keycloak secrets plus 2FA TOTP keys (AES-256-GCM). Always include `/etc/omb/` in backups — losing this key requires re-entering integration credentials and resetting user 2FA.
+> `/etc/omb/secrets.key` (32 bytes / 64 hex chars, mode `0600 omb-control:omb-control`) encrypts AD/LDAP and Keycloak secrets, Secure Boot certificate private keys, email connector (EWS/SMTP) secrets, device API connector tokens and HMAC secrets, plus 2FA TOTP keys (AES-256-GCM). Always include `/etc/omb/` in backups — losing this key requires re-entering integration credentials, re-importing or regenerating Secure Boot keys, and resetting user 2FA.
 
 ## Network ports
 
 | Port & protocol | Service | Who needs access |
 | --- | --- | --- |
 | TCP `443` / `8443` (configurable) | `omb-control` | Management network — admin and operator web panel (HTTPS); configurable on **System → Overview** (“Services” card) or `/etc/omb/control.env` |
-| TCP `8080` | `omb-boot` | PXE boot network — serves `menu.ipxe`, assets, `boot.wim`, Ubuntu ISOs, and Autoinstall |
+| TCP `8080` | `omb-boot` | PXE boot network — serves `menu.ipxe`, assets, `boot.wim`, Ubuntu ISOs, Autoinstall, Linux (`/assets/linux*`, `/boot/linux/*`), Memtest86+, and `/boot/software/*` |
 | UDP `67` | `omb-dnsmasq` | PXE boot network — DHCP server (Full DHCP mode) |
 | UDP `4011` | `omb-dnsmasq` | PXE boot network — Proxy DHCP |
 | UDP `69` | `omb-dnsmasq` | PXE boot network — TFTP (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) |
@@ -51,11 +51,11 @@ Reference map of the OMB server filesystem layout and network ports for administ
 
 ## `omb-agent.service` sandboxing
 
-`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-local`, `/mnt/omb-iso/profiles`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
+`omb-agent` runs as `root` but is sandboxed by systemd `ProtectSystem=strict` with an explicit writable allowlist (`ReadWritePaths`). On manual deployments, `/etc/omb`, `/etc/omb/winiso`, `/mnt/omb-smb`, `/mnt/omb-smb-upload`, `/mnt/omb-local`, `/mnt/omb-iso/profiles`, `/mnt/omb-linux`, `/srv/omb/tftp/linux-sources`, and `/srv/omb/tftp/windows-*` subdirectories must exist before starting the agent. When installing via the `.deb` package, they are created automatically.
 
 ## Moving data to another disk and local folders
 
-When the system disk is small, OMB's heavy directories (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) can be placed on a separate mounted disk (for example, `/data/omb`) via managed systemd bind-mount units:
+When the system disk is small, OMB's heavy directories (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) can be placed on a separate mounted disk (for example, `/data/omb`) via managed systemd bind-mount units:
 
 - **During initial setup:** `omb-setup` automatically offers detected non-root mounted partitions (or pass `--data-dir /data/omb`).
 - **On an existing server or OVA/QCOW2:** run `sudo omb relocate-data /data/omb`. The command checks free space, stops OMB services, copies and verifies the data, enables bind-mount units with `RequiresMountsFor=`, and rolls back on failure. Previous data is kept until `sudo omb relocate-data --cleanup-old`; check status with `omb relocate-data --status`.

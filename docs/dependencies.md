@@ -20,7 +20,7 @@
 | `github.com/openwall/yescrypt-go` | `v1.0.0` | Хеширование паролей `yescrypt` (Ubuntu Autoinstall и файловый доступ SFTP) |
 | `github.com/santhosh-tekuri/jsonschema/v6` | `v6.0.3` | Проверка YAML/JSON по JSON Schema (Ubuntu Autoinstall) |
 | `go.yaml.in/yaml/v3` | `v3.0.5` | Разбор и генерация YAML (Ubuntu Autoinstall) |
-| `golang.org/x/crypto` | `v0.58.0` | Криптография (хеширование паролей, встроенный SFTP/SSH-сервер и др.) |
+| `golang.org/x/crypto` | `v0.58.0` | Криптография (хеширование паролей, встроенный SFTP/SSH-сервер, `md4` для NTLMv2 в Exchange EWS и др.) |
 | `golang.org/x/sys` | `v0.49.0` | Системные вызовы Linux |
 
 ### Транзитивные модули (`indirect`)
@@ -31,7 +31,7 @@
 - `golang.org/x/sync v0.24.0`
 - `golang.org/x/text v0.43.0`
 
-Веб-интерфейс, клиенты LDAPv3 (`internal/control/ldapclient`) и OIDC/JWT (`internal/control/oidcclient`), TOTP/QR-генератор (`internal/control/totp`) и движок встроенной Wiki (`internal/control/wiki`) реализованы на чистом Go и нативном HTML/CSS/JS без сторонних библиотек.
+Веб-интерфейс, клиенты LDAPv3 (`internal/control/ldapclient`), OIDC/JWT (`internal/control/oidcclient`), TOTP/QR-генератор (`internal/control/totp`), почтовый клиент Exchange EWS / SMTP (`internal/mailclient`), исходящий API-коннектор устройств `omb.device.v1` (`internal/apiconnector`) и движок встроенной Wiki (`internal/control/wiki`) реализованы на чистом Go и нативном HTML/CSS/JS без сторонних библиотек.
 
 ## 2. Целевая ОС и системные пакеты Ubuntu
 
@@ -45,7 +45,7 @@
 | --- | --- |
 | `dnsmasq-base` | DHCP, proxy-DHCP и TFTP (`omb-dnsmasq.service`) |
 | `postgresql` | Три базы данных: `omb_boot`, `omb_control`, `omb_images` |
-| `samba` | SMB-шары `[ombwinpe]` (RO, включая `os-drivers`), `[iso]`, `[os-drivers]`, пользовательские `/etc/samba/omb-custom.d/*.conf` и `smbstatus` для контроля сессий |
+| `samba` | SMB-шары `[ombwinpe]` (RO, включая `os-drivers`), `[iso]`, `[os-drivers]`, `[software]`, пользовательские `/etc/samba/omb-custom.d/*.conf` и `smbstatus` для контроля сессий |
 | `cifs-utils` | Монтирование внешних SMB-хранилищ образов |
 | `nfs-common` | Монтирование внешних NFS-хранилищ образов (`mount.nfs`) |
 | `wimtools` | `wimlib-imagex` для работы с `boot.wim` / `install.wim` и внедрения драйверов WinPE |
@@ -83,7 +83,7 @@
 | **cschneegans/unattend-generator** | Коммит `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../internal/unattend/LICENSE-unattend-generator.txt) | Go-порт конструктора `autounattend.xml` и его каталог `resource/` |
 | **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../internal/oui/LICENSE-oui-data) | Определение производителя сетевой карты по префиксу MAC |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../internal/control/templates/fonts) | Локальные шрифты веб-интерфейса (встроены в `omb-control`) |
-| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../tools/code-editor-bundle) | Полноэкранный редактор скриптов и XML/JSON в редакторах файлов ответов Windows и Ubuntu (предсобранный IIFE-бандл, встроен в `omb-control`) |
+| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../tools/code-editor-bundle) | Полноэкранный редактор скриптов и XML/JSON в редакторах файлов ответов Windows, Ubuntu, Linux (`/linux-answers/*`) и пост-скриптов (`/scripts`) (предсобранный IIFE-бандл, встроен в `omb-control`) |
 | **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../testdata/autoinstall/SUBIQUITY-LICENSE) | Эталонная JSON Schema Ubuntu Autoinstall для тестов и скрипта проверки |
 
 ## 5. Инструменты только для сборки и проверки

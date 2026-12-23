@@ -14,16 +14,20 @@ Think of a relay: each loader's signature is checked before control passes to it
 UEFI firmware (trusts the third-party UEFI CA 2011 or 2023)
   └─ ipxe-shim.efi        signed by Microsoft (third-party UEFI CAs 2011 and 2023)
        └─ ipxe.efi        signed with the iPXE project key, built into the shim
-            ├─ Windows:  wimboot       signed with the iPXE key
-            │              └─ Windows boot loader from boot.wim, signed by Microsoft
-            └─ Ubuntu:   Ubuntu's shim  signed by Microsoft
-                           └─ kernel signed by Canonical; GRUB is not used
+            ├─ Windows:    wimboot       signed with the iPXE key
+            │                └─ Windows boot loader from boot.wim, signed by Microsoft
+            ├─ Ubuntu:     Ubuntu's shim  signed by Microsoft
+            │                └─ kernel signed by Canonical; GRUB is not used
+            ├─ Linux ISO:  distro shim (bootx64.efi) signed by Microsoft (+ OMB auto-sign when UEFI CA is active)
+            │                └─ distro kernel (Debian, Live, RHEL/Fedora, RED OS, Astra, ALT)
+            └─ Memtest86+: memtest64.efi auto-signed by OMB's active UEFI CA on menu publish
 ```
 
 1. **Firmware → shim.** A UEFI machine gets `ipxeboot/x86_64-sb/ipxe-shim.efi` from the server over the network (`sb` stands for Secure Boot). It is a small intermediate loader from the official iPXE build, signed by Microsoft. The firmware checks the signature with its Microsoft key and runs it.
 2. **shim → iPXE.** The shim carries the iPXE project certificate (“iPXE Secure Boot CA”). It loads the `ipxe.efi` next to it, checks that it is signed with that key and runs it. From here iPXE works: it shows the menu and downloads the installation files over HTTP.
 3. **iPXE → Windows.** To install Windows, iPXE runs wimboot (`windows/wimboot`, version 2.9.0), also signed with the iPXE key. wimboot places boot.wim in memory and starts the Windows boot loader from it, signed by Microsoft itself.
 4. **iPXE → Ubuntu.** iPXE downloads the kernel and initrd. Its `shim` command configures Ubuntu's Microsoft-signed shim (`ubuntu/bootx64.efi`) for kernel verification under Secure Boot, and iPXE then boots the kernel. The current menu item does not use GRUB. With Secure Boot off, the `shim` command does nothing and does no harm.
+5. **iPXE → Unified Linux pipeline (`linux_iso`) and Memtest86+.** For Linux distributions (`Debian`, Live Linux, `RHEL`/`Rocky`/`AlmaLinux`/`Fedora`, `RED OS`, `Astra Linux`, `ALT Linux`), iPXE passes the distribution's signed `bootx64.efi` via `shim`; when a custom OMB UEFI CA certificate is active under **System → Certificates**, `omb-control` automatically appends its signature (`secureboot.SignPEAppend`) on menu publish and stages `/srv/omb/tftp/linux-shim/<id>/<sha>/bootx64.efi`. For `Memtest86+`, `memtest64.efi` is similarly auto-signed and staged under `/srv/omb/tftp/memtest/<id>/<digest>/`.
 
 ### Who decides whether each stage can run
 
@@ -40,7 +44,7 @@ flowchart TD
 |---|---|---|---|
 | First EFI image, `ipxe-shim.efi` | Laptop firmware | Its `db` and `dbx`; our shim has alternative signatures from the third-party Microsoft UEFI CAs 2011/2023 | The shim cannot start even if TFTP transferred the file |
 | `ipxe.efi` | The running iPXE shim | The iPXE public certificate embedded in shim | iPXE cannot start; adding a certificate only inside shim cannot fix a failure at the previous stage |
-| Windows or Ubuntu menu entry | The loaders in that branch | The iPXE chain for `wimboot`; Ubuntu's signed shim and distribution key for Ubuntu | Failure occurs after the menu; its message depends on the stage |
+| Windows, Ubuntu, Linux ISO, or Memtest86+ menu entry | The loaders in that branch | The iPXE chain for `wimboot`; the distribution's signed shim (plus OMB's UEFI CA signature if active) for Ubuntu and `linux_iso`; auto-signed `memtest64.efi` for `Memtest86+` | Failure occurs after the menu; its message depends on the stage |
 
 `db` contains allowed certificates and hashes; `dbx` contains denials, which take precedence. `PK` establishes platform ownership and `KEK` authorizes changes to `db` and `dbx`: placing a certificate only in `PK` or `KEK` does not authorize an EFI image to run. Our shim needs a match for **one** of its signatures, not both. **Windows UEFI CA 2023** and the third-party **Microsoft UEFI CA 2023** are distinct certificates; the Windows certificate alone does not authorize the iPXE shim. [UEFI: image validation and signature databases](https://uefi.org/specs/UEFI/2.10/32_Secure_Boot_and_Driver_Signing.html), [Microsoft: certificate roles](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-secure-boot-key-creation-and-management-guidance?view=windows-11), [iPXE: shim and iPXE boot order](https://ipxe.org/secboot).
 
@@ -54,7 +58,7 @@ Legacy BIOS machines get `ipxeboot/x86_64/undionly.kpxe`. BIOS has no Secure Boo
 
 - **The current deployment uses prebuilt signed files.** A custom UEFI loader can run with Secure Boot if we sign it with our private key and enroll the corresponding certificate in each machine's firmware `db`. Without that trust, firmware rejects a custom build. Deploying our own trust across the fleet would require key management and verification of the full boot chain.
 - **For Legacy BIOS a custom build is fine**, since Secure Boot is not involved.
-- **Everything started from the menu must also pass signature validation.** Windows and Ubuntu are signed in the current chain. A custom utility or Linux image needs an appropriate signature and trust at its verification stage; Secure Boot rejects an unsigned executable.
+- **Everything started from the menu must also pass signature validation.** Windows and Ubuntu are signed in the current chain, and OMB automatically appends its active UEFI CA signature to `linux_iso` shims and `Memtest86+` on menu publish. For arbitrary third-party EFI utilities, use `sudo omb sb-sign`; Secure Boot rejects unsigned executables.
 - **Drivers we add to WinPE do not affect booting.** Windows checks them, not the firmware.
 
 ### Threat model and choosing trust
@@ -97,7 +101,7 @@ For our own boot chain, we can generate a key pair, enroll its **public certific
 Under **System → Certificates** you can configure an internal signing certificate for OMB bootloaders:
 
 - **Three provisioning modes:** generate a self-signed RSA-3072 certificate directly in the panel, create a CSR to be signed by an internal CA, or import an existing certificate and private key pair.
-- **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
+- **Dual-signing (append):** activating a certificate backs up the original managed bootloaders (`ipxeboot/x86_64-sb/shimx64.efi`, `ipxe.efi`, `snponly.efi`, `windows/wimboot`, `ubuntu/bootx64.efi`) under `/var/lib/omb/agent/secure-boot/originals` and appends the OMB Authenticode signature while keeping existing Microsoft and iPXE signatures intact. On every menu publish, `omb-control` also automatically dual-signs `linux-shim/<id>/<sha>/bootx64.efi` and `memtest/<id>/<digest>/memtest64.efi`. Machines trusting Microsoft UEFI CA and machines with the OMB certificate in `db` both boot seamlessly. Disabling the certificate restores the stock files.
 - **Key protection:** the private key is encrypted with AES-256-GCM using `/etc/omb/secrets.key` and stored only in `omb_control`. The agent persists only public metadata (`/var/lib/omb/agent/secure-boot/state.json`).
 - **Re-issuing, re-signing, and certificate archive:** when replacing a certificate (via generation, CSR completion, or key pair import), all managed TFTP bootloaders are automatically re-signed on top of the clean stock originals from `/var/lib/omb/agent/secure-boot/originals` (previous OMB signatures do not accumulate); laptops without the Microsoft 3rd-party CA will need the new `.cer` appended to `db`. Use **Re-sign all** if bootloaders under `/srv/omb/tftp/` were updated by a `.deb` package. Previous certificates remain in the **Certificate archive** (in `omb_control.secure_boot_certs` with their encrypted private key), where you can download `.cer`, roll back to an earlier certificate with automatic bootloader re-signing, or permanently delete the entry.
 - **USB kit export:** directly under **System → Certificates** (`/certificates`) you can download the lightweight `omb-secureboot-kit.zip` (~6 KB, with no WinPE images or server cache) containing `omb-secureboot.cer`, `omb-secureboot.esl`, `omb-secureboot.pem`, `Check-OMB-SecureBoot.ps1`, and `README.txt`, or individual `.cer`, `.esl`, and `.pem` files to append to client `db` databases. With factory `PK`/`KEK` keys enrolled, writing to `db` from WinPE/Windows is not permitted even with Secure Boot disabled — the certificate is enrolled manually via *Append* in BIOS.

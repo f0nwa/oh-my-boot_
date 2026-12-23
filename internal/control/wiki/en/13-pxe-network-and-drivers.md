@@ -16,7 +16,7 @@ Go to [System → Network](/network). The **Network boot scenario** panel on the
 | **Full DHCP** (`full`) | Isolated lab or dedicated deployment VLAN with no other DHCP server | `omb-dnsmasq` assigns IP addresses from the configured pool, subnet mask/gateway, and PXE options |
 | **Proxy DHCP** (`proxy`) | Corporate network where a router or Windows DHCP already assigns IP addresses | DHCP pool fields are dimmed and disabled; `omb-dnsmasq` replies to PXE requests only (UDP `4011`) |
 
-Before applying changes, OMB opens a confirmation preview at `/network/preview`, highlighting modified rows with an amber marker and a “changed” badge. On apply, `omb-agent` validates the new config with `dnsmasq --test` and rolls back on any error.
+Before applying changes, OMB opens a confirmation preview at `/network/preview`, highlighting modified rows with an amber marker and a “changed” badge. On apply, `omb-agent` validates the new config with `dnsmasq --test` and rolls back on any error. The **“Version history”** button in the `/network` header keeps up to 20 network configuration snapshots (`network_config_revisions`) with parameter comparison and rollback.
 
 Under **Access & endpoints**, keep `/srv/omb/tftp` as the TFTP directory unless your configuration requires a subdirectory. OMB accepts this path and its subdirectories.
 
@@ -31,11 +31,11 @@ Under UEFI, iPXE can drive the network adapter in two ways:
 
 | What to change | Where to configure it |
 | --- | --- |
-| One machine | Open [Machines → Machine list](/machines), select the machine, and find **Network driver** on its page. Add or save the machine first if it is missing from the list. |
-| A group of machines | Open [Machines → MAC prefix rules](/machine-rules) → **Add a rule**. Enter one or more prefixes, one per line or separated by commas. Use the first 3–5 bytes of each MAC address, for example `bc:24:11` or `bc:24:11:52`, and select a driver. |
+| One machine | Open [Machines → Machine list](/machines), select the machine, and click the **Network driver** row (`✎`) on its card to expand the inline selector. Add or save the machine first if it is missing from the list. |
+| A group of machines or a shared adapter | Open [Machines → MAC prefix rules](/machine-rules) → **Add a rule**. Enter one or more prefixes, one per line or separated by commas. Use the first **3–6 bytes of each MAC address** (for example `bc:24:11`, `bc:24:11:52`, or a full 6-byte MAC), select a driver, and optionally enable **Shared adapter** (for USB-Ethernet dongles and docking stations; you can also create this rule in one click from the machine card via `☰ → Management → Mark as shared adapter…`). |
 | The default for all machines | Open [System → Network](/network) → **Bootloader & WinPE** and change **Default UEFI driver**. Review and apply the configuration. |
 
-OMB checks the machine's explicit choice first, then the longest matching prefix among rules with a driver, then the network default. A rule set to **inherit** skips driver selection. The first option on the machine page shows the inherited driver. Select it and click **Save** to remove the override.
+OMB checks the machine's explicit choice first, then the longest matching prefix among rules with a driver, then the network default. A rule set to **inherit** skips driver selection. Clicking the **Network driver** row on the machine card expands a compact selector whose first option shows the inherited driver; select it and click **Save** to remove the override. When a MAC matches a **shared adapter** rule, its driver is managed from that rule.
 
 The **Network driver** row shows the effective driver and its source. When a rule supplies the driver, its name opens the rule. OMB reports a conflict if two rules use the same prefix. In the rule editor, **Save** becomes available when a field changes.
 
@@ -54,7 +54,7 @@ The **After installation** tab controls post-install boot behavior and the **“
 - **Reinstall protection:** pause before local disk boot and automatic return-to-menu window (`5–1440` min, default `60` min; manual local-boot marks on a machine card do not expire).
 - **UEFI boot order:** “Set disk first in UEFI boot order” moves the installed OS disk ahead of PXE after setup.
 - **Automatic post-install report (`OMBReport`):** enabled by default; required for hardware inventory, the **Processor** column on `/machines`, attention checks, and [Software & files](/wiki/post-scripts-and-software) delivery.
-- **Machine monitoring policy (“Needs attention”):** independent toggles for hardware drift (“before → after”), problem PnP devices and `setuperr.log` errors, software deployment errors, disk health (S.M.A.R.T.), Secure Boot disabled, and **battery wear** with a configurable threshold (`10–95%`, default `80%`). Saving the policy takes effect immediately without restarting `dnsmasq`.
+- **Machine monitoring policy (“Needs attention”):** independent toggles for hardware drift (“before → after”, including battery `S/N` changes), problem PnP devices and `setuperr.log` errors, software deployment errors, disk health (S.M.A.R.T.), Secure Boot disabled, and **battery wear** with a configurable threshold (`10–95%`, default `80%`). Saving the policy takes effect immediately without restarting `dnsmasq`.
 
 ## Network ports and firewall
 
@@ -73,5 +73,6 @@ On a clean Ubuntu Server installation, UFW is disabled by default so ports open 
 | **Outbound** | `445` | TCP | External SMB storage (NAS) | Optional |
 | **Outbound** | `2049` | TCP | External NFSv4.1 storage (NAS) | Optional |
 | **Outbound** | `389`, `636` | TCP | Active Directory / LDAP (LDAPS) | Optional |
-| **Outbound** | `443` | TCP | Keycloak (OIDC) | Optional |
+| **Outbound** | `443` | TCP | Keycloak (OIDC), Exchange Web Services (EWS, HTTPS), and external Device API connector (`omb.device.v1`) | Optional |
+| **Outbound** | `587`, `465`, `25` | TCP | SMTP server (`STARTTLS` / Implicit TLS / `plain` relay) for mail notifications | Optional |
 | **Outbound** | `123` | UDP | NTP time synchronization | Optional |

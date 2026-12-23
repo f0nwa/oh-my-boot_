@@ -1,6 +1,6 @@
 # oh my boot_: overall design
 
-> Historical design dated 15 October 2026. The title and links use **oh my boot_**; the body records the original design.
+> Historical design dated 15 October 2026. The title and links use **oh my boot_**; the body records the original design. See [Current architecture](architecture.md) and [Codebase guide](codebase.md) for the up-to-date system.
 
 Date: 15 October 2026.
 

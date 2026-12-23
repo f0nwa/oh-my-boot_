@@ -60,8 +60,8 @@ flowchart LR
 
 | Юнит `/usr/lib/systemd/system/` | Учётная запись | Привилегии / изоляция | Назначение |
 | --- | --- | --- | --- |
-| `omb-control.service` | `omb-control:omb-control` | `CAP_NET_BIND_SERVICE` (порт `443`), `ProtectSystem=strict` | Веб-панель администрирования (HTTPS), пользователи, роли, 2FA, AD/LDAP и Keycloak OIDC, черновик меню, загрузки, центр операций, встроенная Wiki и встроенный SFTP-сервер (`:2022`, виртуальные корни `/iso` и `/os-drivers`). |
-| `omb-boot.service` | `omb-boot:omb-control` | `ProtectSystem=strict` | Выдача опубликованного меню (`/boot/menu.ipxe`), загрузочных файлов (`/assets/...`), файлов Ubuntu Autoinstall (`/autoinstall/...`), динамическая инъекция `<DriverPaths>` (`offlineServicing`), UEFI boot order и `OMBReport`, приём `/boot/hello` (включая SMBIOS `version`), `/boot/choice`, `/boot/gate`, `/boot/ir`, режим обслуживания на лету и журнал загрузок. |
+| `omb-control.service` | `omb-control:omb-control` | `CAP_NET_BIND_SERVICE` (порт `443`), `ProtectSystem=strict` | Веб-панель администрирования (HTTPS), пользователи, роли, 2FA, AD/LDAP и Keycloak OIDC, черновик меню, загрузки, центр операций, встроенная Wiki, встроенный SFTP-сервер (`:2022`, виртуальные корни `/iso` и `/os-drivers`), а также фоновые воркеры `MailNotifier` (Exchange EWS / SMTP) и `DeviceSyncWorker` (исходящий API `omb.device.v1`). |
+| `omb-boot.service` | `omb-boot:omb-control` | `ProtectSystem=strict` | Выдача опубликованного меню (`/boot/menu.ipxe`), загрузочных файлов (`/assets/...`), файлов Ubuntu Autoinstall (`/assets/ubuntu-autoinstall/...`), единого Linux-конвейера (`/assets/linux/...`, `/assets/linux-repo/...`, `/boot/linux/...`, `/boot/linux-postinstall.sh`, `/boot/linux-stage`) и `Memtest86+` (`/assets/memtest/...`), динамическая инъекция `<DriverPaths>` (`offlineServicing`), UEFI boot order и `OMBReport`, приём `/boot/hello` (включая SMBIOS `version`), `/boot/choice`, `/boot/gate`, `/boot/ir`, режим обслуживания на лету и журнал загрузок. |
 | `omb-images.service` | `omb-images:omb-images` | `ProtectSystem=strict` | Инвентаризация локального хранилища, подключённых локальных папок (`local_dir`), SMB- и NFS-хранилищ; инспекция ISO (`wimlib-imagex`); потоковая загрузка (до 32 ГиБ), миграция ISO и фоновая индексация SHA-256. |
 | `omb-agent.service` | `root:omb-control` | `CAP_SETUID`, `ProtectSystem=strict` + белый список `ReadWritePaths` | Единственная привилегированная рабочая служба: генерация `/etc/omb/dnsmasq.conf` и `autoexec.ipxe`, правила драйверов по MAC/OUI, монтирование SMB/NFS/локальных папок (`/mnt/omb-local/*`), `omb-winiso@`, сборка WinPE `boot.wim`, управление `/var/lib/omb/os-drivers` и RO bind-mount, генерация `/etc/samba/smb.conf` (включая `/etc/samba/omb-custom.d/*.conf`), смена порта HTTPS с автооткатом, NAT (`nftables` `ip omb_pxe_nat`) и NTP. |
 | `omb-dnsmasq.service` | `dnsmasq` | Выделенный конфиг `/etc/omb/dnsmasq.conf` | Полный DHCP или Proxy DHCP (UDP `67`/`4011`) и TFTP-раздача начальных загрузчиков и `autoexec.ipxe` (UDP `69`). |
@@ -79,11 +79,11 @@ flowchart LR
 
 Подключение локальное по Unix-сокету (`peer`), без паролей в `.env`:
 
-- **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, аудит, системные события (`system_events`), машины (`machines`, `machine_macs`, `mac_overrides`, политика внимания, SMBIOS `version` и кэш оборудования) и правила по префиксу MAC (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), загрузки (`installations`) и история их ревизий (`installation_revisions`), черновик и версии меню, профили Windows/Ubuntu, standalone WIM (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), файлы ответов и история проверок, библиотека пост-скриптов (`post_scripts`), репозиторий ПО (`software_packages`), пакеты и конфигурации драйверов WinPE, пакеты драйверов ОС по модели (`os_driver_packs`), сертификаты Secure Boot (`secure_boot_certs`), блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
+- **`omb_control`** (роль `omb-control`) — пользователи, сессии, политика паролей, TOTP 2FA и доверенные браузеры, интеграции AD/LDAP и Keycloak, почтовый коннектор (`mail_connector_config`, `mail_deliveries`), API-коннектор устройств (`device_api_config`, `device_api_outbox`), аудит, системные события (`system_events`), история ревизий сети (`network_config_revisions`), машины (`machines`, `machine_macs`, `mac_overrides`, `machine_hardware_changes`, политика внимания, SMBIOS `version` и кэш оборудования) и правила по префиксу MAC (`mac_prefix_rules` с флагом `shared_adapter`, `mac_prefix_rule_prefixes`), загрузки (`installations`) и история их ревизий (`installation_revisions`), черновик и версии меню, профили Windows/Ubuntu, источники и опции `Memtest86+` (`memtest_sources`, `memtest_installation_options`), единый Linux-конвейер (`linux_sources`, `linux_answers`, `linux_installation_options`), standalone WIM (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), файлы ответов и ревизии скриптов (`script_revisions`), библиотека пост-скриптов (`post_scripts`, `post_script_sync_batches`), репозиторий и наборы ПО (`software_packages`, `software_bundles`, `software_bundle_packages`, `installation_software_items`), пакеты и конфигурации драйверов WinPE, пакеты драйверов ОС по модели (`os_driver_packs`), сертификаты Secure Boot (`secure_boot_certs`), блокировки обслуживания (`maintenance_locks`), миграции ISO и настройки файлового сервера.
 - **`omb_images`** (роль `omb-images`) — подключённые хранилища (`storages`: `local`, `local_dir`, `smb`, `nfs`), каталог образов (`images`) и расписание фоновых задач (`catalog_settings`).
-- **`omb_boot`** (роль `omb-boot`) — журнал HTTP-запросов и событий загрузки (`boot_events` с аппаратным `machine_key`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`) и структурированные отчёты о первом запуске ОС (`install_reports`: оборудование, проблемные PnP-устройства, OEM-драйверы, лог DISM, результаты ПО, хвост `setuperr.log`).
+- **`omb_boot`** (роль `omb-boot`) — журнал HTTP-запросов и событий загрузки (`boot_events` с аппаратным `machine_key`), пометки загрузки с диска (`machine_local_boot`), одноразовые токены (`install_report_tokens`), структурированные отчёты о первом запуске Windows, Ubuntu и Linux (`install_reports`: оборудование включая `S/N` батареи, проблемные PnP-устройства, OEM-драйверы, лог DISM, результаты ПО, хвост `setuperr.log`), а также накопительная статистика применений драйверов ОС (`os_driver_pack_stats`) и скриптов установки (`answer_script_stats`).
 
-Секреты (пароли интеграций, секреты OIDC, ключи TOTP) хранятся в `omb_control` в зашифрованном виде (AES-256-GCM) с ключом `/etc/omb/secrets.key`.
+Секреты (пароли интеграций AD/LDAP, секреты OIDC, ключи TOTP, закрытые ключи сертификатов Secure Boot, пароли Exchange EWS/SMTP и токены/HMAC-секреты `omb.device.v1`) хранятся в `omb_control` в зашифрованном виде (`SecretBox`, AES-256-GCM) с ключом `/etc/omb/secrets.key`.
 
 ### Фоновые операции
 
@@ -116,11 +116,13 @@ flowchart TD
         Menu -->|выбор пункта| Inst
     end
 
-    subgraph L3 ["3. Скрипты установки, WinPE и драйверы ОС"]
-        Answers["Скрипты установки\n(autounattend.xml / Ubuntu user-data)"]
+    subgraph L3 ["3. Скрипты установки, ПО, WinPE и драйверы ОС"]
+        Answers["Скрипты установки\n(autounattend.xml · Ubuntu user-data\nLinux Preseed / Kickstart / Alterator)"]
+        Software["Пакеты и наборы ПО\n(/var/lib/omb/software · software_bundles)"]
         WinPE["Конфигурации WinPE\n(boot.wim + INF + omb-setup.cmd)"]
         OSDrv["Драйверы ОС по модели\n(/var/lib/omb/os-drivers → offlineServicing)"]
         Inst -.->|опционально| Answers
+        Inst -.->|"Windows / Ubuntu / Linux"| Software
         Inst -.->|Windows / Strelec| WinPE
         Inst -.->|"Windows (off / auto / manual)"| OSDrv
     end
@@ -128,18 +130,27 @@ flowchart TD
     subgraph L4 ["4. Профили и образы"]
         WinISO["Windows ISO или WIM-сборка\n(boot.wim + install.wim/.esd)"]
         UbuSrc["Источник Ubuntu\n(vmlinuz / initrd / ISO)"]
+        LinuxSrc["Источник Linux ISO\n(Debian · Live · RHEL · РЕД ОС/Astra/ALT)"]
+        MemtestSrc["Источник Memtest86+\n(гибридный BIOS/UEFI бинарник)"]
         CustomPE["Сервисный образ / Свой WinPE\n(Strelec или boot.wim как есть)"]
         Inst ===> WinISO
         Inst ===> UbuSrc
+        Inst ===> LinuxSrc
+        Inst ===> MemtestSrc
         Inst ===> CustomPE
     end
 
     subgraph L5 ["5. Runtime-раздача клиентам"]
         SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;\n/mnt/omb-iso/profiles/os-drivers"]
-        BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/ · /boot/ir"]
+        LinuxLoop["RO loop-mount Linux\n/mnt/omb-linux/&lt;id&gt;"]
+        BootHTTP["omb-boot HTTP :8080\n/assets/ · /assets/ubuntu-autoinstall/\n/boot/linux/... · /boot/ir"]
         WinISO -->|"omb-winiso@id"| SambaRO
         OSDrv -->|"bind,ro"| SambaRO
+        LinuxSrc -->|"mount -o loop,ro"| LinuxLoop
+        LinuxLoop -->|"HTTP /assets/linux-repo/"| BootHTTP
         UbuSrc -->|"omb-agent"| BootHTTP
+        MemtestSrc -->|"omb-agent"| BootHTTP
+        Software -->|"HTTP /boot/software/"| BootHTTP
         WinPE -->|"кэш /srv/omb/tftp"| BootHTTP
     end
 
@@ -178,8 +189,20 @@ flowchart TD
 
 ### Ubuntu Desktop и Strelec
 
-- **Ubuntu:** iPXE загружает `vmlinuz` и `initrd` из `/assets/ubuntu-sources/...`, передаёт URL ISO и `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/assets/ubuntu-autoinstall/.../mac/<12hex>/` с одноразовым systemd-отчётом первого запуска.
+- **Ubuntu:** iPXE загружает `vmlinuz` и `initrd` из `/assets/ubuntu/<id>/<sha>/...`, передаёт URL ISO и `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/assets/ubuntu-autoinstall/.../mac/<12hex>/` с одноразовым systemd-отчётом первого запуска.
 - **Strelec:** нативный `wimboot` + подготовленный WinPE-образ с подключением RO-шары `[ombwinpe]`.
+
+### Единый Linux-конвейер (`linux_iso`)
+
+Поддерживает четыре семейства Linux без копирования squashfs и репозиториев: `omb-agent` однократно извлекает ядро/initrd в `/srv/omb/tftp/linux-sources/`, при наличии активного сертификата Secure Boot OMB подписывает `bootx64.efi` в `/srv/omb/tftp/linux-shim/` и монтирует ISO-репозиторий read-only в `/mnt/omb-linux/<id>` для раздачи по HTTP (`/assets/linux-repo/<id>/<sha>/...`).
+- **Debian 12/13:** сетевое ядро/initrd (`mini.iso`) + локальный HTTP-репозиторий (`DVD-1.iso`/`netinst.iso`) или внешнее зеркало; `omb-boot` динамически рендерит `preseed.cfg` на `/boot/linux/{inst_id}/{ans_sha}/mac/{mac}/preseed.cfg`, добавляет `late_command` с вызовом `/boot/linux-postinstall.sh` (`OMBReport` + `/software` + `POST /boot/linux-stage` → `local_boot`).
+- **Сервисные Live Linux (SystemRescue, Clonezilla, GParted, Debian Live):** загрузка ядра/initrd из `/assets/linux/...` и потоковая доставка squashfs по HTTP (`archiso_http_srv=` / `fetch=`), пометка `IsService = true` и быстрые флаги ядра.
+- **RHEL-семейство (Rocky, AlmaLinux, Fedora, CentOS Stream):** один ISO с `inst.repo` по HTTP или внешним зеркалом; динамический рендер `ks.cfg` с секцией `%post` (`OMBReport` + `/software` + `POST /boot/linux-stage`).
+- **Российские дистрибутивы:** **РЕД ОС** (Anaconda + Kickstart), **Astra Linux 1.7/1.8** (один ISO + Preseed + `OMBReport`/`/software`), **ALT Linux** (`propagator` по HTTP + Alterator `autoinstall.scm`). Подробнее — в [руководстве по Linux-конвейеру](linux-pxe.md).
+
+### Диагностика памяти `Memtest86+`
+
+`omb-agent` разово извлекает гибридный x64-бинарник из официального ISO (`mt86plus_*_x86_64.iso` или `mt86plus_*_x86_64.grub.iso`) в `/srv/omb/tftp/memtest/` (постоянное монтирование ISO не требуется). При публикации меню `memtest64.efi` автоматически подписывается активным сертификатом UEFI CA OMB; `omb-boot` отдаёт образ по `/assets/memtest/...` с опциональными параметрами `cmdline`.
 
 ---
 
@@ -189,9 +212,9 @@ flowchart TD
 
 | Путь | Назначение |
 | --- | --- |
-| `/usr/local/bin/omb`, `omb-setup` | Основной CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) и мастер первичной настройки. |
-| `/usr/local/bin/omb-{control,boot,images,agent,update}` | Статические Go-бинарники служб. |
-| `/usr/local/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Утилиты администрирования и подготовки профилей. |
+| `/usr/bin/omb`, `omb-setup` | Основной CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) и мастер первичной настройки. |
+| `/usr/bin/omb-{control,boot,images,agent,update}` | Статические Go-бинарники служб. |
+| `/usr/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Утилиты администрирования и подготовки профилей. |
 | `/usr/lib/systemd/system/omb-*.service`, `omb-update.socket` | Юниты `systemd`. |
 | `/usr/lib/omb/` | Служебные скрипты развёртывания, миграций и обновления. |
 | `/usr/share/omb/` | Шаблоны `windows-profiles/`, SQL-схемы и миграции, метаданные `release.json`. |
@@ -205,7 +228,7 @@ flowchart TD
 | `/etc/samba/omb-custom.d/` | `root:root` `0755` | Администратор | Пользовательские конфиги шар Samba (`*.conf`), не затираются агентом, применяются через `sudo omb samba-reload`. |
 | `/var/lib/omb/` | `root:root` `0755` | Пакет `omb` | Единый проходной корень служебных данных OMB. |
 | `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Состояние сети (`network.json`), пакеты драйверов WinPE (`drivers/`), сертификаты Secure Boot (`secure-boot/`). |
-| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Опубликованное меню `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`. |
+| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Опубликованное меню `menu.ipxe`, политики `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`, конфиги Linux `linux-installations.json` и журнал `journal.json`. |
 | `/var/lib/omb/control/` | `omb-control:omb-control` `0700` | Администратор / `omb-setup` | TLS-сертификат и приватный ключ веб-панели (`control.crt`, `control.key` `0600`). |
 | `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Метаданные установленного выпуска (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb`). |
 | `/var/lib/omb/dhcp/` | `root:omb-control` `0755` | `omb-agent`, `omb-dnsmasq` | Файл `hosts` (драйверы UEFI по MAC/OUI, `<mac>,ignore`) и база аренд DHCP. |
@@ -215,7 +238,8 @@ flowchart TD
 | `/var/lib/omb/ubuntu-registry/` | `root:root` `0755` | `omb-agent` | Реестр проверенных источников Ubuntu. |
 | `/var/lib/omb/update/` | `root:root` `0700` | `omb-update` | Рабочий каталог службы веб-обновления. |
 | `/var/lib/omb/windows-driver-configs/` | `root:omb-control` `0750` | `omb-agent` | Подготовленные `omb-setup.cmd` и манифесты WinPE-конфигураций. |
-| `/srv/omb/tftp/` | `root:root` `0755` | `omb-agent`, `omb-boot` | Загрузчики `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, профили, WIM-кэш (`windows-driver-wims/`), `windows-answers/`, `ubuntu-sources/`, `ubuntu-autoinstall/`. |
+| `/srv/omb/tftp/` | `root:root` `0755` | `omb-agent`, `omb-boot` | Загрузчики `ipxeboot/` (вкл. `autoexec.ipxe`), `windows/wimboot`, профили, WIM-кэш (`windows-driver-wims/`), `windows-answers/`, `ubuntu-sources/`, `ubuntu-autoinstall/`, `linux-sources/`, `linux-shim/`, `memtest/`. |
+| `/mnt/omb-linux/<id>` | `root:root` (loop, `ro`) | `omb-agent` | Read-only loopback-монтирования Linux ISO для HTTP-раздачи репозиториев и squashfs (`/assets/linux-repo/`). |
 | `/mnt/omb-iso/profiles/<id>` | `root:root` (loop, `ro`) | `omb-winiso@` | Read-only loopback-монтирования Windows и Strelec ISO для Samba `[ombwinpe]`. |
 | `/mnt/omb-iso/profiles/os-drivers` | `root:omb-images` (bind, `ro`) | `systemd` `.mount` | Read-only проекция `/var/lib/omb/os-drivers` внутрь `[ombwinpe]` (`Y:\os-drivers\...`). |
 | `/mnt/omb-smb/`, `/mnt/omb-nfs/` | `root:omb-images` | `omb-agent` | Подключённые внешние SMB/NFS-хранилища (`*-upload/` для записи). |
@@ -236,11 +260,15 @@ flowchart TD
 | UDP `67` / `4011` / `69` | `omb-dnsmasq` | PXE-сеть | Full DHCP (`67`), Proxy DHCP (`4011`), TFTP (`69`). |
 | TCP `445` | `smbd` | PXE + управление | `[ombwinpe]` (RO, строго PXE-подсеть), `[iso]`, `[os-drivers]` и `[software]` (управление), пользовательские `omb-custom.d/*.conf`. |
 
+**Исходящие подключения `omb-control`:** внешние SMB/NFS-хранилища, Active Directory / LDAP (`389`/`636`), Keycloak OIDC (`443`), почтовый коннектор (Exchange EWS HTTPS `443` или SMTP `587` / `465` / `25`) и API-коннектор устройств `omb.device.v1` (HTTP/HTTPS на настроенный эндпоинт).
+
 ---
 
 ## Связанные документы
 
 - [Кодовая база: пакеты Go, генерация файлов ответов и конвейер инъекций](codebase.md)
+- [Исходящий API-коннектор устройств (`omb.device.v1`)](device-api.md)
+- [Единый Linux-конвейер (`linux_iso`)](linux-pxe.md)
 - [Установка и настройка Control](control-installation.md)
 - [Каталог образов ISO и профили Windows](images-installation.md)
 - [Зависимости и сторонние компоненты](dependencies.md)

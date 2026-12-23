@@ -75,11 +75,11 @@ Details: [internal/unattend/UPSTREAM.md](../../internal/unattend/UPSTREAM.md) (i
 
 ## Shared answer-file lists
 
-Library → Installation scripts has tables for Windows and Ubuntu. **Created** shows the date, time, and account that created or uploaded the script. **Changed** shows when and by whom the content, name, or description was last edited. A dash means no edit is recorded. Click the Changed heading to sort by edit date, or search for a username to find scripts they edited. The Windows and Ubuntu editors and the uploaded YAML viewer also show this information.
+Library → Installation scripts (`/answers`) has three tables and tabs: **Windows**, **Ubuntu**, and **Linux** (Preseed, Kickstart, Alterator `.scm`). **Created** shows the date, time, and account that created or uploaded the script. **Changed** shows when and by whom the content, name, or description was last edited. A dash means no edit is recorded. Click the Changed heading to sort by edit date, or search for a username to find scripts they edited. The Windows, Ubuntu, and Linux editors and the uploaded YAML viewer also show this information.
 
-**Designed for** shows Windows script settings from the XML (architecture, edition or index, language, partitioning, Windows 11 bypasses, and key) or **Ubuntu Desktop**. When you create a boot entry, OMB blocks architecture, edition, or index mismatches based on `install.wim` metadata, asks you to confirm compatibility warnings, and shows the manual check result for the selected image.
+**Designed for** shows Windows script settings from the XML (architecture, edition or index, language, partitioning, Windows 11 bypasses, and key) or **Ubuntu Desktop**. When you create a boot entry, OMB blocks architecture, edition, or index mismatches based on `install.wim` metadata and asks you to confirm compatibility warnings.
 
-“Ready” means the file has been saved and prepared for use in OMB. It does not confirm a successful OS installation. The state tooltip describes the checks performed; the SHA-256 tooltip contains the complete digest.
+The Status column has been removed from the table (rare Windows script preparation errors appear as a quiet subline beneath the title). The SHA-256 digest is displayed as an interactive `.sha-chip` with a full-hash tooltip and one-click copy.
 
 **Used in** shows links to saved boot entries and a separate count of published menu items. Each published item counts toward the script used when it was published, even if the boot entry has changed. If OMB cannot read usage data, it shows that usage is unknown.
 
@@ -107,13 +107,8 @@ The port is checked against the original with golden files: `internal/unattend/t
 A dry run — the script on the current commit — changes no golden file or resource and the tests pass. On 24.10.2026 upstream had no commits after `27237f8`.
 
 
-## Manual installation checks
+## Usage counter and version history
 
-1. After installation, open the script row’s **Actions** menu (☰) and choose **Record result…**. Select **Installation succeeded** or **Installation failed**. For a Windows script, select the image you tested or leave **Not selected (general check)**. Fill in **Machine or model** and **Comment** if needed, then select **Record result**. OMB saves the author and date automatically.
-2. To see the entries, select **History** or **more N** in the **Checks by image** column. Use **Show more** to load earlier entries.
-3. To correct an entry, open its **Actions** menu (☰), choose **Edit**, make the changes, and select **Save changes**. The entry shows when it was changed alongside the original author and creation date.
-4. To remove an entry, choose **Delete** from its menu and confirm. OMB refreshes the table when you close the dialog. If you delete an image’s latest check, the table shows the previous one, if available.
-
-Administrators can edit or delete any entry. Operators can edit or delete their own entries. Observers can open the history. Changes to check history take effect without republishing the menu.
-
-New scripts and copies show **Not checked**. If the script content changes, earlier checks are marked **For earlier content**. Test the new version and record a new result.
+- **Applied column (`omb_boot.answer_script_stats`):** sortable across all three tables (Windows, Ubuntu, Linux). Shows the cumulative delivery count over PXE and the date of the last run (with the exact timestamp in the `title` tooltip). The counter is stored separately and is not reset when clearing the activity log.
+- **Version history (`script_revisions`):** built into the Windows, Ubuntu, and Linux script editors as well as post-scripts (`/scripts`). Keeps up to 50 revisions per script with a line-by-line diff and rollback to any revision. The **Save** button activates only after actual edits are made.
+- **Linux script editor (`/linux-answers/new`, `/linux-answers/{id}`):** **CodeMirror 6** editor with starter templates for **Preseed** (Debian, Astra Linux), **Kickstart** (RHEL-family, RED OS), and **Alterator `.scm`** (ALT Linux). The Linux table on `/answers` displays **Used in**, **Applied**, **Created**, and **Changed** columns. For Linux PXE installation details, see [linux-pxe.md](linux-pxe.md).

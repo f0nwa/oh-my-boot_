@@ -42,7 +42,7 @@ On [Library → Images](/images), click “Upload ISO” and add a file from you
 ## Step 4. Create a boot and publish the menu
 
 1. If needed, prepare an answer file under [Library → Installation scripts](/answers) and upload NIC or storage controller drivers under [Library → Drivers](/drivers).
-2. Open [Library → Boots](/installations) and click “New boot”: choose an image, optionally attach an installation script and drivers, check the generated menu item title, and save.
+2. Open [Library → Boots](/installations) and click “New boot” (`/installations/new`): choose a source on the **ISO image** tab (with `All / Windows / Linux / Service` filters), **Windows WIM build**, or **Custom WinPE**, optionally attach an installation script and open the **Advanced** card for WinPE/OS drivers and software packages or bundles; in the right panel, review **Name** and **Folder** and click **Create and add to menu** (or **Create without menu**).
 3. Add the boot to the menu draft, open [Menu](/menu), arrange the item order, check the iPXE screen preview, and click “Publish menu”.
 
 Open **Operations** and wait for publication to finish. Clients receive the previous menu until then.

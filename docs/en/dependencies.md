@@ -20,7 +20,7 @@ The source of truth is [`go.mod`](../../go.mod) and [`go.sum`](../../go.sum). Th
 | `github.com/openwall/yescrypt-go` | `v1.0.0` | `yescrypt` password hashing (Ubuntu Autoinstall and SFTP file access) |
 | `github.com/santhosh-tekuri/jsonschema/v6` | `v6.0.3` | JSON Schema validation (Ubuntu Autoinstall) |
 | `go.yaml.in/yaml/v3` | `v3.0.5` | YAML parsing and generation (Ubuntu Autoinstall) |
-| `golang.org/x/crypto` | `v0.58.0` | Cryptography (password hashes, built-in SFTP/SSH server, etc.) |
+| `golang.org/x/crypto` | `v0.58.0` | Cryptography (password hashes, built-in SFTP/SSH server, `md4` for Exchange EWS NTLMv2, etc.) |
 | `golang.org/x/sys` | `v0.49.0` | Linux system calls |
 
 ### Indirect modules
@@ -31,7 +31,7 @@ The source of truth is [`go.mod`](../../go.mod) and [`go.sum`](../../go.sum). Th
 - `golang.org/x/sync v0.24.0`
 - `golang.org/x/text v0.43.0`
 
-The web UI, LDAPv3 client (`internal/control/ldapclient`), OIDC/JWT client (`internal/control/oidcclient`), TOTP/QR generator (`internal/control/totp`), and embedded Wiki Markdown engine (`internal/control/wiki`) are implemented in pure Go and vanilla HTML/CSS/JS with no external libraries.
+The web UI, LDAPv3 client (`internal/control/ldapclient`), OIDC/JWT client (`internal/control/oidcclient`), TOTP/QR generator (`internal/control/totp`), Exchange EWS / SMTP mail client (`internal/mailclient`), outbound `omb.device.v1` API connector (`internal/apiconnector`), and embedded Wiki Markdown engine (`internal/control/wiki`) are implemented in pure Go and vanilla HTML/CSS/JS with no external libraries.
 
 ## 2. Target OS and Ubuntu System Packages
 
@@ -45,7 +45,7 @@ Declared in [`scripts/offline-deb.py`](../../scripts/offline-deb.py).
 | --- | --- |
 | `dnsmasq-base` | DHCP, proxy-DHCP, and TFTP (`omb-dnsmasq.service`) |
 | `postgresql` | Three databases: `omb_boot`, `omb_control`, `omb_images` |
-| `samba` | SMB shares `[ombwinpe]` (RO, including `os-drivers`), `[iso]`, `[os-drivers]`, custom `/etc/samba/omb-custom.d/*.conf`, and `smbstatus` for active session checks |
+| `samba` | SMB shares `[ombwinpe]` (RO, including `os-drivers`), `[iso]`, `[os-drivers]`, `[software]`, custom `/etc/samba/omb-custom.d/*.conf`, and `smbstatus` for active session checks |
 | `cifs-utils` | Mounting external SMB image storages |
 | `nfs-common` | Mounting external NFS image storages (`mount.nfs`) |
 | `wimtools` | `wimlib-imagex` for `boot.wim` / `install.wim` inspection and WinPE driver injection |
@@ -83,7 +83,7 @@ Optional external components outside the default path:
 | **cschneegans/unattend-generator** | Commit `27237f82e9a8498d9c5bab7d398dc34b7682a1e8` | MIT | [`internal/unattend/`](../../internal/unattend/UPSTREAM.md), [`LICENSE-unattend-generator.txt`](../../internal/unattend/LICENSE-unattend-generator.txt) | Go port of the `autounattend.xml` generator and its `resource/` directory |
 | **oui-data** (IEEE MA-L) | `2.1.45` | BSD-2-Clause | [`internal/oui/oui.tsv.gz`](../../internal/oui/oui.tsv.gz), [`LICENSE-oui-data`](../../internal/oui/LICENSE-oui-data) | NIC vendor lookup by MAC address prefix |
 | **Geist / Geist Mono** | Variable WOFF2 | SIL OFL 1.1 | [`internal/control/templates/fonts/`](../../internal/control/templates/fonts) | Local web UI fonts (embedded in `omb-control`) |
-| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../../tools/code-editor-bundle) | Fullscreen code/script editor for Windows and Ubuntu answer file editors (pre-bundled IIFE embedded in `omb-control`) |
+| **CodeMirror 6** (`@codemirror/{view,state,commands,language,search,lang-xml,lang-json,legacy-modes}`, `@lezer/highlight`) | `view 6.36.4`, `state 6.5.2`, `commands 6.8.0`, `language 6.10.8`, `search 6.5.9`, `lang-xml 6.1.0`, `lang-json 6.0.1`, `legacy-modes 6.5.1`, `highlight 1.2.1` | MIT | [`internal/control/assets/codemirror.bundle.js`](../../internal/control/assets/codemirror.bundle.js), [`tools/code-editor-bundle/`](../../tools/code-editor-bundle) | Fullscreen code/script editor for Windows, Ubuntu, Linux (`/linux-answers/*`), and post-script (`/scripts`) editors (pre-bundled IIFE embedded in `omb-control`) |
 | **Canonical Subiquity schema** | `26.04.1` (SHA-256 `beb72fef…`) | GPL-3.0 | [`autoinstall-schema-26.04.1.json`](../../testdata/autoinstall/autoinstall-schema-26.04.1.json), [`SUBIQUITY-LICENSE`](../../testdata/autoinstall/SUBIQUITY-LICENSE) | Reference Ubuntu Autoinstall JSON Schema for tests and validation scripts |
 
 ## 5. Build and Verification Tools Only

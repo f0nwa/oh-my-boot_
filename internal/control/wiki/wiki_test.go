@@ -91,8 +91,8 @@ func TestDefaultCatalogIntegrity(t *testing.T) {
 			if len(cat.Sections) != 6 {
 				t.Errorf("got %d sections, want 6", len(cat.Sections))
 			}
-			if len(cat.Articles) != 18 {
-				t.Errorf("got %d articles, want 18", len(cat.Articles))
+			if len(cat.Articles) != 19 {
+				t.Errorf("got %d articles, want 19", len(cat.Articles))
 			}
 			for i, art := range cat.Articles {
 				if art.Title == "" || art.Summary == "" {
@@ -263,6 +263,11 @@ func TestCatalogSearch(t *testing.T) {
 		hits2 := cat.Search("omb-controlctl reset-2fa", 5)
 		if len(hits2) == 0 || hits2[0].Article.Slug != "users-auth-2fa" {
 			t.Errorf("[%s] unexpected hits for 'omb-controlctl reset-2fa': %+v", lang, hits2)
+		}
+
+		hits3 := cat.Search("omb.device.v1", 5)
+		if len(hits3) == 0 || hits3[0].Article.Slug != "integrations-mail-and-api" {
+			t.Errorf("[%s] unexpected hits for 'omb.device.v1': %+v", lang, hits3)
 		}
 	}
 

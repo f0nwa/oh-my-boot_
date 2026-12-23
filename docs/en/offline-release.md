@@ -87,7 +87,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omb-update.socket
 ```
 
-Replace `192.0.2.10` with the IPv4 address of the OMB dashboard. Open **System → Overview** → **OMB release** card, click **Upload update…**, select the archive, and click **Upload and verify**. Review the versions and click **Install**. During installation, the release card streams a **live output console** (`update.log`, polled via `/api/system/update/log`) with collapse/expand and copy buttons; full service logs are also available via `sudo journalctl -u omb-update.service`.
+Replace `192.0.2.10` with the IPv4 address of the OMB dashboard. Open **System → Overview** → **OMB release** card and click **Update…** — the dialog provides two tabs:
+
+- **Online** *(when the server can reach GitHub Releases)*: click **Check for updates** (the server makes no background requests in air-gapped networks), then **Download and verify** — `omb-update` verifies `SHA256SUMS.sig` and `repo-manifest.sig` against `/etc/omb/release-public.pem` and enables **Install**.
+- **From archive** *(air-gapped networks)*: select `omb-update-*.tar.gz` for your Ubuntu version, click **Upload and verify**, review the versions, and click **Install**.
+
+During installation, the release card streams a **live output console** (`update.log`, polled via `/api/system/update/log`) with collapse/expand and copy buttons; full service logs are also available via `sudo journalctl -u omb-update.service`.
 
 Dashboard updates upgrade the OMB package within the installed channel. The updater backs up data and verifies services and the published PXE menu. If installation fails, it attempts to restore the previous package and data. If the dashboard reports that recovery is required, use the command-line rollback below.
 

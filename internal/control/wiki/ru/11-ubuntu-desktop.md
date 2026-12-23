@@ -2,12 +2,12 @@
 slug: ubuntu-desktop
 section: os-scenarios
 order: 40
-title: Установка Ubuntu Desktop и Autoinstall
-summary: Сетевая загрузка Ubuntu Desktop с Secure Boot, конструктор NoCloud Autoinstall и загрузка готового YAML.
-keywords: [ubuntu, linux, autoinstall, nocloud, user-data, meta-data, casper, shim, загрузить YAML]
+title: Установка Ubuntu, дистрибутивов Linux и Live-образов
+summary: Сетевая загрузка Ubuntu Desktop с Autoinstall и единый Linux-конвейер (linux_iso) для Debian, RHEL/Rocky/Alma/Fedora, РЕД ОС, Astra Linux, ALT Linux и сервисных Live-образов.
+keywords: [ubuntu, linux, linux_iso, autoinstall, nocloud, preseed, kickstart, alterator, debian, rocky, almalinux, fedora, redos, astra, alt, live, sysrescue, clonezilla, gparted, casper, shim]
 ---
 
-OMB поддерживает одновременную работу с несколькими образами Ubuntu Desktop amd64 — как в интерактивном режиме Live/Install, так и с полной автоматизацией через NoCloud Autoinstall.
+OMB поддерживает два сетевых конвейера Linux: выделенный конвейер `ubuntu_iso` для **Ubuntu Desktop** (Live/Install + NoCloud Autoinstall) и единый конвейер `linux_iso` для **Debian**, **RHEL-семейства**, российских дистрибутивов (**РЕД ОС**, **Astra Linux**, **ALT Linux**) и **сервисных Live-образов**.
 
 ## Подготовка образа Ubuntu ISO
 
@@ -40,7 +40,7 @@ OMB поддерживает одновременную работу с неск
 7. **Пользовательский скрипт после установки** (`/bin/sh -eu`, размер до 16 КиБ) — поддерживаются полноэкранный редактор CodeMirror 6 и вставка/сохранение через общую библиотеку [Пост-скрипты](/wiki/post-scripts-and-software).
 8. **Предпросмотр YAML** и скачивание готового `user-data` перед сохранением в библиотеку.
 
-Также к загрузке Ubuntu можно привязать пакеты из [репозитория ПО и файлов](/wiki/post-scripts-and-software) — они скачиваются и выполняются при первом запуске системы вместе с `OMBReport` (от `root` или при входе пользователя через XDG autostart).
+Также к загрузке Ubuntu можно привязать пакеты и наборы из [репозитория ПО и файлов](/wiki/post-scripts-and-software) — они скачиваются и выполняются при первом запуске системы вместе с `OMBReport` (от `root` или при входе пользователя через XDG autostart).
 
 Чтобы отредактировать сохранённый скрипт, нажмите его название в библиотеке. **«Сохранить»** обновляет текущий скрипт, **«Сохранить как новый»** создаёт отдельный. Если поле пароля оставлено пустым, редактор использует прежний хеш пароля. Чтобы клиентские машины получили обновлённый скрипт, заново опубликуйте черновик меню.
 
@@ -50,4 +50,51 @@ OMB поддерживает одновременную работу с неск
 
 По названию открывается просмотр: YAML можно скопировать или скачать. Название скрипта можно изменить через меню строки. Чтобы заменить содержимое, загрузите исправленный YAML отдельным скриптом и выберите его в нужной загрузке.
 
-Выберите сохранённый скрипт при настройке загрузки Ubuntu и опубликуйте меню. OMB выдаёт клиенту `user-data` и `meta-data` по HTTP через `/assets/ubuntu-autoinstall/...`. Результат пробной установки можно записать в колонке «Проверка» таблицы скриптов.
+Выберите сохранённый скрипт при настройке загрузки Ubuntu и опубликуйте меню. OMB выдаёт клиенту `user-data` и `meta-data` по HTTP через `/assets/ubuntu-autoinstall/...`. Успешные установки автоматически фиксируются в счётчике **«Применения»** на странице `/answers` после подтверждения первого запуска через `OMBReport`.
+
+## Единый конвейер Linux (`linux_iso`)
+
+В отличие от `ubuntu_iso` (где `casper` скачивает весь ISO в ОЗУ клиента), единый конвейер **`linux_iso`** отдаёт дерево дистрибутива по HTTP без загрузки DVD целиком в память клиента:
+
+1. При подготовке загрузки `omb-agent` извлекает ядро, `initrd` и загрузчик `bootx64.efi` в `/srv/omb/tftp/linux-sources/<id>/<sha256>/`.
+2. Сам ISO монтируется только для чтения в `/mnt/omb-linux/<id>` и раздаётся клиентам по HTTP через `/assets/linux-repo/<id>/<sha256>/...`.
+3. При публикации меню `bootx64.efi` автоматически доподписывается активным сертификатом UEFI CA (из [Система → Сертификаты](/certificates)) в `/srv/omb/tftp/linux-shim/<id>/<sha256>/`, чтобы загрузка проходила на машинах с включённым Secure Boot.
+
+### Debian 12 / 13 (`debian_netboot` + `debian_repo`)
+
+Для сетевой установки Debian используется пара образов:
+
+- сетевой образ **`mini.iso`** (`debian_netboot`) — источник ядра и `initrd` установщика Debian Installer;
+- локальный **`DVD-1.iso`** или **`netinst.iso`** (`debian_repo`) в качестве локального HTTP-зеркала пакетов (либо внешнее HTTP-зеркало).
+
+Автоматизация выполняется через **Preseed** (`preseed.cfg`), выдаваемый по HTTP.
+
+### Сервисные Live Linux (`live_sysrescue`, `live_clonezilla`, `live_gparted`, `live_debian`)
+
+Поддерживаются **SystemRescue**, **Clonezilla Live**, **GParted Live** и **Debian Live**:
+
+- нужен один ISO-образ — файловая система `squashfs` раздаётся клиенту по HTTP;
+- загрузки помечаются как сервисные (`IsService = true`), поэтому после перезагрузки машина возвращается в меню PXE, а не переключается на локальный диск;
+- в карточке **«Дополнительно → Параметры ядра»** доступны быстрые флаги ядра для выбранного Live-образа.
+
+### RHEL-семейство (`rhel_anaconda`)
+
+Поддерживаются **Rocky Linux**, **AlmaLinux**, **Fedora** и **CentOS Stream**:
+
+- нужен один ISO-образ: OMB передаёт установщику **Anaconda** параметры `inst.repo=` (на локальный HTTP-репозиторий ISO) и `inst.ks=.../ks.cfg`;
+- автоматизация выполняется через **Kickstart**;
+- в **«Дополнительно → Параметры ядра»** доступны быстрые флаги `inst.text`, `inst.vnc`, `inst.sshd` и `inst.graphical`.
+
+### Российские дистрибутивы (РЕД ОС, Astra Linux, ALT Linux)
+
+- **РЕД ОС:** один ISO-образ, загрузка через `inst.repo` и автоматизация через **Kickstart**.
+- **Astra Linux 1.7 / 1.8:** один ISO-образ, автоматизация через **Preseed** с автоматической подстановкой `astra-license/license=true` и `allow_unauthenticated=true`.
+- **ALT Linux:** один ISO-образ, сетевой загрузчик `propagator` по HTTP (`stagename=altinst`) и автоматизация через **Alterator** (`autoinstall.scm`).
+
+## Редактор скриптов Linux и пост-установка
+
+Скрипты автоматизации для `linux_iso` хранятся на вкладке [Скрипты установки → Linux](/answers?tab=linux) (`/linux-answers/new`, `/linux-answers/{id}`):
+
+- встроенные шаблоны для **Preseed**, **Kickstart** и **Alterator** с редактированием в **CodeMirror 6**;
+- автоматический маркер **`стирает диск`** для сценариев с деструктивной разметкой и история версий с просмотром diff и откатом;
+- при выдаче скрипта клиенту OMB автоматически подставляет шаг пост-установки (`/boot/linux-postinstall.sh` или секцию `%post` для Kickstart), который настраивает юнит `omb-install-report.service`: при первом запуске ОС устанавливаются `OMBReport` и привязанные пакеты/наборы из `/software` (целевая ОС `Ubuntu` и `Любая`), после чего отправляется сигнал `POST /boot/linux-stage` (`stage=done`) для перевода машины на `local_boot` и обновления счётчика **«Применения»**.

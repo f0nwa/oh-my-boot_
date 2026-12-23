@@ -155,8 +155,19 @@ os-drivers/
 
 - top-level folder names (`slug`): ASCII letters, digits, `_`, `-`, `.` only (up to 120 characters, must not start with `.`; folders with spaces, non-ASCII characters, or symlinks are skipped);
 - arbitrary nested subfolders inside each model pack are indexed recursively (non-ASCII paths on mounted SMB shares require the `nls_utf8` kernel module from `linux-modules-extra-$(uname -r)`, included in OVA/QCOW2 images); verify unpacked `.inf` count with `find /var/lib/omb/os-drivers/<slug> -iname '*.inf' | wc -l`;
-- `_common` is automatically marked for all models;
-- after copying, click **Rescan** on `/drivers?tab=os` and open the pack page `/drivers/os/{id}` to refine SMBIOS model patterns (with live match counts) or manage **Contents & files** (uploading/deleting subfolders, built-in CP866 decoder for Windows ZIPs, non-ASCII path warning, and ZIP export). For same-series Intel/AMD variants such as Lenovo ThinkPad, match by the 4-character `Product` prefix from Machines, e.g., `21HD*` vs `21J3*`.
+- the `_common` flag (shared pack for all models) is set **only when creating** a pack; empty packs and empty OS driver subfolders are **automatically disabled** and cannot be enabled until `.inf` files are added;
+- after copying, click **Rescan** on `/drivers?tab=os` and open the pack page `/drivers/os/{id}`. The page uses a two-column layout: **Contents** on the left and a sidebar with **Models & properties** (live SMBIOS match counts) and **Usage** (linked boot entries, cumulative **Applied** counter, and the **Recent machines** dialog) on the right. Pack actions live in the header **`☰`** menu, with built-in CP866 decoding for Windows ZIPs, non-ASCII path warnings, and ZIP export. For same-series Intel/AMD variants such as Lenovo ThinkPad, match by the 4-character `Product` prefix from Machines, e.g., `21HD*` vs `21J3*`.
+
+### Managing folders and `.inf` files on `/drivers/os/{id}`
+
+- **Folders:** inside **Contents**, you can create subfolders, rename existing ones, and upload files directly into any folder using three modes — **ZIP archives | Folder | Files** (including individual `.inf`/`.sys`/`.cat` files without archiving).
+- **Deleting and moving `.inf` files:** single and bulk `.inf` deletion is supported, along with moving `.inf` files (and their companion files) between subfolders via drag-and-drop handles (**`⋮⋮`**), the bulk action bar, or **`☰ → Move…`**.
+
+### `.inf` indexing and “Compare and search drivers”
+
+OMB indexes metadata for every `.inf` in the library: `DriverVer`, `SHA-256` (displayed as an interactive `.sha-chip`), and `Hardware ID` entries. On `/drivers`, **Compare and search drivers** lets you:
+- search across all packs by `Hardware ID`, `DriverVer`, filename, or `SHA-256`;
+- compare two folders or packs side by side with **`● newer`** / **`● older`** badges and selectively remove duplicate or outdated versions.
 
 In the Windows boot settings, **Auto by model** selects the enabled common packs and all enabled packs with matching SMBIOS patterns. With **Select manually**, the selected enabled packs apply to every machine that starts that installation.
 
@@ -176,12 +187,12 @@ dism.exe /Add-Driver /Image:W:\ /Driver:"Y:\os-drivers\<pack>" /Recurse
 ### Where to check the result
 
 - **WinPE driver loading.** For Windows Setup, the startup script loads each selected INF from `X:\Windows\System32\omb-drivers\<pack SHA-256>\…` with `drvload` before `wpeinit`. This step logs to `X:\omb-driver.log`.
-- **Adding packages to the image.** During automatic partitioning, OMB captures the DISM output in `W:\Windows\Panther\omb-drivers.log`. After reboot, the file is available at `%WINDIR%\Panther\omb-drivers.log`. Status for a whole pack can appear in Boot history. The server rejects the `pack/subdirectory` label sent for an individual subdirectory, so check the DISM log for that result. When install reporting is enabled and `OMBReport` runs, the OEM driver list and the log tail appear in Report history.
+- **Adding packages to the image.** During automatic partitioning, OMB captures the DISM output in `W:\Windows\Panther\omb-drivers.log`. After reboot, the file is available at `%WINDIR%\Panther\omb-drivers.log`. Status for a whole pack can appear in Boot history. The server rejects the `pack/subdirectory` label sent for an individual subdirectory, so check the DISM log for that result. When install reporting is enabled and `OMBReport` runs, the machine card (`/events/machines/{id}`) displays a dedicated row and dialog of **applied OS driver packages** (with the OEM driver list and `omb-drivers.log` tail).
 - **Driver selected for a device.** DISM exit code `0` confirms the package was added to the image. Windows Plug and Play selects an INF for the device when Windows starts. Check Device Manager and `%WINDIR%\INF\setupapi.dev.log` for that result. [Microsoft SetupAPI log documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/setupapi-device-installation-log-entries)
 
 ## Relocating OMB data to a separate disk
 
-Heavy OMB directories (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) can be relocated to another mounted disk (for example, `/data/omb`):
+Heavy OMB directories (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) can be relocated to another mounted disk (for example, `/data/omb`):
 - **Via Web UI:** once a mounted disk with sufficient free space is detected, **System → Storages** (`/storages`) displays a **“Relocate data…”** button in the **Server local disk** card header. After relocation, both the OMB data disk and the `/` system disk are shown, and the previous backup can be removed with **“Delete old backup…”**.
 - **Via CLI:** `sudo omb relocate-data /data/omb`, status via `omb relocate-data --status`, cleanup via `sudo omb relocate-data --cleanup-old`.
 

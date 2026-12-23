@@ -17,7 +17,7 @@ Under [Library → Images](/images), three tabs are available:
 - **boot.wim** — standalone WinPE boot images (`boot.wim`), such as a newer WinPE or a custom ADK image. During inspection, OMB reads its version/build, boot index, and checks whether `sources\setup.exe` is present inside the image.
 - **install.wim** — standalone `install.wim` or `install.esd` installation images (for example, customized corporate images with slipstreamed updates and applications).
 
-All three tabs offer a quick `↻ Check` button for uninspected files and display **SHA-256** and **Added** columns (timestamp, upload method, and author).
+All three tabs offer a quick `↻ Check` button for uninspected files and display **SHA-256** (expandable chip) and **Added** columns (timestamp, upload method, and author). The **Image properties** dialog on all three tabs also displays a **Boot entries** field with links to every linked boot entry, and the **Save** button activates only after the name is modified.
 
 ## How profile preparation works
 
@@ -30,7 +30,7 @@ All three tabs offer a quick `↻ Check` button for uninspected files and displa
 
 ## Swapping `boot.wim` and `install.wim`
 
-Both when creating (`/installations/new`) and editing (`/installations/<id>/edit`) a Windows boot, you can use a standard ISO as-is or swap its components independently:
+Both when creating (`/installations/new`) and editing (`/installations/<id>/edit`) a Windows boot, you can use a standard ISO as-is (**ISO image** tab), swap its components independently from the **Windows components** row inside the **More options** card (via the tabular WIM picker dialog), or build a boot without any base ISO on the **Windows WIM build** tab:
 
 - **Swapping `boot.wim`:** pick `boot.wim` from another inspected Windows ISO or a standalone file from the **boot.wim** tab. This is useful, for example, to boot Windows 10 with a newer Windows 11 WinPE.
 - **Swapping `install.wim` / `install.esd`:** select a standalone image from the **install.wim** tab on top of a base ISO, or **without any base ISO** at all (standalone `boot.wim` + standalone `install.wim`).
@@ -52,7 +52,7 @@ After selecting a Windows entry in the iPXE menu, the client:
 2. Starts WinPE and executes `omb-setup.cmd`.
 3. Initializes networking (`wpeinit`) and retries mapping `\\<OMB-IP>\ombwinpe\<token>` to drive `I:` using the read-only `omb-iso` account.
 4. Exits the wait loop immediately as soon as the network is up and the share connects, without waiting for the full timeout.
-5. If an answer file is attached, copies it to `X:\autounattend.xml` (running `pe.cmd` first when auto-partitioning is enabled; when OS driver packs match, `X:\omb-drv.cmd` also runs `dism.exe /Add-Driver` and writes `C:\Windows\Panther\omb-drivers.log`), then launches `I:\setup.exe` or reboots into the installed Windows. On first boot, `OMBReport` runs and installs any attached [software packages](/wiki/post-scripts-and-software).
+5. If an answer file is attached, copies it to `X:\autounattend.xml` (running `pe.cmd` first when auto-partitioning is enabled; when OS driver packs match, `X:\omb-drv.cmd` also runs `dism.exe /Add-Driver` and writes `C:\Windows\Panther\omb-drivers.log`), then launches `I:\setup.exe` or reboots into the installed Windows. On first boot, `OMBReport` runs and installs any attached [software packages and bundles](/wiki/post-scripts-and-software).
 
 ## Network wait and Setup exit settings
 
@@ -98,7 +98,7 @@ If the counter reaches the final attempt (`45/45`) and prints `OMB: installation
 
 If you already maintain a custom WinPE image with your own startup scripts (`startnet.cmd`, PowerShell wrappers such as `bootstrap.ps1`, a custom `winpeshl.ini`, and embedded drivers), OMB can boot it over PXE without replacing `winpeshl.ini` or injecting `omb-setup.cmd`:
 
-- **From a standalone `boot.wim`:** upload `boot.wim` on the **boot.wim** tab under [Library → Images](/images) (`setup.exe` is not required), then choose **Custom WinPE (boot.wim)** on [New boot](/installations/new).
-- **From a WinPE ISO (for example, Windows ADK `MakeWinPEMedia /ISO`):** upload the ISO on the **ISO** tab and inspect it — an ISO containing `sources/boot.wim` without `sources/install.wim` is detected as **WinPE · as-is** and appears under **From ISO image**.
+- **From a standalone `boot.wim`:** upload `boot.wim` on the **boot.wim** tab under [Library → Images](/images) (`setup.exe` is not required), then choose the **Custom WinPE** tab on [New boot](/installations/new).
+- **From a WinPE ISO (for example, Windows ADK `MakeWinPEMedia /ISO`):** upload the ISO on the **ISO** tab and inspect it — an ISO containing `sources/boot.wim` without `sources/install.wim` is detected as **WinPE · as-is** and appears on the **ISO image** tab (under the **Service** filter).
 
 In both cases, `menu.ipxe` passes only `wimboot` and `boot.wim`, so WinPE executes its own `startnet.cmd` / `winpeshl.ini`. If your custom WinPE needs extra Samba shares on the OMB server, configure them under `/etc/samba/omb-custom.d/*.conf` and run `sudo omb samba-reload` (see [Server files and paths](/wiki/server-paths)).

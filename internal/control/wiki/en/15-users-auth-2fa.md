@@ -14,6 +14,7 @@ Access control is managed across [System → Users](/users), [System → Integra
 - Usernames are validated against `^[A-Za-z0-9_.-]{3,32}$`; passwords must be at least 12 characters long (the built-in password generator uses simple special characters `!@#$%^&*-_+=`).
 - The **“Security policy”** dialog on `/users` configures maximum password age (`max_age_days`, `0–3650`) and warning period (`warn_days`, `0–90`). Individual users can be set via the `☰` menu to “Follow global policy”, “Never expires”, or “Custom age”.
 - On first login, after an administrator password reset, or upon expiration, the session is restricted and redirects to the isolated `/change-password` page until a new password is set.
+- The `/users` table supports **sorting by clicking any of the 7 column headers** (`Username`, `Source`, `Role`, `Status`, `Password`, `2FA`, `SMB / SFTP`) with domain-aware ordering (such as `admin → operator → observer`, password urgency and age, and `SMB / SFTP` `rw → ro → none`) while preserving the active search query.
 - When you change your password in [Account](/account), OMB keeps you signed in to the current browser, ends other sessions, and revokes trust for all browsers.
 
 ## Two-factor authentication (2FA / TOTP)
@@ -27,7 +28,7 @@ Local accounts support 2FA with six-digit codes from an authenticator app. If OM
 
 ## External sign-in: Active Directory (LDAP) and Keycloak (OIDC)
 
-Configured by an administrator under [System → Integrations](/integrations). Integration secrets (bind password, client secret) are encrypted with `/etc/omb/secrets.key` (AES-256-GCM).
+Configured by an administrator under [System → Integrations](/integrations). Integration secrets (bind password, client secret) are encrypted with `/etc/omb/secrets.key` (AES-256-GCM). Outbound notification and inventory connectors are configured on the same page — see [Mail Connector (EWS / SMTP) and Device API Connector](/wiki/integrations-mail-and-api).
 
 ### Direct Active Directory / LDAP
 
@@ -47,10 +48,10 @@ Configured by an administrator under [System → Integrations](/integrations). I
 
 ## Administrator confirmation for sensitive actions
 
-Irreversible or high-impact administrator operations (managing Secure Boot certificates on `/certificates`, clearing menu version history, changing AD/LDAP or Keycloak integrations, clearing logs, removing storages, enabling maintenance mode, relocating data to another disk) require explicit confirmation:
+Irreversible or high-impact administrator operations (managing Secure Boot certificates on `/certificates`, clearing menu version history, changing or toggling AD/LDAP, Keycloak, mail, or Device API integrations, rolling back PXE network snapshots on `/network`, clearing event logs or an individual machine's history, removing storages, enabling maintenance mode, relocating data to another disk) require explicit confirmation:
 
 - **Local and LDAP administrators** must enter their current password and check the confirmation box.
-- **OIDC (Keycloak) administrators** enter a confirmation value instead of a password (such as the first 8 SHA-256 characters of the certificate or the confirmation word shown in the dialog).
+- **OIDC (Keycloak) administrators** enter a confirmation value instead of a password (such as the first 8 SHA-256 characters of the certificate, `CLEAR` when clearing machine history, or the confirmation word shown in the dialog).
 
 ## Emergency CLI recovery (`omb` and `omb-controlctl`)
 

@@ -2,6 +2,9 @@ package control
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -2582,5 +2585,79 @@ setImmediate(() => {
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestAgentClientInspectOSDriverPackLargeResponse(t *testing.T) {
+	// Build a realistic large OSDriverPackContents payload (> 1 MiB) like a Dell driver pack
+	// with many INF files and thousands of HardwareIDs.
+	hwIDs := make([]string, 0, 1000)
+	for i := 0; i < 1000; i++ {
+		hwIDs = append(hwIDs, fmt.Sprintf(`HDAUDIO\FUNC_01&VEN_10EC&DEV_0289&SUBSYS_1028%04X`, i))
+	}
+	entries := make([]agent.OSDriverPackEntry, 0, 40)
+	for d := 0; d < 40; d++ {
+		entries = append(entries, agent.OSDriverPackEntry{
+			Name:      fmt.Sprintf("folder_%02d", d),
+			Kind:      "dir",
+			INFCount:  1,
+			FileCount: 10,
+			SizeBytes: 1024 * 1024,
+			INFs: []agent.OSDriverINFFile{
+				{
+					Path:          fmt.Sprintf("folder_%02d/driver_%02d.inf", d, d),
+					SizeBytes:     200 * 1024,
+					SHA256:        strings.Repeat("a", 64),
+					Class:         "MEDIA",
+					Provider:      "Realtek",
+					DriverDate:    "2026-01-01",
+					DriverVersion: "6.0.9500.1",
+					HardwareIDs:   hwIDs,
+				},
+			},
+		})
+	}
+	payload := agent.OSDriverPackContents{
+		Slug:      "Dell_Latitude_5521",
+		INFCount:  len(entries),
+		FileCount: len(entries) * 10,
+		SizeBytes: int64(len(entries)) * 1024 * 1024,
+		Entries:   entries,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if len(encoded) <= 1<<20 {
+		t.Fatalf("expected test payload > 1 MiB, got %d bytes", len(encoded))
+	}
+
+	sockPath := filepath.Join(t.TempDir(), "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/os-drivers/Dell_Latitude_5521/contents" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(encoded)
+		}),
+	}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	client := NewAgentClient(sockPath)
+	got, err := client.InspectOSDriverPack(context.Background(), "Dell_Latitude_5521")
+	if err != nil {
+		t.Fatalf("InspectOSDriverPack failed on %d-byte response: %v", len(encoded), err)
+	}
+	if got.Slug != payload.Slug || got.INFCount != payload.INFCount || len(got.Entries) != len(payload.Entries) {
+		t.Fatalf("unexpected decoded contents: slug=%q infs=%d entries=%d", got.Slug, got.INFCount, len(got.Entries))
 	}
 }

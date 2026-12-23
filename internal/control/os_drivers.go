@@ -690,6 +690,7 @@ func (s *Server) osDriverPackContents(w http.ResponseWriter, r *http.Request) {
 	}
 	contents, err := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	if err != nil {
+		log.Printf("os driver pack %s inspect failed: %v", pack.Slug, err)
 		writeOSDriverImportError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -1368,6 +1369,7 @@ func (s *Server) osDriverPackToggleItem(w http.ResponseWriter, r *http.Request) 
 	}
 	contents, err := api.InspectOSDriverPack(r.Context(), pack.Slug)
 	if err != nil {
+		log.Printf("os driver pack %s inspect failed: %v", pack.Slug, err)
 		writeOSDriverImportError(w, http.StatusBadGateway, err.Error())
 		return
 	}

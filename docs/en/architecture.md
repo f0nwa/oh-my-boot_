@@ -60,8 +60,8 @@ flowchart LR
 
 | Unit `/usr/lib/systemd/system/` | Account | Privileges / Sandboxing | Responsibility |
 | --- | --- | --- | --- |
-| `omb-control.service` | `omb-control:omb-control` | `CAP_NET_BIND_SERVICE` (port `443`), `ProtectSystem=strict` | HTTPS admin dashboard, users/roles/2FA, AD/LDAP and Keycloak OIDC, menu drafts, boot entries, operations center, embedded Wiki, and built-in SFTP server (`:2022`, virtual roots `/iso` and `/os-drivers`). |
-| `omb-boot.service` | `omb-boot:omb-control` | `ProtectSystem=strict` | Serves the published iPXE menu (`/boot/menu.ipxe`), boot assets (`/assets/...`), Ubuntu Autoinstall files (`/autoinstall/...`), dynamic `<DriverPaths>` (`offlineServicing`), UEFI boot-order and `OMBReport` injection, `/boot/hello` (including SMBIOS `version`), `/boot/choice`, `/boot/gate`, `/boot/ir`, runtime maintenance mode, and boot event journal. |
+| `omb-control.service` | `omb-control:omb-control` | `CAP_NET_BIND_SERVICE` (port `443`), `ProtectSystem=strict` | HTTPS admin dashboard, users/roles/2FA, AD/LDAP and Keycloak OIDC, menu drafts, boot entries, operations center, embedded Wiki, built-in SFTP server (`:2022`, virtual roots `/iso` and `/os-drivers`), plus background workers `MailNotifier` (Exchange EWS / SMTP) and `DeviceSyncWorker` (outbound `omb.device.v1` API). |
+| `omb-boot.service` | `omb-boot:omb-control` | `ProtectSystem=strict` | Serves the published iPXE menu (`/boot/menu.ipxe`), boot assets (`/assets/...`), Ubuntu Autoinstall files (`/assets/ubuntu-autoinstall/...`), the unified Linux pipeline (`/assets/linux/...`, `/assets/linux-repo/...`, `/boot/linux/...`, `/boot/linux-postinstall.sh`, `/boot/linux-stage`), and `Memtest86+` (`/assets/memtest/...`), dynamic `<DriverPaths>` (`offlineServicing`), UEFI boot-order and `OMBReport` injection, `/boot/hello` (including SMBIOS `version`), `/boot/choice`, `/boot/gate`, `/boot/ir`, runtime maintenance mode, and boot event journal. |
 | `omb-images.service` | `omb-images:omb-images` | `ProtectSystem=strict` | Indexes local storage, connected local folders (`local_dir`), SMB and NFS storages; inspects ISOs (`wimlib-imagex`); streams uploads (up to 32 GiB), ISO migrations, and background SHA-256 indexing. |
 | `omb-agent.service` | `root:omb-control` | `CAP_SETUID`, `ProtectSystem=strict` + `ReadWritePaths` allowlist | The single privileged runtime service: writes `/etc/omb/dnsmasq.conf` and `autoexec.ipxe`, MAC/OUI driver rules, mounts SMB/NFS/local folders (`/mnt/omb-local/*`), controls `omb-winiso@`, builds WinPE `boot.wim`, manages `/var/lib/omb/os-drivers` and its RO bind-mount, renders `/etc/samba/smb.conf` (including `/etc/samba/omb-custom.d/*.conf`), switches HTTPS port with auto-rollback, NAT (`nftables` `ip omb_pxe_nat`), and NTP. |
 | `omb-dnsmasq.service` | `dnsmasq` | Dedicated `/etc/omb/dnsmasq.conf` | Full DHCP or Proxy DHCP (UDP `67`/`4011`) and TFTP delivery of initial bootloaders and `autoexec.ipxe` (UDP `69`). |
@@ -79,11 +79,11 @@ The host also runs system `postgresql` and `smbd`. Stopping `omb-control` does n
 
 All services connect locally via Unix socket peer authentication with no passwords in `.env` files:
 
-- **`omb_control`** (role `omb-control`) — accounts, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, audit log, `system_events`, `machines` (`machine_macs`, `mac_overrides`, attention policy, SMBIOS `version`, cached hardware) and MAC-prefix rules (`mac_prefix_rules`, `mac_prefix_rule_prefixes`), `installations` and `installation_revisions`, menu draft and versions, Windows/Ubuntu profiles, standalone WIMs (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), answer files and check history, post-scripts library (`post_scripts`), software repository (`software_packages`), WinPE driver packages and configs, OS driver packs (`os_driver_packs`), Secure Boot certificates (`secure_boot_certs`), `maintenance_locks`, ISO migrations, and file server settings.
+- **`omb_control`** (role `omb-control`) — accounts, sessions, password policy, TOTP 2FA and trusted browsers, AD/LDAP and Keycloak integrations, mail connector (`mail_connector_config`, `mail_deliveries`), device API connector (`device_api_config`, `device_api_outbox`), audit log, `system_events`, network config history (`network_config_revisions`), `machines` (`machine_macs`, `mac_overrides`, `machine_hardware_changes`, attention policy, SMBIOS `version`, cached hardware) and MAC-prefix rules (`mac_prefix_rules` with `shared_adapter`, `mac_prefix_rule_prefixes`), `installations` and `installation_revisions`, menu draft and versions, Windows/Ubuntu profiles, `Memtest86+` sources and options (`memtest_sources`, `memtest_installation_options`), unified Linux pipeline (`linux_sources`, `linux_answers`, `linux_installation_options`), standalone WIMs (`windows_boot_images`, `windows_install_images`, `windows_custom_winpe_boot_profiles`), answer files and script revisions (`script_revisions`), post-scripts library (`post_scripts`, `post_script_sync_batches`), software repository and bundles (`software_packages`, `software_bundles`, `software_bundle_packages`, `installation_software_items`), WinPE driver packages and configs, OS driver packs (`os_driver_packs`), Secure Boot certificates (`secure_boot_certs`), `maintenance_locks`, ISO migrations, and file server settings.
 - **`omb_images`** (role `omb-images`) — connected storages (`storages`: `local`, `local_dir`, `smb`, `nfs`), discovered image catalog (`images`), and background task schedules (`catalog_settings`).
-- **`omb_boot`** (role `omb-boot`) — HTTP request and boot event journal (`boot_events` keyed by hardware `machine_key`), local-disk boot marks (`machine_local_boot`), single-use report tokens (`install_report_tokens`), and structured first-boot installation reports (`install_reports`: hardware inventory, problem PnP devices, OEM drivers, DISM log, software results, `setuperr.log` tail).
+- **`omb_boot`** (role `omb-boot`) — HTTP request and boot event journal (`boot_events` keyed by hardware `machine_key`), local-disk boot marks (`machine_local_boot`), single-use report tokens (`install_report_tokens`), structured first-boot installation reports for Windows, Ubuntu, and Linux (`install_reports`: hardware inventory including battery `S/N`, problem PnP devices, OEM drivers, DISM log, software results, `setuperr.log` tail), plus cumulative usage counters for OS driver packs (`os_driver_pack_stats`) and answer scripts (`answer_script_stats`).
 
-Secrets (integration credentials, OIDC secrets, TOTP keys) are stored encrypted in `omb_control` (AES-256-GCM) using `/etc/omb/secrets.key`.
+Secrets (AD/LDAP credentials, OIDC secrets, TOTP keys, Secure Boot certificate private keys, Exchange EWS/SMTP passwords, and `omb.device.v1` tokens/HMAC secrets) are stored encrypted in `omb_control` (`SecretBox`, AES-256-GCM) using `/etc/omb/secrets.key`.
 
 ### Background Operations
 
@@ -112,11 +112,13 @@ flowchart TD
         Menu -->|item selected| Inst
     end
 
-    subgraph L3 ["3. Installation Scripts, WinPE & OS Drivers"]
-        Answers["Installation Scripts\n(autounattend.xml / Ubuntu user-data)"]
+    subgraph L3 ["3. Installation Scripts, Software, WinPE & OS Drivers"]
+        Answers["Installation Scripts\n(autounattend.xml · Ubuntu user-data\nLinux Preseed / Kickstart / Alterator)"]
+        Software["Software Packages & Bundles\n(/var/lib/omb/software · software_bundles)"]
         WinPE["WinPE Driver Configs\n(boot.wim + INF + omb-setup.cmd)"]
         OSDrv["OS Drivers by Model\n(/var/lib/omb/os-drivers → offlineServicing)"]
         Inst -.->|optional| Answers
+        Inst -.->|"Windows / Ubuntu / Linux"| Software
         Inst -.->|Windows / Strelec| WinPE
         Inst -.->|"Windows (off / auto / manual)"| OSDrv
     end
@@ -124,18 +126,27 @@ flowchart TD
     subgraph L4 ["4. OS Profiles & Images"]
         WinISO["Windows ISO or WIM Assembly\n(boot.wim + install.wim/.esd)"]
         UbuSrc["Ubuntu Source\n(vmlinuz / initrd / ISO)"]
+        LinuxSrc["Linux ISO Source\n(Debian · Live · RHEL · RED OS/Astra/ALT)"]
+        MemtestSrc["Memtest86+ Source\n(hybrid BIOS/UEFI binary)"]
         CustomPE["Service Image / Custom WinPE\n(Strelec or boot.wim as-is)"]
         Inst ===> WinISO
         Inst ===> UbuSrc
+        Inst ===> LinuxSrc
+        Inst ===> MemtestSrc
         Inst ===> CustomPE
     end
 
     subgraph L5 ["5. Runtime Client Delivery"]
         SambaRO["Samba [ombwinpe] (RO)\n/mnt/omb-iso/profiles/&lt;id&gt;\n/mnt/omb-iso/profiles/os-drivers"]
-        BootHTTP["omb-boot HTTP :8080\n/assets/ · /autoinstall/ · /boot/ir"]
+        LinuxLoop["RO Linux loop-mount\n/mnt/omb-linux/&lt;id&gt;"]
+        BootHTTP["omb-boot HTTP :8080\n/assets/ · /assets/ubuntu-autoinstall/\n/boot/linux/... · /boot/ir"]
         WinISO -->|"omb-winiso@id"| SambaRO
         OSDrv -->|"bind,ro"| SambaRO
+        LinuxSrc -->|"mount -o loop,ro"| LinuxLoop
+        LinuxLoop -->|"HTTP /assets/linux-repo/"| BootHTTP
         UbuSrc -->|"omb-agent"| BootHTTP
+        MemtestSrc -->|"omb-agent"| BootHTTP
+        Software -->|"HTTP /boot/software/"| BootHTTP
         WinPE -->|"cache /srv/omb/tftp"| BootHTTP
     end
 
@@ -174,8 +185,20 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 
 ### Ubuntu Desktop and Strelec
 
-- **Ubuntu:** iPXE downloads `vmlinuz` and `initrd` from `/assets/ubuntu-sources/...` and passes the ISO HTTP URL plus `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/assets/ubuntu-autoinstall/.../mac/<12hex>/` with a one-shot systemd first-boot report.
+- **Ubuntu:** iPXE downloads `vmlinuz` and `initrd` from `/assets/ubuntu/<id>/<sha>/...` and passes the ISO HTTP URL plus `autoinstall ds=nocloud-net;s=http://<OMB-IP>:8080/assets/ubuntu-autoinstall/.../mac/<12hex>/` with a one-shot systemd first-boot report.
 - **Strelec:** native `wimboot` + prepared WinPE image mounting the read-only `[ombwinpe]` share.
+
+### Unified Linux Pipeline (`linux_iso`)
+
+Supports four Linux families without duplicating squashfs or repository files: `omb-agent` extracts the kernel and initrd once into `/srv/omb/tftp/linux-sources/`, signs `bootx64.efi` into `/srv/omb/tftp/linux-shim/` when an active OMB Secure Boot certificate is configured, and read-only loop-mounts the repository ISO at `/mnt/omb-linux/<id>` for HTTP delivery (`/assets/linux-repo/<id>/<sha>/...`).
+- **Debian 12/13:** network kernel/initrd (`mini.iso`) + local HTTP repository (`DVD-1.iso`/`netinst.iso`) or external mirror; `omb-boot` dynamically renders `preseed.cfg` at `/boot/linux/{inst_id}/{ans_sha}/mac/{mac}/preseed.cfg` and merges `late_command` calling `/boot/linux-postinstall.sh` (`OMBReport` + `/software` + `POST /boot/linux-stage` → `local_boot`).
+- **Service Live Linux (SystemRescue, Clonezilla, GParted, Debian Live):** boots kernel/initrd from `/assets/linux/...` and streams squashfs over HTTP (`archiso_http_srv=` / `fetch=`), with `IsService = true` and distro-aware quick kernel flags.
+- **RHEL family (Rocky, AlmaLinux, Fedora, CentOS Stream):** single ISO with HTTP `inst.repo` or external mirror; dynamically renders `ks.cfg` with a `%post` block (`OMBReport` + `/software` + `POST /boot/linux-stage`).
+- **Russian distributions:** **RED OS** (Anaconda + Kickstart), **Astra Linux 1.7/1.8** (single ISO + Preseed + `OMBReport`/`/software`), **ALT Linux** (`propagator` over HTTP + Alterator `autoinstall.scm`). See the [Unified Linux PXE guide](linux-pxe.md).
+
+### `Memtest86+` Memory Diagnostics
+
+`omb-agent` extracts the hybrid x64 binary once from an official ISO (`mt86plus_*_x86_64.iso` or `mt86plus_*_x86_64.grub.iso`) into `/srv/omb/tftp/memtest/` (no persistent ISO mount required). On menu publish, `memtest64.efi` is automatically signed with the active OMB UEFI CA certificate; `omb-boot` serves the binary at `/assets/memtest/...` with optional `cmdline` parameters.
 
 ---
 
@@ -185,9 +208,9 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 
 | Path | Purpose |
 | --- | --- |
-| `/usr/local/bin/omb`, `omb-setup` | Main CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) and initial setup wizard. |
-| `/usr/local/bin/omb-{control,boot,images,agent,update}` | Static Go service binaries. |
-| `/usr/local/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Administration and profile preparation utilities. |
+| `/usr/bin/omb`, `omb-setup` | Main CLI (`status`, `reset-password`, `reset-2fa`, `channel`, `update`, `relocate-data`, `samba-reload`, `sb-sign`, `uninstall`) and initial setup wizard. |
+| `/usr/bin/omb-{control,boot,images,agent,update}` | Static Go service binaries. |
+| `/usr/bin/omb-{controlctl,agentctl,imagesctl,winiso-prepare}` | Administration and profile preparation utilities. |
 | `/usr/lib/systemd/system/omb-*.service`, `omb-update.socket` | `systemd` units. |
 | `/usr/lib/omb/` | Deployment, migration, and update helper scripts. |
 | `/usr/share/omb/` | `windows-profiles/` templates, SQL schemas/migrations, `release.json` metadata. |
@@ -201,7 +224,7 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 | `/etc/samba/omb-custom.d/` | `root:root` `0755` | Administrator | Custom Samba share snippets (`*.conf`), preserved across updates, applied via `sudo omb samba-reload`. |
 | `/var/lib/omb/` | `root:root` `0755` | `omb` package | Unified traversable root for all OMB state directories. |
 | `/var/lib/omb/agent/` | `root:omb-control` `0750` | `omb-agent` | Network state (`network.json`), WinPE driver packages (`drivers/`), Secure Boot certificates (`secure-boot/`). |
-| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`. |
+| `/var/lib/omb/boot/` | `omb-boot:omb-control` `0750` | `omb-boot` | Published `menu.ipxe`, `access.json`, `maintenance.json`, `after-install.json`, `os-drivers-policy.json`, `software-policy.json`, Linux configs `linux-installations.json`, and `journal.json`. |
 | `/var/lib/omb/control/` | `omb-control:omb-control` `0700` | Admin / `omb-setup` | Web UI TLS certificate and private key (`control.crt`, `control.key` `0600`). |
 | `/var/lib/omb/deployment/` | `root:root` `0755` | `offline-deploy.sh` | Installed release metadata (`COMMIT`, `PACKAGE`, `PACKAGE_SHA256`, `CHANNEL`, `current.deb`). |
 | `/var/lib/omb/dhcp/` | `root:omb-control` `0755` | `omb-agent`, `omb-dnsmasq` | `hosts` file (MAC/OUI UEFI drivers, `<mac>,ignore`) and DHCP leases. |
@@ -211,7 +234,8 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 | `/var/lib/omb/ubuntu-registry/` | `root:root` `0755` | `omb-agent` | Verified Ubuntu source registry. |
 | `/var/lib/omb/update/` | `root:root` `0700` | `omb-update` | Staging directory for web-triggered offline updates. |
 | `/var/lib/omb/windows-driver-configs/` | `root:omb-control` `0750` | `omb-agent` | Prepared `omb-setup.cmd` scripts and WinPE config manifests. |
-| `/srv/omb/tftp/` | `root:root` `0755` | `omb-agent`, `omb-boot` | `ipxeboot/` (incl. `autoexec.ipxe`), `windows/wimboot`, profiles, WIM cache (`windows-driver-wims/`), `windows-answers/`, `ubuntu-sources/`, `ubuntu-autoinstall/`. |
+| `/srv/omb/tftp/` | `root:root` `0755` | `omb-agent`, `omb-boot` | `ipxeboot/` (incl. `autoexec.ipxe`), `windows/wimboot`, profiles, WIM cache (`windows-driver-wims/`), `windows-answers/`, `ubuntu-sources/`, `ubuntu-autoinstall/`, `linux-sources/`, `linux-shim/`, `memtest/`. |
+| `/mnt/omb-linux/<id>` | `root:root` (loop, `ro`) | `omb-agent` | Read-only loopback mounts of Linux ISOs for HTTP repository and squashfs delivery (`/assets/linux-repo/`). |
 | `/mnt/omb-iso/profiles/<id>` | `root:root` (loop, `ro`) | `omb-winiso@` | Read-only loopback mounts of Windows and Strelec ISOs for Samba `[ombwinpe]`. |
 | `/mnt/omb-iso/profiles/os-drivers` | `root:omb-images` (bind, `ro`) | `systemd` `.mount` | Read-only bind projection of `/var/lib/omb/os-drivers` inside `[ombwinpe]` (`Y:\os-drivers\...`). |
 | `/mnt/omb-smb/`, `/mnt/omb-nfs/` | `root:omb-images` | `omb-agent` | Remote SMB/NFS storage mounts (`*-upload/` for write access). |
@@ -232,10 +256,15 @@ For standalone `boot.wim` files and WinPE ISOs (without `install.wim`/`.esd`), `
 | UDP `67` / `4011` / `69` | `omb-dnsmasq` | PXE subnet | Full DHCP (`67`), Proxy DHCP (`4011`), TFTP (`69`). |
 | TCP `445` | `smbd` | PXE + Management | `[ombwinpe]` (RO, PXE subnet only), `[iso]`, `[os-drivers]`, and `[software]` (management), custom `omb-custom.d/*.conf`. |
 
+**Outbound connections from `omb-control`:** external SMB/NFS storages, Active Directory / LDAP (`389`/`636`), Keycloak OIDC (`443`), Mail Connector (Exchange EWS HTTPS `443` or SMTP `587` / `465` / `25`), and Device API Connector `omb.device.v1` (HTTP/HTTPS to the configured endpoint).
+
 ---
 
 ## Related Guides
 
+- [Codebase guide](codebase.md)
+- [Outbound Device API Connector (`omb.device.v1`)](device-api.md)
+- [Unified Linux pipeline (`linux_iso`)](linux-pxe.md)
 - [Control and admin interface](control-installation.md)
 - [Images, ISO catalog and Windows profiles](images-installation.md)
 - [Dependencies and third-party components](dependencies.md)

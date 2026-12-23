@@ -35,14 +35,22 @@ type KeycloakIntegrationView struct {
 	LastTestDetail   string
 }
 
-// IntegrationsView holds both external auth providers for /integrations.
+// IntegrationsView holds auth providers, mail connector, and device API connector for /integrations.
 type IntegrationsView struct {
-	LDAP     LDAPIntegrationView
-	Keycloak KeycloakIntegrationView
+	LDAP      LDAPIntegrationView
+	Keycloak  KeycloakIntegrationView
+	Mail      MailIntegrationView
+	DeviceAPI DeviceAPIIntegrationView
 }
 
-func (s *Server) buildIntegrationsView(ctx context.Context) IntegrationsView {
+func (s *Server) buildIntegrationsView(ctx context.Context, lang ...string) IntegrationsView {
+	l := langRU
+	if len(lang) > 0 && lang[0] != "" {
+		l = normalizeLanguage(lang[0])
+	}
 	var v IntegrationsView
+	v.Mail = s.buildMailIntegrationView(ctx, l)
+	v.DeviceAPI = s.buildDeviceAPIIntegrationView(ctx, l)
 	es := s.externalAuthStore()
 	if es == nil {
 		return v
@@ -102,7 +110,7 @@ func (s *Server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 		Info:         info,
 		Message:      r.URL.Query().Get("message"),
 		Error:        r.URL.Query().Get("error"),
-		Integrations: s.buildIntegrationsView(r.Context()),
+		Integrations: s.buildIntegrationsView(r.Context(), info.User.Language),
 	}
 	render(w, "integrations", data)
 }

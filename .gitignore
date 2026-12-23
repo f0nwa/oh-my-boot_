@@ -36,8 +36,10 @@
 !/docs/codebase.md
 !/docs/control-installation.md
 !/docs/dependencies.md
+!/docs/device-api.md
 !/docs/images-installation.md
 !/docs/installation.md
+!/docs/linux-pxe.md
 !/docs/offline-installation.md
 !/docs/offline-release.md
 !/docs/secure-boot.md

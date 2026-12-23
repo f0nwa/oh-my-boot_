@@ -16,20 +16,16 @@ import (
 	"time"
 
 	"omb/internal/agent"
+	"omb/internal/apiconnector"
 	"omb/internal/boot"
 	"omb/internal/drivers"
 	"omb/internal/images"
+	"omb/internal/mailclient"
 	"omb/internal/update"
 )
 
 type Storage interface {
 	FileServerStore
-	SaveAnswerCheck(context.Context, AnswerCheck) error
-	UpdateAnswerCheck(context.Context, AnswerCheck, User) (AnswerCheck, error)
-	DeleteAnswerCheck(context.Context, string, int64, int64, User) (AnswerCheck, error)
-	LatestAnswerChecks(context.Context) ([]AnswerCheck, error)
-	LatestAnswerChecksByProfile(context.Context) ([]AnswerCheck, error)
-	AnswerCheckHistory(context.Context, string, int64, int64) ([]AnswerCheck, error)
 	SetUserLanguage(context.Context, int64, string) error
 	SetUserTheme(context.Context, int64, string) error
 	ChangeOwnPassword(context.Context, int64, string, string, string) (string, error)
@@ -213,6 +209,7 @@ type Server struct {
 	DriverConfigs     DriverConfigAPI
 	OSDrivers         OSDriverAPI
 	OSDriverStats     boot.OSDriverStatsReader
+	AnswerScriptStats boot.AnswerScriptStatsReader
 	Software          SoftwareAPI
 	Cleanup           AssetCleanupAPI
 	StorageRecovery   StorageRecoveryAPI
@@ -224,6 +221,9 @@ type Server struct {
 	Secrets           *SecretBox
 	SecretsKeyPath    string
 	ExternalChecker   ExternalAuthChecker
+	MailSendFunc      func(context.Context, mailclient.Config, mailclient.Message) (mailclient.SendResult, error)
+	DeviceAPISendFunc func(context.Context, apiconnector.ClientConfig, string, string, []byte, time.Time) (apiconnector.SendResult, error)
+	deviceAPIWorker   *DeviceSyncWorker
 	secretsMu         sync.Mutex
 	extAuthCache      externalAuthCache
 	ListenAddr        string
@@ -286,6 +286,20 @@ func (s *Server) releaseInfo() ReleaseInfo {
 	return s.releaseCached
 }
 
+func (s *Server) SetDeviceAPIWorker(w *DeviceSyncWorker) {
+	if s == nil {
+		return
+	}
+	s.deviceAPIWorker = w
+}
+
+func (s *Server) WakeDeviceAPIWorker() {
+	if s == nil || s.deviceAPIWorker == nil {
+		return
+	}
+	s.deviceAPIWorker.Wake()
+}
+
 type ctxKey struct{}
 
 func (s *Server) Handler() http.Handler {
@@ -296,10 +310,6 @@ func (s *Server) Handler() http.Handler {
 		s.SysMon = NewSystemMonitor(nil)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /answers/{kind}/{id}/checks", s.protect("view", s.answerCheckHistory))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks", s.protect("images", s.answerCheckRecord))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/edit", s.protect("images", s.answerCheckEdit))
-	mux.HandleFunc("POST /answers/{kind}/{id}/checks/{check_id}/delete", s.protect("images", s.answerCheckDelete))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
@@ -399,6 +409,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /events/machines/by-mac/dhcp-ignore", s.protect("network", withPageErrors(s.machineByMACPage, s.machineDHCPIgnoreByMAC)))
 	mux.HandleFunc("GET /events/machines/{id}", s.protect("view", s.machinePage))
 	mux.HandleFunc("GET /events/machines/{id}/install-report.json", s.protect("view", s.machineInstallReportJSON))
+	mux.HandleFunc("POST /events/machines/{id}/mail-report", s.protect("images", s.machineMailReport))
+	mux.HandleFunc("POST /events/machines/{id}/send-api", s.protect("images", s.machineSendDeviceAPI))
 	mux.HandleFunc("GET /events/machines/{id}/install-reports/{report_id}", s.protect("view", s.machineInstallReportByID))
 	mux.HandleFunc("POST /events/machines/{id}/network-driver", s.protect("images", withPageErrors(s.machinePage, s.machineNetworkDriver)))
 	mux.HandleFunc("POST /events/machines/{id}/mark-adapter", s.protect("images", withPageErrors(s.machinePage, s.machineMarkSharedAdapter)))
@@ -471,6 +483,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /integrations/keycloak/save", s.protect("admin", s.integrationKeycloakSave))
 	mux.HandleFunc("POST /integrations/keycloak/test", s.protect("admin", s.integrationKeycloakTest))
 	mux.HandleFunc("POST /integrations/keycloak/toggle", s.protect("admin", s.integrationKeycloakToggle))
+	mux.HandleFunc("POST /integrations/mail/save", s.protect("admin", s.integrationMailSave))
+	mux.HandleFunc("POST /integrations/mail/test", s.protect("admin", s.integrationMailTest))
+	mux.HandleFunc("POST /integrations/mail/toggle", s.protect("admin", s.integrationMailToggle))
+	mux.HandleFunc("GET /integrations/mail/deliveries", s.protect("admin", s.integrationMailDeliveries))
+	mux.HandleFunc("POST /integrations/device-api/save", s.protect("admin", s.integrationDeviceAPISave))
+	mux.HandleFunc("POST /integrations/device-api/test", s.protect("admin", s.integrationDeviceAPITest))
+	mux.HandleFunc("POST /integrations/device-api/toggle", s.protect("admin", s.integrationDeviceAPIToggle))
+	mux.HandleFunc("POST /integrations/device-api/sync-all", s.protect("admin", s.integrationDeviceAPISyncAll))
+	mux.HandleFunc("POST /integrations/device-api/outbox/{id}/retry", s.protect("admin", s.integrationDeviceAPIRetry))
+	mux.HandleFunc("GET /integrations/device-api/deliveries", s.protect("admin", s.integrationDeviceAPIDeliveries))
 	mux.HandleFunc("GET /audit", s.protect("users", s.auditPage))
 	mux.HandleFunc("GET /images", s.protect("view", s.imagesPage))
 	mux.HandleFunc("GET /ubuntu-autoinstall/new", s.protect("images", s.ubuntuAutoinstallNew))
@@ -482,6 +504,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ubuntu-autoinstall/{id}/download", s.protect("view", s.ubuntuAutoinstallFile))
 	mux.HandleFunc("GET /ubuntu-autoinstall/{id}/copy", s.protect("images", s.ubuntuAutoinstallFile))
 	mux.HandleFunc("POST /ubuntu-autoinstall/{id}/delete", s.protect("delete", withPageErrors(s.answersPage, s.ubuntuAutoinstallDelete)))
+	mux.HandleFunc("GET /linux-answers/new", s.protect("images", s.linuxAnswerNewPage))
+	mux.HandleFunc("POST /linux-answers", s.protect("images", s.createLinuxAnswer))
+	mux.HandleFunc("GET /linux-answers/{id}/edit", s.protect("view", s.linuxAnswerEditPage))
+	mux.HandleFunc("POST /linux-answers/{id}", s.protect("images", s.updateLinuxAnswer))
+	mux.HandleFunc("POST /linux-answers/{id}/delete", s.protect("delete", s.deleteLinuxAnswer))
+	mux.HandleFunc("GET /linux-answers/{id}/download", s.protect("view", s.downloadLinuxAnswer))
 	mux.HandleFunc("POST /answers/delete-batch", s.protect("delete", withPageErrors(s.answersPage, s.answersDeleteBatch)))
 	mux.HandleFunc("GET /answers", s.protect("view", s.answersPage))
 	mux.HandleFunc("POST /answers/{kind}/{id}/metadata", s.protect("images", withPageErrors(s.answersPage, s.answerMetadata)))
@@ -508,6 +536,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/code-editor.js", codeEditorScript)
 	mux.HandleFunc("GET /assets/post-scripts.js", postScriptsScript)
 	mux.HandleFunc("GET /assets/script-history.js", scriptHistoryScript)
+	mux.HandleFunc("GET /assets/linux-answer-editor.js", linuxAnswerEditorScript)
 	mux.HandleFunc("GET /assets/entity-history.js", entityHistoryScript)
 	mux.HandleFunc("GET /history/{scope}", s.protect("view", s.entityHistoryAPI))
 	mux.HandleFunc("GET /scripts", s.protect("view", s.postScriptsPage))
@@ -531,6 +560,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/configs/{id}/title", s.protect("images", withPageErrors(s.driversPage, s.driverConfigRename)))
 	mux.HandleFunc("POST /drivers/configs/{id}/delete", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigDelete)))
 	mux.HandleFunc("POST /drivers/configs/delete-batch", s.protect("delete", withPageErrors(s.driversPage, s.driverConfigsDeleteBatch)))
+	mux.HandleFunc("GET /drivers/compare", s.protect("view", s.driverCompareJSON))
+	mux.HandleFunc("POST /drivers/compare/delete", s.protect("delete", s.driverCompareDelete))
 	mux.HandleFunc("GET /drivers/os/export", s.protect("images", s.osDriversExportAll))
 	mux.HandleFunc("POST /drivers/os/export", s.protect("images", s.osDriversExportBatch))
 	mux.HandleFunc("GET /drivers/os/{id}", s.protect("view", s.osDriverPackPage))
@@ -542,19 +573,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drivers/os/toggle-batch", s.protect("images", s.osDriversToggleBatch))
 	mux.HandleFunc("POST /drivers/os/{id}/toggle", s.protect("images", s.osDriverPackToggle))
 	mux.HandleFunc("POST /drivers/os/{id}/items/add", s.protect("images", s.osDriverPackAddItems))
+	mux.HandleFunc("POST /drivers/os/{id}/items/create-folder", s.protect("images", s.osDriverPackCreateFolder))
 	mux.HandleFunc("POST /drivers/os/{id}/items/toggle", s.protect("images", s.osDriverPackToggleItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/rename", s.protect("images", s.osDriverPackRenameItem))
 	mux.HandleFunc("POST /drivers/os/{id}/items/delete", s.protect("delete", s.osDriverPackDeleteItems))
+	mux.HandleFunc("POST /drivers/os/{id}/infs/delete", s.protect("delete", s.osDriverPackDeleteINFs))
+	mux.HandleFunc("POST /drivers/os/{id}/infs/move", s.protect("images", s.osDriverPackMoveINFs))
 	mux.HandleFunc("POST /drivers/os/{id}/metadata", s.protect("images", s.osDriverPackUpdateMetadata))
 	mux.HandleFunc("POST /drivers/os/{id}/delete", s.protect("delete", s.osDriverPackDelete))
 	mux.HandleFunc("GET /assets/upload-dock.js", uploadDockScript)
 	mux.HandleFunc("GET /assets/driver-upload.js", s.driverUploadScript)
 	mux.HandleFunc("GET /assets/os-drivers.js", s.osDriversScript)
+	mux.HandleFunc("GET /assets/driver-compare.js", s.driverCompareScript)
 	mux.HandleFunc("GET /software", s.protect("view", s.softwarePage))
 	mux.HandleFunc("GET /software/new", s.protect("menu", s.softwareNewPage))
 	mux.HandleFunc("POST /software/create", s.protect("menu", s.softwareCreate))
 	mux.HandleFunc("POST /software/sync", s.protect("menu", s.softwareSyncDisk))
 	mux.HandleFunc("POST /software/delete-batch", s.protect("delete", s.softwareDeleteBatch))
+	mux.HandleFunc("POST /software-bundles/create", s.protect("menu", s.softwareBundleCreate))
+	mux.HandleFunc("POST /software-bundles/{id}/edit", s.protect("menu", s.softwareBundleUpdate))
+	mux.HandleFunc("POST /software-bundles/{id}/delete", s.protect("delete", s.softwareBundleDelete))
+	mux.HandleFunc("POST /software-bundles/delete-batch", s.protect("delete", s.softwareBundleDeleteBatch))
 	mux.HandleFunc("GET /software/{id}", s.protect("view", s.softwareDetailPage))
 	mux.HandleFunc("POST /software/{id}/update", s.protect("menu", s.softwareUpdate))
 	mux.HandleFunc("POST /software/{id}/upload", s.protect("menu", s.softwareUpload))
@@ -782,15 +821,6 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, maxMachineCSVBytes+(64<<10))
 				err = r.ParseMultipartForm(2 << 20)
-			} else if r.Pattern == "POST /answers/{kind}/{id}/checks" || r.Pattern == "POST /answers/{kind}/{id}/checks/{check_id}/edit" {
-				// 2200 Unicode characters may need 26400 bytes in percent-encoded UTF-8.
-				r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-				err = r.ParseForm()
-				var sizeError *http.MaxBytesError
-				if errors.As(err, &sizeError) {
-					http.Error(w, translate(normalizeLanguage(user.Language), "Форма больше 32 КиБ"), http.StatusRequestEntityTooLarge)
-					return
-				}
 			} else if r.Pattern == "POST /answers/editor" || r.Pattern == "POST /answers/editor/save" {
 				// The editor posts all its settings, kept XML included.
 				r.Body = http.MaxBytesReader(w, r.Body, 2*maxWindowsAnswerBytes+(64<<10))
@@ -1239,11 +1269,26 @@ func (s *Server) imagesScan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
 	info := requestInfo(r)
-	data := pageData{Info: info, Message: r.URL.Query().Get("message"), Error: pageError(r), PasswordPolicy: info.PasswordPolicy, NowTime: time.Now()}
+	info.Path = "/users"
+	now := time.Now()
+	q := r.URL.Query()
+	data := pageData{
+		Info:           info,
+		Message:        q.Get("message"),
+		Error:          pageError(r),
+		PasswordPolicy: info.PasswordPolicy,
+		NowTime:        now,
+		Query:          strings.TrimSpace(q.Get("q")),
+		Sort:           strings.TrimSpace(q.Get("sort")),
+		Dir:            strings.TrimSpace(q.Get("dir")),
+	}
 	v, err := s.Store.Users(r.Context())
 	if err != nil {
 		http.Error(w, "Не удалось прочитать пользователей", 500)
 		return
+	}
+	if data.Sort != "" {
+		sortUsers(v, data.PasswordPolicy, now, data.Sort, data.Dir)
 	}
 	data.Users = v
 	data.FileServer = s.localFileServerState(r.Context(), r.Host)

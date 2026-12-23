@@ -275,3 +275,97 @@ func TestDriversAndSoftwareTableSortAndAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestUsersTableSort(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	pol := PasswordPolicy{MaxAgeDays: 90, WarnDays: 7, TOTPPolicy: TOTPPolicyAdmins}
+	baseUsers := func() []User {
+		return []User{
+			{ID: 1, Username: "zoe", AuthSource: AuthSourceKeycloak, Role: "observer", Enabled: false, FSAccessMode: "none"},
+			{ID: 2, Username: "bob", AuthSource: AuthSourceLocal, Role: "operator", Enabled: true, PasswordPolicyMode: PasswordModeNever, PasswordChangedAt: now.AddDate(0, 0, -10), TOTPEnabled: false, FSAccessMode: "ro"},
+			{ID: 3, Username: "alice", AuthSource: AuthSourceLocal, Role: "admin", Enabled: true, PasswordPolicyMode: PasswordModePolicy, PasswordChangedAt: now.AddDate(0, 0, -100), TOTPEnabled: false, FSAccessMode: "rw"},
+			{ID: 4, Username: "carol", AuthSource: AuthSourceLDAP, Role: "admin", Enabled: true, FSAccessMode: "none"},
+			{ID: 5, Username: "dave", AuthSource: AuthSourceLocal, Role: "observer", Enabled: false, PasswordPolicyMode: PasswordModeNever, PasswordChangedAt: now.AddDate(0, 0, -30), TOTPEnabled: true, FSAccessMode: "none"},
+		}
+	}
+
+	// username asc / desc
+	u := baseUsers()
+	sortUsers(u, pol, now, "username", "asc")
+	if u[0].Username != "alice" || u[len(u)-1].Username != "zoe" {
+		t.Fatalf("username asc: got first=%q last=%q", u[0].Username, u[len(u)-1].Username)
+	}
+	sortUsers(u, pol, now, "username", "desc")
+	if u[0].Username != "zoe" || u[len(u)-1].Username != "alice" {
+		t.Fatalf("username desc: got first=%q last=%q", u[0].Username, u[len(u)-1].Username)
+	}
+
+	// source asc: local -> ldap -> keycloak
+	u = baseUsers()
+	sortUsers(u, pol, now, "source", "asc")
+	if u[0].AuthSource != AuthSourceLocal || u[3].AuthSource != AuthSourceLDAP || u[4].AuthSource != AuthSourceKeycloak {
+		t.Fatalf("source asc: got %v, %v, %v", u[0].AuthSource, u[3].AuthSource, u[4].AuthSource)
+	}
+
+	// role asc: admin -> operator -> observer
+	u = baseUsers()
+	sortUsers(u, pol, now, "role", "asc")
+	if u[0].Role != "admin" || u[1].Role != "admin" || u[2].Role != "operator" || u[3].Role != "observer" {
+		t.Fatalf("role asc: got %q %q %q %q", u[0].Role, u[1].Role, u[2].Role, u[3].Role)
+	}
+
+	// status desc: enabled first, then disabled
+	u = baseUsers()
+	sortUsers(u, pol, now, "status", "desc")
+	if !u[0].Enabled || !u[2].Enabled || u[3].Enabled || u[4].Enabled {
+		t.Fatalf("status desc: unexpected order %+v", u)
+	}
+
+	// password asc: expired (alice) -> never older (dave) -> never newer (bob) -> external (carol, zoe)
+	u = baseUsers()
+	sortUsers(u, pol, now, "password", "asc")
+	if u[0].Username != "alice" || u[1].Username != "dave" || u[2].Username != "bob" {
+		t.Fatalf("password asc: got %q, %q, %q", u[0].Username, u[1].Username, u[2].Username)
+	}
+
+	// totp desc: enabled (dave) -> required (alice, local admin) -> off (bob) -> external (carol, zoe)
+	u = baseUsers()
+	sortUsers(u, pol, now, "totp", "desc")
+	if u[0].Username != "dave" || u[1].Username != "alice" || u[2].Username != "bob" {
+		t.Fatalf("totp desc: got %q, %q, %q", u[0].Username, u[1].Username, u[2].Username)
+	}
+
+	// fs desc: rw (alice) -> ro (bob) -> none
+	u = baseUsers()
+	sortUsers(u, pol, now, "fs", "desc")
+	if u[0].Username != "alice" || u[1].Username != "bob" {
+		t.Fatalf("fs desc: got %q, %q", u[0].Username, u[1].Username)
+	}
+
+	// Render /users template and verify sortable header links and aria-sort
+	rec := httptest.NewRecorder()
+	render(rec, "users", pageData{
+		Info:           requestContext{User: User{ID: 3, Username: "alice", Role: "admin", Language: "ru"}, CSRF: "tok", Path: "/users"},
+		Users:          baseUsers(),
+		PasswordPolicy: pol,
+		NowTime:        now,
+		Query:          "adm",
+		Sort:           "role",
+		Dir:            "asc",
+	})
+	html := rec.Body.String()
+	for _, want := range []string{
+		`href="/users?dir=asc&amp;q=adm&amp;sort=username"`,
+		`href="/users?dir=asc&amp;q=adm&amp;sort=source"`,
+		`<th aria-sort="ascending"><a href="/users?dir=desc&amp;q=adm&amp;sort=role" class="sorted">Роль ↑</a></th>`,
+		`href="/users?dir=desc&amp;q=adm&amp;sort=status"`,
+		`href="/users?dir=asc&amp;q=adm&amp;sort=password"`,
+		`href="/users?dir=desc&amp;q=adm&amp;sort=totp"`,
+		`href="/users?dir=desc&amp;q=adm&amp;sort=fs"`,
+		`id="user-search" type="search" value="adm"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("users HTML missing %q", want)
+		}
+	}
+}

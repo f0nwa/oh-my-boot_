@@ -1,6 +1,10 @@
 package control
 
-import "fmt"
+import (
+	"fmt"
+
+	"omb/internal/agent"
+)
 
 const (
 	BootProfileWindowsISO     = "windows_iso"
@@ -11,6 +15,7 @@ const (
 	BootProfileUbuntuBuiltin  = "ubuntu_builtin"
 	BootProfileUbuntuISO      = "ubuntu_iso"
 	BootProfileMemtestISO     = "memtest_iso"
+	BootProfileLinuxISO       = "linux_iso"
 
 	AfterInstallInherit = "inherit"
 	AfterInstallOn      = "on"
@@ -39,6 +44,19 @@ type BootProfile struct {
 	MemtestSHA256    string
 	MemtestVersion   string
 	MemtestState     string
+	LinuxSourceID    int64
+	LinuxStorageID   int64
+	LinuxPath        string
+	LinuxSHA256      string
+	LinuxFamily      string
+	LinuxDistro      string
+	LinuxVersion     string
+	LinuxCodename    string
+	LinuxArch        string
+	LinuxEdition     string
+	LinuxState       string
+	LinuxError       string
+	LinuxMeta        agent.LinuxSourceMeta
 }
 
 // Installation is a persistent choice using one shared profile. Zero optional
@@ -61,6 +79,10 @@ type Installation struct {
 	OSDriversMode      string
 	OSDriverPackIDs    []int64
 	KernelCmdline      string
+	LinuxAnswerID      int64
+	LinuxRepoMode      string
+	LinuxRepoSourceID  int64
+	LinuxMirrorURL     string
 }
 
 // InstallationComponents freezes the optional components of a published entry.
@@ -75,8 +97,12 @@ type InstallationComponents struct {
 	InstallImageID  int64   `json:"install_image_id,omitempty"`
 	AutoinstallID   int64   `json:"autoinstall_id"`
 	OSDriversMode   string  `json:"os_drivers_mode,omitempty"`
-	OSDriverPackIDs []int64 `json:"os_driver_pack_ids,omitempty"`
-	KernelCmdline   string  `json:"kernel_cmdline,omitempty"`
+	OSDriverPackIDs   []int64 `json:"os_driver_pack_ids,omitempty"`
+	KernelCmdline     string  `json:"kernel_cmdline,omitempty"`
+	LinuxAnswerID     int64   `json:"linux_answer_id,omitempty"`
+	LinuxRepoMode     string  `json:"linux_repo_mode,omitempty"`
+	LinuxRepoSourceID int64   `json:"linux_repo_source_id,omitempty"`
+	LinuxMirrorURL    string  `json:"linux_mirror_url,omitempty"`
 }
 
 func installationComponents(item Installation) *InstallationComponents {
@@ -97,8 +123,12 @@ func installationComponents(item Installation) *InstallationComponents {
 		InstallImageID:  item.InstallImageID,
 		AutoinstallID:   item.AutoinstallID,
 		OSDriversMode:   mode,
-		OSDriverPackIDs: packIDs,
-		KernelCmdline:   item.KernelCmdline,
+		OSDriverPackIDs:   packIDs,
+		KernelCmdline:     item.KernelCmdline,
+		LinuxAnswerID:     item.LinuxAnswerID,
+		LinuxRepoMode:     item.LinuxRepoMode,
+		LinuxRepoSourceID: item.LinuxRepoSourceID,
+		LinuxMirrorURL:    item.LinuxMirrorURL,
 	}
 }
 func (c *InstallationComponents) apply(item Installation) Installation {
@@ -110,6 +140,10 @@ func (c *InstallationComponents) apply(item Installation) Installation {
 		}
 		item.OSDriverPackIDs = append([]int64(nil), c.OSDriverPackIDs...)
 		item.KernelCmdline = c.KernelCmdline
+		item.LinuxAnswerID = c.LinuxAnswerID
+		item.LinuxRepoMode = c.LinuxRepoMode
+		item.LinuxRepoSourceID = c.LinuxRepoSourceID
+		item.LinuxMirrorURL = c.LinuxMirrorURL
 	}
 	return item
 }
@@ -122,7 +156,11 @@ func sameInstallationComponents(a, b *InstallationComponents) bool {
 		a.BootImageID != b.BootImageID ||
 		a.InstallImageID != b.InstallImageID ||
 		a.AutoinstallID != b.AutoinstallID ||
-		a.KernelCmdline != b.KernelCmdline {
+		a.KernelCmdline != b.KernelCmdline ||
+		a.LinuxAnswerID != b.LinuxAnswerID ||
+		a.LinuxRepoMode != b.LinuxRepoMode ||
+		a.LinuxRepoSourceID != b.LinuxRepoSourceID ||
+		a.LinuxMirrorURL != b.LinuxMirrorURL {
 		return false
 	}
 	am, bm := a.OSDriversMode, b.OSDriversMode
@@ -269,6 +307,60 @@ func ValidateInstallation(item Installation, profile BootProfile, answers []Wind
 			return fmt.Errorf("Memtest86+ does not support OS drivers")
 		}
 		if _, err := ValidateMemtestCmdline(item.KernelCmdline); err != nil {
+			return err
+		}
+	case BootProfileLinuxISO:
+		if profile.LinuxSourceID <= 0 || profile.LinuxStorageID <= 0 || profile.LinuxPath == "" || !ubuntuSourceDigest.MatchString(profile.LinuxSHA256) {
+			return fmt.Errorf("Linux ISO source identity is invalid")
+		}
+		if !IsLinuxBootableFamily(profile.LinuxFamily) {
+			return fmt.Errorf("Linux boot source must be a bootable netboot or Live image")
+		}
+		if item.AutoinstallID != 0 || item.AnswerID != 0 || item.DriverConfigID != 0 || item.BootImageID != 0 || item.InstallImageID != 0 {
+			return fmt.Errorf("Linux ISO does not support Windows or Ubuntu Autoinstall options")
+		}
+		if item.OSDriversMode != "" && item.OSDriversMode != OSDriversModeOff {
+			return fmt.Errorf("Linux ISO does not support Windows OS drivers")
+		}
+		if IsLinuxLiveFamily(profile.LinuxFamily) {
+			if item.LinuxAnswerID != 0 || item.LinuxRepoSourceID != 0 {
+				return fmt.Errorf("service Live Linux does not support answer scripts or apt repository ISOs")
+			}
+		} else if IsLinuxSelfHostedRepoFamily(profile.LinuxFamily) {
+			mode := item.LinuxRepoMode
+			if mode == "" {
+				mode = "iso"
+			}
+			switch mode {
+			case "iso":
+			case "mirror":
+				if _, err := ValidateLinuxMirrorURL(item.LinuxMirrorURL); err != nil {
+					return err
+				}
+			case "none":
+			default:
+				return fmt.Errorf("invalid Linux repository mode %q", mode)
+			}
+		} else {
+			mode := item.LinuxRepoMode
+			if mode == "" {
+				mode = "mirror"
+			}
+			switch mode {
+			case "iso":
+				if item.LinuxRepoSourceID <= 0 {
+					return fmt.Errorf("choose a local Debian repository ISO")
+				}
+			case "mirror":
+				if _, err := ValidateLinuxMirrorURL(item.LinuxMirrorURL); err != nil {
+					return err
+				}
+			case "none":
+			default:
+				return fmt.Errorf("invalid Linux repository mode %q", mode)
+			}
+		}
+		if _, err := ValidateLinuxCmdline(item.KernelCmdline); err != nil {
 			return err
 		}
 	default:

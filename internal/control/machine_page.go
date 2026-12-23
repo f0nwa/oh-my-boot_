@@ -1062,9 +1062,56 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	}
 	attnPolicy := s.machineAttentionPolicy(r.Context())
 	data.AttentionPolicy = attnPolicy
+	if rec, mcfg, _, merr := s.loadMailConfigAndSecrets(r.Context()); merr == nil && rec.Enabled {
+		data.MailReportAvailable = true
+		if strings.TrimSpace(mcfg.ReportsRecipients) != "" {
+			data.MailReportDefaultTo = strings.TrimSpace(mcfg.ReportsRecipients)
+		} else {
+			data.MailReportDefaultTo = strings.TrimSpace(mcfg.DefaultRecipients)
+		}
+		switch rec.Mode {
+		case "smtp":
+			data.MailReportModeLabel = "SMTP"
+		case "ews_smtp":
+			data.MailReportModeLabel = "EWS → SMTP"
+		default:
+			data.MailReportModeLabel = "EWS"
+		}
+	}
+	data.DeviceAPIEnabled = s.deviceAPIEnabled(r.Context())
+	var osDriverPacks []OSDriverPack
+	if ds := s.osDriverStore(); ds != nil {
+		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {
+			osDriverPacks = list
+		}
+	}
+	packLinks := buildOSDriverPackLinkMap(osDriverPacks)
+	if len(packLinks) > 0 {
+		data.MachineOSDriverPackLinks = packLinks
+	}
+	data.MachineOSDrivers = buildMachineOSDriversSummary(data.MachineInstallReport, httpEvents, packLinks)
+	lang := normalizeLanguage(data.Info.User.Language)
 	if data.Machine != nil {
-		lang := normalizeLanguage(data.Info.User.Language)
 		data.Machine.Attention = EvaluateMachineAttention(data.Machine.MachineInfo, attnPolicy, lang)
+		if data.Machine.ID > 0 {
+			if hwStore, ok := s.Store.(MachineHardwareHistoryStore); ok {
+				if list, err := hwStore.ListMachineHardwareChanges(r.Context(), data.Machine.ID, defaultHardwareHistoryLimit); err == nil {
+					data.HardwareChanges, data.HardwareChangeCategories = prepareHardwareChangesForView(list, data.MachineInstallReports, lang)
+				}
+			}
+		}
+		if len(data.HardwareChanges) > 0 || !data.Machine.Hardware.IsEmpty() {
+			data.HasHardwareHistoryTab = true
+		}
+		if len(data.HardwareChanges) > 0 && len(data.MachineInstallReports) > 0 && len(data.MachineInstallReports) < 20 {
+			oldest := data.MachineInstallReports[len(data.MachineInstallReports)-1]
+			oldestChange := data.HardwareChanges[len(data.HardwareChanges)-1]
+			if !oldest.CreatedAt.After(oldestChange.ObservedAt) {
+				t := oldest.CreatedAt
+				data.HardwareBaselineAt = &t
+				data.HardwareBaselineOS = oldest.OSKind
+			}
+		}
 	}
 	data.Sessions = machineSessionsWith(mac, httpEvents, macDHCP, install, names, now)
 	if len(data.Machines) == 1 && len(data.Sessions) > 0 {
@@ -1073,10 +1120,28 @@ func (s *Server) renderMachinePage(w http.ResponseWriter, r *http.Request, known
 	if n, err := strconv.Atoi(r.URL.Query().Get("boot")); err == nil && n >= 0 && n < len(data.Sessions) {
 		data.SessionIndex = n
 	}
-	if data.MachineInstallReport != nil && (r.URL.Query().Get("tab") == "reports" || len(data.Sessions) == 0) {
-		data.MachineTab = "reports"
-	} else {
-		data.MachineTab = "boots"
+	switch r.URL.Query().Get("tab") {
+	case "hardware":
+		if data.HasHardwareHistoryTab {
+			data.MachineTab = "hardware"
+		}
+	case "reports":
+		if data.MachineInstallReport != nil {
+			data.MachineTab = "reports"
+		}
+	}
+	if data.MachineTab == "" {
+		if data.MachineInstallReport != nil && len(data.Sessions) == 0 {
+			data.MachineTab = "reports"
+		} else if len(data.Sessions) > 0 {
+			data.MachineTab = "boots"
+		} else if data.MachineInstallReport != nil {
+			data.MachineTab = "reports"
+		} else if data.HasHardwareHistoryTab {
+			data.MachineTab = "hardware"
+		} else {
+			data.MachineTab = "boots"
+		}
 	}
 	render(w, "machine", data)
 }
@@ -1092,6 +1157,238 @@ type machineCard struct {
 	DHCPFlood      bool
 	DHCPFloodCount int
 	Attention      MachineAttentionState
+}
+
+type machineOSDriverPackLink struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+type machineOSDriverRunView struct {
+	Pack        string `json:"pack"`
+	PackID      int64  `json:"pack_id,omitempty"`
+	PackTitle   string `json:"pack_title,omitempty"`
+	Status      string `json:"status"` // "ok", "error", "missing", "matched"
+	ExitCode    int    `json:"exit_code,omitempty"`
+	HasExitCode bool   `json:"has_exit_code,omitempty"`
+}
+
+type machineOSDriversSummary struct {
+	Source         string // "report" | "winpe"
+	ObservedAt     time.Time
+	Total          int
+	OKCount        int
+	ErrCount       int
+	Items          []machineOSDriverRunView
+	Preview        []machineOSDriverRunView
+	RemainingCount int
+	HasLog         bool
+	Log            string
+	HasReport      bool
+}
+
+func splitOSDriverPackSlug(raw string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func buildOSDriverPackLinkMap(packs []OSDriverPack) map[string]machineOSDriverPackLink {
+	if len(packs) == 0 {
+		return nil
+	}
+	out := make(map[string]machineOSDriverPackLink, len(packs))
+	for _, p := range packs {
+		slug := strings.ToLower(strings.TrimSpace(p.Slug))
+		if slug == "" || p.ID <= 0 {
+			continue
+		}
+		out[slug] = machineOSDriverPackLink{ID: p.ID, Title: strings.TrimSpace(p.Title)}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func lookupOSDriverPackLink(links map[string]machineOSDriverPackLink, raw string) machineOSDriverPackLink {
+	if len(links) == 0 {
+		return machineOSDriverPackLink{}
+	}
+	slug := splitOSDriverPackSlug(raw)
+	if slug == "" {
+		return machineOSDriverPackLink{}
+	}
+	return links[slug]
+}
+
+const machineOSDriversPreviewLimit = 3
+
+func buildMachineOSDriversSummary(rep *boot.InstallReportRecord, httpEvents []boot.Event, links map[string]machineOSDriverPackLink) *machineOSDriversSummary {
+	var summary machineOSDriversSummary
+	if rep != nil && len(rep.Detail.OSDriverRuns) > 0 {
+		summary.Source = "report"
+		summary.ObservedAt = rep.CreatedAt
+		summary.HasReport = true
+		summary.Log = rep.Detail.OSDriversLog
+		summary.HasLog = strings.TrimSpace(rep.Detail.OSDriversLog) != ""
+		summary.Items = make([]machineOSDriverRunView, 0, len(rep.Detail.OSDriverRuns))
+		for _, r := range rep.Detail.OSDriverRuns {
+			pack := strings.TrimSpace(r.Pack)
+			if pack == "" {
+				continue
+			}
+			link := lookupOSDriverPackLink(links, pack)
+			st := strings.ToLower(strings.TrimSpace(r.Status))
+			if st != "ok" && st != "missing" {
+				st = "error"
+			}
+			summary.Items = append(summary.Items, machineOSDriverRunView{
+				Pack:        pack,
+				PackID:      link.ID,
+				PackTitle:   link.Title,
+				Status:      st,
+				ExitCode:    r.ExitCode,
+				HasExitCode: true,
+			})
+		}
+	} else if len(httpEvents) > 0 {
+		// Fallback to the latest WinPE attempt's os_drivers_run / os_drivers events.
+		var latestAt time.Time
+		for _, e := range httpEvents {
+			if e.Kind == "os_drivers_run" || e.Kind == "os_drivers" {
+				if e.At.After(latestAt) {
+					latestAt = e.At
+				}
+			}
+		}
+		if !latestAt.IsZero() {
+			windowStart := latestAt.Add(-bootSessionGap)
+			type winpeEv struct {
+				at   time.Time
+				kind string
+				path string
+			}
+			var recent []winpeEv
+			for _, e := range httpEvents {
+				if (e.Kind == "os_drivers_run" || e.Kind == "os_drivers") && !e.At.Before(windowStart) {
+					recent = append(recent, winpeEv{at: e.At, kind: e.Kind, path: e.Path})
+				}
+			}
+			sort.SliceStable(recent, func(i, j int) bool {
+				return recent[i].at.Before(recent[j].at)
+			})
+			byPack := make(map[string]int)
+			hasRun := false
+			for _, ev := range recent {
+				if ev.kind != "os_drivers_run" {
+					continue
+				}
+				_, rawQ, _ := strings.Cut(ev.path, "?")
+				q, err := url.ParseQuery(rawQ)
+				if err != nil {
+					continue
+				}
+				pack := strings.TrimSpace(q.Get("pack"))
+				if pack == "" {
+					continue
+				}
+				hasRun = true
+				rawSt := strings.ToLower(strings.TrimSpace(q.Get("status")))
+				st := "error"
+				switch rawSt {
+				case "ok":
+					st = "ok"
+				case "missing":
+					st = "missing"
+				}
+				code := 0
+				hasCode := false
+				if rawCode := strings.TrimSpace(q.Get("code")); rawCode != "" {
+					if n, err := strconv.Atoi(rawCode); err == nil {
+						code = n
+						hasCode = true
+					}
+				}
+				link := lookupOSDriverPackLink(links, pack)
+				item := machineOSDriverRunView{
+					Pack:        pack,
+					PackID:      link.ID,
+					PackTitle:   link.Title,
+					Status:      st,
+					ExitCode:    code,
+					HasExitCode: hasCode,
+				}
+				key := strings.ToLower(strings.ReplaceAll(pack, `\`, "/"))
+				if idx, ok := byPack[key]; ok {
+					summary.Items[idx] = item
+				} else {
+					byPack[key] = len(summary.Items)
+					summary.Items = append(summary.Items, item)
+				}
+			}
+			if !hasRun {
+				for _, ev := range recent {
+					if ev.kind != "os_drivers" {
+						continue
+					}
+					_, rawQ, _ := strings.Cut(ev.path, "?")
+					q, err := url.ParseQuery(rawQ)
+					if err != nil {
+						continue
+					}
+					for _, raw := range strings.Split(q.Get("packs"), ",") {
+						pack := strings.TrimSpace(raw)
+						if pack == "" {
+							continue
+						}
+						key := strings.ToLower(strings.ReplaceAll(pack, `\`, "/"))
+						if _, ok := byPack[key]; ok {
+							continue
+						}
+						link := lookupOSDriverPackLink(links, pack)
+						byPack[key] = len(summary.Items)
+						summary.Items = append(summary.Items, machineOSDriverRunView{
+							Pack:      pack,
+							PackID:    link.ID,
+							PackTitle: link.Title,
+							Status:    "matched",
+						})
+					}
+				}
+			}
+			if len(summary.Items) > 0 {
+				summary.Source = "winpe"
+				summary.ObservedAt = latestAt
+				summary.HasReport = rep != nil
+			}
+		}
+	}
+	if len(summary.Items) == 0 {
+		return nil
+	}
+	summary.Total = len(summary.Items)
+	for _, it := range summary.Items {
+		switch it.Status {
+		case "ok":
+			summary.OKCount++
+		case "error", "missing":
+			summary.ErrCount++
+		}
+	}
+	if len(summary.Items) > machineOSDriversPreviewLimit {
+		summary.Preview = summary.Items[:machineOSDriversPreviewLimit]
+		summary.RemainingCount = len(summary.Items) - machineOSDriversPreviewLimit
+	} else {
+		summary.Preview = summary.Items
+	}
+	return &summary
 }
 
 // cleanMachineText trims a field typed into the machine form and checks its
@@ -1121,29 +1418,91 @@ func parseMachineEdit(r *http.Request) (MachineEdit, bool) {
 	return edit, valid[0] && valid[1] && valid[2] && valid[3]
 }
 
+type machineEditJSONResponse struct {
+	OK                   bool   `json:"ok"`
+	Error                string `json:"error,omitempty"`
+	Name                 string `json:"name"`
+	OSHostname           string `json:"os_hostname"`
+	MAC                  string `json:"mac"`
+	Manufacturer         string `json:"manufacturer"`
+	ManufacturerOverride string `json:"manufacturer_override"`
+	Product              string `json:"product"`
+	ProductOverride      string `json:"product_override"`
+	Maker                string `json:"maker"`
+	Model                string `json:"model"`
+	Label                string `json:"label"`
+	Note                 string `json:"note"`
+}
+
+func writeMachineEditJSON(w http.ResponseWriter, status int, payload machineEditJSONResponse) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
 // machineEdit stores a machine's name, note and maker or model override.
 func (s *Server) machineEdit(w http.ResponseWriter, r *http.Request) {
+	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("X-Requested-With") == "fetch"
+	lang := normalizeLanguage(requestInfo(r).User.Language)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	book, ok := s.Store.(MachineBook)
 	if err != nil || id <= 0 || !ok {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusBadRequest, machineEditJSONResponse{Error: translate(lang, "Неверный идентификатор машины")})
+			return
+		}
 		http.Error(w, "Неверный идентификатор машины", http.StatusBadRequest)
 		return
 	}
 	machine, _, found := s.findMachineByID(r.Context(), id)
 	if !found {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusNotFound, machineEditJSONResponse{Error: translate(lang, "Машина не найдена")})
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
 	edit, valid := parseMachineEdit(r)
 	if !valid {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusBadRequest, machineEditJSONResponse{Error: translate(lang, "Слишком длинный текст или недопустимые символы")})
+			return
+		}
 		http.Error(w, "Слишком длинный текст или недопустимые символы", http.StatusBadRequest)
 		return
 	}
 	if err := book.EditMachine(r.Context(), id, edit); err != nil {
+		if wantJSON {
+			writeMachineEditJSON(w, http.StatusServiceUnavailable, machineEditJSONResponse{Error: translate(lang, "Не удалось сохранить машину")})
+			return
+		}
 		http.Error(w, "Не удалось сохранить машину", http.StatusServiceUnavailable)
 		return
 	}
 	_ = s.Store.Audit(r.Context(), requestInfo(r).User.ID, "machine.edit", "ok", machine.MAC)
+	if wantJSON {
+		updated := machine
+		updated.Name = edit.Name
+		updated.ManufacturerOverride = edit.Manufacturer
+		updated.ProductOverride = edit.Product
+		updated.Note = edit.Note
+		writeMachineEditJSON(w, http.StatusOK, machineEditJSONResponse{
+			OK:                   true,
+			Name:                 updated.Name,
+			OSHostname:           updated.OSHostname,
+			MAC:                  updated.MAC,
+			Manufacturer:         updated.Manufacturer,
+			ManufacturerOverride: updated.ManufacturerOverride,
+			Product:              updated.Product,
+			ProductOverride:      updated.ProductOverride,
+			Maker:                updated.Maker(),
+			Model:                updated.Model(),
+			Label:                translate(lang, machineLabel(&updated, updated.MAC)),
+			Note:                 updated.Note,
+		})
+		return
+	}
 	msg := fmt.Sprintf("Машина %s сохранена", machine.MAC)
 	if edit.Name != "" {
 		msg = fmt.Sprintf("Машина «%s» (%s) сохранена", edit.Name, machine.MAC)
@@ -1195,9 +1554,10 @@ type machineInstallReportPayload struct {
 	Serial           string                   `json:"serial"`
 	CreatedAtDisplay string                   `json:"created_at_display"`
 	DownloadURL      string                   `json:"download_url"`
-	HasSetupErr      bool                     `json:"has_setup_err"`
-	Hardware         *machineHardwareView     `json:"hardware,omitempty"`
-	Detail           boot.InstallReportDetail `json:"detail"`
+	HasSetupErr      bool                               `json:"has_setup_err"`
+	Hardware         *machineHardwareView               `json:"hardware,omitempty"`
+	OSDriverPacks    map[string]machineOSDriverPackLink `json:"os_driver_packs,omitempty"`
+	Detail           boot.InstallReportDetail           `json:"detail"`
 }
 
 // machineInstallReportByID returns a single saved OS installation report as
@@ -1235,6 +1595,12 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 	if rc, ok := r.Context().Value(ctxKey{}).(requestContext); ok {
 		lang = normalizeLanguage(rc.User.Language)
 	}
+	var osDriverPacks map[string]machineOSDriverPackLink
+	if ds := s.osDriverStore(); ds != nil {
+		if list, err := ds.ListOSDriverPacks(r.Context()); err == nil {
+			osDriverPacks = buildOSDriverPackLinkMap(list)
+		}
+	}
 	payload := machineInstallReportPayload{
 		ID:               rep.ID,
 		MAC:              rep.MAC,
@@ -1246,6 +1612,7 @@ func (s *Server) machineInstallReportByID(w http.ResponseWriter, r *http.Request
 		DownloadURL:      fmt.Sprintf("/events/machines/%d/install-report.json?id=%d", machineID, rep.ID),
 		HasSetupErr:      rep.Detail.HasSignificantSetupErr(),
 		Hardware:         buildHardwareView(rep.Detail.Hardware, lang, s.machineAttentionPolicy(r.Context()).EffectiveBatteryWearThresholdPct()),
+		OSDriverPacks:    osDriverPacks,
 		Detail:           rep.Detail,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1365,7 +1732,8 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	}
 	clearBoots := strings.TrimSpace(r.FormValue("clear_boots")) == "1"
 	clearReports := strings.TrimSpace(r.FormValue("clear_reports")) == "1"
-	if !clearBoots && !clearReports {
+	clearHardware := strings.TrimSpace(r.FormValue("clear_hardware")) == "1"
+	if !clearBoots && !clearReports && !clearHardware {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d empty selection", machine.ID))
 		http.Error(w, "Выберите хотя бы один раздел для очистки", http.StatusBadRequest)
 		return
@@ -1377,7 +1745,7 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
-	if s.Boot == nil {
+	if (clearBoots || clearReports) && s.Boot == nil {
 		_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d boot unavailable", machine.ID))
 		http.Error(w, "Служба Boot недоступна", http.StatusServiceUnavailable)
 		return
@@ -1419,8 +1787,11 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 			auditParts = append(auditParts, fmt.Sprintf("отчёты: удалено %d", reportsDeleted))
 		}
 	}
+	if clearHardware {
+		auditParts = append(auditParts, "история оборудования очищена")
+	}
 	if histStore, ok := s.Store.(MachineHistoryStore); ok {
-		if _, err := histStore.ClearMachineHistory(r.Context(), machine.ID, clearBoots, clearReports); err != nil {
+		if _, err := histStore.ClearMachineHistory(r.Context(), machine.ID, clearBoots, clearReports, clearHardware); err != nil {
 			_ = s.Store.Audit(r.Context(), info.User.ID, "machine.history.clear", "error", fmt.Sprintf("#%d %s store error", machine.ID, machine.MAC))
 			http.Error(w, "Не удалось обновить состояние истории машины", http.StatusInternalServerError)
 			return
@@ -1437,13 +1808,20 @@ func (s *Server) machineHistoryClear(w http.ResponseWriter, r *http.Request) {
 	msg := "История запусков и предыдущие отчёты очищены"
 	redirectURL := fmt.Sprintf("/events/machines/%d?message=", machine.ID)
 	switch {
-	case clearBoots && !clearReports:
+	case clearBoots && !clearReports && !clearHardware:
 		msg = "История запусков машины очищена"
-	case !clearBoots && clearReports:
+	case !clearBoots && clearReports && !clearHardware:
 		msg = "Предыдущие отчёты удалены, последний сохранён"
 		redirectURL += url.QueryEscape(msg) + "&tab=reports"
 		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
 		return
+	case !clearBoots && !clearReports && clearHardware:
+		msg = "История изменений оборудования очищена"
+		redirectURL += url.QueryEscape(msg) + "&tab=hardware"
+		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+		return
+	case clearHardware:
+		msg = "Выбранные разделы истории машины очищены"
 	}
 	http.Redirect(w, r, redirectURL+url.QueryEscape(msg), http.StatusSeeOther)
 }

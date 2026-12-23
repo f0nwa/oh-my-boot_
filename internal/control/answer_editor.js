@@ -426,13 +426,31 @@
       .then(function (data) { if (data && mine === seq) render(data); })
       .catch(function () {});
   }
-  function schedule() { clearTimeout(timer); timer = setTimeout(preview, 400); }
+  var updateSaveBtn = form.querySelector('button[name="save_mode"][value="update"]');
+  var initialEditorSnap = null;
+  function captureEditorSnap() {
+    var fd = new FormData(form);
+    var pairs = [];
+    fd.forEach(function (v, k) {
+      if (k === 'csrf' || k === 'do' || k === 'save_mode') return;
+      pairs.push(k + '=' + String(v));
+    });
+    return pairs.join('\n');
+  }
+  function syncEditorSave() {
+    if (!updateSaveBtn || initialEditorSnap === null) return;
+    updateSaveBtn.disabled = captureEditorSnap() === initialEditorSnap;
+  }
+  function schedule() { syncEditorSave(); clearTimeout(timer); timer = setTimeout(preview, 400); }
   form.addEventListener('input', schedule);
   form.addEventListener('change', function (e) { if (e.target.matches('[data-variant]')) syncVariants(); schedule(); });
+  document.addEventListener('omb:scripts-updated', syncEditorSave);
   form.querySelectorAll('[data-nojs]').forEach(function (el) { el.hidden = true; });
   form.querySelectorAll('[data-jsonly]').forEach(function (el) { el.hidden = false; });
   syncScriptsEmptyState();
   syncComponentsEmptyState();
   window.OMBAnswerEditor = { addRow: addRow, decodeScript: decodeScript };
   syncVariants();
+  initialEditorSnap = captureEditorSnap();
+  syncEditorSave();
 })();

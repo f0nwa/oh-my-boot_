@@ -48,7 +48,7 @@ func normalizeInstallationAfterInstall(item Installation, profile BootProfile, c
 	if err != nil {
 		cli = AfterInstallInherit
 	}
-	if profile.Kind == BootProfileWinPEISO || isCustomWinPEKind(profile.Kind) || profile.Kind == BootProfileMemtestISO {
+	if profile.Kind == BootProfileWinPEISO || isCustomWinPEKind(profile.Kind) || profile.Kind == BootProfileMemtestISO || (profile.Kind == BootProfileLinuxISO && IsLinuxLiveFamily(profile.LinuxFamily)) {
 		item.AfterInstallServer = AfterInstallInherit
 		item.AfterInstallClient = AfterInstallInherit
 		return item
@@ -63,8 +63,10 @@ func normalizeInstallationAfterInstall(item Installation, profile BootProfile, c
 
 func buildAfterInstallPolicy(cfg network.Config, installations []Installation, profiles []BootProfile) boot.AfterInstallPolicy {
 	profileKind := make(map[int64]string, len(profiles))
+	profileLinuxFamily := make(map[int64]string, len(profiles))
 	for _, p := range profiles {
 		profileKind[p.ID] = p.Kind
+		profileLinuxFamily[p.ID] = p.LinuxFamily
 	}
 	pol := boot.AfterInstallPolicy{
 		ServerMode:             cfg.EffectiveAfterInstallServerMode(),
@@ -87,7 +89,7 @@ func buildAfterInstallPolicy(cfg network.Config, installations []Installation, p
 			pol.Installations[inst.ID] = boot.AfterInstallInstallationPolicy{
 				ID:        inst.ID,
 				Title:     inst.Title,
-				IsService: profileKind[inst.BootProfileID] == BootProfileWinPEISO || isCustomWinPEKind(profileKind[inst.BootProfileID]) || profileKind[inst.BootProfileID] == BootProfileMemtestISO,
+				IsService: profileKind[inst.BootProfileID] == BootProfileWinPEISO || isCustomWinPEKind(profileKind[inst.BootProfileID]) || profileKind[inst.BootProfileID] == BootProfileMemtestISO || (profileKind[inst.BootProfileID] == BootProfileLinuxISO && IsLinuxLiveFamily(profileLinuxFamily[inst.BootProfileID])),
 				Server:    srv,
 				Client:    cli,
 			}

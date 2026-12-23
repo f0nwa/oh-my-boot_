@@ -170,6 +170,9 @@ func ComputeHardwareDiff(prev, cur *boot.InstallReportHardware, lang string) []M
 	if canonicalGPUsKey(prev.GPUs) != canonicalGPUsKey(cur.GPUs) {
 		diff = append(diff, MachineHardwareDiffItem{Field: "gpus", Before: pGPU, After: cGPU})
 	}
+	if item, ok := batterySerialDiffItem(prev.Battery, cur.Battery); ok {
+		diff = append(diff, item)
+	}
 	return diff
 }
 
@@ -183,6 +186,16 @@ func hardwareDiffFieldLabel(field, lang string) string {
 		return translate(lang, "Накопители")
 	case "gpus":
 		return translate(lang, "Видеокарта")
+	case "bios":
+		return "BIOS"
+	case "motherboard":
+		return translate(lang, "Материнская плата")
+	case "nics":
+		return translate(lang, "Сетевые адаптеры")
+	case "security":
+		return translate(lang, "Безопасность")
+	case "battery":
+		return translate(lang, "Аккумулятор")
 	default:
 		return field
 	}

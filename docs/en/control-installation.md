@@ -14,10 +14,12 @@ Current OMB control panel operations guide. The initial setup commands below are
 | Administrative command | `/usr/local/bin/omb-controlctl` |
 | Database | `omb_control` |
 | Startup configuration | `/etc/omb/control.env` |
+| Secrets encryption key | `/etc/omb/secrets.key` |
 | Certificate and key | `/var/lib/omb/control/control.crt`, `control.key` |
 | Boot API | `/run/omb-boot/control.sock` |
 | Agent API | `/run/omb/agent.sock` |
 | Images API | `/run/omb-images/images.sock` |
+| Update API | `/run/omb-update/update.sock` |
 | Published menu snapshot | `/var/lib/omb/boot/menu.ipxe` |
 
 Boot serves `http://10.30.0.10:8080/boot/menu.ipxe` to clients. Agent manages the boot network and mounts; Images manages the ISO catalog. Stopping Control does not stop these services or replace the published menu.
@@ -131,13 +133,15 @@ A reset ends that user's previous sessions. Roles are `admin`, `operator` and `o
 
 ## Boot entries and menu
 
-Upload source ISO images, answer files and drivers in Library. Select Create boot entry on an image, or open New boot entry under Boot entries. Ubuntu ISOs are checked first; then choose a title, folder and applicable options. The image and selected drivers are prepared automatically. The application creates one internal source record per image and reuses it; there is no separate Create profile step. Strelec starts its native recovery environment and applications from the ISO; Windows Setup options are hidden for this source.
+Upload source ISO images, answer files and drivers in Library. Select Create boot entry on an image, or open New boot entry (`/installations/new`) under Boot entries. In addition to Windows, Ubuntu Desktop, and Strelec, OMB supports four **`linux_iso`** families (Debian 12/13, service Live Linux, RHEL-family, and RED OS / Astra Linux / ALT Linux — see [linux-pxe.md](linux-pxe.md)), **Custom WinPE** (booting an unmodified `boot.wim` as-is), and **Memtest86+** (UEFI + Legacy BIOS).
+
+The create (`/installations/new`) and edit (`/installations/{id}/edit`, heading `Edit boot entry · <name>`) form has three source tabs — **ISO image** (with built-in search and `All / Windows / Linux / Service` filters), **Windows build (WIM)**, and **Custom WinPE** — plus an **Advanced** card where answer scripts, drivers, software bundles, and `cmdline` options are selected via modal dialogs. A sticky right-hand panel holds **Title** and **Folder** (without a PXE screen preview). The image and selected drivers are prepared automatically; the application creates one internal source record per image and reuses it. Strelec starts its native recovery environment and applications from the ISO; Windows Setup options are hidden for this source.
 
 A preparation failure retains the saved entry: its row shows the cause and Retry preparation. Edit changes its title, folder, answer file and drivers while keeping the entry ID. To use a different ISO, create a new entry or duplicate an existing one. Component changes appear in the draft even when the title stays the same. Published versions retain their own component references, so restoring a version uses its previous components as long as the files are still available.
 
 To create an entry from an existing one, choose **Duplicate** from its row menu or editor. Review the prefilled settings and change the ISO if needed. **Create and prepare** saves the copy to the library. **Create, prepare and add to menu** also adds it to the draft.
 
-If the entry is missing from the menu draft, add it after preparation. Review titles and folders on the Menu page. An item normally inherits the entry name; you can give it a separate name or restore inheritance. Clients do not see the draft before publication. Control validates dependencies, creates a version and sends the matching snapshot to Boot. Saving a draft alone does not change the client menu.
+If the entry is missing from the menu draft, add it after preparation. Review titles and folders on the Menu page (a boot entry uses one unified title across the library and the menu). Clients do not see the draft before publication. Control validates dependencies, creates a version and sends the matching snapshot to Boot. Saving a draft alone does not change the client menu.
 
 After starting a publication or rollback, check the result in **Operations**. If the draft bar says WinPE is still being prepared, wait for the build to finish and publish again.
 
@@ -149,25 +153,21 @@ If Images reports a storage outage, entries using it show a warning and also app
 
 Administrators can delete entries that are absent from both the published menu and its draft. For a published entry, first select **Remove from menu** and publish the changes. For an entry only in the draft, cancel its addition first. The source ISO, prepared files, drivers and answer files remain in the library. Menu history is preserved, but versions containing the deleted entry can no longer be restored. **Remove from menu** alone still allows the entry to be returned to the menu.
 
-Under **Library → ISO images**, the table can be searched by title, file, type, storage or author and filtered (**All**, **In boot entries**, **Unused**, **Need attention**). The **Size** column shows the prepared files size on the server below the ISO size, and **Boot entries & status** links to dependent entries. **Delete ISO** in the `☰` row menu removes both the catalog record and the source file from local, mounted, SMB, or NFS storage. Delete dependent boot entries, XML files and driver configurations first; an image in use or in the published menu cannot be deleted. **Delete prepared files** in the `☰` row menu (available to administrators for unused Windows profiles) still preserves the source ISO. When adding or reconnecting SMB or NFS storage, OMB checks directory reading and performs a temporary file write probe: the account or directory needs read and write permissions to enable write mode.
+Under **Library → ISO images**, the table can be searched by title, file, type, storage or author and filtered (**All**, **In boot entries**, **Unused**, **Need attention**). The **Size** column shows the prepared files size on the server below the ISO size, and **Boot entries & status** links to dependent entries. The **Image properties** dialog (for ISO, `boot.wim`, and `install.wim`) includes a **Boot entries** field linking to all dependent entries, and **Save** activates only after the title changes. **Delete ISO** in the `☰` row menu removes both the catalog record and the source file from local, mounted, SMB, or NFS storage. Delete dependent boot entries, XML files and driver configurations first; an image in use or in the published menu cannot be deleted. **Delete prepared files** in the `☰` row menu (available to administrators for unused Windows profiles) still preserves the source ISO. When adding or reconnecting SMB or NFS storage, OMB checks directory reading and performs a temporary file write probe: the account or directory needs read and write permissions to enable write mode.
 
 ### After installation
 
 Under **System → Network → After installation**, an administrator can set the **local boot window** to 5–1440 minutes. The default is 60 minutes. The window starts when an installation is selected in the PXE menu. Selecting the installation again restarts the window.
 
-After the window expires, the next network boot shows the PXE menu. OMB clears the automatic mark and records a `local_boot` event with mode `expired` in the machine log. A mark set manually on the machine page has no time limit and survives another installation selection. Select **Restore menu** to clear it.
+After the window expires, the next network boot shows the PXE menu. OMB clears the automatic mark and records a `local_boot` event with mode `expired` in the machine log. A mark set manually on the machine page via the header sandwich menu **`☰ → Manage`** has no time limit and survives another installation selection; the top amber banner appears only while the mark is active. Clear it with **Restore menu** in the banner or via `☰ → Manage`.
 
-**Send automatic report on first OS boot** is enabled by default under **System → Network → After installation**. It applies to new Windows installations with an XML answer file and Ubuntu installations with Autoinstall. Open **Activity** and look for **✓ OS booted** in the machine's row. The machine page shows **OS installed**.
+**Send automatic report on first OS boot** is enabled by default under **System → Network → After installation**. It applies to new Windows installations with an XML answer file, Ubuntu installations with Autoinstall, as well as Debian, RHEL-family, RED OS, and Astra Linux (`OMBReport`). Open **Activity** (`/`) — the 7th step of the activity chain is named **Execution** — and look for **✓ OS booted** in the machine's row. The machine page shows **OS installed**.
 
 File copying and rebooting are earlier stages. If the confirmation is missing, check that the boot entry uses an answer file, the setting is enabled, and the installed system can reach the OMB HTTP address. OMB accepts the report for four hours after serving the answer file.
 
 ### Updating an existing server
 
-Moving to multiple Ubuntu ISOs requires a coordinated Control, Agent and Boot update. Back up the database, binaries, configuration, draft and active script first. Verify that the configured ISO matches the previous boot files with `scripts/preflight-legacy-ubuntu.sh` and `omb-ubuntu-source-check`; do not migrate without a verified match. With Control stopped, apply `2026-11-04-multi-ubuntu.sql` (folded into `deploy/sql/control.sql`) using the verified storage ID, relative path and SHA-256 in the session settings `omb.ubuntu_storage_id`, `omb.ubuntu_path`, and `omb.ubuntu_sha256`. Prepare that source with the new Agent and pin the legacy URLs to it before starting the new Boot. Verify the old and new URLs, active menu checksum and network settings, then start Control. If a step fails, keep Control stopped and restore the previous schema and files from backup.
-
-Before starting the new Control, back up `omb_control`, stop `omb-control`, and apply `2026-11-03-download-components.sql` and `2026-11-03-strelec-pxe.sql` (folded into `deploy/sql/control.sql`) as the database owner. Update Control, Agent and `omb-winiso-prepare` together, then start the services. The first migration captures components for existing draft items and menu versions, preserving IDs, order and published scripts; the second adds the recovery ISO mode. Re-running them does not rewrite captured components. `deploy/sql/control.sql` defines the clean-install schema.
-
-When updating a server that already has boot entries and Strelec support, also apply `2026-11-03-download-deletion.sql` (folded into `deploy/sql/control.sql`) as the database owner before starting the new Control, after backing up the database and stopping Control. The migration preserves entries, drafts and history, allowing deletion of entries referenced only by old menu versions. Control protects the active menu. Re-running the migration is safe. This change only requires updating Control; Agent and Boot do not need an update.
+Standard upgrades on a running server use the `.deb` package (via `omb update` or **System → Update** in the web panel): all cumulative PostgreSQL migrations run automatically through `schema_migrations` without manual SQL scripts. For full upgrade, backup, and rollback procedures, see the [offline release guide](offline-release.md).
 
 ## WinPE driver catalog
 
@@ -180,6 +180,8 @@ Library → Drivers accepts directories containing INF files and their supportin
 Answer files are under Library → Installation scripts. You can reuse Windows XML with compatible images. OMB checks the selected script against the image's `install.wim` metadata. Publish a choice only after its files have been prepared and checked. Dependencies prevent deletion of images or files that are still used.
 
 Administrators and operators can export driver packages. If the server is already building two archives, wait for an export to finish and try again.
+
+In addition to WinPE drivers, the **OS drivers (by model)** tab (`/drivers?tab=os`, pack page `/drivers/os/{id}`) manages target Windows OS drivers matched automatically by SMBIOS. All driver packs support `.inf` indexing and **Compare and search drivers** — searching by `DriverVer`, `SHA-256`, and `Hardware ID`, plus side-by-side folder comparison with deduplication of older or duplicate versions. See the [storage guide](images-installation.md#target-windows-os-drivers-smb-sftp-and-local-copy).
 
 ## Ubuntu Autoinstall
 
@@ -205,8 +207,9 @@ Select a checked script in an Ubuntu boot entry and publish the draft. Republish
 
 | What to change | What to do |
 | --- | --- |
-| One machine | Open **Machines → Machine list**, select the machine, and change **Network driver**. Save a new machine to the list first. |
-| A group of machines | Open **Machines → MAC prefix rules** and add a rule. Enter one or more prefixes, one per line or separated by commas. Use the first 3–5 bytes of each address, such as `bc:24:11` and `bc:24:11:52`. |
+| One machine | Open **Machines → Machine list**, select the machine, and click the network driver status row (`✎`) to open the driver selector. Save a new machine to the list first. |
+| A group of machines | Open **Machines → MAC prefix rules** and add a rule. Enter one or more prefixes, one per line or separated by commas. Use the first 3–6 bytes of each address, such as `bc:24:11`, `bc:24:11:52`, or a full MAC `bc:24:11:52:01:02`. |
+| Shared adapter | When a single USB-Ethernet dongle or dock is reused across multiple laptops, enable **Shared adapter (USB-Ethernet / dock)** under **Machines → MAC prefix rules** (full 6-byte MAC) or directly on the machine page via **`☰ → Manage → Mark as shared adapter…`**. Machines using that adapter are distinguished by SMBIOS UUID / serial number instead of merging into one record. |
 | The default | Open **System → Network → Bootloader & WinPE**, change **Default UEFI driver**, and apply the network settings. |
 
 Administrators and operators can change machine settings and rules. Observers can see the driver and its source. Ordinary machine edits and CSV imports preserve the driver.
@@ -240,7 +243,7 @@ OMB allows uploading and downloading ISO images directly to and from local stora
 ### Protocols and Architecture
 
 - **SMB:** network shares `[iso]`, `[os-drivers]`, and `[software]` in Samba (`smbd`), managed by `omb-agent`. The WinPE boot share `[ombwinpe]` remains strictly isolated (read-only and restricted to the PXE boot network via `hosts allow`). Access uses system accounts `omb-fs-<id>`, mapped to web dashboard logins via `/etc/omb/samba-usermap.conf`.
-- **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The sandbox is strictly confined to `/var/lib/omb/images/iso`. Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
+- **SFTP:** an isolated SFTPv3 server built into `omb-control` based on SSH. By default, it listens on TCP port `2022` (configurable between `1024..65535`). The virtual root is strictly confined to two directories: `/iso` (`/var/lib/omb/images/iso`) and `/os-drivers` (`/var/lib/omb/os-drivers`). Directory traversal via `../` or symlinks is blocked (`SSH_FX_PERMISSION_DENIED`). OS metadata files (`.DS_Store`, `._*`, `Thumbs.db`, `.Spotlight-*`) are rejected on creation. ISO files referenced by active boots or under maintenance are protected against overwrite, rename, and deletion. After an ISO upload finishes, the server automatically triggers an `omb-images` catalog scan and records an `iso.upload` audit event.
 
 ### Access Permissions and Passwords
 
@@ -252,7 +255,7 @@ OMB allows uploading and downloading ISO images directly to and from local stora
 ### Management in the Web Dashboard
 
 1. Enable/disable SMB and SFTP, configure SFTP port, and view server connection endpoints under **System → Storages** (via the header button or row menu for `Local`).
-2. Grant user permissions and set initial passwords under **System → Users** (via the "SMB / SFTP" column or row menu **☰ → SMB / SFTP access…**).
+2. Grant user permissions and set initial passwords under **System → Users** (`/users`, via the "SMB / SFTP" column or row menu **☰ → SMB / SFTP access…**). The users table supports sorting across all 7 columns, and password/lockout rules are configured in the updated **Security policy** dialog.
 3. Change file access password under **Account** (`/account`).
 
 ## Server time and corporate NTP
@@ -303,10 +306,10 @@ Package rollback and backup restoration are described in the [offline release gu
 
 Detailed step-by-step guides for every section are built into the web panel (**Wiki**, `/wiki`) and stored in `internal/control/wiki/en/`:
 
-- **Post-scripts (`/scripts`) and Software repository (`/software`):** shared reusable script library with controlled updates across linked answer files, plus centralized post-install software/file deployment (`copy`/`install`/`copy_and_install`, `system` and `user` contexts via Active Setup / XDG autostart, `[software]` share). See [18-post-scripts-and-software.md](../../internal/control/wiki/en/18-post-scripts-and-software.md).
-- **Hardware inventory, `machine_key`, and “Needs attention”:** machines are identified by `SMBIOS UUID → serial → MAC` (`+N MAC`, shared MAC, `/events/machines/{id}`); extended `OMBReport` collects CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, motherboard, OS, Secure Boot/TPM, battery, and NICs; `/machines` shows the **Processor** column and attention status dots; monitoring rules and battery wear threshold (`10–95%`, default `80%`) live under `/network#tab-after`. See [07-monitoring-and-events.md](../../internal/control/wiki/en/07-monitoring-and-events.md).
-- **Secure Boot certificates (`/certificates`):** generating/importing a custom OMB Secure Boot certificate, multi-signing `shimx64.efi`/`ipxe.efi`/`snponly.efi` alongside Microsoft CA 2011/2023, and downloading `omb-secureboot-kit.zip`. See [docs/en/secure-boot.md](secure-boot.md).
-- **Operations Center, `/menu` batch removal, and boot entry revision history:** unified **Operations** header popover, “Select” mode for batch draft removal, clearing menu version history to `v1`, and per-entry revision history under `/installations`. See [06-menu-and-drafts.md](../../internal/control/wiki/en/06-menu-and-drafts.md).
+- **Post-scripts (`/scripts`), Software repository, and Software bundles (`/software`):** shared reusable script library with controlled updates across linked answer files, plus centralized post-install software/file deployment (`copy`/`install`/`copy_and_install`, `system` and `user` contexts via Active Setup / XDG autostart, `[software]` share). The **Software bundles** tab (`software_bundles`) groups packages into reusable bundles; on the boot-entry form, the two-column `#dlg-software` picker combines individual packages and bundles into a single deduplicated queue. See [18-post-scripts-and-software.md](../../internal/control/wiki/en/18-post-scripts-and-software.md).
+- **Hardware inventory, machine card, and Hardware changes:** machines are identified by `SMBIOS UUID → serial → MAC` (`+N MAC`, shared MAC, `/events/machines/{id}`); extended `OMBReport` collects CPU, RAM/DDR, S.M.A.R.T., GPU, BIOS, motherboard, OS, Secure Boot/TPM, battery, and NICs; `/machines` shows the **Processor** column and attention status dots; monitoring rules and battery wear threshold (`10–95%`, default `80%`) live under `/network#tab-after`. The machine card adds a 3rd tab **Hardware changes** (9 categories including battery `S/N` changes), an applied OS driver packages row and dialog, direct inline field editing (**Custom name** inside `<h1>`, **Manufacturer**, **Model** with `↺ from BIOS`, **Note**), and a header sandwich menu **`☰`** (local-boot toggle, shared-adapter toggle, manual report delivery, and **Clear history…** with `clear_hardware`). See [07-monitoring-and-events.md](../../internal/control/wiki/en/07-monitoring-and-events.md).
+- **Secure Boot certificates (`/certificates`):** generating/importing a custom OMB Secure Boot certificate, multi-signing `shimx64.efi`/`ipxe.efi`/`snponly.efi` (as well as `bootx64.efi` for `linux_iso` and `memtest64.efi` for `Memtest86+`) alongside Microsoft CA 2011/2023, and downloading `omb-secureboot-kit.zip`. See [docs/en/secure-boot.md](secure-boot.md).
+- **Operations Center, `/menu` batch removal, and unified revision history:** unified **Operations** header popover, “Select” mode for batch draft removal, and clearing menu version history to `v1`. Built-in revision history covers scripts (`script_revisions`), network settings (`network_config_revisions`), and boot entries (`installation_revisions` with rollback), plus a unified **History** button across 11 sections. See [06-menu-and-drafts.md](../../internal/control/wiki/en/06-menu-and-drafts.md).
 - **Administrator confirmation for sensitive actions:** high-impact operations (`/certificates`, clearing menu/log history, integrations, storage deletion, maintenance mode, data relocation) require password or OIDC confirmation. See [15-users-auth-2fa.md](../../internal/control/wiki/en/15-users-auth-2fa.md).
 
 ## Local disk fallback on UEFI
@@ -317,12 +320,14 @@ On UEFI, selecting `Boot local disk`, hitting the menu timeout, or triggering th
 
 If `UEFI PXEv6` and `HTTP Boot` follow `UEFI PXEv4` in the firmware boot order (as Proxmox OVMF generates by default for `net0`), the firmware cycles through them before booting the local disk. To eliminate the delay, disable `IPv6 PXE` and `HTTP Boot` in BIOS/UEFI (or remove them from the VM's `BootOrder`), or enable “Set disk first in UEFI boot order” under `System → Network → After installation`.
 
-## External authentication: Active Directory / LDAP and Keycloak (OIDC)
+## Integrations: AD/LDAP, Keycloak, mail, and device API (`/integrations`)
 
-The control dashboard supports two independent external authentication providers configured by an administrator under `System → Integrations`:
+Under **System → Integrations** (`/integrations`), an administrator configures four independent connectors:
 
 1. **Active Directory / LDAP** — direct connection over LDAPS (636) or StartTLS (389) with strict CA verification, a read-only service account, immutable `objectGUID` binding, and three AD role groups (`admin > operator > observer`, with optional nested groups via `LDAP_MATCHING_RULE_IN_CHAIN`).
 2. **Keycloak (OIDC)** — integration with an existing external Keycloak server (Authorization Code Flow + PKCE S256), client roles `admin`, `operator`, `observer`, a service client with `view-users` to query live status and effective roles via the Admin REST API, RP-Initiated Logout, and Back-Channel Logout (`/auth/oidc/backchannel-logout`).
+3. **Mail connector (EWS / SMTP)** — sends machine reports and alerts in `ews` (Exchange Web Services with NTLMv2 or Basic auth), `smtp` (STARTTLS / SMTPS / plain), or `ews_smtp` (EWS with SMTP fallback) mode. Supports 3 automatic triggers (successful OS installation, “Needs attention” alert, hardware change), manual sending from the machine card, and a 30-day delivery log.
+4. **Outbound Device API connector (`omb.device.v1`)** — pushes machine cards and hardware inventory to external CMDB/ITSM systems over HTTPS. Supports `Bearer`, `X-API-Key`, or `none` authentication, `X-Signature-256` (HMAC-SHA256) payload signing, a persistent `device_api_outbox` queue with exponential backoff, scheduled sync with `scheduled_only_changed`, and manual sync from the machine card. See [device-api.md](device-api.md) for the full schema and contract.
 
 Integration secrets are encrypted with AES-256-GCM before storage in PostgreSQL using `/etc/omb/secrets.key` (32 bytes / 64 hex chars, mode `0600`, owned by `omb-control:omb-control`). Create the key before configuring integrations:
 

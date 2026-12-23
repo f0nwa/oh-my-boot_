@@ -173,14 +173,17 @@
       btn.classList.toggle('is-on', validMax && Number(btn.getAttribute('data-policy-preset')) === maxVal);
     });
     policyDialog.querySelectorAll('input[name="totp_policy"]').forEach(function (radio) {
-      var card = radio.closest ? radio.closest('.radio-card') : null;
+      var card = radio.closest ? radio.closest('.radio-card, .policy-radio-row') : null;
       if (card) card.classList.toggle('is-selected', radio.checked);
     });
     if (policyWarnInput) {
       policyWarnInput.readOnly = disabled;
       policyWarnInput.disabled = false;
     }
-    if (policyWarnWrap && policyWarnWrap.style) policyWarnWrap.style.opacity = disabled ? '0.45' : '1';
+    if (policyWarnWrap) {
+      if (policyWarnWrap.classList) policyWarnWrap.classList.toggle('is-dim', disabled);
+      if (policyWarnWrap.style) policyWarnWrap.style.opacity = disabled ? '0.45' : '1';
+    }
     if (policySubmitBtn) {
       var validWarn = disabled || (!isNaN(warnVal) && warnVal >= 0 && warnVal <= 90);
       var dirty = validMax && validWarn && (maxVal !== policyInitial.max || (!disabled && warnVal !== policyInitial.warn) || totpVal !== policyInitial.totp);
@@ -244,8 +247,25 @@
     expiryForm.addEventListener('change', syncExpiryDialog);
   }
 
+  function syncSortLinks(rawQuery) {
+    var q = (rawQuery || '').trim();
+    document.querySelectorAll('.user-table thead th a[href]').forEach(function (a) {
+      try {
+        var u = new URL(a.getAttribute('href'), window.location.origin);
+        if (q) {
+          u.searchParams.set('q', q);
+        } else {
+          u.searchParams.delete('q');
+        }
+        a.setAttribute('href', u.pathname + u.search);
+      } catch (_) {}
+    });
+  }
+
   function filterUsers() {
-    var query = (searchInput ? searchInput.value : '').toLowerCase().trim();
+    var rawQuery = searchInput ? searchInput.value : '';
+    var query = rawQuery.toLowerCase().trim();
+    syncSortLinks(rawQuery);
     var visible = 0;
     var active = 0;
 

@@ -1,15 +1,27 @@
 (function () {
   var lastTrigger = null;
 
+  function syncImageDialogSave(dialog) {
+    if (!dialog) return;
+    var name = dialog.querySelector('input[name="name"]');
+    var saveBtn = dialog.querySelector('form .btn-primary');
+    if (!name || !saveBtn) return;
+    var current = name.value.trim();
+    var initial = (name.defaultValue || '').trim();
+    saveBtn.disabled = current === '' || current === initial;
+  }
+
   document.addEventListener('click', function (event) {
     var trigger = event.target.closest && event.target.closest('[data-image-dialog]');
     if (trigger) {
       var dialog = document.getElementById(trigger.dataset.imageDialog);
       if (!dialog) return;
       lastTrigger = trigger;
+      var name = dialog.querySelector('input[name="name"]');
+      if (name) name.value = name.defaultValue || '';
+      syncImageDialogSave(dialog);
       if (typeof dialog.showModal === 'function') dialog.showModal();
       else dialog.setAttribute('open', '');
-      var name = dialog.querySelector('input[name="name"]');
       if (name) name.focus();
       return;
     }
@@ -28,6 +40,13 @@
       }
       lastTrigger = null;
     }
+  });
+
+  document.addEventListener('input', function (event) {
+    var inputEl = event.target;
+    if (!inputEl || inputEl.name !== 'name') return;
+    var dialog = inputEl.closest && inputEl.closest('dialog.image-dialog');
+    if (dialog) syncImageDialogSave(dialog);
   });
 
   var form = document.querySelector('form[data-image-search]');

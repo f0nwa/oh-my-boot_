@@ -23,6 +23,7 @@ type Publisher struct {
 	afterInstall        *AfterInstallManager
 	osDrivers           *OSDriversManager
 	software            *SoftwareManager
+	linuxConfig         *LinuxConfigManager
 	localBootStore      LocalBootStore
 	installReportTokens InstallReportTokenStore
 }
@@ -65,6 +66,26 @@ func (p *Publisher) Software() *SoftwareManager {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.software
+}
+
+// SetLinuxConfig attaches the published Linux installation config manager.
+func (p *Publisher) SetLinuxConfig(m *LinuxConfigManager) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.linuxConfig = m
+	p.mu.Unlock()
+}
+
+// LinuxConfig returns the attached Linux installation config manager, if any.
+func (p *Publisher) LinuxConfig() *LinuxConfigManager {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.linuxConfig
 }
 
 // SetInstallReportTokenStore attaches the store for single-use install report tokens.

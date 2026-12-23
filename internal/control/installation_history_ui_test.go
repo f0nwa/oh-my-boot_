@@ -170,10 +170,10 @@ func TestInstallationHistoryUICardAndTable(t *testing.T) {
 		t.Fatalf("GET /installations/8/edit = %d: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	afterIdx := strings.Index(body, `id="after-install-step"`)
+	afterIdx := strings.Index(body, `id="extra-options-card"`)
 	histIdx := strings.Index(body, `id="installation-history"`)
 	if afterIdx < 0 || histIdx < 0 || histIdx < afterIdx {
-		t.Fatalf("history block not placed after after-install-step (after=%d hist=%d)", afterIdx, histIdx)
+		t.Fatalf("history block not placed after extra-options-card (after=%d hist=%d)", afterIdx, histIdx)
 	}
 	for _, want := range []string{
 		`id="installation-revision-3"`,

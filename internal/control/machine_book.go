@@ -159,9 +159,9 @@ type MachineEdit struct {
 }
 
 // MachineHistoryStore optionally records per-machine history clear boundaries
-// and clears stale hardware diff fields when older installation reports are pruned.
+// and clears stale hardware diff fields or hardware change history when requested.
 type MachineHistoryStore interface {
-	ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports bool) (time.Time, error)
+	ClearMachineHistory(ctx context.Context, id int64, clearBoots, clearReports, clearHardware bool) (time.Time, error)
 }
 
 // MachineBook stores the book of machines. It is optional: a store without it

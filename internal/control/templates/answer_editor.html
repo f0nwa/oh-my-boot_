@@ -9,7 +9,7 @@
 
 {{define "answer_editor"}}{{template "top" .}}{{$v := .Editor}}
 <p class="crumbs"><a href="/answers">← {{t "Скрипты установки"}}</a></p>
-<div class="page-head"><div><h1>{{if $v.SourceID}}{{t "Правка файла ответов"}}{{else}}{{t "Редактор файла ответов"}}{{end}}</h1><p class="lead">{{t "Собирает autounattend.xml. В меню ничего не попадает само: сохранённый файл выбирают в новой загрузке."}}</p></div>{{if $v.SourceID}}<div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="windows" data-sh-id="{{$v.SourceID}}">{{t "История версий"}}</button></div>{{end}}</div>
+<div class="page-head"><div><h1>{{if $v.SourceID}}{{t "Правка файла ответов"}}{{else}}{{t "Редактор файла ответов"}}{{end}}</h1></div>{{if $v.SourceID}}<div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="windows" data-sh-id="{{$v.SourceID}}">{{t "История версий"}}</button></div>{{end}}</div>
 {{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
 {{if $v.Error}}<div class="notice error" role="alert" id="ed-error">{{$v.Error}}</div>{{else}}<div class="notice error" role="alert" id="ed-error" hidden></div>{{end}}
 {{with $v.Report}}<div class="ed-banner"><span class="dot {{if .Exact}}{{if .Modified}}dot-accent{{else}}dot-ok{{end}}{{else}}dot-accent{{end}}"></span><div>
@@ -200,12 +200,12 @@
 </div>
 <div class="ed-warn" id="ed-wipes"{{if not $v.WipesDisk}} hidden{{end}}><b>{{t "Стирает диск."}}</b> {{t "Пункт меню с этим файлом получит метку «WIPES DISK»."}}</div>
 <div class="summary ed-save">{{if $v.CanSave}}<h2>{{t "Сохранить скрипт"}}</h2>
-{{if $v.SourceID}}<div class="ed-save-meta"><span class="chip">№ {{$v.SourceID}}</span>{{if $v.SourceSHA}}<span class="mono">{{shortSHA $v.SourceSHA}}</span>{{end}}{{if $v.MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{$v.MenuCount}}</span>{{end}}</div>{{end}}
+{{if $v.SourceID}}<div class="ed-save-meta"><span class="chip">№ {{$v.SourceID}}</span>{{if $v.SourceSHA}}{{template "sha_chip" $v.SourceSHA}}{{end}}{{if $v.MenuCount}}<span aria-hidden="true">·</span><span>{{t "В меню"}}: {{$v.MenuCount}}</span>{{end}}</div>{{end}}
 <label for="ed-title">{{t "Название скрипта"}}</label><input id="ed-title" name="title" value="{{$v.Title}}" maxlength="80" placeholder="Windows 11 Lab">
 <label for="ed-description">{{t "Описание (необязательно)"}}</label><textarea id="ed-description" name="description" rows="2" maxlength="400" placeholder="{{t "Для каких машин и сценариев, какие параметры заданы"}}">{{$v.Description}}</textarea>
 {{if and $v.SourceID $v.MenuCount}}<p class="ed-draft-note">{{t "Скрипт используется в опубликованном меню. После сохранения текущее меню продолжит работать с прежней версией до публикации черновика."}}</p>{{end}}
 {{if $v.SourceID}}
-<button class="btn btn-primary btn-wide ed-savebtn" formaction="/answers/editor/save" name="save_mode" value="update" formnovalidate>{{t "Сохранить"}}</button>
+<button class="btn btn-primary btn-wide ed-savebtn" formaction="/answers/editor/save" name="save_mode" value="update" formnovalidate disabled>{{t "Сохранить"}}</button>
 <button class="btn btn-wide ed-savebtn" formaction="/answers/editor/save" name="save_mode" value="new" formnovalidate>{{t "Сохранить как новый"}}</button>
 {{else}}
 <button class="btn btn-primary btn-wide ed-savebtn" formaction="/answers/editor/save" formnovalidate>{{t "Сохранить скрипт"}}</button>

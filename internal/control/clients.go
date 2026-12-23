@@ -759,6 +759,63 @@ func (c *BootClient) StageMemtestAsset(ctx context.Context, sourceID int64, dige
 	return info, err
 }
 
+// StageLinuxShim uploads a signed UEFI bootx64.efi for a Linux source to omb-boot.
+func (c *BootClient) StageLinuxShim(ctx context.Context, sourceID int64, isoSha string, shim []byte) (boot.LinuxShimInfo, error) {
+	var info boot.LinuxShimInfo
+	path := "/linux/shim/" + strconv.FormatInt(sourceID, 10) + "/" + url.PathEscape(isoSha)
+	err := localCall(ctx, c.http, http.MethodPut, path, shim, &info)
+	return info, err
+}
+
+// SyncLinuxInstallations pushes the published linux_iso configurations (Preseed + repo settings) to omb-boot.
+func (c *BootClient) SyncLinuxInstallations(ctx context.Context, configs map[int64]boot.LinuxInstallationConfig) error {
+	if configs == nil {
+		configs = map[int64]boot.LinuxInstallationConfig{}
+	}
+	payload, err := json.Marshal(configs)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPut, "/linux/installations", payload, nil)
+}
+
+// PrepareLinuxISO asks omb-agent to extract kernel/initrd/shim or mount a Linux repo ISO.
+func (c *AgentClient) PrepareLinuxISO(ctx context.Context, req agent.LinuxISOPrepareRequest) error {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPost, "/linux-iso/prepare", payload, nil)
+}
+
+// UnmountLinuxISO asks omb-agent to unmount and clean up extracted assets for a Linux source.
+func (c *AgentClient) UnmountLinuxISO(ctx context.Context, sourceID int64) error {
+	payload, err := json.Marshal(struct {
+		ID int64 `json:"id"`
+	}{ID: sourceID})
+	if err != nil {
+		return err
+	}
+	return localCall(ctx, c.http, http.MethodPost, "/linux-iso/unmount", payload, nil)
+}
+
+// ReadLinuxShim fetches the raw extracted bootx64.efi from omb-agent so omb-control can sign it.
+func (c *AgentClient) ReadLinuxShim(ctx context.Context, sourceID int64, isoSha string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local/linux-iso/shim/"+strconv.FormatInt(sourceID, 10)+"/"+url.PathEscape(isoSha), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("agent read linux shim status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, boot.MaxLinuxShimBytes+1))
+}
+
 func (c *BootClient) Status(ctx context.Context) (BootStatus, error) {
 	var v BootStatus
 	err := localCall(ctx, c.http, "GET", "/status", nil, &v)
@@ -1034,6 +1091,31 @@ func (c *BootClient) OSDriverStats(ctx context.Context) ([]boot.OSDriverPackStat
 		return nil, fmt.Errorf("local API /os-drivers/stats: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	var list []boot.OSDriverPackStats
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// AnswerScriptStats fetches cumulative installation script application statistics from omb-boot.
+func (c *BootClient) AnswerScriptStats(ctx context.Context) ([]boot.AnswerScriptStats, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/answers/stats", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return nil, fmt.Errorf("local API /answers/stats: %d %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var list []boot.AnswerScriptStats
 	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
 		return nil, err
 	}
@@ -1369,9 +1451,12 @@ type OSDriverAPI interface {
 	CreateOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackScan, error)
 	ImportOSDrivers(ctx context.Context, slug, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
 	InspectOSDriverPack(ctx context.Context, slug string) (agent.OSDriverPackContents, error)
-	AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	AddOSDriverEntries(ctx context.Context, slug, parent, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error)
+	CreateOSDriverFolder(ctx context.Context, slug, name string) (agent.OSDriverPackScan, error)
 	RenameOSDriverEntry(ctx context.Context, slug, oldName, newName string) (agent.OSDriverPackScan, error)
 	DeleteOSDriverEntries(ctx context.Context, slug string, names []string) (agent.OSDriverPackScan, error)
+	DeleteOSDriverINFs(ctx context.Context, slug string, infPaths []string) (agent.OSDriverINFDeleteResult, error)
+	MoveOSDriverINFs(ctx context.Context, slug string, infPaths []string, targetDir string) (agent.OSDriverINFMoveResult, error)
 	DeleteOSDriverPack(ctx context.Context, slug string) error
 	ExportOSDrivers(ctx context.Context, items []agent.OSDriverExportItem) (io.ReadCloser, error)
 }
@@ -1454,16 +1539,52 @@ func (c *AgentClient) InspectOSDriverPack(ctx context.Context, slug string) (age
 	return res, nil
 }
 
-func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
+func (c *AgentClient) AddOSDriverEntries(ctx context.Context, slug, parent, subdir, contentType string, body io.Reader) (agent.OSDriverPackScan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Hour}
-	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?subdir=" + url.QueryEscape(subdir)
+	q := url.Values{}
+	if parent = strings.TrimSpace(parent); parent != "" {
+		q.Set("parent", parent)
+	}
+	if subdir = strings.TrimSpace(subdir); subdir != "" {
+		q.Set("subdir", subdir)
+	}
+	endpoint := "http://local/os-drivers/" + url.PathEscape(slug) + "/add?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return agent.OSDriverPackScan{}, err
 	}
 	req.Header.Set("Content-Type", contentType)
+	resp, err := client.Do(req)
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return agent.OSDriverPackScan{}, &osDriverHTTPStatusError{status: resp.StatusCode, message: strings.TrimSpace(string(msg))}
+	}
+	var scan agent.OSDriverPackScan
+	if err := json.NewDecoder(resp.Body).Decode(&scan); err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	return scan, nil
+}
+
+func (c *AgentClient) CreateOSDriverFolder(ctx context.Context, slug, name string) (agent.OSDriverPackScan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]string{"name": name})
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://local/os-drivers/"+url.PathEscape(slug)+"/create-folder", bytes.NewReader(body))
+	if err != nil {
+		return agent.OSDriverPackScan{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
 		return agent.OSDriverPackScan{}, err
@@ -1525,6 +1646,36 @@ func (c *AgentClient) DeleteOSDriverEntries(ctx context.Context, slug string, na
 		return agent.OSDriverPackScan{}, err
 	}
 	return scan, nil
+}
+
+func (c *AgentClient) DeleteOSDriverINFs(ctx context.Context, slug string, infPaths []string) (agent.OSDriverINFDeleteResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]any{"paths": infPaths})
+	if err != nil {
+		return agent.OSDriverINFDeleteResult{}, err
+	}
+	var res agent.OSDriverINFDeleteResult
+	if err := localCall(ctx, client, http.MethodPost, "/os-drivers/"+url.PathEscape(slug)+"/delete-infs", body, &res); err != nil {
+		return agent.OSDriverINFDeleteResult{}, err
+	}
+	return res, nil
+}
+
+func (c *AgentClient) MoveOSDriverINFs(ctx context.Context, slug string, infPaths []string, targetDir string) (agent.OSDriverINFMoveResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
+	body, err := json.Marshal(map[string]any{"paths": infPaths, "target_dir": targetDir})
+	if err != nil {
+		return agent.OSDriverINFMoveResult{}, err
+	}
+	var res agent.OSDriverINFMoveResult
+	if err := localCall(ctx, client, http.MethodPost, "/os-drivers/"+url.PathEscape(slug)+"/move-infs", body, &res); err != nil {
+		return agent.OSDriverINFMoveResult{}, err
+	}
+	return res, nil
 }
 
 func (c *AgentClient) DeleteOSDriverPack(ctx context.Context, slug string) error {

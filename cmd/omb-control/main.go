@@ -168,6 +168,10 @@ func main() {
 		server.SysMon.Start(shutdownCtx)
 	}
 	control.NewSystemEventMonitor(server).Start(shutdownCtx)
+	control.NewMailNotifier(server).Start(shutdownCtx)
+	devAPIWorker := control.NewDeviceSyncWorker(server)
+	server.SetDeviceAPIWorker(devAPIWorker)
+	devAPIWorker.Start(shutdownCtx)
 	server.StartOperations(shutdownCtx)
 	go func() {
 		syncCtx, cancel := context.WithTimeout(shutdownCtx, 30*time.Second)

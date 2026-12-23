@@ -1,0 +1,81 @@
+{{define "linux_answer_editor"}}{{template "top" .}}
+{{$ed := .LinuxAnswerEditor}}
+{{$a := $ed.Answer}}
+{{$isKS := eq $a.Format "kickstart"}}
+{{$isAlt := eq $a.Format "alterator"}}
+{{$ro := eq .Info.User.Role "observer"}}
+<div class="page-head">
+  <div>
+    <h1>{{if $isKS}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Kickstart)"}}{{else}}{{t "Правка скрипта Linux (Kickstart)"}}{{end}}{{else if $isAlt}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Alterator)"}}{{else}}{{t "Правка скрипта Linux (Alterator)"}}{{end}}{{else}}{{if $ed.IsNew}}{{t "Новый скрипт Linux (Preseed)"}}{{else}}{{t "Правка скрипта Linux (Preseed)"}}{{end}}{{end}}</h1>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/answers?tab=linux">{{t "К списку скриптов"}}</a>
+    {{if not $ed.IsNew}}
+    <a class="btn" href="/linux-answers/{{$a.ID}}/download">{{if $isKS}}{{t "Скачать .ks"}}{{else if $isAlt}}{{t "Скачать .scm"}}{{else}}{{t "Скачать .cfg"}}{{end}}</a>
+    <button type="button" class="btn" data-script-history-open data-sh-kind="linux" data-sh-id="{{$a.ID}}">{{t "История версий"}}</button>
+    {{end}}
+  </div>
+</div>
+
+{{if $ed.Error}}<div class="notice notice-bad" role="alert">{{$ed.Error}}</div>{{end}}
+
+{{if and (not $ed.IsNew) (gt $ed.InUseCount 0)}}
+<div class="notice">{{t "Этот скрипт используется в загрузках"}}: <strong class="mono">{{$ed.InUseCount}}</strong>. {{t "После сохранения перепубликуйте меню, чтобы изменения применились к сетевой загрузке."}}</div>
+{{end}}
+
+<form method="post" action="{{if $ed.IsNew}}/linux-answers{{else}}/linux-answers/{{$a.ID}}{{end}}" data-linux-answer-form>
+  <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+  <input type="hidden" name="format" value="{{$a.Format}}">
+  <div class="card">
+    <div class="grid grid-2">
+      <div class="field">
+        <label for="linux-answer-title">{{t "Название"}}</label>
+        <input id="linux-answer-title" name="title" type="text" required maxlength="120" value="{{$a.Title}}"{{if $ro}} readonly{{end}} placeholder="{{t "Например, Debian 12 — минимальный сервер"}}">
+      </div>
+      <div class="field">
+        <label for="linux-answer-desc">{{t "Описание"}}</label>
+        <input id="linux-answer-desc" name="description" type="text" maxlength="240" value="{{$a.Description}}"{{if $ro}} readonly{{end}} placeholder="{{t "Необязательно: назначение, учётная запись, особенности разметки"}}">
+      </div>
+    </div>
+
+    {{if and $ed.IsNew (not $ro)}}
+    <div class="field" data-linux-templates="{{linuxTemplatesJSON $ed.Templates}}">
+      <label>{{t "Стартовый шаблон Preseed"}}</label>
+      <div class="linux-tpl-row">
+        {{range $ed.Templates}}
+        <button type="button" class="btn btn-sm" data-apply-linux-template="{{.ID}}">{{if eq $.Info.User.Language "en"}}{{.TitleEN}}{{else}}{{.TitleRU}}{{end}}</button>
+        {{end}}
+      </div>
+      <p class="hint">{{t "Нажмите на шаблон, чтобы заполнить редактор, затем отредактируйте пароли, локаль и список пакетов."}}</p>
+    </div>
+    {{end}}
+
+    <div class="field">
+      <label for="linux-answer-content">{{if $isKS}}{{t "Содержимое ks.cfg"}}{{else if $isAlt}}{{t "Содержимое autoinstall.scm"}}{{else}}{{t "Содержимое preseed.cfg"}}{{end}}</label>
+      <div id="linux-answer-cm" class="cm-host"></div>
+      <textarea id="linux-answer-content" name="content" rows="22" class="mono" required{{if $ro}} readonly{{end}}>{{$a.Content}}</textarea>
+      <p class="hint">{{if $isKS}}{{t "OMB автоматически добавит директиву url --url= (если не задана) и секцию %post для отчёта OMBReport и установки пакетов ПО."}}{{else if $isAlt}}{{t "Файл передаётся в ALT Linux через параметр ai curl=…/autoinstall.scm."}}{{else}}{{t "OMB автоматически добавит настройки локального HTTP-репозитория (если выбран ISO) и хук preseed/late_command для отчёта OMBReport и установки пакетов ПО."}}{{end}}</p>
+    </div>
+
+    {{if and (not $ed.IsNew) (not $ro)}}
+    <div class="field">
+      <label for="linux-answer-note">{{t "Комментарий к версии"}}</label>
+      <input id="linux-answer-note" name="revision_note" type="text" maxlength="200" placeholder="{{t "Необязательно: что изменилось в этой версии"}}">
+    </div>
+    {{end}}
+
+    {{if not $ro}}
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary"{{if not $ed.IsNew}} disabled{{end}}>{{if $ed.IsNew}}{{t "Создать скрипт"}}{{else}}{{t "Сохранить изменения"}}{{end}}</button>
+      <a class="btn" href="/answers?tab=linux">{{t "Отмена"}}</a>
+    </div>
+    {{end}}
+  </div>
+</form>
+
+{{if not $ed.IsNew}}
+{{template "script_history_dialog" .}}
+{{end}}
+<script defer src="/assets/codemirror.bundle.js"></script>
+<script defer src="/assets/linux-answer-editor.js"></script>
+{{template "bottom" .}}{{end}}

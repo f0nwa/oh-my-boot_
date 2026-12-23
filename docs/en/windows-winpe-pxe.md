@@ -5,8 +5,8 @@
 ## Preparation
 
 1. Connect storage and find (or upload) a Windows 10 x64 ISO under **Library → Images** (`/images`), then click `↻ Check`. See the [storage guide](images-installation.md) for storage setup.
-2. Optionally create or upload `autounattend.xml` under **Library → Installation scripts** (`/answers`), reusable post-scripts under **Library → Post-scripts** (`/scripts`), software packages under **Library → Software & files** (`/software`), and WinPE or target OS drivers under **Library → Drivers** (`/drivers`).
-3. Open **Library → Boots → New boot** (`/installations/new`), select the inspected ISO (optionally swapping `boot.wim` or `install.wim`/`.esd`), attach an installation script, WinPE drivers, OS drivers by model, and software packages. Saving automatically prepares the profile and `boot.wim`.
+2. Optionally create or upload `autounattend.xml` under **Library → Installation scripts** (`/answers`), reusable post-scripts under **Library → Post-scripts** (`/scripts`), software packages and bundles under **Library → Software & files** (`/software`), and WinPE or target OS drivers under **Library → Drivers** (`/drivers`).
+3. Open **Library → Boots → New boot** (`/installations/new`), select the inspected ISO (optionally swapping `boot.wim` or `install.wim`/`.esd`), attach an installation script, WinPE drivers, OS drivers by model, and software packages/bundles. Saving automatically prepares the profile and `boot.wim`.
 4. Add the boot entry to the menu draft and click **Publish menu**. Publishing verifies dependencies. Saving a draft alone does not change the client menu.
 
 See the [Control guide](control-installation.md#winpe-driver-catalog) for XML and driver selection. Examples cover [language settings](../../examples/windows-answer-language-only.xml) and [an installation key without disk selection](../../examples/windows-answer-key-no-disk.xml); check their suitability for the specific ISO.
@@ -15,7 +15,7 @@ See the [Control guide](control-installation.md#winpe-driver-catalog) for XML an
 
 iPXE starts WinPE through `wimboot`. The prepared `omb-setup.cmd` connects installation media through `ombwinpe` using `omb-iso` and starts Setup, passing the selected XML. NAS credentials stay on the server. If the source is unavailable, check WinPE networking, the ISO profile and SMB. If the disk is missing, check the selected storage controller driver.
 
-XML can select and erase disks — to check startup only, use a disposable test VM and an XML without automatic partitioning. After the first Windows boot with `OMBReport` enabled, the machine card displays hardware inventory, installed OEM drivers, `omb-drivers.log` (for `pe.cmd` mode), problem PnP devices, and software package statuses.
+XML can select and erase disks — to check startup only, use a disposable test VM and an XML without automatic partitioning. After the first Windows boot with `OMBReport` enabled, the machine card displays hardware inventory (including RAM module `PartNumber`/`S/N` and battery `S/N`), the persistent **Hardware changes** tab, applied OS driver packs and `omb-drivers.log`, installed OEM drivers, problem PnP devices, and software package statuses; the report can also be sent by mail (EWS/SMTP) or pushed to an external API ([`omb.device.v1`](device-api.md)).
 
 ## Menu recovery and repeat acceptance
 

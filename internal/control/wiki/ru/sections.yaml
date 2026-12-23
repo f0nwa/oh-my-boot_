@@ -13,7 +13,7 @@
 - id: os-scenarios
   order: 40
   title: Сценарии установки ОС
-  description: Windows 10 и 11 через WinPE, конструктор файлов ответов, драйверы, пост-скрипты, ПО и файлы, Strelec и Ubuntu Desktop.
+  description: Windows 10 и 11 через WinPE, конструктор файлов ответов, драйверы, пост-скрипты, ПО и наборы ПО, Strelec, Ubuntu, Debian, RHEL-семейство, российские Linux (РЕД ОС, Astra, ALT), сервисные Live Linux и Memtest86+.
 - id: infra
   order: 50
   title: Secure Boot, сеть и хранилища
@@ -21,4 +21,4 @@
 - id: operations
   order: 60
   title: Безопасность, обновления и история
-  description: Пользователи, AD/LDAP, Keycloak, 2FA, офлайн-пакеты .deb, каналы обновлений, восстановление и хроника развития OMB.
+  description: Пользователи, AD/LDAP, Keycloak, 2FA, почтовые уведомления (EWS / SMTP), API-коннектор устройств (omb.device.v1), офлайн-пакеты .deb, каналы обновлений, восстановление и хроника развития OMB.

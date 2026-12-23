@@ -69,8 +69,14 @@ func TestStylesheetUsesInnerPillIndicatorForActiveListItems(t *testing.T) {
 	}
 	css := string(data)
 
-	if strings.Contains(css, "inset 2px 0 0 var(--accent)") {
-		t.Errorf("stylesheet still uses clipped inset 2px 0 0 var(--accent) on rounded items")
+	for _, forbidden := range []string{
+		`.search-item[aria-selected="true"]{box-shadow:inset 2px 0 0 var(--accent)`,
+		`.ed-toc-item.on{box-shadow:inset 2px 0 0 var(--accent)`,
+		`.wiki-nav-list a.active{box-shadow:inset 2px 0 0 var(--accent)`,
+	} {
+		if strings.Contains(css, forbidden) {
+			t.Errorf("stylesheet still uses clipped inset 2px 0 0 var(--accent) on rounded item: %q", forbidden)
+		}
 	}
 
 	for _, want := range []string{

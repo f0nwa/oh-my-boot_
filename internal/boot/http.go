@@ -458,6 +458,9 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 	mux.HandleFunc("/boot/software/manifest", handleSoftwareManifest(publisher))
 	mux.HandleFunc("/boot/software/file/", handleSoftwareFile(publisher, transfers, record))
 	mux.HandleFunc("/boot/software/report", handleSoftwareReport(publisher, record))
+	mux.HandleFunc("/boot/linux/", handleLinuxPreseed(publisher, record))
+	mux.HandleFunc("/boot/linux-postinstall.sh", handleLinuxPostinstall(publisher))
+	mux.HandleFunc("/boot/linux-stage", handleLinuxStage(publisher, record))
 	mux.HandleFunc("/boot/ir-script.ps1", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -519,6 +522,62 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 		}
 		if (name == "memtest" || strings.HasPrefix(name, "memtest/")) && !validMemtestAsset(name) {
 			notFound()
+			return
+		}
+		if name == "linux-shim" || strings.HasPrefix(name, "linux-shim/") || name == "linux-sources" || strings.HasPrefix(name, "linux-sources/") {
+			notFound()
+			return
+		}
+		if name == "linux" || strings.HasPrefix(name, "linux/") {
+			srcID, digest, fname, ok := parseLinuxAssetPath(name)
+			if !ok {
+				notFound()
+				return
+			}
+			f, openErr := resolveLinuxAssetFile(root, srcID, digest, fname)
+			if openErr != nil {
+				notFound()
+				return
+			}
+			defer f.Close()
+			info, statErr := f.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				notFound()
+				return
+			}
+			sw := &statusWriter{ResponseWriter: w}
+			http.ServeContent(sw, r, info.Name(), info.ModTime(), f)
+			if record != nil {
+				record(Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes, Size: info.Size()})
+			}
+			return
+		}
+		if name == "linux-repo" || strings.HasPrefix(name, "linux-repo/") {
+			srcID, _, relPath, ok := parseLinuxRepoAssetPath(name)
+			if !ok {
+				notFound()
+				return
+			}
+			repoRoot := DefaultLinuxRepoRoot
+			if lc := publisher.LinuxConfig(); lc != nil {
+				repoRoot = lc.RepoRoot()
+			}
+			f, openErr := resolveLinuxRepoFile(repoRoot, srcID, relPath)
+			if openErr != nil {
+				notFound()
+				return
+			}
+			defer f.Close()
+			info, statErr := f.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				notFound()
+				return
+			}
+			sw := &statusWriter{ResponseWriter: w}
+			http.ServeContent(sw, r, info.Name(), info.ModTime(), f)
+			if record != nil {
+				record(Event{Kind: "asset", Path: r.URL.Path, RemoteAddr: r.RemoteAddr, At: time.Now().UTC(), Status: sw.status, Bytes: sw.bytes, Size: info.Size()})
+			}
 			return
 		}
 		private := privateWinPEScript(name) || validWindowsAnswerAsset(name) || autoinstall

@@ -161,6 +161,13 @@ func installationRows(profiles []WindowsProfile, answers []WindowsAnswerVariant,
 						row.Status, row.Error = "error", "Образ Memtest86+ недоступен"
 					}
 				}
+				if profile.Kind == BootProfileLinuxISO {
+					row.Image = path.Base(profile.LinuxPath)
+					row.SourcePath, row.StorageID = profile.LinuxPath, profile.LinuxStorageID
+					if profile.LinuxState == "error" {
+						row.Status, row.Error = "error", profile.LinuxError
+					}
+				}
 				if profile.Kind == BootProfileUbuntuISO {
 					row.Image = path.Base(profile.UbuntuPath)
 					row.SourcePath, row.StorageID = profile.UbuntuPath, profile.UbuntuStorageID

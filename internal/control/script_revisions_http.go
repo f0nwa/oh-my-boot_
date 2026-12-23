@@ -26,6 +26,8 @@ func parseScriptEntityKindParam(raw string) (string, bool) {
 		return ScriptEntityUbuntu, true
 	case "post", "script", ScriptEntityPostScript:
 		return ScriptEntityPostScript, true
+	case "linux", "preseed", ScriptEntityLinuxAnswer:
+		return ScriptEntityLinuxAnswer, true
 	default:
 		return "", false
 	}
@@ -138,6 +140,26 @@ func (s *Server) loadScriptEntityHeader(ctx context.Context, kind string, id int
 			OSKind:     ps.OSKind,
 			ScriptType: ps.ScriptType,
 			Phase:      ps.Phase,
+		}), nil
+	case ScriptEntityLinuxAnswer:
+		laStore, ok := s.linuxAnswerStore()
+		if !ok {
+			return "", "", "", time.Time{}, "", nil, pgx.ErrNoRows
+		}
+		la, err := laStore.LinuxAnswerByID(ctx, id)
+		if err != nil {
+			return "", "", "", time.Time{}, "", nil, err
+		}
+		badgeLabel := "Debian Preseed"
+		switch la.Format {
+		case "kickstart":
+			badgeLabel = "RHEL Kickstart"
+		case "alterator":
+			badgeLabel = "ALT Alterator"
+		}
+		return la.Title, badgeLabel, la.SHA256, la.CreatedAt, la.Content, marshalRevMeta(map[string]any{
+			"format":     la.Format,
+			"wipes_disk": la.WipesDisk,
 		}), nil
 	default:
 		return "", "", "", time.Time{}, "", nil, pgx.ErrNoRows
@@ -611,6 +633,28 @@ func (s *Server) restoreSingleScriptRevision(r *http.Request, kind string, id, t
 			return 0, http.StatusServiceUnavailable, "Не удалось восстановить пост-скрипт"
 		}
 		s.recordPostScriptRevision(ctx, actor, saved, ScriptRevRestored, note, target.Version)
+	case ScriptEntityLinuxAnswer:
+		laStore, ok := s.linuxAnswerStore()
+		if !ok {
+			return 0, http.StatusServiceUnavailable, "Раздел скриптов Linux недоступен"
+		}
+		cur, cerr := laStore.LinuxAnswerByID(ctx, id)
+		if cerr != nil {
+			return 0, http.StatusNotFound, "Скрипт Linux не найден"
+		}
+		next := cur
+		next.Title = target.Title
+		next.Description = target.Description
+		uid := actor.ID
+		next.UpdatedBy = &uid
+		if target.Kind != ScriptRevMetadata && target.Content != nil {
+			next.Content = *target.Content
+		}
+		saved, err := laStore.UpdateLinuxAnswer(ctx, next)
+		if err != nil {
+			return 0, http.StatusServiceUnavailable, "Не удалось восстановить скрипт Linux"
+		}
+		s.recordLinuxAnswerRevision(ctx, actor, saved, ScriptRevRestored, note, target.Version)
 	}
 
 	newLatest, _ := rs.LatestScriptRevision(ctx, kind, id)

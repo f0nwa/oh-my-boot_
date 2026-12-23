@@ -472,6 +472,8 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		"/srv/omb/tftp/windows-driver-wims",
 		"/var/lib/omb/windows-driver-configs",
 		"/srv/omb/tftp/ubuntu-sources",
+		"/srv/omb/tftp/linux-sources",
+		"/mnt/omb-linux",
 	} {
 		if err := in.ensureDir(sub, 0o755, "", ""); err != nil {
 			return err
@@ -481,6 +483,9 @@ func (in *Installer) Execute(ctx context.Context, opts Options) error {
 		return err
 	}
 	if err := in.ensureDir("/srv/omb/tftp/memtest", 0o755, "omb-boot", "omb-control"); err != nil {
+		return err
+	}
+	if err := in.ensureDir("/srv/omb/tftp/linux-shim", 0o755, "omb-boot", "omb-control"); err != nil {
 		return err
 	}
 	if err := copyFile(in.resolve("/usr/share/omb/assets/wimboot"), in.resolve("/srv/omb/tftp/windows/wimboot"), 0o644); err != nil {

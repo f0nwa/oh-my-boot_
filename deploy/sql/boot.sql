@@ -67,6 +67,14 @@ CREATE TABLE IF NOT EXISTS os_driver_pack_stats (
     recent_json JSONB NOT NULL DEFAULT '[]'::jsonb
 );
 
+CREATE TABLE IF NOT EXISTS answer_script_stats (
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'ubuntu', 'linux')),
+    ref_key TEXT NOT NULL CHECK (ref_key <> ''),
+    applied_count BIGINT NOT NULL DEFAULT 0,
+    last_applied_at TIMESTAMPTZ,
+    PRIMARY KEY (kind, ref_key)
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),

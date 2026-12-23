@@ -2,88 +2,28 @@
 <div class="os-pack-crumb"><a class="crumb-back" href="/drivers?tab=os">← {{t "Драйверы ОС (по моделям)"}}</a></div>
 <div class="page-head">
 <div>
-<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span> <span class="chip" id="os-pack-disabled-chip"{{if .OSDriverPack.Enabled}} hidden{{end}}>{{t "Отключён"}}</span></h1>
+<h1 class="os-pack-page-title">{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}} <span class="chip">{{if eq .OSDriverPack.SourceKind "web"}}{{t "Веб"}}{{else}}SMB / SFTP{{end}}</span> <span class="chip" id="os-pack-disabled-chip"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} hidden{{end}}>{{t "Отключён"}}</span></h1>
 {{$ed := index .OSDriverEdited .OSDriverPack.ID}}<div class="ed-save-meta"><span class="mono">Y:\os-drivers\{{.OSDriverPack.Slug}}</span>{{if or .OSDriverPack.Author (not .OSDriverPack.CreatedAt.IsZero)}}<span aria-hidden="true">·</span><span>{{t "Создан"}}: <strong>{{if .OSDriverPack.Author}}{{.OSDriverPack.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .OSDriverPack.CreatedAt.IsZero}} · <time datetime="{{.OSDriverPack.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.OSDriverPack.CreatedAt.Local.Format "02.01.2006 15:04"}}</time>{{end}}</span>{{end}}{{if not $ed.At.IsZero}}<span aria-hidden="true">·</span><span>{{t "Изменён"}}: <strong>{{if $ed.Actor}}{{$ed.Actor}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{$ed.At.Format "2006-01-02T15:04:05Z07:00"}}">{{$ed.At.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}</div>
 </div>
 <div class="actions">
-{{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}"><input type="checkbox" id="os-pack-toggle-input"{{if .OSDriverPack.Enabled}} checked{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if .OSDriverPack.Enabled}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>{{end}}
-<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>
-{{if ne .Info.User.Role "observer"}}<a id="os-pack-download-btn" class="btn" href="/drivers/os/{{.OSDriverPack.ID}}/export" download{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>{{end}}
-{{if eq .Info.User.Role "admin"}}<button type="button" class="btn btn-danger-outline" data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
-{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>{{end}}
+{{if ne .Info.User.Role "observer"}}<label class="omb-switch os-pack-head-switch" id="os-pack-toggle-wrap" data-txt-on="{{t "Пакет включён"}}" data-txt-off="{{t "Пакет отключён"}}" data-txt-empty-tip="{{t "Сначала добавьте драйверы (.inf)"}}"{{if eq .OSDriverPack.INFCount 0}} title="{{t "Сначала добавьте драйверы (.inf)"}}"{{end}}><input type="checkbox" id="os-pack-toggle-input"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} checked{{end}}{{if eq .OSDriverPack.INFCount 0}} disabled{{end}}><span class="omb-switch-track" aria-hidden="true"></span><span id="os-pack-toggle-label">{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}}{{t "Пакет включён"}}{{else}}{{t "Пакет отключён"}}{{end}}</span></label>
+<button type="button" class="btn btn-primary" id="os-pack-open-add">{{t "Добавить драйверы"}}</button>
+<button type="button" class="btn row-menu-btn os-pack-menu-btn" data-row-menu popovertarget="os-pack-header-menu" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "Действия с пакетом"}}">{{template "row_menu_icon"}}</button>{{else}}<button type="button" class="btn" data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>{{end}}
 </div>
+{{if ne .Info.User.Role "observer"}}<div id="os-pack-header-menu" class="row-menu-popover" popover role="menu">
+<button type="button" id="os-pack-menu-toggle" class="row-menu-item" role="menuitem" data-close-popover data-txt-enable="{{t "Включить пакет"}}" data-txt-disable="{{t "Отключить пакет"}}" data-txt-empty-tip="{{t "Сначала добавьте драйверы (.inf)"}}"{{if eq .OSDriverPack.INFCount 0}} disabled title="{{t "Сначала добавьте драйверы (.inf)"}}"{{end}}>{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}}{{t "Отключить пакет"}}{{else}}{{t "Включить пакет"}}{{end}}</button>
+<button type="button" class="row-menu-item" role="menuitem" data-close-popover data-entity-history-open data-eh-scope="os_drivers" data-eh-entity="{{.OSDriverPack.Slug}}" data-eh-title="{{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}">{{t "История"}}</button>
+<a id="os-pack-download-btn" class="row-menu-item row-menu-item-icon" role="menuitem" href="/drivers/os/{{.OSDriverPack.ID}}/export" download data-close-popover{{if eq .OSDriverPack.FileCount 0}} hidden{{end}}><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>{{t "Скачать ZIP"}}</a>
+{{if eq .Info.User.Role "admin"}}<hr class="row-menu-sep" role="separator"><button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-dialog-open="os-driver-delete-pack-dialog">{{t "Удалить пакет"}}</button>{{end}}
+</div>{{end}}
 </div>
-<div id="os-pack-disabled-banner" class="notice os-pack-off-banner" role="status"{{if .OSDriverPack.Enabled}} hidden{{end}}>
-<span>{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}</span>
-{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm" id="os-pack-reenable-btn">{{t "Включить пакет"}}</button>{{end}}
+<div id="os-pack-disabled-banner" class="notice os-pack-off-banner" role="status" data-txt-off="{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}" data-txt-empty="{{t "Пакет пуст и отключён до добавления драйверов (.inf)."}}"{{if and .OSDriverPack.Enabled (gt .OSDriverPack.INFCount 0)}} hidden{{end}}>
+<span id="os-pack-disabled-banner-text">{{if eq .OSDriverPack.INFCount 0}}{{t "Пакет пуст и отключён до добавления драйверов (.inf)."}}{{else}}{{t "Пакет отключён и не используется при установке Windows (пропускается в автоподборе и ручных привязках)."}}{{end}}</span>
+{{if ne .Info.User.Role "observer"}}<button type="button" class="btn btn-sm" id="os-pack-reenable-btn"{{if eq .OSDriverPack.INFCount 0}} hidden{{end}}>{{t "Включить пакет"}}</button>{{end}}
 </div>
 
-<section class="card os-pack-props-card">
-<div class="os-pack-props-head">
-<h2>{{t "Модели и свойства"}}</h2>
-{{if ne .Info.User.Role "observer"}}<button type="submit" form="os-pack-meta-form" class="btn btn-sm btn-primary">{{t "Сохранить"}}</button>{{end}}
-</div>
-<form id="os-pack-meta-form" method="post" action="/drivers/os/{{.OSDriverPack.ID}}/metadata">
-<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
-<input type="hidden" name="return_to" value="/drivers/os/{{.OSDriverPack.ID}}">
-<div class="os-pack-props-grid">
-<div>
-<div><label for="os-driver-edit-title">{{t "Название"}}</label><input id="os-driver-edit-title" name="title" type="text" maxlength="120" value="{{.OSDriverPack.Title}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
-<div class="mt-8"><label for="os-driver-edit-desc">{{t "Описание"}}</label><input id="os-driver-edit-desc" name="description" type="text" maxlength="500" value="{{.OSDriverPack.Description}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
-<label class="check mt-10"><input type="checkbox" id="os-driver-edit-common" name="is_common" value="1"{{if .OSDriverPack.IsCommon}} checked{{end}}{{if eq .Info.User.Role "observer"}} disabled{{end}}> <span>{{t "Применять ко всем моделям (_common)"}}</span></label>
-</div>
-<div id="os-driver-edit-patterns-wrap"{{if .OSDriverPack.IsCommon}} hidden{{end}}>
-<label for="os-driver-edit-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
-<textarea id="os-driver-edit-patterns" name="model_patterns" class="mono" rows="3" placeholder="Latitude 5440&#10;21HD*"{{if eq .Info.User.Role "observer"}} disabled{{end}}>{{joinLines .OSDriverPack.ModelPatterns}}</textarea>
-<p id="os-model-match-summary" class="hint os-match-summary" hidden></p>
-{{if .KnownMachineModels}}
-<div id="os-model-smart-suggest" class="os-suggest-list"
-  data-target="os-driver-edit-patterns"
-  data-readonly="{{if eq .Info.User.Role "observer"}}1{{else}}0{{end}}"
-  data-pack-title="{{.OSDriverPack.Title}}"
-  data-pack-slug="{{.OSDriverPack.Slug}}"
-  data-models="{{.KnownMachineModelsJSON}}"
-  data-lbl-from="{{t "Из «Машин»:"}}"
-  data-lbl-matched="{{t "Подходит по шаблонам:"}}"
-  data-lbl-no-match="{{t "Среди известных машин совпадений пока нет"}}"
-  data-lbl-models="{{t "мод."}}"
-  data-lbl-machines="{{t "маш."}}"
-  data-lbl-all="{{t "Все модели"}}"
-  data-lbl-added="{{t "добавлен"}}"
-  data-lbl-group="{{t "общий префикс"}}"
-  data-lbl-empty="{{t "Ничего не найдено."}}"></div>
-{{end}}
-</div>
-</div>
-</form>
-{{$u := index .OSDriverUsage .OSDriverPack.ID}}
-<div class="os-pack-usage-bar">
-<span class="os-pack-usage-label">{{t "Где используется"}}</span>
-<div class="os-pack-usage-body">
-{{if $u.HasAny}}{{if $u.Manual}}<div class="os-pack-usage-group"><span class="os-use-mode-tag is-manual">{{t "вручную"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Manual}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if $u.Auto}}<div class="os-pack-usage-group"><span class="os-use-mode-tag">{{t "авто"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Auto}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if not .OSDriverPack.Enabled}}<span class="muted os-pack-usage-off-note">({{t "пакет отключён, привязки не применяются"}})</span>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
-</div>
-</div>
-{{$st := .OSDriverPackStat}}
-<div class="os-pack-usage-bar os-pack-stats-bar">
-<span class="os-pack-usage-label">{{t "Применения"}}</span>
-<div class="os-pack-stats-body">
-{{if gt $st.AppliedCount 0}}
-<div class="os-pack-stats-summary">
-<strong class="mono">{{$st.AppliedCount}}</strong> <span class="muted">{{t "всего"}}</span>{{if gt $st.OKCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-ok"><span class="dot dot-ok" aria-hidden="true"></span><span class="mono">{{$st.OKCount}}</span> {{t "успешно"}}</span>{{end}}{{if gt $st.ErrorCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-bad"><span class="dot dot-error" aria-hidden="true"></span><span class="mono">{{$st.ErrorCount}}</span> {{t "с ошибкой"}}</span>{{end}}{{if $st.LastAppliedAt}}<span class="muted" aria-hidden="true">·</span><span class="muted">{{t "последнее"}}: <time class="mono" datetime="{{$st.LastAppliedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{$st.LastAppliedAt.Local.Format "02.01.2006 15:04"}}</time></span>{{end}}
-</div>
-{{if $st.Recent}}
-<div class="os-pack-recent-list">
-{{range $st.Recent}}<span class="os-pack-recent-item"><span class="dot {{if eq .Status "ok"}}dot-ok{{else if or (eq .Status "error") (eq .Status "missing")}}dot-error{{else}}dot-muted{{end}}" aria-hidden="true"></span>{{if gt .MachineID 0}}<a class="os-use-link" href="/events/machines/{{.MachineID}}">{{.Label}}</a>{{else}}<span>{{.Label}}</span>{{end}}{{if .Model}} <span class="muted">({{.Model}})</span>{{end}} <time class="os-pack-recent-time mono" datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Local.Format "02.01 15:04"}}</time></span>{{end}}
-</div>
-{{end}}
-{{else}}
-<span class="muted">{{t "Пока не применялся"}}</span>
-{{end}}
-</div>
-</div>
-</section>
-
-<section class="os-pack-contents-section" id="os-pack-contents-root"
+<div class="os-pack-layout">
+<section class="card os-pack-contents-section" id="os-pack-contents-root"
   data-pack-id="{{.OSDriverPack.ID}}"
   data-pack-slug="{{.OSDriverPack.Slug}}"
   data-can-export="{{if ne .Info.User.Role "observer"}}1{{else}}0{{end}}"
@@ -97,6 +37,9 @@
   data-txt-dir-enabled="{{t "Включена"}}"
   data-txt-dir-disabled="{{t "Отключена"}}"
   data-txt-dir-toggle-title="{{t "Включить или отключить подпапку"}}"
+  data-txt-enable-folder="{{t "Включить папку"}}"
+  data-txt-disable-folder="{{t "Отключить папку"}}"
+  data-txt-need-inf="{{t "Сначала добавьте драйверы (.inf)"}}"
   data-txt-dir-off-notice="{{t "Эта подпапка отключена и не будет устанавливаться через DISM."}}"
   data-txt-dirs-active-fmt="{{t "вкл."}}"
   data-txt-dirs-of="{{t "из"}}"
@@ -118,24 +61,138 @@
   data-txt-confirm-btn="{{t "Подтвердить удаление"}}"
   data-txt-deleting="{{t "Удаление..."}}"
   data-txt-inf-col="{{t "INF-файл"}}"
+  data-txt-ver-col="{{t "Версия · DriverVer"}}"
+  data-txt-date-col="{{t "Дата файла"}}"
   data-txt-size-col="{{t "Размер"}}"
   data-txt-no-inf="{{t "В этой папке нет .inf-файлов"}}"
+  data-txt-empty-badge="{{t "Пустая"}}"
+  data-txt-empty-folder="{{t "пустая папка"}}"
+  data-txt-empty-folder-hint="{{t "Папка пуста — перетащите сюда драйверы из другой папки или загрузите файлы."}}"
+  data-txt-delete-empty-folder="{{t "Удалить пустую папку"}}"
+  data-txt-upload-drivers="{{t "Загрузить драйверы"}}"
+  data-txt-add-drivers="{{t "Добавить драйверы…"}}"
+  data-txt-del-inf="{{t "Удалить драйвер"}}"
+  data-txt-del-infs="{{t "Удалить драйверы"}}"
+  data-txt-del-selected="{{t "Удалить выбранные"}}"
+  data-txt-select-all="{{t "Выбрать все"}}"
+  data-txt-select-mode="{{t "Выбрать"}}"
+  data-txt-select-inf="{{t "Выбрать драйвер"}}"
+  data-txt-clear-sel="{{t "Снять выбор"}}"
+  data-txt-selected="{{t "Выбрано:"}}"
+  data-txt-del-dir-warn="{{t "Будет удалена папка с диска"}}"
+  data-txt-del-file-warn="{{t "Будет удалён только файл, папка сохранится"}}"
+  data-txt-del-multi-warn="{{t "Будут удалены следующие элементы с диска:"}}"
+  data-txt-del-kind-dir="{{t "папка"}}"
+  data-txt-del-kind-file="{{t "только файл"}}"
+  data-txt-del-inf-err="{{t "Не удалось удалить драйверы"}}"
+  data-txt-drop-here="{{t "→ сюда"}}"
+  data-txt-drag-title="{{t "Перетащить в другую папку"}}"
+  data-txt-drag-shared="{{t "В этой папке несколько INF — нельзя перенести один драйвер отдельно"}}"
+  data-txt-drag-hint="{{t "перетащите за ⋮⋮ на папку слева"}}"
+  data-txt-moved="{{t "Перенесено"}}"
+  data-txt-move-err="{{t "Не удалось перенести драйверы"}}"
+  data-txt-move-btn="{{t "Перенести"}}"
+  data-txt-move-target="{{t "Целевая папка"}}"
+  data-txt-inf-actions="{{t "Действия с драйвером"}}"
+  data-txt-move-inf-menu="{{t "Переместить…"}}"
+  data-txt-move-inf-submit="{{t "Переместить"}}"
+  data-txt-moving="{{t "Перемещение..."}}"
+  data-txt-move-no-dirs="{{t "В пакете нет других папок — сначала создайте новую папку"}}"
+  data-txt-move-preview="{{t "Путь после переноса:"}}"
+  data-txt-empty-short="{{t "пустая"}}"
+  data-txt-disabled-short="{{t "отключена"}}"
+  data-txt-del-short="{{t "Удалить"}}"
+  data-txt-new-folder="{{t "Новая папка…"}}"
   data-txt-nonascii="{{t "Обнаружены не-ASCII пути (например, кириллица):"}}"
   data-txt-nonascii-hint="{{t "В англоязычном WinPE DISM может пропускать такие файлы. Рекомендуется переименовать подпапки латиницей."}}">
-<div class="os-contents-head">
-<h2>{{t "Состав и файлы"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}} INF</span> <span class="tab-count" id="os-contents-active-badge" hidden></span></h2>
-<div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.INFCount}} INF · {{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
+<div class="os-contents-bar">
+<div class="os-contents-bar-title">
+<h2>{{t "Состав"}} <span class="tab-count" id="os-contents-inf-badge">{{.OSDriverPack.INFCount}}</span></h2>
+<div class="os-contents-summary muted" id="os-contents-summary">{{.OSDriverPack.FileCount}} {{t "файлов"}} · <span class="mono">{{size .OSDriverPack.SizeBytes}}</span></div>
 </div>
-<div class="toolbar">
-<form class="search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Поиск по папке или INF"}}" autocomplete="off"></form>
+<div class="os-contents-bar-controls">
+<form class="search os-contents-search" data-os-contents-search><label for="os-contents-q" class="sr-only">{{t "Поиск"}}</label><input id="os-contents-q" type="search" placeholder="{{t "Папка, INF, Hardware ID, SHA-256 или версия"}}" autocomplete="off"></form>
+<button type="button" class="btn os-dup-btn" data-driver-compare-open data-compare-scope="os" data-compare-pack-id="{{.OSDriverPack.ID}}">{{t "Дубликаты"}} <span class="tab-count tab-count-accent" id="os-contents-dup-badge" hidden>0</span></button>
+</div>
 </div>
 <div id="os-contents-nonascii-warn" class="notice" role="status" hidden></div>
 <div id="os-contents-status" class="muted">{{t "Загрузка состава пакета..."}}</div>
 <div id="os-contents-split" class="os-contents-split" hidden>
+<div class="os-contents-pane-list">
+<div class="os-contents-list-head"><span>{{t "Папки"}}</span><span class="os-contents-active-meta" id="os-contents-active-badge" hidden></span></div>
 <div class="os-contents-list" id="os-contents-list"></div>
+{{if ne .Info.User.Role "observer"}}<div class="os-contents-list-foot"><button type="button" class="os-contents-new-folder-btn" id="os-contents-new-folder">{{t "Новая папка…"}}</button></div>{{end}}
+</div>
 <div class="os-contents-detail" id="os-contents-detail"></div>
 </div>
 </section>
+
+<aside class="os-pack-sidebar">
+<section class="card os-pack-side-card os-pack-props-card">
+<h2>{{t "Модели и свойства"}}</h2>
+<form id="os-pack-meta-form" method="post" action="/drivers/os/{{.OSDriverPack.ID}}/metadata">
+<input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<input type="hidden" name="return_to" value="/drivers/os/{{.OSDriverPack.ID}}">
+<div class="os-pack-side-field"><label for="os-driver-edit-title">{{t "Название"}}</label><input id="os-driver-edit-title" name="title" type="text" maxlength="120" value="{{.OSDriverPack.Title}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
+<div class="os-pack-side-field"><label for="os-driver-edit-desc">{{t "Описание"}} <span class="muted">{{t "(необязательно)"}}</span></label><input id="os-driver-edit-desc" name="description" type="text" maxlength="500" placeholder="{{t "Например: VirtIO для Proxmox"}}" value="{{.OSDriverPack.Description}}"{{if eq .Info.User.Role "observer"}} disabled{{end}}></div>
+{{if .OSDriverPack.IsCommon}}<div class="os-pack-side-field"><span class="chip chip-accent">{{t "Для всех моделей (_common)"}}</span></div>{{end}}
+<div class="os-pack-side-field" id="os-driver-edit-patterns-wrap"{{if .OSDriverPack.IsCommon}} hidden{{end}}>
+<label for="os-driver-edit-patterns">{{t "Шаблоны моделей SMBIOS (по одному в строке, поддерживается *)"}}</label>
+<textarea id="os-driver-edit-patterns" name="model_patterns" class="mono" rows="3" placeholder="Latitude 5440&#10;21HD*"{{if eq .Info.User.Role "observer"}} disabled{{end}}>{{joinLines .OSDriverPack.ModelPatterns}}</textarea>
+<p id="os-model-match-summary" class="hint os-match-summary" hidden></p>
+{{if .KnownMachineModels}}
+<div id="os-model-smart-suggest" class="os-suggest-list"
+  data-target="os-driver-edit-patterns"
+  data-readonly="{{if eq .Info.User.Role "observer"}}1{{else}}0{{end}}"
+  data-pack-title="{{.OSDriverPack.Title}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
+  data-models="{{.KnownMachineModelsJSON}}"
+  data-lbl-from="{{t "Из «Машин»:"}}"
+  data-lbl-matched="{{t "Подходит по шаблонам:"}}"
+  data-lbl-no-match="{{t "Среди известных машин совпадений пока нет"}}"
+  data-lbl-models="{{t "мод."}}"
+  data-lbl-machines="{{t "маш."}}"
+  data-lbl-all="{{t "Все модели"}}"
+  data-lbl-added="{{t "добавлен"}}"
+  data-lbl-group="{{t "общий префикс"}}"
+  data-lbl-empty="{{t "Ничего не найдено."}}"></div>
+{{end}}
+</div>
+{{if ne .Info.User.Role "observer"}}<div id="os-pack-meta-actions" class="os-pack-meta-actions" hidden>
+<button type="submit" id="os-pack-meta-save" class="btn btn-sm btn-primary" disabled>{{t "Сохранить"}}</button>
+<button type="button" id="os-pack-meta-reset" class="btn btn-ghost btn-sm">{{t "Отменить"}}</button>
+<span id="os-pack-meta-dirty" class="os-pack-meta-dirty">{{t "Есть изменения"}}</span>
+</div>{{end}}
+</form>
+</section>
+
+{{$u := index .OSDriverUsage .OSDriverPack.ID}}{{$st := .OSDriverPackStat}}
+<section class="card os-pack-side-card os-pack-usage-card">
+<h2>{{t "Использование"}}</h2>
+<dl class="os-pack-dl">
+<dt>{{t "Загрузки"}}</dt>
+<dd class="os-pack-usage-body">
+{{if $u.HasAny}}{{if $u.Manual}}<div class="os-pack-usage-group"><span class="os-use-mode-tag is-manual">{{t "вручную"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Manual}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if $u.Auto}}<div class="os-pack-usage-group"><span class="os-use-mode-tag">{{t "авто"}}</span><span class="os-pack-usage-links">{{range $i, $ref := $u.Auto}}{{if $i}}<span class="muted"> · </span>{{end}}<a class="os-use-link" href="/installations/{{$ref.ID}}/edit">{{if $ref.Title}}{{$ref.Title}}{{else}}{{t "Загрузка №"}} {{$ref.ID}}{{end}}</a>{{end}}</span></div>{{end}}{{if not .OSDriverPack.Enabled}}<span class="muted os-pack-usage-off-note">({{t "пакет отключён, привязки не применяются"}})</span>{{end}}{{else}}<span class="muted">{{t "Не используется"}}</span>{{end}}
+</dd>
+<dt>{{t "Применения"}}</dt>
+<dd class="os-pack-stats-body">
+{{if gt $st.AppliedCount 0}}
+<div class="os-pack-stats-summary">
+<strong class="mono">{{$st.AppliedCount}}</strong> <span class="muted">{{t "всего"}}</span>{{if gt $st.OKCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-ok"><span class="dot dot-ok" aria-hidden="true"></span><span class="mono">{{$st.OKCount}}</span> {{t "успешно"}}</span>{{end}}{{if gt $st.ErrorCount 0}}<span class="muted" aria-hidden="true">·</span><span class="os-stat-bad"><span class="dot dot-error" aria-hidden="true"></span><span class="mono">{{$st.ErrorCount}}</span> {{t "с ошибкой"}}</span>{{end}}
+</div>
+{{else}}
+<span class="muted">{{t "Пока не применялся"}}</span>
+{{end}}
+</dd>
+{{if and (gt $st.AppliedCount 0) $st.LastAppliedAt}}
+<dt>{{t "Последнее"}}</dt>
+<dd class="mono os-pack-last-at"><time datetime="{{$st.LastAppliedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{$st.LastAppliedAt.Local.Format "02.01.2006 15:04"}}</time></dd>
+{{end}}
+</dl>
+{{if $st.Recent}}<div class="os-pack-side-actions"><button type="button" class="btn btn-sm" data-dialog-open="os-pack-recent-dialog">{{t "Последние машины"}} <span class="tab-count">{{len $st.Recent}}</span></button></div>{{end}}
+</section>
+</aside>
+</div>
 
 {{if .KnownMachineModels}}
 <dialog id="os-model-picker-dialog" class="user-dialog os-model-picker-dialog" aria-labelledby="os-model-picker-title">
@@ -154,31 +211,70 @@
 <div class="user-dialog-head"><h2 id="os-driver-add-title">{{t "Добавить драйверы в пакет"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
 <form id="os-driver-add-form"
   data-pack-id="{{.OSDriverPack.ID}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
   data-csrf="{{.Info.CSRF}}"
   data-err-subdir="{{t "Укажите имя подпапки"}}"
   data-err-zip="{{t "Выберите ZIP-архив с драйверами"}}"
   data-err-files="{{t "Выберите папку с драйверами"}}"
+  data-err-raw-files="{{t "Выберите файлы драйверов"}}"
   data-txt-uploading="{{t "Загрузка..."}}"
   data-txt-unpacking="{{t "Распаковка и индексация..."}}"
+  data-txt-root-target="{{t "Корень пакета"}}"
+  data-txt-subdir-ph-direct="{{t "необязательно — иначе прямо в эту папку"}}"
+  data-txt-subdir-hint-root="{{t "Для одного архива, папки или набора файлов подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}"
+  data-txt-subdir-hint-parent="{{t "Оставьте пустым для файлов, чтобы положить их прямо в выбранную папку. Если указать подпапку, обновится только она; остальные драйверы сохранятся."}}"
+  data-txt-files-direct-note="{{t "Файлы сохранятся напрямую без распаковки архивов; остальные файлы и подпапки не затронутся."}}"
+  data-txt-multi-zip-parent="{{t "Каждый архив распакуется в свою подпапку внутри выбранной папки. Остальные драйверы не затронутся."}}"
+  data-txt-submit-pack="{{t "Загрузить в пакет"}}"
+  data-txt-submit-folder="{{t "Загрузить в папку"}}"
+  data-txt-more-files="{{t "ещё"}}"
   data-max-bytes="4294967296"
   data-err-too-large="{{t "Размер выбранных файлов ({size}) превышает лимит веб-загрузки (4 ГБ). Скопируйте тяжёлые папки через SMB [os-drivers] или SFTP /os-drivers и нажмите «Пересканировать»."}}"
   data-err-net="{{t "Ошибка сети при загрузке"}}">
 <p class="hint os-upload-intro">{{t "Новые файлы попадут в указанную подпапку. Если подпапка уже есть, обновится только она; остальные папки пакета не затронутся."}}</p>
+<div class="os-add-parent-wrap">
+<label for="os-add-parent" class="os-field-label">{{t "Куда загрузить"}}</label>
+<select id="os-add-parent" class="mono">
+<option value="">{{t "Корень пакета"}} ({{.OSDriverPack.Slug}}\)</option>
+</select>
+</div>
 <div class="os-upload-source-box">
 <div class="os-upload-source-row">
 <div class="seg-control">
 <label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-zip" value="zip" checked><span>{{t "ZIP-архивы"}}</span></label>
-<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-folder" value="folder"><span>{{t "Папка с файлами"}}</span></label>
+<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-folder" value="folder"><span>{{t "Папка"}}</span></label>
+<label class="seg-opt"><input type="radio" name="add_kind" id="os-add-kind-files" value="files"><span>{{t "Файлы"}}</span></label>
 </div>
 <div id="os-add-zip-wrap" class="os-upload-file-slot"><label for="os-add-zip-file" class="sr-only">{{t "ZIP-архивы"}}</label><input id="os-add-zip-file" type="file" accept=".zip,application/zip" multiple></div>
 <div id="os-add-folder-wrap" class="os-upload-file-slot" hidden><label for="os-add-folder-files" class="sr-only">{{t "Папка драйвера"}}</label><input id="os-add-folder-files" type="file" webkitdirectory multiple></div>
+<div id="os-add-files-wrap" class="os-upload-file-slot" hidden><label for="os-add-raw-files" class="sr-only">{{t "Файлы драйвера"}}</label><input id="os-add-raw-files" type="file" multiple></div>
 </div>
 <div id="os-add-zip-preview" class="chips os-multi-preview" hidden></div>
 </div>
-<div id="os-add-subdir-wrap" class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки"}}</label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN"><p class="hint">{{t "Для одного архива или папки подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p></div>
+<div id="os-add-subdir-wrap" class="mt-8"><label for="os-add-subdir" class="os-field-label">{{t "Имя подпапки драйвера"}} <span id="os-add-subdir-opt" class="muted" hidden>{{t "(необязательно)"}}</span></label><input id="os-add-subdir" class="mono" type="text" maxlength="120" placeholder="WLAN"><div id="os-add-preview" class="os-rename-preview os-add-preview mono" hidden></div><p id="os-add-subdir-hint" class="hint">{{t "Для одного архива, папки или набора файлов подставляется автоматически. При выборе нескольких ZIP каждый распакуется в свою подпапку."}}</p></div>
 <div id="os-add-progress" class="os-upload-progress" hidden><div class="os-progress-track"><div id="os-add-bar" class="os-progress-bar"></div></div><p id="os-add-status" class="hint" role="status"></p></div>
 <p id="os-add-error" class="notice error" role="alert" hidden></p>
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-add-submit" disabled>{{t "Загрузить в пакет"}}</button></div>
+</form>
+</dialog>
+
+<dialog id="os-folder-create-dialog" class="user-dialog os-rename-dialog" aria-labelledby="os-folder-create-title">
+<div class="user-dialog-head"><h2 id="os-folder-create-title">{{t "Новая папка"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<form id="os-folder-create-form"
+  data-pack-id="{{.OSDriverPack.ID}}"
+  data-pack-slug="{{.OSDriverPack.Slug}}"
+  data-csrf="{{.Info.CSRF}}"
+  data-txt-submit="{{t "Создать папку"}}"
+  data-txt-saving="{{t "Создание..."}}"
+  data-err-empty="{{t "Укажите имя папки"}}"
+  data-err-chars="{{t "Допустимы только латиница, цифры, «.», «_» и «-» (не начинать с точки)"}}"
+  data-err-net="{{t "Ошибка сети при создании папки"}}">
+<label for="os-folder-create-input" class="os-field-label">{{t "Имя папки"}}</label>
+<input id="os-folder-create-input" class="mono" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="storage-extra">
+<p class="hint">{{t "Только латиница, цифры, точка, дефис и подчёркивание (A-Z a-z 0-9 . _ -)."}}</p>
+<div id="os-folder-create-preview" class="os-rename-preview mono"></div>
+<p id="os-folder-create-error" class="notice error mt-8" role="alert" hidden></p>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-folder-create-submit" disabled>{{t "Создать папку"}}</button></div>
 </form>
 </dialog>
 
@@ -202,6 +298,25 @@
 <div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button><button type="submit" class="btn btn-primary" id="os-driver-rename-submit">{{t "Переименовать"}}</button></div>
 </form>
 </dialog>
+
+<dialog id="os-driver-inf-move-dialog" class="user-dialog os-inf-move-dialog" aria-labelledby="os-inf-move-title">
+<div class="user-dialog-head"><h2 id="os-inf-move-title">{{t "Переместить драйвер"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<form id="os-driver-inf-move-form">
+<div class="os-inf-move-source">
+<span id="os-inf-move-src-path" class="mono"></span>
+<span id="os-inf-move-src-meta" class="chip"></span>
+</div>
+<label for="os-inf-move-target" class="os-field-label">{{t "Целевая папка"}}</label>
+<select id="os-inf-move-target" class="mono"></select>
+<div id="os-inf-move-preview" class="os-rename-preview mono"></div>
+<p class="hint">{{t "Будет перенесена папка драйвера со всеми сопутствующими файлами (.sys, .cat, .inf)."}}</p>
+<p id="os-inf-move-error" class="notice error mt-8" role="alert" hidden></p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="submit" class="btn btn-primary" id="os-inf-move-submit">{{t "Переместить"}}</button>
+</div>
+</form>
+</dialog>
 {{end}}
 
 {{if eq .Info.User.Role "admin"}}
@@ -214,7 +329,45 @@
 <form method="post" action="/drivers/os/{{.OSDriverPack.ID}}/delete"><input type="hidden" name="csrf" value="{{.Info.CSRF}}"><button class="btn-danger">{{t "Подтвердить удаление"}}</button></form>
 </div>
 </dialog>
+
+<dialog id="os-driver-inf-delete-dialog" class="user-dialog os-inf-delete-dialog" aria-labelledby="os-inf-del-title">
+<div class="user-dialog-head"><h2 id="os-inf-del-title">{{t "Удалить драйвер"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button></div>
+<div class="sb-danger-zone os-inf-del-zone">
+<p id="os-inf-del-lead"></p>
+<ul id="os-inf-del-list" class="os-inf-del-list mono"></ul>
+</div>
+<p id="os-inf-del-error" class="notice error" role="alert" hidden></p>
+<div class="user-dialog-actions">
+<button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
+<button type="button" class="btn btn-danger" id="os-inf-del-confirm">{{t "Подтвердить удаление"}}</button>
+</div>
+</dialog>
 {{end}}
 
+{{if .OSDriverPackStat.Recent}}
+<dialog id="os-pack-recent-dialog" class="user-dialog os-recent-dialog" aria-labelledby="os-pack-recent-title">
+<div class="user-dialog-head">
+<h2 id="os-pack-recent-title">{{t "Последние применения"}} — {{if .OSDriverPack.Title}}{{.OSDriverPack.Title}}{{else}}{{.OSDriverPack.Slug}}{{end}}</h2>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">✕</button>
+</div>
+<div class="table-wrap">
+<table class="lib-table os-recent-table">
+<thead><tr><th>{{t "Статус"}}</th><th>{{t "Машина"}}</th><th>{{t "Модель"}}</th><th class="col-right">{{t "Дата"}}</th></tr></thead>
+<tbody>
+{{range .OSDriverPackStat.Recent}}<tr>
+<td class="nowrap"><span class="os-recent-status"><span class="dot {{if eq .Status "ok"}}dot-ok{{else if or (eq .Status "error") (eq .Status "missing")}}dot-error{{else}}dot-muted{{end}}" aria-hidden="true"></span>{{if eq .Status "ok"}}{{t "Успешно"}}{{else if or (eq .Status "error") (eq .Status "missing")}}{{t "Ошибка"}}{{if .Code}} <span class="mono muted">({{.Code}})</span>{{end}}{{else}}{{t "Назначен"}}{{end}}</span></td>
+<td>{{if gt .MachineID 0}}<a class="os-use-link" href="/events/machines/{{.MachineID}}">{{.Label}}</a>{{else}}<span class="mono">{{.Label}}</span>{{end}}</td>
+<td class="muted">{{if .Model}}{{.Model}}{{else}}—{{end}}</td>
+<td class="col-right mono muted nowrap"><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Local.Format "02.01.2006 15:04"}}</time></td>
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+<div class="user-dialog-actions"><button type="button" class="btn" data-close-dialog>{{t "Закрыть"}}</button></div>
+</dialog>
+{{end}}
+
+{{template "driver_compare_dialog" (dict "Info" .Info "PackID" .OSDriverPack.ID)}}
 <script defer src="/assets/os-drivers.js"></script>
+<script defer src="/assets/driver-compare.js"></script>
 {{template "bottom" .}}{{end}}

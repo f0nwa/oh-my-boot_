@@ -128,10 +128,10 @@ System time and time zone are configured in the **“Server time”** card on [S
 
 ## Emergency recovery
 
-- **Bad menu edit:** open [Menu](/menu) → “Version history” → “Rollback”.
+- **Bad menu, script, boot entry, or network edit:** open [Menu](/menu) → “Version history” → “Restore”; point-in-time rollback is also available for scripts (`/answers`, `/scripts`), boot entries (`/installations/{id}/edit`), and PXE network snapshots (`/network` → “Version history”).
 - **PXE network config error:** `omb-agent` validates `dnsmasq.conf` via `dnsmasq --test` and automatically rolls back on failure.
 - **Failure after a package update:** run `sudo bash scripts/offline-deploy.sh rollback MANAGEMENT_IP` — the script restores the previous `.deb`, channel, and consistent DB dumps from `/var/backups/omb/`.
-- **Manual backups:** back up `/etc/omb/` (including `secrets.key`), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.
+- **Manual backups:** back up `/etc/omb/` (including `secrets.key`, which encrypts AD/LDAP, Keycloak, 2FA, Secure Boot private keys, mail, and Device API secrets), `/var/lib/omb/control/` (TLS), and consistent `pg_dump` snapshots of `omb_control`, `omb_images`, and `omb_boot` with writer services stopped.
 
 ## Clean uninstallation
 

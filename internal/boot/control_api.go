@@ -129,6 +129,55 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(info)
 	})
+	mux.HandleFunc("/linux/shim/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", "PUT")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if assets == nil {
+			http.Error(w, "linux shim assets unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/linux/shim/"), "/")
+		if len(parts) != 2 || !canonicalPositiveID(parts[0]) || !validSHA256(parts[1]) {
+			http.Error(w, "invalid linux shim path", http.StatusBadRequest)
+			return
+		}
+		id, _ := strconv.ParseInt(parts[0], 10, 64)
+		body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxLinuxShimBytes))
+		if readErr != nil {
+			http.Error(w, "linux shim payload too large or unreadable", http.StatusRequestEntityTooLarge)
+			return
+		}
+		info, err := assets.StageLinuxShim(id, parts[1], body)
+		if err != nil {
+			log.Printf("stage linux shim %d/%s: %v", id, parts[1], err)
+			http.Error(w, "linux shim invalid", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(info)
+	})
+	mux.HandleFunc("PUT /linux/installations", func(w http.ResponseWriter, r *http.Request) {
+		mgr := p.LinuxConfig()
+		if mgr == nil {
+			http.Error(w, "linux config unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var payload map[int64]LinuxInstallationConfig
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&payload); err != nil {
+			http.Error(w, "invalid linux installations payload", http.StatusBadRequest)
+			return
+		}
+		if err := mgr.Replace(payload); err != nil {
+			log.Printf("save linux installations: %v", err)
+			http.Error(w, "failed to save linux installations", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /access", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(p.Access().Current())
@@ -348,6 +397,25 @@ func controlMux(p *Publisher, events EventReader, transfers *Transfers, assets *
 		}
 		if items == nil {
 			items = []OSDriverPackStats{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	mux.HandleFunc("GET /answers/stats", func(w http.ResponseWriter, r *http.Request) {
+		statsReader, ok := events.(AnswerScriptStatsReader)
+		if !ok || statsReader == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]\n"))
+			return
+		}
+		items, err := statsReader.AnswerScriptStats(r.Context())
+		if err != nil {
+			http.Error(w, "failed to load answer script stats", http.StatusInternalServerError)
+			return
+		}
+		if items == nil {
+			items = []AnswerScriptStats{}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

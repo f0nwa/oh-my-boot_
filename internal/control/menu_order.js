@@ -634,6 +634,40 @@
       activeCancel();
     }
   });
-  document.addEventListener("omb:menu-editor-refresh", initMenuSelect);
+  function initMenuDirtyForms() {
+    document.querySelectorAll("form[data-menu-dirty-form]").forEach(function (f) {
+      if (f._ombDirtyBound) return;
+      f._ombDirtyBound = true;
+      var btn = f.querySelector('button:not([type]), button[type="submit"]');
+      if (!btn) return;
+      function snap() {
+        var fd = new FormData(f);
+        var pairs = [];
+        fd.forEach(function (v, k) {
+          if (k === "csrf") return;
+          pairs.push(k + "=" + String(v));
+        });
+        return pairs.join("\n");
+      }
+      var init = snap();
+      function sync() {
+        var unchanged = snap() === init;
+        var invalid = false;
+        f.querySelectorAll("input[required], select[required], textarea[required]").forEach(function (el) {
+          if (!el.disabled && !String(el.value || "").trim()) invalid = true;
+        });
+        btn.disabled = unchanged || invalid;
+      }
+      sync();
+      f.addEventListener("input", sync);
+      f.addEventListener("change", sync);
+    });
+  }
+
+  document.addEventListener("omb:menu-editor-refresh", function () {
+    initMenuSelect();
+    initMenuDirtyForms();
+  });
   initMenuSelect();
+  initMenuDirtyForms();
 })();

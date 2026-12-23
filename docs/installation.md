@@ -23,8 +23,8 @@
 | Сегмент | Порт | Протокол | Назначение | Обязательность |
 | --- | --- | --- | --- | --- |
 | **Management** | `443` (или выбранный, напр. `8443`) | TCP | Веб-панель управления (`omb-control`, HTTPS) | Обязательный |
-| **Management** | `2022` | TCP | Встроенный SFTP-сервер для загрузки ISO | Опциональный (если включён) |
-| **Management** | `445` | TCP | Samba-шара `[iso]` для загрузки образов с рабочих станций | Опциональный (если включён) |
+| **Management** | `2022` | TCP | Встроенный SFTP-сервер для загрузки ISO и драйверов ОС (`/iso`, `/os-drivers`) | Опциональный (если включён) |
+| **Management** | `445` | TCP | Samba-шары `[iso]`, `[os-drivers]`, `[software]` для загрузки с рабочих станций | Опциональный (если включён) |
 | **PXE** | `67` | UDP | DHCP (`omb-dnsmasq`, Full DHCP / Proxy DHCP) | Обязательный для PXE |
 | **PXE** | `4011` | UDP | Proxy DHCP (`omb-dnsmasq`) | Обязательный для Proxy DHCP |
 | **PXE** | `69` | UDP | TFTP — первичные загрузчики (`undionly.kpxe`, `ipxe-shim.efi`, `ipxe.efi`, `snponly.efi`) | Обязательный для PXE |
@@ -33,7 +33,8 @@
 | **Исходящие** | `445` | TCP | Подключение внешнего SMB-хранилища (NAS) | Опциональный |
 | **Исходящие** | `2049` | TCP | Подключение внешнего NFSv4.1-хранилища (NAS) | Опциональный |
 | **Исходящие** | `389`, `636` | TCP | Аутентификация Active Directory / LDAP (LDAPS) | Опциональный |
-| **Исходящие** | `443` | TCP | Вход через Keycloak (OIDC) | Опциональный |
+| **Исходящие** | `443` | TCP | Вход через Keycloak (OIDC), Exchange Web Services (EWS, HTTPS) и API-коннектор устройств (`omb.device.v1`) | Опциональный |
+| **Исходящие** | `587`, `465`, `25` | TCP | Почтовый коннектор SMTP (`STARTTLS` / Implicit TLS / `plain` relay) | Опциональный |
 | **Исходящие** | `123` | UDP | Синхронизация времени NTP | Опциональный |
 
 Пример правил UFW для сервера с двумя интерфейсами — Management (`ens18`) и PXE (`ens19`):
@@ -41,9 +42,9 @@
 ```sh
 # Management-интерфейс (ens18)
 sudo ufw allow in on ens18 to any port 443 proto tcp comment 'OMB Control HTTPS'
-# Опционально, если включены загрузка по SFTP или Samba [iso]:
+# Опционально, если включены загрузка по SFTP или Samba ([iso], [os-drivers], [software]):
 # sudo ufw allow in on ens18 to any port 2022 proto tcp comment 'OMB SFTP'
-# sudo ufw allow in on ens18 to any port 445 proto tcp comment 'OMB Samba [iso]'
+# sudo ufw allow in on ens18 to any port 445 proto tcp comment 'OMB Samba shares'
 
 # PXE-интерфейс (ens19)
 sudo ufw allow in on ens19 to any port 67 proto udp comment 'OMB DHCP'
@@ -248,7 +249,7 @@ printf '%s\n' 'ВашНадёжныйПароль123!' | sudo omb-setup \
 - `sudo omb update --deb ./omb_<версия>_amd64.deb` — обновить уже установленный сервер из локально скопированного `.deb`-файла без выхода в интернет: утилита автоматически проверит `SHA256SUMS` в той же папке (или по пути `--checksums <файл>`), сделает резервную копию 3 БД и `/etc/omb`, установит пакет, применит кумулятивные SQL-миграции, перезапустит службы (`daemon-reload` + `start`), обновит `/var/lib/omb/deployment/` и проверит работу веб-панели и `omb-boot`;
 - `sudo omb reset-password [username]` — сбросить забытый пароль учётной записи `admin` (по умолчанию) или любого локального пользователя;
 - `sudo omb reset-2fa [username]` — отключить 2FA и отозвать доверенные браузеры для локальной учётной записи;
-- `sudo omb relocate-data [каталог]` — перенести тяжёлые данные OMB (`iso`, `tftp`, `drivers`, `os-drivers`, `software`) на другой смонтированный диск (`--status` — проверить состояние, `--cleanup-old` — удалить прежнюю копию);
+- `sudo omb relocate-data [каталог]` — перенести тяжёлые данные OMB (`iso`, `tftp`, `drivers`, `os-drivers`, `uefica-usb`) на другой смонтированный диск (`--status` — проверить состояние, `--cleanup-old` — удалить прежнюю копию);
 - `sudo omb samba-reload` — пересобрать `/etc/samba/smb.conf` с пользовательскими файлами из `/etc/samba/omb-custom.d/*.conf` и перезагрузить `smbd`;
 - `sudo omb sb-sign <input.efi> [-o output.efi]` — подписать EFI-файл активным собственным сертификатом Secure Boot OMB;
 - `sudo omb uninstall [--dry-run]` — полностью и аккуратно удалить OMB (службы, 3 БД, системных пользователей, `/etc/omb`, `/var/lib/omb`, `/srv/omb`, восстановить исходный `smb.conf`; внешний `--data-dir` и `omb-custom.d` сохраняются; то же выполняет `sudo apt purge omb`).

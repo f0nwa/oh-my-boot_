@@ -18,7 +18,8 @@ type fakeInstallRestoreStore struct {
 	revs          map[int64]InstallationRevision
 	answers       map[int64]WindowsAnswerVariant
 	swPkgs        map[int64]SoftwarePackage
-	instSw        map[int64][]int64
+	swBundles     map[int64]SoftwareBundle
+	instSw        map[int64][]InstallationSoftwareItem
 	savedItem     *Installation
 	savedOpts     *InstallationSaveOptions
 	audits        []string
@@ -105,14 +106,32 @@ func (f *fakeInstallRestoreStore) UpdateSoftwarePackageFiles(_ context.Context, 
 	return SoftwarePackage{}, nil
 }
 func (f *fakeInstallRestoreStore) DeleteSoftwarePackage(_ context.Context, _ int64) error { return nil }
-func (f *fakeInstallRestoreStore) ListInstallationSoftwarePackages(_ context.Context, instID int64) ([]int64, error) {
+func (f *fakeInstallRestoreStore) ListSoftwareBundles(_ context.Context) ([]SoftwareBundle, error) {
+	var out []SoftwareBundle
+	for _, b := range f.swBundles {
+		out = append(out, b)
+	}
+	return out, nil
+}
+func (f *fakeInstallRestoreStore) GetSoftwareBundle(_ context.Context, id int64) (SoftwareBundle, bool, error) {
+	b, ok := f.swBundles[id]
+	return b, ok, nil
+}
+func (f *fakeInstallRestoreStore) CreateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (f *fakeInstallRestoreStore) UpdateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (f *fakeInstallRestoreStore) DeleteSoftwareBundle(_ context.Context, _ int64) error { return nil }
+func (f *fakeInstallRestoreStore) ListInstallationSoftwareItems(_ context.Context, instID int64) ([]InstallationSoftwareItem, error) {
 	return f.instSw[instID], nil
 }
-func (f *fakeInstallRestoreStore) ListAllInstallationSoftwareBindings(_ context.Context) (map[int64][]int64, error) {
+func (f *fakeInstallRestoreStore) ListAllInstallationSoftwareItems(_ context.Context) (map[int64][]InstallationSoftwareItem, error) {
 	return f.instSw, nil
 }
-func (f *fakeInstallRestoreStore) SetInstallationSoftwarePackages(_ context.Context, instID int64, ids []int64) error {
-	f.instSw[instID] = ids
+func (f *fakeInstallRestoreStore) SetInstallationSoftwareItems(_ context.Context, instID int64, items []InstallationSoftwareItem) error {
+	f.instSw[instID] = items
 	return nil
 }
 
@@ -153,7 +172,9 @@ func TestInstallationRestore_PreflightAndRestore(t *testing.T) {
 			100: {ID: 100, Name: "7-Zip"},
 			200: {ID: 200, Name: "Telegram"},
 		},
-		instSw: map[int64][]int64{5: {200}},
+		instSw: map[int64][]InstallationSoftwareItem{
+			5: {{Kind: InstallationSoftwareKindPackage, PackageID: 200}},
+		},
 		revs: map[int64]InstallationRevision{
 			1: {
 				InstallationID: 5, Version: 1, ChangedAt: time.Now(), ActorName: "admin", Kind: InstallationRevisionCreated,
@@ -219,7 +240,7 @@ func TestInstallationRestore_PreflightAndRestore(t *testing.T) {
 	if st.savedItem == nil || st.savedItem.Title != "Win 11 Old" || st.savedItem.AnswerID != 1 {
 		t.Fatalf("unexpected saved item: %+v", st.savedItem)
 	}
-	if st.savedOpts == nil || st.savedOpts.RestoredFromVersion != 1 || len(st.savedOpts.SoftwarePackageIDs) != 1 || st.savedOpts.SoftwarePackageIDs[0] != 100 {
+	if st.savedOpts == nil || st.savedOpts.RestoredFromVersion != 1 || len(st.savedOpts.SoftwareItems) != 1 || st.savedOpts.SoftwareItems[0].PackageID != 100 {
 		t.Fatalf("unexpected saved opts: %+v", st.savedOpts)
 	}
 }

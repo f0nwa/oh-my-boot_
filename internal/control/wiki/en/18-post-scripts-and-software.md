@@ -3,8 +3,8 @@ slug: post-scripts-and-software
 section: os-scenarios
 order: 50
 title: Post-Scripts and Software Repository
-summary: Shared post-install script library for Windows and Ubuntu (/scripts) and centralized post-install software & file deployment (/software).
-keywords: [post-scripts, scripts, software, packages, active setup, xdg, autostart, deployment, files, specialize, firstlogon, useronce, defaultuser, system, runonce]
+summary: Shared post-install script library (/scripts), centralized post-install software & file deployment (/software) for Windows, Linux, and any OS, plus software bundles.
+keywords: [post-scripts, scripts, software, packages, bundles, active setup, xdg, autostart, deployment, files, specialize, firstlogon, useronce, defaultuser, system, runonce]
 ---
 
 OMB separates two post-install automation mechanisms: **Post-scripts** (`/scripts`) for reusable code embedded in answer files, and **Software & files** (`/software`) for delivering installers, archives, and configuration files over HTTP after the first OS boot.
@@ -13,8 +13,8 @@ OMB separates two post-install automation mechanisms: **Post-scripts** (`/script
 
 [Library → Post-scripts](/scripts) stores reusable scripts (PowerShell, CMD, Registry, VBScript, JavaScript for Windows, and `/bin/sh` for Ubuntu) so you do not have to copy-paste the same code into every answer file.
 
-1. **Create a script:** click “+ New script” on `/scripts`, choose the platform (**Windows** or **Ubuntu**), set a title, stage/type, and edit the code in the fullscreen **CodeMirror 6** editor.
-2. **Insert into an answer file:** in the Windows editor (step 11 “Scripts”) or Ubuntu editor (“Post-install script” section), click **“+ From post-scripts”** and pick an entry. Conversely, save any script from an answer file to the shared library with **“To post-scripts”**.
+1. **Create a script:** click “New post-script” on `/scripts`, choose the platform (**Windows** or **Ubuntu**), set a title, stage/type, and edit the code in the fullscreen **CodeMirror 6** editor.
+2. **Insert into an answer file:** in the Windows editor (step 11 “Scripts”) or Ubuntu editor (“Post-install script” section), click **“From post-scripts”** and pick an entry. Conversely, save any script from an answer file to the shared library with **“To post-scripts”**.
 3. **Controlled updates:** when you edit a script on `/scripts`, an **“Updates available”** indicator appears (with a matching toolbar filter). Click **“Update in answer files”**: OMB lists every linked answer file and leaves files with local edits unchecked by default so custom tweaks are not overwritten. Republish the menu draft after updating answer files.
 
 ### Windows post-script execution phases
@@ -41,11 +41,13 @@ All Windows scripts in an answer file are embedded in the `<Extensions>` section
 
 ## Software & files repository (`/software`)
 
-[Library → Software & files](/software) lets you host installers (`.msi`, `.exe`, `.deb`, `.sh`), archives, and configuration files on the OMB server and deploy them automatically after Windows or Ubuntu finishes installing.
+[Library → Software & files](/software) lets you host installers (`.msi`, `.exe`, `.deb`, `.rpm`, `.sh`), archives, and configuration files on the OMB server and deploy them automatically after OS installation. Target OS supports three values: **`Windows`**, **`Ubuntu`** (also applies to all installable `linux_iso` distributions: Debian, RHEL/Fedora, RED OS, Astra Linux, ALT Linux), and **`Any` (`any`)**.
+
+The `/software` header includes a **“History”** button tracking package changes, bundle changes, and `software.rescan` events.
 
 ### Creating and populating a package
 
-1. Click **“+ New package”** (`/software/new`), choose the OS (**Windows** or **Ubuntu**), set a `slug` (ASCII letters, digits, `-`, `_`, `.`), title, mode, and command.
+1. Click **“Create package”** (`/software/new`), choose the target OS (**Windows**, **Ubuntu**, or **Any**), set a `slug` (ASCII letters, digits, `-`, `_`, `.`), title, mode, and command.
 2. Upload files directly on `/software/new` or later on `/software/{id}` by dragging and dropping individual files, entire folders (preserving subdirectory paths), or ZIP archives (with optional extraction).
 3. For large packages, enable the local file server under [System → Storages](/storages), copy files over SMB to `\\<server>\software\<slug>\` (`/var/lib/omb/software/<slug>/`), and click **“Sync with disk”** on `/software`.
 4. Any package can be exported as a ZIP archive directly from the web UI.
@@ -58,12 +60,24 @@ All Windows scripts in an answer file are embedded in the `<Extensions>` section
 | **`system` context** | Runs once immediately on first OS boot as `SYSTEM` (Windows) or `root` (Ubuntu) inside the `OMBReport` task. |
 | **`user` context** | Runs in the user session at sign-in: via **Active Setup** (or `HKLM\...\RunOnce`) on Windows, or **XDG autostart** on Ubuntu. The **“First user only” (`first_user_only`)** option restricts execution to the first user sign-in and automatically removes the temporary runner script (`omb-run.ps1`) and package staging folder afterward. |
 
+### Software bundles (`Software bundles` on `/software`)
+
+`/software` provides two tabs — **`Software packages`** and **`Software bundles`**. A bundle groups multiple packages in a defined order so you can attach a standard stack to boot entries in one click:
+
+- **Bundle editor:** created and edited in the two-column modal dialog `#software-bundle-dialog` (compatible packages and search on the left, installation order on the right).
+- **Live references:** updating a bundle’s contents immediately synchronizes `omb-boot` policy for all linked boot entries without republishing the menu.
+- **`target_os` compatibility:** a `windows` bundle accepts `windows` and `any` packages; an `ubuntu` bundle accepts `ubuntu` and `any` packages; an `any` bundle accepts `any` packages only.
+- **Delete protection (`ON DELETE RESTRICT`):** a package referenced by a bundle or boot entry cannot be deleted, and a bundle attached to a boot entry cannot be deleted. Linked bundles appear under **“Where used”** on the package page.
+
 ### Attaching to a boot entry and checking results
 
-1. Open a boot entry under [Library → Boot entries](/installations), add the required packages in the **“Software & files”** section, and arrange execution order with `↑` / `↓`.
+1. Open a boot entry under [Library → Boot entries](/installations) and open the two-column software picker dialog (`#dlg-software`) from the **“Advanced”** card:
+   - the left pane provides the **`Software bundles | Software packages`** switch, search, and context filters (**“All”** / **“System”** / **“On sign-in”**);
+   - the right pane builds a single **“Install order”** queue (`1..N`) with `↑` / `↓` / `×` controls;
+   - if a package appears in multiple bundles or is also added directly, OMB deduplicates it automatically by first occurrence; click **“Show resolved”** to inspect the final flattened list.
 2. Save the boot entry and publish the menu draft.
 3. On first boot of the installed OS, the `OMBReport` runner fetches the JSON package manifest over HTTP from `omb-boot` using a temporary attempt token (8 h TTL), downloads files with SHA-256 verification and `Range` resume, and runs packages in order. Active transfers are visible on [Activity](/).
 4. Per-package results (status, exit code, output) appear on the **“Software & files”** tab under [Report history](/wiki/monitoring-and-events) on the machine card. If a package fails and software error checks are enabled under [System → Network](/network#tab-after), the machine receives a **“Needs attention”** marker.
 
 > [!NOTE]
-> Software & file delivery requires automatic post-install reporting (`OMBReport`) to be enabled under [System → Network](/network#tab-after) and an answer file (Windows XML or Ubuntu Autoinstall) attached to the boot entry.
+> Software & file delivery requires automatic post-install reporting (`OMBReport`) to be enabled under [System → Network](/network#tab-after) and a Windows answer file, Ubuntu Autoinstall script, or Linux script (`linux_iso`) attached to the boot entry.

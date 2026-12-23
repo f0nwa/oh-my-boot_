@@ -2,6 +2,9 @@
 
 [Русская версия](../ubuntu-desktop-pxe.md). See the [Control guide](control-installation.md#ubuntu-autoinstall) for current installation management.
 
+> [!NOTE]
+> This guide covers the **Ubuntu Desktop (`ubuntu_iso` / `casper`)** profile. Deploying other Linux families (Debian 12/13, service Live Linux, RHEL/Rocky/AlmaLinux/Fedora, RED OS, Astra Linux, ALT Linux) via the unified `linux_iso` pipeline is covered in the [Linux PXE guide](linux-pxe.md).
+
 OMB supports multiple Ubuntu Desktop amd64 ISOs in connected local and network storage. Agent prepares the kernel, initrd, shim and installation catalog separately for each verified ISO. Multiple boot entries can use one ISO with different Autoinstall files.
 
 ## Source preparation
@@ -16,7 +19,7 @@ The old `/images/ubuntu-desktop.iso` and `/assets/ubuntu/` URLs remain only for 
 
 ## Installations and Autoinstall
 
-Create an Ubuntu boot entry under **Library → Boots**. Boot is manual without an answer file. For automation, create or upload `user-data` under **Library → Installation scripts** (`/answers`; reusable scripts from **Library → Post-scripts** `/scripts` and packages from **Library → Software & files** `/software` are supported). The editor supports interactive storage, installer-selected disk erasure with a data-loss warning, or erasure of only the disk with an exact serial number. Add the boot entry to the menu draft and publish it.
+Create an Ubuntu boot entry under **Library → Boots**. Boot is manual without an answer file. For automation, create or upload `user-data` under **Library → Installation scripts** (`/answers`; reusable scripts from **Library → Post-scripts** `/scripts` and software packages/bundles from **Library → Software & files** `/software` are supported). The editor supports interactive storage, installer-selected disk erasure with a data-loss warning, or erasure of only the disk with an exact serial number. Add the boot entry to the menu draft and publish it.
 
 Check delivery of the matching NoCloud `user-data` and `meta-data` pair and installer behavior on a disposable VM disk. Successful file delivery does not confirm OS installation completion. See the [Control guide](control-installation.md#ubuntu-autoinstall) for data access and constructor behavior.
 

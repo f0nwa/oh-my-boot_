@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -211,5 +212,127 @@ func TestWIMModeSwitchButtonResetsGlobalMarginAndMinHeight(t *testing.T) {
 	want := ".wim-mode-btn{height:28px;min-height:0;margin:0;"
 	if !strings.Contains(string(cssBytes), want) {
 		t.Fatalf("style.css missing %q (global button margin-top/min-height would break .wim-mode-switch)", want)
+	}
+}
+
+func TestInstallationFormEmptyWIMCatalogsRenderEmptyArrayNotNull(t *testing.T) {
+	s, _ := newDuplicateServerWithRole(t, "operator")
+	for _, target := range []string{"/installations/new", "/installations/new?from=5"} {
+		rec := authedGet(t, s, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d", target, rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, `data-boot-images="null"`) {
+			t.Errorf("GET %s rendered data-boot-images=\"null\"; expected []", target)
+		}
+		if strings.Contains(body, `data-install-images="null"`) {
+			t.Errorf("GET %s rendered data-install-images=\"null\"; expected []", target)
+		}
+		if !strings.Contains(body, `data-boot-images="[]"`) {
+			t.Errorf("GET %s missing data-boot-images=\"[]\"", target)
+		}
+		if !strings.Contains(body, `data-install-images="[]"`) {
+			t.Errorf("GET %s missing data-install-images=\"[]\"", target)
+		}
+	}
+	if !strings.Contains(string(installationFormJS), "val === null || val === undefined ? fallback : val") {
+		t.Errorf("installation_form.js parseJSON must treat JSON null as fallback")
+	}
+}
+
+type duplicateSoftwareStore struct {
+	*newInstallStore
+	packages []SoftwarePackage
+	bundles  []SoftwareBundle
+	bindings map[int64][]InstallationSoftwareItem
+}
+
+func (s *duplicateSoftwareStore) ListSoftwarePackages(context.Context) ([]SoftwarePackage, error) {
+	return s.packages, nil
+}
+func (s *duplicateSoftwareStore) GetSoftwarePackage(_ context.Context, id int64) (SoftwarePackage, bool, error) {
+	for _, p := range s.packages {
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	return SoftwarePackage{}, false, nil
+}
+func (s *duplicateSoftwareStore) GetSoftwarePackageBySlug(context.Context, string) (SoftwarePackage, bool, error) {
+	return SoftwarePackage{}, false, nil
+}
+func (s *duplicateSoftwareStore) CreateSoftwarePackage(_ context.Context, p SoftwarePackage) (SoftwarePackage, error) {
+	return p, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwarePackage(_ context.Context, p SoftwarePackage) (SoftwarePackage, error) {
+	return p, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwarePackageFiles(context.Context, int64, []SoftwarePackageFile, int64, string) (SoftwarePackage, error) {
+	return SoftwarePackage{}, nil
+}
+func (s *duplicateSoftwareStore) DeleteSoftwarePackage(context.Context, int64) error { return nil }
+func (s *duplicateSoftwareStore) ListSoftwareBundles(context.Context) ([]SoftwareBundle, error) {
+	return s.bundles, nil
+}
+func (s *duplicateSoftwareStore) GetSoftwareBundle(_ context.Context, id int64) (SoftwareBundle, bool, error) {
+	for _, b := range s.bundles {
+		if b.ID == id {
+			return b, true, nil
+		}
+	}
+	return SoftwareBundle{}, false, nil
+}
+func (s *duplicateSoftwareStore) CreateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *duplicateSoftwareStore) UpdateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *duplicateSoftwareStore) DeleteSoftwareBundle(context.Context, int64) error { return nil }
+func (s *duplicateSoftwareStore) ListInstallationSoftwareItems(_ context.Context, installationID int64) ([]InstallationSoftwareItem, error) {
+	return append([]InstallationSoftwareItem(nil), s.bindings[installationID]...), nil
+}
+func (s *duplicateSoftwareStore) ListAllInstallationSoftwareItems(context.Context) (map[int64][]InstallationSoftwareItem, error) {
+	return s.bindings, nil
+}
+func (s *duplicateSoftwareStore) SetInstallationSoftwareItems(_ context.Context, installationID int64, items []InstallationSoftwareItem) error {
+	s.bindings[installationID] = append([]InstallationSoftwareItem(nil), items...)
+	return nil
+}
+
+func TestInstallationDuplicateCopiesSoftwarePackagesInOrder(t *testing.T) {
+	s, baseStore := newDuplicateServerWithRole(t, "operator")
+	s.Store = &duplicateSoftwareStore{
+		newInstallStore: baseStore,
+		packages: []SoftwarePackage{
+			{ID: 11, Name: "7-Zip", Slug: "7zip", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 1024},
+			{ID: 22, Name: "Office", Slug: "office", TargetOS: "windows", ExecContext: "system", ActionMode: "exec", TotalBytes: 2048},
+		},
+		bundles: []SoftwareBundle{
+			{ID: 3, Name: "Base", TargetOS: "windows", PackageIDs: []int64{11}},
+		},
+		bindings: map[int64][]InstallationSoftwareItem{
+			5: {
+				{Kind: InstallationSoftwareKindBundle, BundleID: 3},
+				{Kind: InstallationSoftwareKindPackage, PackageID: 22},
+				{Kind: InstallationSoftwareKindPackage, PackageID: 11},
+			},
+		},
+	}
+
+	rec := authedGet(t, s, "/installations/new?from=5")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /installations/new?from=5: status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	idxB3 := strings.Index(body, `data-sw-row="bundle:3"`)
+	idx22 := strings.Index(body, `data-sw-row="package:22"`)
+	idx11 := strings.Index(body, `data-sw-row="package:11"`)
+	if idxB3 < 0 || idx22 < 0 || idx11 < 0 {
+		t.Fatalf("duplicate page missing copied software items: idxB3=%d idx22=%d idx11=%d", idxB3, idx22, idx11)
+	}
+	if !(idxB3 < idx22 && idx22 < idx11) {
+		t.Errorf("software item order not preserved: b3=%d 22=%d 11=%d", idxB3, idx22, idx11)
 	}
 }

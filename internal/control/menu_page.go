@@ -348,6 +348,18 @@ func (s *Server) installationMenuSources(ctx context.Context) (InstallationMenuS
 			sources.InstallImages = installImages
 		}
 	}
+	if laStore, ok := s.linuxAnswerStore(); ok {
+		if answers, err := laStore.ListLinuxAnswers(ctx); err == nil {
+			sources.LinuxAnswers = answers
+		}
+	}
+	if lsStore, ok := s.Store.(interface {
+		LinuxSources(context.Context) ([]LinuxSourceRecord, error)
+	}); ok {
+		if lsrcs, err := lsStore.LinuxSources(ctx); err == nil {
+			sources.LinuxSources = lsrcs
+		}
+	}
 	return sources, nil
 }
 
@@ -401,7 +413,10 @@ func (s *Server) verifyMenuVersion(ctx context.Context, version MenuVersion) err
 	if err := s.stageMenuAutoinstalls(ctx, entries); err != nil {
 		return err
 	}
-	return s.stageMenuMemtests(ctx, entries)
+	if err := s.stageMenuMemtests(ctx, entries); err != nil {
+		return err
+	}
+	return s.stageMenuLinux(ctx, entries)
 }
 
 // checkMenuVersion can be repeated by the worker without staging seeds twice.

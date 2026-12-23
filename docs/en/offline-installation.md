@@ -236,7 +236,7 @@ From here the setup is the same as usual:
   ```
 - [Images guide](images-installation.md): `images.env`, storage, Windows profiles, the `deploy/boot-assets/windows-profiles/` templates in `/usr/share/omb/windows-profiles`, the `omb-iso` Samba user.
 
-`omb-agent.service` runs with `ProtectSystem=strict`. Before starting it for the first time, create the required directories in `ReadWritePaths` whose entries have no `-` prefix. WinPE driver configuration files are stored in `/var/lib/omb/windows-driver-configs`. [`omb-agent.service` unit](../../deploy/systemd/omb-agent.service)
+`omb-agent.service` runs with `ProtectSystem=strict`. Before starting it for the first time, create the required directories in `ReadWritePaths` whose entries have no `-` prefix, including the unified Linux pipeline and Memtest86+ directories (`/srv/omb/tftp/memtest` and `/srv/omb/tftp/linux-shim` owned by `omb-boot:omb-control 0755`, `/srv/omb/tftp/linux-sources` and `/mnt/omb-linux` owned by `root:root 0755`). WinPE driver configuration files are stored in `/var/lib/omb/windows-driver-configs`. [`omb-agent.service` unit](../../deploy/systemd/omb-agent.service)
 
 For Ubuntu ISO preparation, also install `scripts/prepare-ubuntu-source.sh` and create the directories described in the [Boot installation guide](../installation.md). Python 3 must be available on the server, and the source registry directory must be owned by root.
 

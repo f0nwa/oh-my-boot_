@@ -13,7 +13,7 @@
       <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
     {{end}}
     {{if $d.CanDeleteRole}}
-      <button type="button" class="btn btn-danger-outline" data-sw-delete-open{{if not $d.CanDelete}} disabled title="{{t "Пакет используется в загрузках — сначала отвяжите его"}}"{{end}}>{{t "Удалить пакет"}}</button>
+      <button type="button" class="btn btn-danger-outline" data-sw-delete-open{{if not $d.CanDelete}} disabled title="{{t "Пакет используется в загрузках или наборах ПО — сначала отвяжите его"}}"{{end}}>{{t "Удалить пакет"}}</button>
     {{end}}
   </div>
 </div>
@@ -99,6 +99,15 @@
         <input id="sw-edit-desc" name="description" value="{{$pkg.Description}}" maxlength="400"{{if not $d.CanEdit}} disabled{{end}}>
       </div>
 
+      {{if $d.BundleUsages}}
+      <div class="field">
+        <label>{{t "Входит в наборы ПО"}}</label>
+        <div class="sw-usage-group">
+          {{range $i, $b := $d.BundleUsages}}{{if $i}} {{end}}<a class="chip chip-accent" href="/software?tab=bundles&amp;edit={{$b.ID}}">{{$b.Name}}</a>{{end}}
+        </div>
+      </div>
+      {{end}}
+
       {{if $d.Usages}}
       <div class="field">
         <label>{{t "Используется в загрузках"}}</label>
@@ -110,7 +119,7 @@
 
       {{if $d.CanEdit}}
       <div class="form-actions">
-        <button type="submit" class="btn btn-primary">{{t "Сохранить изменения"}}</button>
+        <button type="submit" class="btn btn-primary" disabled>{{t "Сохранить изменения"}}</button>
       </div>
       {{end}}
     </form>
@@ -197,8 +206,6 @@
     {{else}}
     <p class="muted">{{t "В пакете пока нет файлов. Загрузите установщик через браузер или скопируйте в каталог пакета по SMB и нажмите «Обновить с диска»."}}</p>
     {{end}}
-
-    <p class="hint">{{t "При замене файла SHA-256 пересчитывается автоматически, и связанные загрузки сразу раздают новую версию без перепубликации меню."}}</p>
   </section>
 </div>
 

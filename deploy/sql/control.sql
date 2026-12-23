@@ -230,7 +230,7 @@ CREATE INDEX IF NOT EXISTS winpe_driver_configs_profile_idx ON winpe_driver_conf
 
 CREATE TABLE IF NOT EXISTS boot_profiles (
  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim','memtest_iso')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows_iso','winpe_iso','custom_winpe_iso','custom_winpe_wim','ubuntu_builtin','ubuntu_iso','windows_wim','memtest_iso','linux_iso')),
  title TEXT NOT NULL CHECK (btrim(title) <> '')
 );
 CREATE UNIQUE INDEX IF NOT EXISTS boot_profiles_one_ubuntu_idx ON boot_profiles (kind) WHERE kind='ubuntu_builtin';
@@ -319,6 +319,49 @@ CREATE TABLE IF NOT EXISTS memtest_installation_options (
  kernel_cmdline TEXT NOT NULL DEFAULT '' CHECK (octet_length(kernel_cmdline) <= 512)
 );
 
+CREATE TABLE IF NOT EXISTS linux_sources (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ boot_profile_id BIGINT NOT NULL UNIQUE REFERENCES boot_profiles(id) ON DELETE RESTRICT,
+ storage_id BIGINT NOT NULL CHECK (storage_id > 0),
+ path TEXT NOT NULL CHECK (path <> ''),
+ iso_sha256 TEXT NOT NULL CHECK (iso_sha256 ~ '^[0-9a-f]{64}$'),
+ family TEXT NOT NULL CHECK (family IN ('debian_netboot', 'debian_repo', 'live_sysrescue', 'live_clonezilla', 'live_gparted', 'live_debian', 'rhel_anaconda', 'astra_installer', 'alt_propagator')),
+ distro TEXT NOT NULL DEFAULT '',
+ version TEXT NOT NULL DEFAULT '',
+ codename TEXT NOT NULL DEFAULT '',
+ arch TEXT NOT NULL DEFAULT 'amd64',
+ edition TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL CHECK (state IN ('unverified', 'verified', 'ready', 'error')),
+ error TEXT NOT NULL DEFAULT '',
+ meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+ UNIQUE (storage_id, path, iso_sha256)
+);
+
+CREATE TABLE IF NOT EXISTS linux_answers (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ format TEXT NOT NULL CHECK (format IN ('preseed', 'kickstart', 'alterator')),
+ title TEXT NOT NULL CHECK (btrim(title) <> ''),
+ description TEXT NOT NULL DEFAULT '',
+ content TEXT NOT NULL,
+ sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+ wipes_disk BOOLEAN NOT NULL DEFAULT FALSE,
+ created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+ updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS linux_installation_options (
+ installation_id BIGINT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,
+ answer_id BIGINT NULL REFERENCES linux_answers(id) ON DELETE RESTRICT,
+ repo_mode TEXT NOT NULL DEFAULT 'mirror' CHECK (repo_mode IN ('iso', 'mirror', 'none')),
+ repo_source_id BIGINT NULL REFERENCES linux_sources(id) ON DELETE RESTRICT,
+ mirror_url TEXT NOT NULL DEFAULT '',
+ kernel_cmdline TEXT NOT NULL DEFAULT '' CHECK (octet_length(kernel_cmdline) <= 512)
+);
+CREATE INDEX IF NOT EXISTS linux_installation_options_answer_idx ON linux_installation_options (answer_id) WHERE answer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS linux_installation_options_repo_source_idx ON linux_installation_options (repo_source_id) WHERE repo_source_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS menu_draft_items (
  position INT PRIMARY KEY CHECK (position >= 0),
  installation_id BIGINT NOT NULL UNIQUE REFERENCES installations(id) ON DELETE RESTRICT,
@@ -382,36 +425,13 @@ CREATE TABLE IF NOT EXISTS image_inspections (
  storage_root TEXT NOT NULL,
  size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
  modified_at TIMESTAMPTZ NOT NULL,
- kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','memtest','unsupported','error')),
+ kind TEXT NOT NULL CHECK (kind IN ('windows','strelec','custom_winpe','ubuntu','memtest','linux','unsupported','error')),
  version TEXT NOT NULL DEFAULT '',
  arch TEXT NOT NULL DEFAULT '',
  summary TEXT NOT NULL DEFAULT '',
  wim_info JSONB NOT NULL DEFAULT '{}'::jsonb,
  PRIMARY KEY (storage_id,path)
 );
-CREATE TABLE IF NOT EXISTS answer_installation_checks (
- id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- windows_answer_id BIGINT REFERENCES windows_answer_variants(id) ON DELETE CASCADE,
- ubuntu_autoinstall_id BIGINT REFERENCES ubuntu_autoinstall_files(id) ON DELETE CASCADE,
- windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL,
- profile_title TEXT NOT NULL DEFAULT '',
- sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
- result TEXT NOT NULL CHECK (result IN ('success','failure')),
- machine TEXT NOT NULL DEFAULT '' CHECK (char_length(machine) <= 200),
- comment TEXT NOT NULL DEFAULT '' CHECK (char_length(comment) <= 2000),
- user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
- author TEXT NOT NULL,
- created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- updated_at TIMESTAMPTZ,
- CHECK (num_nonnulls(windows_answer_id,ubuntu_autoinstall_id) = 1)
-);
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS windows_profile_id BIGINT REFERENCES windows_profiles(id) ON DELETE SET NULL;
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS profile_title TEXT NOT NULL DEFAULT '';
-ALTER TABLE answer_installation_checks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
-CREATE INDEX IF NOT EXISTS answer_checks_windows_idx ON answer_installation_checks (windows_answer_id,id DESC) WHERE windows_answer_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS answer_checks_ubuntu_idx ON answer_installation_checks (ubuntu_autoinstall_id,id DESC) WHERE ubuntu_autoinstall_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS answer_checks_profile_idx ON answer_installation_checks (COALESCE(windows_answer_id,0), COALESCE(ubuntu_autoinstall_id,0), COALESCE(windows_profile_id,0), profile_title, id DESC);
-
 CREATE TABLE IF NOT EXISTS image_migrations (
  id TEXT PRIMARY KEY,
  source_storage_id BIGINT NOT NULL CHECK (source_storage_id > 0),
@@ -499,7 +519,7 @@ ALTER TABLE menu_versions ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEF
 
 ALTER TABLE system_events DROP CONSTRAINT IF EXISTS system_events_category_check;
 ALTER TABLE system_events ADD CONSTRAINT system_events_category_check
-	CHECK (category IN ('storage', 'service', 'network', 'task', 'auth'));
+	CHECK (category IN ('storage', 'service', 'network', 'task', 'auth', 'mail', 'api'));
 
 CREATE TABLE IF NOT EXISTS auth_integrations (
 	provider TEXT PRIMARY KEY CHECK (provider IN ('ldap', 'keycloak')),
@@ -645,7 +665,7 @@ CREATE TABLE IF NOT EXISTS windows_os_driver_packs (
 	description TEXT NOT NULL DEFAULT '',
 	source_kind TEXT NOT NULL DEFAULT 'fs' CHECK (source_kind IN ('web', 'fs')),
 	is_common BOOLEAN NOT NULL DEFAULT FALSE,
-	enabled BOOLEAN NOT NULL DEFAULT TRUE,
+	enabled BOOLEAN NOT NULL DEFAULT FALSE,
 	disabled_entries TEXT[] NOT NULL DEFAULT '{}',
 	model_patterns TEXT[] NOT NULL DEFAULT '{}',
 	inf_count INT NOT NULL DEFAULT 0 CHECK (inf_count >= 0),
@@ -761,15 +781,57 @@ CREATE TABLE IF NOT EXISTS software_packages (
     updated_at TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS installation_software_packages (
-    installation_id BIGINT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
-    package_id BIGINT NOT NULL REFERENCES software_packages(id) ON DELETE RESTRICT,
-    sort_order INT NOT NULL DEFAULT 0,
-    PRIMARY KEY (installation_id, package_id)
+CREATE TABLE IF NOT EXISTS software_bundles (
+    id          BIGSERIAL PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    target_os   TEXT NOT NULL DEFAULT 'windows' CHECK (target_os IN ('windows', 'ubuntu', 'any')),
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by  TEXT NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_installation_software_packages_inst
-    ON installation_software_packages (installation_id, sort_order);
+CREATE TABLE IF NOT EXISTS software_bundle_packages (
+    bundle_id  BIGINT NOT NULL REFERENCES software_bundles(id) ON DELETE CASCADE,
+    package_id BIGINT NOT NULL REFERENCES software_packages(id) ON DELETE RESTRICT,
+    sort_order INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (bundle_id, package_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_software_bundle_packages_bundle
+    ON software_bundle_packages (bundle_id, sort_order, package_id);
+
+CREATE INDEX IF NOT EXISTS idx_software_bundle_packages_pkg
+    ON software_bundle_packages (package_id);
+
+CREATE TABLE IF NOT EXISTS installation_software_items (
+    id              BIGSERIAL PRIMARY KEY,
+    installation_id BIGINT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+    item_kind       TEXT NOT NULL CHECK (item_kind IN ('package', 'bundle')),
+    package_id      BIGINT REFERENCES software_packages(id) ON DELETE RESTRICT,
+    bundle_id       BIGINT REFERENCES software_bundles(id) ON DELETE RESTRICT,
+    sort_order      INT NOT NULL DEFAULT 0,
+    CHECK (
+        (item_kind = 'package' AND package_id IS NOT NULL AND bundle_id IS NULL) OR
+        (item_kind = 'bundle'  AND bundle_id  IS NOT NULL AND package_id IS NULL)
+    )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_installation_software_items_uniq_pkg
+    ON installation_software_items (installation_id, package_id)
+    WHERE package_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_installation_software_items_uniq_bundle
+    ON installation_software_items (installation_id, bundle_id)
+    WHERE bundle_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_installation_software_items_inst
+    ON installation_software_items (installation_id, sort_order, id);
+
+CREATE INDEX IF NOT EXISTS idx_installation_software_items_bundle
+    ON installation_software_items (bundle_id)
+    WHERE bundle_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS post_script_sync_batches (
     id                  BIGSERIAL PRIMARY KEY,
@@ -786,7 +848,7 @@ CREATE INDEX IF NOT EXISTS post_script_sync_batches_script_idx
 
 CREATE TABLE IF NOT EXISTS script_revisions (
     id                    BIGSERIAL PRIMARY KEY,
-    entity_kind           TEXT NOT NULL CHECK (entity_kind IN ('windows_answer', 'ubuntu_autoinstall', 'post_script')),
+    entity_kind           TEXT NOT NULL CHECK (entity_kind IN ('windows_answer', 'ubuntu_autoinstall', 'post_script', 'linux_answer')),
     entity_id             BIGINT NOT NULL CHECK (entity_id > 0),
     version               BIGINT NOT NULL CHECK (version > 0),
     changed_at            TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -824,6 +886,101 @@ CREATE TABLE IF NOT EXISTS network_config_revisions (
 
 CREATE INDEX IF NOT EXISTS network_config_revisions_applied_idx
     ON network_config_revisions (version DESC);
+
+CREATE TABLE IF NOT EXISTS machine_hardware_changes (
+    id                 BIGSERIAL PRIMARY KEY,
+    machine_id         BIGINT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    report_id          BIGINT NOT NULL DEFAULT 0,
+    observed_at        TIMESTAMPTZ NOT NULL,
+    os_kind            TEXT NOT NULL DEFAULT '',
+    diff_json          JSONB NOT NULL,
+    prev_hardware_json JSONB,
+    new_hardware_json  JSONB,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS machine_hardware_changes_machine_report_uidx
+    ON machine_hardware_changes (machine_id, report_id)
+    WHERE report_id > 0;
+
+CREATE INDEX IF NOT EXISTS machine_hardware_changes_machine_observed_idx
+    ON machine_hardware_changes (machine_id, observed_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS mail_connector_config (
+    id                      SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    enabled                 BOOLEAN NOT NULL DEFAULT FALSE,
+    mode                    TEXT NOT NULL DEFAULT 'ews' CHECK (mode IN ('ews', 'smtp', 'ews_smtp')),
+    config_json             JSONB NOT NULL DEFAULT '{}'::jsonb,
+    secrets_enc             BYTEA,
+    last_notified_report_id BIGINT NOT NULL DEFAULT 0,
+    last_notified_event_id  BIGINT NOT NULL DEFAULT 0,
+    last_digest_sent_at     TIMESTAMPTZ,
+    last_test_at            TIMESTAMPTZ,
+    last_test_ok            BOOLEAN,
+    last_test_detail        TEXT NOT NULL DEFAULT '',
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mail_deliveries (
+    id              BIGSERIAL PRIMARY KEY,
+    sent_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    kind            TEXT NOT NULL,
+    transport       TEXT NOT NULL DEFAULT '',
+    fallback_used   BOOLEAN NOT NULL DEFAULT FALSE,
+    recipients      TEXT NOT NULL DEFAULT '',
+    subject         TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL,
+    error_detail    TEXT NOT NULL DEFAULT '',
+    machine_id      BIGINT,
+    report_id       BIGINT,
+    triggered_by    TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS mail_deliveries_sent_at_idx ON mail_deliveries (sent_at DESC);
+
+CREATE TABLE IF NOT EXISTS device_api_config (
+    id                     SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    enabled                BOOLEAN NOT NULL DEFAULT FALSE,
+    config_json            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    secrets_enc            BYTEA,
+    last_synced_report_id  BIGINT NOT NULL DEFAULT 0,
+    last_scheduled_sync_at TIMESTAMPTZ,
+    last_test_at           TIMESTAMPTZ,
+    last_test_ok           BOOLEAN,
+    last_test_detail       TEXT NOT NULL DEFAULT '',
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS device_api_outbox (
+    id            BIGSERIAL PRIMARY KEY,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    event_id      TEXT NOT NULL UNIQUE,
+    event_type    TEXT NOT NULL,
+    machine_id    BIGINT,
+    machine_label TEXT NOT NULL DEFAULT '',
+    report_id     BIGINT,
+    payload_hash  TEXT NOT NULL DEFAULT '',
+    payload_json  BYTEA NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),
+    attempts      INT NOT NULL DEFAULT 0,
+    next_retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    delivered_at  TIMESTAMPTZ,
+    http_status   INT NOT NULL DEFAULT 0,
+    last_error    TEXT NOT NULL DEFAULT '',
+    triggered_by  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS device_api_outbox_pending_idx
+    ON device_api_outbox (status, next_retry_at)
+    WHERE status = 'pending';
+
+CREATE INDEX IF NOT EXISTS device_api_outbox_created_idx
+    ON device_api_outbox (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS device_api_outbox_machine_delivered_idx
+    ON device_api_outbox (machine_id, delivered_at DESC)
+    WHERE status = 'delivered';
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,

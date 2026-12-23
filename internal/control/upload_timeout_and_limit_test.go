@@ -121,13 +121,26 @@ func (s *uploadTestStore) UpdateSoftwarePackageFiles(_ context.Context, _ int64,
 }
 
 func (s *uploadTestStore) DeleteSoftwarePackage(context.Context, int64) error { return nil }
-func (s *uploadTestStore) ListInstallationSoftwarePackages(context.Context, int64) ([]int64, error) {
+func (s *uploadTestStore) ListSoftwareBundles(context.Context) ([]SoftwareBundle, error) {
 	return nil, nil
 }
-func (s *uploadTestStore) ListAllInstallationSoftwareBindings(context.Context) (map[int64][]int64, error) {
+func (s *uploadTestStore) GetSoftwareBundle(context.Context, int64) (SoftwareBundle, bool, error) {
+	return SoftwareBundle{}, false, nil
+}
+func (s *uploadTestStore) CreateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *uploadTestStore) UpdateSoftwareBundle(_ context.Context, b SoftwareBundle) (SoftwareBundle, error) {
+	return b, nil
+}
+func (s *uploadTestStore) DeleteSoftwareBundle(context.Context, int64) error { return nil }
+func (s *uploadTestStore) ListInstallationSoftwareItems(context.Context, int64) ([]InstallationSoftwareItem, error) {
 	return nil, nil
 }
-func (s *uploadTestStore) SetInstallationSoftwarePackages(context.Context, int64, []int64) error {
+func (s *uploadTestStore) ListAllInstallationSoftwareItems(context.Context) (map[int64][]InstallationSoftwareItem, error) {
+	return nil, nil
+}
+func (s *uploadTestStore) SetInstallationSoftwareItems(context.Context, int64, []InstallationSoftwareItem) error {
 	return nil
 }
 
@@ -155,7 +168,7 @@ func (a *uploadTestAgent) ImportOSDrivers(_ context.Context, slug, _ string, bod
 func (a *uploadTestAgent) InspectOSDriverPack(_ context.Context, slug string) (agent.OSDriverPackContents, error) {
 	return agent.OSDriverPackContents{Slug: slug}, nil
 }
-func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _ string, body io.Reader) (agent.OSDriverPackScan, error) {
+func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _, _ string, body io.Reader) (agent.OSDriverPackScan, error) {
 	a.osDriverCalls.Add(1)
 	n, err := io.Copy(io.Discard, body)
 	if err != nil {
@@ -164,11 +177,20 @@ func (a *uploadTestAgent) AddOSDriverEntries(_ context.Context, slug, _, _ strin
 	a.lastBytes.Store(n)
 	return agent.OSDriverPackScan{Slug: slug, INFCount: 1, FileCount: 1, SizeBytes: n}, nil
 }
+func (a *uploadTestAgent) CreateOSDriverFolder(context.Context, string, string) (agent.OSDriverPackScan, error) {
+	return agent.OSDriverPackScan{}, nil
+}
 func (a *uploadTestAgent) RenameOSDriverEntry(context.Context, string, string, string) (agent.OSDriverPackScan, error) {
 	return agent.OSDriverPackScan{}, nil
 }
 func (a *uploadTestAgent) DeleteOSDriverEntries(context.Context, string, []string) (agent.OSDriverPackScan, error) {
 	return agent.OSDriverPackScan{}, nil
+}
+func (a *uploadTestAgent) DeleteOSDriverINFs(context.Context, string, []string) (agent.OSDriverINFDeleteResult, error) {
+	return agent.OSDriverINFDeleteResult{}, nil
+}
+func (a *uploadTestAgent) MoveOSDriverINFs(context.Context, string, []string, string) (agent.OSDriverINFMoveResult, error) {
+	return agent.OSDriverINFMoveResult{}, nil
 }
 func (a *uploadTestAgent) DeleteOSDriverPack(context.Context, string) error { return nil }
 func (a *uploadTestAgent) ExportOSDrivers(context.Context, []agent.OSDriverExportItem) (io.ReadCloser, error) {

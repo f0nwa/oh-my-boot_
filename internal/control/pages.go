@@ -296,15 +296,19 @@ type menuVersionRow struct {
 }
 
 type pageData struct {
-	AnswerChecksKnown     bool
-	WindowsChecks         map[int64]AnswerCheck
-	UbuntuChecks          map[int64]AnswerCheck
-	WindowsProfileChecks  map[int64][]AnswerCheck
+	WindowsApplied        map[int64]answerScriptStat
+	UbuntuApplied         map[int64]answerScriptStat
+	LinuxApplied          map[int64]answerScriptStat
 	SelectedWIM           agent.WindowsWIMInfo
 	MenuFolders           []string
 	EventsAsync           bool
 	UbuntuEditor          *ubuntuAutoinstallEditorView
 	UbuntuAutoinstalls    []UbuntuAutoinstallSummary
+	LinuxAnswerEditor     *linuxAnswerEditorData
+	LinuxAnswers          []LinuxAnswerRecord
+	LinuxRepoSources      []LinuxSourceRecord
+	HasDebianRepoNoMini   bool
+	AnswerTab             string
 	MaintenanceStorages   map[int64]bool
 	SystemEvents          []SystemEvent
 	SystemErrorCount      int
@@ -317,11 +321,22 @@ type pageData struct {
 	Wiki                  *wikiView
 	Machine               *machineCard
 	MachineLocalBoot      *machineLocalBootState
-	MachineInstallReport  *boot.InstallReportRecord
-	MachineInstallReports []boot.InstallReportSummary
-	PrevInstallReportsCount int
-	AttentionPolicy       MachineAttentionPolicy
-	MachineTab            string
+	MachineInstallReport     *boot.InstallReportRecord
+	MailReportAvailable      bool
+	MailReportDefaultTo      string
+	MailReportModeLabel      string
+	DeviceAPIEnabled         bool
+	MachineInstallReports    []boot.InstallReportSummary
+	MachineOSDrivers         *machineOSDriversSummary
+	MachineOSDriverPackLinks map[string]machineOSDriverPackLink
+	PrevInstallReportsCount  int
+	HardwareChanges          []MachineHardwareChange
+	HardwareChangeCategories []hardwareHistoryCategoryFilter
+	HasHardwareHistoryTab    bool
+	HardwareBaselineAt       *time.Time
+	HardwareBaselineOS       string
+	AttentionPolicy          MachineAttentionPolicy
+	MachineTab               string
 	MachineList           *machineList
 	MacRuleList           *macRuleList
 	MachineImport         *machineImportPlan
@@ -434,7 +449,9 @@ type pageData struct {
 	ActiveTab              string
 	OSDriverPacks          []OSDriverPack
 	SoftwarePackages       []SoftwarePackage
-	SelectedSoftware       []SoftwarePackage
+	SoftwareBundles        []SoftwareBundle
+	SelectedSoftwareItems  []InstallationSoftwareItem
+	SoftwareCatalogJSON    string
 	OSDriverPack           OSDriverPack
 	OSDriverUsage          map[int64]OSDriverPackUsage
 	OSDriverStats          map[string]OSDriverPackStatView
@@ -536,6 +553,9 @@ func parsePages(lang string) *template.Template {
 		"hwView":              func(hw *boot.InstallReportHardware, threshold ...int) *machineHardwareView { return buildHardwareView(hw, lang, threshold...) },
 		"hwHasData":           func(hw *boot.InstallReportHardware) bool { return !hw.IsEmpty() },
 		"hwDiffLabel":         func(field string) string { return hardwareDiffFieldLabel(field, lang) },
+		"osDriverPackLink": func(links map[string]machineOSDriverPackLink, raw string) machineOSDriverPackLink {
+			return lookupOSDriverPackLink(links, raw)
+		},
 		"machineImportFields": func() []string { return []string{"name", "manufacturer", "product", "note"} },
 		"deref":               func(v *bool) bool { return v != nil && *v },
 		"dict": func(kv ...any) map[string]any {
@@ -545,6 +565,7 @@ func parsePages(lang string) *template.Template {
 			}
 			return m
 		},
+		"add":             func(a, b int) int { return a + b },
 		"add1":            func(i int) int { return i + 1 },
 		"list":            func(s ...string) []string { return s },
 		"joinLines":       func(s []string) string { return strings.Join(s, "\n") },
@@ -572,12 +593,13 @@ func parsePages(lang string) *template.Template {
 			}
 			return string(b)
 		},
-		"answerCheckSummary":     answerCheckCellSummary,
-		"answerCheckMap":         answerCheckProfileMap,
 		"readyWindowsAnswers":    filterReadyWindowsAnswers,
 		"validatedUbuntuAnswers": filterValidatedUbuntuAutoinstalls,
+		"linuxTemplatesJSON":     linuxTemplatesJSON,
 		"bootChoicesForPage":     filterBootChoicesForPage,
 		"isoBootChoices":         filterISOBootChoices,
+		"isoChoiceCategory":      isoChoiceCategory,
+		"isoChoiceTypeLabel":     isoChoiceTypeLabel,
 		"wimBootChoices":         filterWIMBootChoices,
 		"customWinPEBootChoices": filterCustomWinPEBootChoices,
 		"selectedBootOption":     findSelectedBootWIMOption,
@@ -662,44 +684,6 @@ func selectedAnswerCompatibility(form url.Values, list []WindowsAnswerVariant, w
 
 func chipText(lang, s string) string {
 	return translate(lang, s)
-}
-
-type answerCheckSummary struct {
-	Known     bool
-	Visible   []AnswerCheck
-	MoreCount int
-}
-
-func answerCheckCellSummary(known bool, single AnswerCheck, byProfile []AnswerCheck) answerCheckSummary {
-	if !known {
-		return answerCheckSummary{}
-	}
-	list := byProfile
-	if len(list) == 0 && single.ID > 0 {
-		list = []AnswerCheck{single}
-	}
-	const maxVisible = 3
-	if len(list) > maxVisible {
-		return answerCheckSummary{Known: true, Visible: list[:maxVisible], MoreCount: len(list) - maxVisible}
-	}
-	return answerCheckSummary{Known: true, Visible: list}
-}
-
-func answerCheckProfileMap(all map[int64][]AnswerCheck, answerID int64) map[string]AnswerCheck {
-	checks := all[answerID]
-	if len(checks) == 0 {
-		return nil
-	}
-	out := make(map[string]AnswerCheck, len(checks))
-	for _, c := range checks {
-		if c.WindowsProfileID > 0 {
-			out[strconv.FormatInt(c.WindowsProfileID, 10)] = c
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func filterReadyWindowsAnswers(list []WindowsAnswerVariant) []WindowsAnswerVariant {

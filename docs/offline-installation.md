@@ -236,7 +236,7 @@ sudo runuser -u omb-control -- psql -v ON_ERROR_STOP=1 -d omb_control < deploy/s
   ```
 - [Руководство Images](images-installation.md): `images.env`, хранилища, профили Windows, шаблоны `deploy/boot-assets/windows-profiles/` в `/usr/share/omb/windows-profiles`, пользователь Samba `omb-iso`.
 
-`omb-agent.service` работает с `ProtectSystem=strict`. Перед первым запуском создайте обязательные каталоги из `ReadWritePaths` без префикса `-`. Настройки драйверов WinPE хранятся в `/var/lib/omb/windows-driver-configs`. [Юнит `omb-agent.service`](../deploy/systemd/omb-agent.service)
+`omb-agent.service` работает с `ProtectSystem=strict`. Перед первым запуском создайте обязательные каталоги из `ReadWritePaths` без префикса `-`, включая каталоги для единого Linux-конвейера и Memtest86+ (`/srv/omb/tftp/memtest` и `/srv/omb/tftp/linux-shim` с владельцем `omb-boot:omb-control 0755`, `/srv/omb/tftp/linux-sources` и `/mnt/omb-linux` с `root:root 0755`). Настройки драйверов WinPE хранятся в `/var/lib/omb/windows-driver-configs`. [Юнит `omb-agent.service`](../deploy/systemd/omb-agent.service)
 
 Для подготовки Ubuntu ISO также установите `scripts/prepare-ubuntu-source.sh` и создайте каталоги, как указано в [установке Boot](installation.md). На сервере должен быть Python 3; каталог реестра источников должен принадлежать root.
 

@@ -92,6 +92,8 @@ func inspectionLabel(kind string) (label, problem, arch string) {
 		return "Ubuntu", "", "x64"
 	case "memtest":
 		return "Memtest86+", "", "x64"
+	case "linux":
+		return "Linux", "", "x64"
 	case "unsupported":
 		return "Не поддерживается", "Поддерживаемая структура ISO не найдена", "—"
 	case "error":

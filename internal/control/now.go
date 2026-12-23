@@ -64,7 +64,7 @@ const nowMachineLimit = 50
 // booting right now.
 const liveWindow = 3 * time.Minute
 
-var trailLabels = []string{"DHCP", "TFTP", "Загрузчик", "Меню", "Выбор", "Файлы", "Установка"}
+var trailLabels = []string{"DHCP", "TFTP", "Загрузчик", "Меню", "Выбор", "Файлы", "Выполнение"}
 
 // machineTrail keeps explicit choice telemetry separate from file transfer.
 // A missing choice stays unknown even when the boot files have been served.

@@ -29,6 +29,18 @@ type menuProfile struct {
 	memtestSourceID    int64
 	memtestAssetDigest string
 	memtestCmdline     string
+	linuxSourceID      int64
+	linuxSourceSHA256  string
+	linuxFamily        string
+	linuxInstallID     int64
+	linuxAnswerID      int64
+	linuxAnswerSHA256  string
+	linuxRepoMode      string
+	linuxRepoSourceID  int64
+	linuxRepoSHA256    string
+	linuxMirrorURL     string
+	linuxCmdline       string
+	linuxHasShim       bool
 	windowsISOID       int64
 	bootImageID        int64
 	bootImageSource    string
@@ -553,6 +565,147 @@ func writeProfileBoot(out *strings.Builder, profile menuProfile) {
 			"kernel " + prefix + "memtest64.bin" + args + " || goto " + profile.id + "_failed\n" +
 			"boot || goto " + profile.id + "_failed\n" +
 			":" + profile.id + "_failed\necho Memtest86+ boot failed\nsleep 5\ngoto local\n")
+		return
+	}
+	if profile.kind == BootProfileLinuxISO {
+		prefix := base + fmt.Sprintf("/assets/linux/%d/%s/", profile.linuxSourceID, profile.linuxSourceSHA256)
+		repoURL := base + fmt.Sprintf("/assets/linux-repo/%d/%s/", profile.linuxSourceID, profile.linuxSourceSHA256)
+		var args []string
+		args = append(args, "initrd=initrd")
+		failMsg := "Debian boot failed"
+		switch profile.linuxFamily {
+		case "live_sysrescue":
+			failMsg = "SystemRescue boot failed"
+			args = append(args,
+				"archisobasedir=sysresccd",
+				"archiso_http_srv="+repoURL,
+				"checksum",
+			)
+		case "live_clonezilla":
+			failMsg = "Clonezilla Live boot failed"
+			args = append(args,
+				"boot=live",
+				"union=overlay",
+				"username=user",
+				"config",
+				"components",
+				"quiet",
+				"noswap",
+				"edd=on",
+				"nomodeset",
+				`ocs_live_run="ocs-live-general"`,
+				`ocs_live_extra_param=""`,
+				`ocs_live_batch="no"`,
+				"net.ifnames=0",
+				"nosplash",
+				"noprompt",
+				"fetch="+repoURL+"live/filesystem.squashfs",
+			)
+		case "live_gparted":
+			failMsg = "GParted Live boot failed"
+			args = append(args,
+				"boot=live",
+				"union=overlay",
+				"username=user",
+				"config",
+				"components",
+				"quiet",
+				"noswap",
+				"noeject",
+				"vga=788",
+				"fetch="+repoURL+"live/filesystem.squashfs",
+			)
+		case "live_debian":
+			failMsg = "Debian Live boot failed"
+			args = append(args,
+				"boot=live",
+				"components",
+				"quiet",
+				"splash",
+				"fetch="+repoURL+"live/filesystem.squashfs",
+			)
+		case "rhel_anaconda":
+			failMsg = "Linux Anaconda boot failed"
+			args = append(args, "ip=dhcp")
+			if profile.linuxRepoMode == "mirror" && profile.linuxMirrorURL != "" {
+				args = append(args, "inst.repo=http://"+profile.linuxMirrorURL)
+			} else {
+				args = append(args, "inst.repo="+repoURL)
+			}
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args, fmt.Sprintf("inst.ks=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/ks.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256))
+			}
+		case "astra_installer":
+			failMsg = "Astra Linux boot failed"
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"auto=true",
+					"priority=critical",
+					"interface=auto",
+					"astra-license/license=true",
+					"debian-installer/allow_unauthenticated=true",
+					fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			} else {
+				args = append(args,
+					"mirror/country=manual",
+					"mirror/protocol=http",
+					"mirror/http/hostname="+menuBaseHostPort(base),
+					fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxSourceID, profile.linuxSourceSHA256),
+					"mirror/http/proxy=",
+					"apt-setup/cdrom/set-first=false",
+					"debian-installer/allow_unauthenticated=true",
+				)
+			}
+		case "alt_propagator":
+			failMsg = "ALT Linux boot failed"
+			args = append(args,
+				fmt.Sprintf("automatic=method:http,network:dhcp,server:%s,directory:/assets/linux-repo/%d/%s", menuBaseHostPort(base), profile.linuxSourceID, profile.linuxSourceSHA256),
+				"stagename=altinst",
+				"ramdisk_size=131072",
+			)
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"ai",
+					fmt.Sprintf("curl=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/autoinstall.scm", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			}
+		default: // debian_netboot
+			if profile.linuxAnswerID > 0 && validAnswerHash(profile.linuxAnswerSHA256) {
+				args = append(args,
+					"auto=true",
+					"priority=critical",
+					"interface=auto",
+					fmt.Sprintf("url=%s/boot/linux/%d/%s/mac/${netX/mac:hexraw}/preseed.cfg", base, profile.linuxInstallID, profile.linuxAnswerSHA256),
+				)
+			} else if profile.linuxRepoMode == "iso" && profile.linuxRepoSourceID > 0 && validAnswerHash(profile.linuxRepoSHA256) {
+				args = append(args,
+					"mirror/country=manual",
+					"mirror/protocol=http",
+					"mirror/http/hostname="+menuBaseHostPort(base),
+					fmt.Sprintf("mirror/http/directory=/assets/linux-repo/%d/%s", profile.linuxRepoSourceID, profile.linuxRepoSHA256),
+					"mirror/http/proxy=",
+					"apt-setup/cdrom/set-first=false",
+					"debian-installer/allow_unauthenticated=true",
+				)
+			}
+		}
+		if profile.linuxCmdline != "" {
+			args = append(args, profile.linuxCmdline)
+		}
+		var body strings.Builder
+		body.WriteString(":" + profile.id + "\n" + choiceReport)
+		body.WriteString("kernel " + prefix + "vmlinuz " + strings.Join(args, " ") + " --- || goto " + profile.id + "_failed\n")
+		body.WriteString("initrd " + prefix + "initrd || goto " + profile.id + "_failed\n")
+		if profile.linuxHasShim {
+			body.WriteString("iseq ${platform} efi && goto " + profile.id + "_efi || goto " + profile.id + "_boot\n")
+			body.WriteString(":" + profile.id + "_efi\n")
+			body.WriteString("shim " + prefix + "bootx64.efi || goto " + profile.id + "_failed\n")
+			body.WriteString(":" + profile.id + "_boot\n")
+		}
+		body.WriteString("boot || goto " + profile.id + "_failed\n")
+		body.WriteString(":" + profile.id + "_failed\necho " + failMsg + "\nsleep 5\ngoto local\n")
+		out.WriteString(body.String())
 		return
 	}
 	if profile.kind == BootProfileUbuntuBuiltin || profile.kind == BootProfileUbuntuISO {

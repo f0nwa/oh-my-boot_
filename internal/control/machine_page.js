@@ -16,18 +16,46 @@
       });
     });
   }
-  setupDialog('[data-machine-edit-open]', 'machine-edit-dialog');
   setupDialog('[data-machine-mark-adapter-open]', 'machine-mark-adapter-dialog');
   setupDialog('[data-machine-delete-open]', 'machine-delete-dialog');
   setupDialog('[data-machine-smb-disconnect-open]', 'machine-smb-disconnect-dialog');
   setupDialog('[data-machine-http-cancel-open]', 'machine-http-cancel-dialog');
   setupDialog('[data-machine-dhcp-ignore-open]', 'machine-dhcp-ignore-dialog');
+  setupDialog('[data-machine-os-drivers-open]', 'machine-os-drivers-dialog');
+
+  var osDrvDlg = document.getElementById('machine-os-drivers-dialog');
+  if (osDrvDlg) {
+    var osDrvLogBtn = osDrvDlg.querySelector('[data-toggle-dialog-drivers-log]');
+    var osDrvLogPre = osDrvDlg.querySelector('[data-dialog-drivers-log-pre]');
+    if (osDrvLogBtn && osDrvLogPre) {
+      var showLabel = osDrvLogPre.hidden ? osDrvLogBtn.textContent : '';
+      var hideLabel = !osDrvLogPre.hidden ? osDrvLogBtn.textContent : '';
+      var reportPanelEl = document.getElementById('machine-install-report-panel');
+      if (reportPanelEl) {
+        showLabel = reportPanelEl.getAttribute('data-i18n-drv-log-show') || showLabel || 'Show omb-drivers.log';
+        hideLabel = reportPanelEl.getAttribute('data-i18n-drv-log-hide') || hideLabel || 'Hide omb-drivers.log';
+      }
+      osDrvLogBtn.addEventListener('click', function() {
+        osDrvLogPre.hidden = !osDrvLogPre.hidden;
+        if (showLabel && hideLabel) {
+          osDrvLogBtn.textContent = osDrvLogPre.hidden ? showLabel : hideLabel;
+        }
+      });
+    }
+    osDrvDlg.querySelectorAll('[data-open-report-tab]').forEach(function(link) {
+      link.addEventListener('click', function() {
+        if (typeof osDrvDlg.close === 'function') osDrvDlg.close();
+        else osDrvDlg.removeAttribute('open');
+      });
+    });
+  }
 
   var historyClearDlg = document.getElementById('machine-history-clear-dialog');
   if (historyClearDlg) {
     var historyClearForm = historyClearDlg.querySelector('[data-admin-confirm-form]');
     var chkBoots = historyClearDlg.querySelector('[data-clear-boots]');
     var chkReports = historyClearDlg.querySelector('[data-clear-reports]');
+    var chkHardware = historyClearDlg.querySelector('[data-clear-hardware]');
     document.querySelectorAll('[data-machine-history-clear-open]').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var activeTabBtn = document.querySelector('[data-machine-tab].is-active');
@@ -45,6 +73,9 @@
             chkBoots.checked = canBoots;
             chkReports.checked = canReports && !canBoots;
           }
+        }
+        if (chkHardware) {
+          chkHardware.checked = false;
         }
         if (window.OMBAdminConfirm) {
           window.OMBAdminConfirm.reset(historyClearDlg);
@@ -64,26 +95,67 @@
 
   var machineTabs = document.querySelectorAll('[data-machine-tab]');
   var machinePanels = document.querySelectorAll('[data-machine-panel]');
+  function activateMachineTab(target) {
+    if (!target) return;
+    machineTabs.forEach(function(t) {
+      var active = t.getAttribute('data-machine-tab') === target;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    machinePanels.forEach(function(panel) {
+      panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+    });
+    if (window.history && typeof window.history.replaceState === 'function') {
+      try {
+        var u = new URL(window.location.href);
+        if (target === 'reports' || target === 'hardware') u.searchParams.set('tab', target);
+        else u.searchParams.delete('tab');
+        window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+      } catch (_) {}
+    }
+  }
   if (machineTabs.length && machinePanels.length) {
     machineTabs.forEach(function(tab) {
       tab.addEventListener('click', function() {
-        var target = tab.getAttribute('data-machine-tab');
-        machineTabs.forEach(function(t) {
-          var active = t === tab;
-          t.classList.toggle('is-active', active);
-          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        activateMachineTab(tab.getAttribute('data-machine-tab'));
+      });
+    });
+  }
+
+  var hwHistoryBar = document.getElementById('machine-history-bar');
+  document.querySelectorAll('[data-open-hw-history]').forEach(function(link) {
+    link.addEventListener('click', function(e) {
+      var hwTabBtn = document.querySelector('[data-machine-tab="hardware"]');
+      if (hwTabBtn) {
+        activateMachineTab('hardware');
+      }
+      var targetEl = hwHistoryBar || document.querySelector('[data-machine-panel="hardware"]');
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  });
+
+  var hwPanel = document.querySelector('[data-machine-panel="hardware"]');
+  if (hwPanel) {
+    var hwFilterBtns = hwPanel.querySelectorAll('[data-hw-cat]');
+    var hwEntries = hwPanel.querySelectorAll('.hw-entry[data-hw-cats]');
+    hwFilterBtns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var cat = btn.getAttribute('data-hw-cat') || 'all';
+        hwFilterBtns.forEach(function(b) {
+          b.classList.toggle('is-active', b === btn);
         });
-        machinePanels.forEach(function(panel) {
-          panel.hidden = panel.getAttribute('data-machine-panel') !== target;
+        hwEntries.forEach(function(entry) {
+          if (cat === 'all') {
+            entry.hidden = false;
+            return;
+          }
+          var raw = entry.getAttribute('data-hw-cats') || '';
+          var cats = raw ? raw.split(/\s+/) : [];
+          entry.hidden = cats.indexOf(cat) === -1;
         });
-        if (window.history && typeof window.history.replaceState === 'function') {
-          try {
-            var u = new URL(window.location.href);
-            if (target === 'reports') u.searchParams.set('tab', 'reports');
-            else u.searchParams.delete('tab');
-            window.history.replaceState(null, '', u.pathname + u.search + u.hash);
-          } catch (_) {}
-        }
       });
     });
   }
@@ -151,6 +223,24 @@
         }
         if (target) {
           switchReportTab(target);
+        }
+        if (typeof reportPanel.scrollIntoView === 'function') {
+          e.preventDefault();
+          reportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-open-report-id]').forEach(function(link) {
+      link.addEventListener('click', function(e) {
+        var repId = link.getAttribute('data-open-report-id');
+        var reportsTabBtn = document.querySelector('[data-machine-tab="reports"]');
+        if (reportsTabBtn) {
+          reportsTabBtn.click();
+        }
+        if (repId) {
+          var histBtn = document.querySelector('.install-report-history-item[data-report-id="' + repId + '"]');
+          if (histBtn) histBtn.click();
         }
         if (typeof reportPanel.scrollIntoView === 'function') {
           e.preventDefault();
@@ -284,7 +374,17 @@
         });
       }
 
-      function renderDrivers(drivers, osDriverRuns, osDriversLog) {
+      function lookupOSDriverPack(packLinks, rawPack) {
+        if (!packLinks || !rawPack) return null;
+        var s = String(rawPack).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (!s) return null;
+        var slash = s.indexOf('/');
+        if (slash >= 0) s = s.slice(0, slash);
+        s = s.toLowerCase();
+        return packLinks[s] || null;
+      }
+
+      function renderDrivers(drivers, osDriverRuns, osDriversLog, osDriverPacks) {
         driversPanel.replaceChildren();
         var runs = Array.isArray(osDriverRuns) ? osDriverRuns : [];
         var drvLog = osDriversLog || '';
@@ -312,7 +412,19 @@
             var rTbody = document.createElement('tbody');
             runs.forEach(function(r) {
               var tr = document.createElement('tr');
-              tr.appendChild(dashCell(r.pack, 'mono'));
+              var packTd = el('td', 'mono');
+              var pLink = lookupOSDriverPack(osDriverPacks, r.pack);
+              if (pLink && pLink.id > 0 && r.pack) {
+                var pa = el('a', 'pack-link', r.pack);
+                pa.href = '/drivers/os/' + pLink.id;
+                if (pLink.title) pa.title = pLink.title;
+                packTd.appendChild(pa);
+              } else if (r.pack) {
+                packTd.textContent = r.pack;
+              } else {
+                packTd.appendChild(el('span', 'muted', '—'));
+              }
+              tr.appendChild(packTd);
               var stTd = document.createElement('td');
               if (r.status === 'ok') {
                 stTd.appendChild(el('span', 'pill pill-ok', i18n.drvOk));
@@ -640,7 +752,7 @@
         } else {
           renderProblems(problems);
           renderHardware(data.hardware || null);
-          renderDrivers(drivers, osDriverRuns, osDriversLog);
+          renderDrivers(drivers, osDriverRuns, osDriversLog, data.os_driver_packs || null);
           renderLog(logText, hasSetupErr);
           switchReportTab(activeTab);
         }
@@ -717,67 +829,570 @@
     }
   }
 
-  var editDlg = document.getElementById('machine-edit-dialog');
-  if (editDlg) {
-    var editForm = editDlg.querySelector('form');
-    var editSaveBtn = editDlg.querySelector('[data-machine-edit-save]') || editDlg.querySelector('button.btn-primary');
-    var nameInput = document.getElementById('m-name');
-    var makerInput = document.getElementById('m-maker');
-    var modelInput = document.getElementById('m-model');
-    var noteInput = document.getElementById('m-note');
+  var inlineCard = document.querySelector('[data-machine-inline-edit]');
+  if (inlineCard) {
+    var editUrl = inlineCard.getAttribute('data-edit-url') || '';
+    var csrfToken = inlineCard.getAttribute('data-csrf') || '';
+    var titleWrap = document.getElementById('machine-title-wrap');
+    var leadMeta = document.getElementById('machine-lead-meta');
+    var historyTrigger = document.querySelector('#machine-header-menu [data-entity-history-open]');
+    var pencilSVG = '<svg class="ie-pencil-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5a1.5 1.5 0 0 1 2.1 2.1L5.4 12.8 2 14l1.2-3.4z"/></svg>';
 
-    function getInitial() {
-      return {
-        name: nameInput ? nameInput.defaultValue : '',
-        maker: makerInput ? makerInput.defaultValue : '',
-        model: modelInput ? modelInput.defaultValue : '',
-        note: noteInput ? noteInput.defaultValue : ''
+    var ieState = {
+      name: inlineCard.getAttribute('data-name') || '',
+      osHostname: inlineCard.getAttribute('data-os-hostname') || '',
+      mac: inlineCard.getAttribute('data-mac') || '',
+      manufacturer: inlineCard.getAttribute('data-manufacturer') || '',
+      manufacturerOverride: inlineCard.getAttribute('data-manufacturer-override') || '',
+      product: inlineCard.getAttribute('data-product') || '',
+      productOverride: inlineCard.getAttribute('data-product-override') || '',
+      note: inlineCard.getAttribute('data-note') || '',
+      label: ''
+    };
+
+    var ieI18n = {
+      save: inlineCard.getAttribute('data-i18n-save') || 'Save',
+      saving: inlineCard.getAttribute('data-i18n-saving') || 'Saving…',
+      cancel: inlineCard.getAttribute('data-i18n-cancel') || 'Cancel',
+      saved: inlineCard.getAttribute('data-i18n-saved') || 'Saved',
+      manual: inlineCard.getAttribute('data-i18n-manual') || 'manual',
+      ownName: inlineCard.getAttribute('data-i18n-own-name') || 'own name',
+      setOwnName: inlineCard.getAttribute('data-i18n-set-own-name') || 'Set own name',
+      fromBios: inlineCard.getAttribute('data-i18n-from-bios') || 'from BIOS',
+      fromBiosColon: inlineCard.getAttribute('data-i18n-from-bios-colon') || 'from BIOS:',
+      resetBios: inlineCard.getAttribute('data-i18n-reset-bios') || 'Use BIOS value',
+      resetClear: inlineCard.getAttribute('data-i18n-reset-clear') || 'Clear',
+      resetShort: inlineCard.getAttribute('data-i18n-reset-short') || 'reset',
+      resetHost: inlineCard.getAttribute('data-i18n-reset-host') || 'Reset to hostname',
+      resetMac: inlineCard.getAttribute('data-i18n-reset-mac') || 'Reset to MAC',
+      editTitle: inlineCard.getAttribute('data-i18n-edit-title') || 'Click to edit',
+      namePlaceholder: inlineCard.getAttribute('data-i18n-name-placeholder') || '',
+      nameHintHost: inlineCard.getAttribute('data-i18n-name-hint-host') || '',
+      nameHintMac: inlineCard.getAttribute('data-i18n-name-hint-mac') || '',
+      makerEmpty: inlineCard.getAttribute('data-i18n-maker-empty') || '',
+      modelEmpty: inlineCard.getAttribute('data-i18n-model-empty') || '',
+      noteEmpty: inlineCard.getAttribute('data-i18n-note-empty') || '',
+      notePlaceholder: inlineCard.getAttribute('data-i18n-note-placeholder') || '',
+      noteHint: inlineCard.getAttribute('data-i18n-note-hint') || '',
+      asReported: inlineCard.getAttribute('data-i18n-as-reported') || '',
+      biosHintPrefix: inlineCard.getAttribute('data-i18n-bios-hint-prefix') || '',
+      biosHintEmpty: inlineCard.getAttribute('data-i18n-bios-hint-empty') || '',
+      biosNone: inlineCard.getAttribute('data-i18n-bios-none') || '',
+      saveError: inlineCard.getAttribute('data-i18n-save-error') || 'Could not save changes.'
+    };
+
+    var activeField = null;
+    var activeSnapshot = null;
+    var savingNow = false;
+    var savedTimers = {};
+
+    function escHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function flashSaved(field) {
+      if (savedTimers[field]) clearTimeout(savedTimers[field]);
+      var badge = document.querySelector('[data-ie-saved="' + field + '"]');
+      if (!badge) return;
+      badge.hidden = false;
+      savedTimers[field] = setTimeout(function() {
+        var b = document.querySelector('[data-ie-saved="' + field + '"]');
+        if (b) b.hidden = true;
+      }, 1800);
+    }
+
+    function renderHeadingView() {
+      if (!titleWrap) return;
+      var headingText = ieState.name || ieState.osHostname || ieState.mac;
+      var headingCls = (ieState.name ? '' : 'mono-title ') + 'ie-title-editable';
+      titleWrap.innerHTML =
+        '<h1 id="machine-heading" class="' + headingCls + '" tabindex="0" role="button" data-ie-open="name" title="' + escHtml(ieI18n.editTitle) + '"><span>' + escHtml(headingText) + '</span><span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span></h1>' +
+        '<span class="chip chip-accent" data-ie-own-name-chip' + (ieState.name ? '' : ' hidden') + '>' + escHtml(ieI18n.ownName) + '</span>' +
+        '<span class="ie-saved-pill" data-ie-saved="name" hidden>' + escHtml(ieI18n.saved) + '</span>';
+      if (historyTrigger) {
+        historyTrigger.setAttribute('data-eh-title', ieState.name || ieState.mac);
+      }
+    }
+
+    function renderLeadMeta(label) {
+      if (!leadMeta) return;
+      var parts = [];
+      if (ieState.name) {
+        parts.push('<span class="mono">' + escHtml(ieState.mac) + '</span>');
+        if (ieState.osHostname) parts.push('<span class="mono">' + escHtml(ieState.osHostname) + '</span>');
+        if (label) parts.push(escHtml(label));
+      } else if (ieState.osHostname) {
+        parts.push('<span class="mono">' + escHtml(ieState.mac) + '</span>');
+        if (label) parts.push(escHtml(label));
+      } else if (label) {
+        parts.push(escHtml(label));
+      }
+      leadMeta.innerHTML = parts.join(' · ');
+      leadMeta.hidden = parts.length === 0;
+    }
+
+    function renderFieldView(field) {
+      if (field === 'name') {
+        renderHeadingView();
+        return;
+      }
+      var dd = inlineCard.querySelector('[data-ie-field="' + field + '"]');
+      if (!dd) return;
+
+      if (field === 'manufacturer' || field === 'product') {
+        var isMaker = field === 'manufacturer';
+        var overrideVal = isMaker ? ieState.manufacturerOverride : ieState.productOverride;
+        var biosVal = isMaker ? ieState.manufacturer : ieState.product;
+        var effVal = overrideVal || biosVal;
+        var emptyLabel = isMaker ? ieI18n.makerEmpty : ieI18n.modelEmpty;
+        var badgeHtml = '';
+        if (overrideVal) {
+          badgeHtml = '<span class="chip chip-accent">' + escHtml(ieI18n.manual) + '</span>';
+          if (biosVal) badgeHtml += '<small class="muted">(' + escHtml(ieI18n.fromBiosColon) + ' ' + escHtml(biosVal) + ')</small>';
+        } else if (biosVal) {
+          badgeHtml = '<small class="muted">' + escHtml(ieI18n.fromBios) + '</small>';
+        }
+        var resetHtml = overrideVal
+          ? '<button type="button" class="ie-reset-link" data-ie-quick-reset="' + field + '">↺ ' + escHtml(biosVal ? ieI18n.fromBios : ieI18n.resetShort) + '</button>'
+          : '';
+        dd.innerHTML =
+          '<div class="ie-view is-editable' + (effVal ? '' : ' is-empty') + '" tabindex="0" role="button" data-ie-open="' + field + '" title="' + escHtml(ieI18n.editTitle) + '">' +
+            (effVal ? '<span>' + escHtml(effVal) + '</span>' : '<span class="ie-empty-text">' + escHtml(emptyLabel) + '</span>') +
+            badgeHtml +
+            '<span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span>' +
+            '<span class="ie-saved-pill" data-ie-saved="' + field + '" hidden>' + escHtml(ieI18n.saved) + '</span>' +
+          '</div>' + resetHtml;
+        return;
+      }
+
+      if (field === 'note') {
+        dd.innerHTML =
+          '<div class="ie-view is-editable' + (ieState.note ? '' : ' is-empty') + '" tabindex="0" role="button" data-ie-open="note" title="' + escHtml(ieI18n.editTitle) + '">' +
+            (ieState.note ? '<span class="pre">' + escHtml(ieState.note) + '</span>' : '<span class="ie-empty-text">' + escHtml(ieI18n.noteEmpty) + '</span>') +
+            '<span class="ie-pencil" aria-hidden="true">' + pencilSVG + '</span>' +
+            '<span class="ie-saved-pill" data-ie-saved="note" hidden>' + escHtml(ieI18n.saved) + '</span>' +
+          '</div>';
+      }
+    }
+
+    function cancelActive(restoreFocus) {
+      if (!activeField) return;
+      var prev = activeField;
+      activeField = null;
+      activeSnapshot = null;
+      renderFieldView(prev);
+      if (restoreFocus) {
+        var opener = prev === 'name'
+          ? (titleWrap ? titleWrap.querySelector('[data-ie-open="name"]') : null)
+          : inlineCard.querySelector('[data-ie-field="' + prev + '"] [data-ie-open="' + prev + '"]');
+        if (opener && typeof opener.focus === 'function') opener.focus();
+      }
+    }
+
+    function submitField(field, nextValue, errSlot, saveBtn) {
+      if (savingNow || !editUrl) return;
+      var trimmed = String(nextValue || '').trim();
+      var currentRaw = field === 'name' ? ieState.name
+        : field === 'manufacturer' ? ieState.manufacturerOverride
+        : field === 'product' ? ieState.productOverride
+        : ieState.note;
+      if (trimmed === currentRaw && activeField === field) {
+        cancelActive(true);
+        return;
+      }
+
+      var payload = {
+        name: ieState.name,
+        manufacturer: ieState.manufacturerOverride,
+        product: ieState.productOverride,
+        note: ieState.note
       };
-    }
-    var initial = getInitial();
+      payload[field] = trimmed;
 
-    function syncEditSave() {
-      if (!editSaveBtn) return;
-      var curName = (nameInput ? nameInput.value : '').trim();
-      var curMaker = (makerInput ? makerInput.value : '').trim();
-      var curModel = (modelInput ? modelInput.value : '').trim();
-      var curNote = (noteInput ? noteInput.value : '').trim();
+      savingNow = true;
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = ieI18n.saving;
+      }
+      if (errSlot) {
+        errSlot.hidden = true;
+        errSlot.textContent = '';
+      }
 
-      var initName = (initial.name || '').trim();
-      var initMaker = (initial.maker || '').trim();
-      var initModel = (initial.model || '').trim();
-      var initNote = (initial.note || '').trim();
+      var body = new URLSearchParams();
+      body.append('csrf', csrfToken);
+      body.append('name', payload.name);
+      body.append('manufacturer', payload.manufacturer);
+      body.append('product', payload.product);
+      body.append('note', payload.note);
 
-      var isDirty = curName !== initName ||
-                    curMaker !== initMaker ||
-                    curModel !== initModel ||
-                    curNote !== initNote;
-      editSaveBtn.disabled = !isDirty;
-    }
+      fetch(editUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'Accept': 'application/json',
+          'X-Requested-With': 'fetch'
+        },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() {
+          return { ok: false, error: ieI18n.saveError };
+        }).then(function(data) {
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || ieI18n.saveError);
+          }
+          return data;
+        });
+      }).then(function(data) {
+        ieState.name = data.name || '';
+        ieState.osHostname = data.os_hostname || ieState.osHostname;
+        ieState.manufacturer = data.manufacturer || '';
+        ieState.manufacturerOverride = data.manufacturer_override || '';
+        ieState.product = data.product || '';
+        ieState.productOverride = data.product_override || '';
+        ieState.note = data.note || '';
+        ieState.label = data.label || '';
 
-    if (editForm) {
-      editForm.addEventListener('input', syncEditSave);
-      editForm.addEventListener('change', syncEditSave);
-      editForm.addEventListener('submit', function(ev) {
-        syncEditSave();
-        if (editSaveBtn && editSaveBtn.disabled) {
-          ev.preventDefault();
+        activeField = null;
+        activeSnapshot = null;
+        renderFieldView(field);
+        if (field === 'name' || field === 'manufacturer' || field === 'product') {
+          renderLeadMeta(ieState.label);
         }
+        flashSaved(field);
+      }).catch(function(err) {
+        if (errSlot) {
+          errSlot.hidden = false;
+          errSlot.textContent = (err && err.message) ? err.message : ieI18n.saveError;
+        }
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = ieI18n.save;
+        }
+      }).finally(function() {
+        savingNow = false;
       });
     }
 
-    var editOpenBtn = document.querySelector('[data-machine-edit-open]');
-    if (editOpenBtn) {
-      editOpenBtn.addEventListener('click', function() {
-        if (editForm && typeof editForm.reset === 'function') {
-          editForm.reset();
+    function openFieldEditor(field) {
+      if (savingNow) return;
+      if (activeField && activeField !== field) {
+        cancelActive(false);
+      }
+      if (activeField === field) return;
+      activeField = field;
+
+      var container = field === 'name'
+        ? titleWrap
+        : inlineCard.querySelector('[data-ie-field="' + field + '"]');
+      if (!container) return;
+
+      var rawVal = '';
+      var maxLen = 120;
+      var placeholder = '';
+      var hintHtml = '';
+      var resetBtnHtml = '';
+      var isTextarea = false;
+      var isTitle = field === 'name';
+
+      if (field === 'name') {
+        rawVal = ieState.name;
+        maxLen = 80;
+        placeholder = ieI18n.namePlaceholder;
+        hintHtml = escHtml(ieState.osHostname ? ieI18n.nameHintHost : ieI18n.nameHintMac);
+        if (ieState.name) {
+          resetBtnHtml = '<button type="button" class="ie-reset-link" data-ie-reset="name">↺ ' + escHtml(ieState.osHostname ? ieI18n.resetHost : ieI18n.resetMac) + '</button>';
         }
-        syncEditSave();
-      });
+      } else if (field === 'manufacturer' || field === 'product') {
+        var biosVal = field === 'manufacturer' ? ieState.manufacturer : ieState.product;
+        rawVal = field === 'manufacturer' ? ieState.manufacturerOverride : ieState.productOverride;
+        maxLen = 120;
+        placeholder = biosVal || ieI18n.asReported;
+        hintHtml = biosVal
+          ? escHtml(ieI18n.biosHintPrefix) + ' <strong>' + escHtml(biosVal) + '</strong>. ' + escHtml(ieI18n.biosHintEmpty)
+          : escHtml(ieI18n.biosNone);
+        if (rawVal) {
+          resetBtnHtml = '<button type="button" class="ie-reset-link" data-ie-reset="' + field + '">↺ ' + escHtml(biosVal ? ieI18n.resetBios : ieI18n.resetClear) + '</button>';
+        }
+      } else if (field === 'note') {
+        rawVal = ieState.note;
+        maxLen = 500;
+        placeholder = ieI18n.notePlaceholder;
+        hintHtml = escHtml(ieI18n.noteHint);
+        isTextarea = true;
+      }
+
+      activeSnapshot = rawVal;
+      var inputHtml = isTextarea
+        ? '<textarea class="ie-textarea" data-ie-input maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">' + escHtml(rawVal) + '</textarea>'
+        : '<input type="text" class="ie-input' + (isTitle ? ' ie-input-title' : '') + '" data-ie-input value="' + escHtml(rawVal) + '" maxlength="' + maxLen + '" placeholder="' + escHtml(placeholder) + '">';
+
+      var actionsHtml =
+        '<button type="button" class="btn btn-primary' + (isTitle ? '' : ' btn-sm') + '" data-ie-save="' + field + '" disabled>' + escHtml(ieI18n.save) + '</button>' +
+        '<button type="button" class="btn' + (isTitle ? '' : ' btn-sm') + '" data-ie-cancel>' + escHtml(ieI18n.cancel) + '</button>' +
+        resetBtnHtml;
+
+      var controlsHtml = isTextarea
+        ? '<div class="ie-editor-row">' + inputHtml + '</div><div class="ie-editor-row">' + actionsHtml + '</div>'
+        : '<div class="ie-editor-row">' + inputHtml + actionsHtml + '</div>';
+
+      container.innerHTML =
+        '<div class="ie-editor' + (isTitle ? ' ie-editor-title' : '') + '" data-ie-editor="' + field + '">' +
+          controlsHtml +
+          (hintHtml ? '<div class="ie-meta">' + hintHtml + '</div>' : '') +
+          '<div class="ie-error" data-ie-error hidden></div>' +
+        '</div>';
+
+      var inputEl = container.querySelector('[data-ie-input]');
+      var saveBtn = container.querySelector('[data-ie-save]');
+      var cancelBtn = container.querySelector('[data-ie-cancel]');
+      var resetBtn = container.querySelector('[data-ie-reset]');
+      var errSlot = container.querySelector('[data-ie-error]');
+
+      function syncInlineSave() {
+        if (!saveBtn || savingNow) return;
+        var cur = inputEl ? String(inputEl.value || '').trim() : '';
+        saveBtn.disabled = cur === String(activeSnapshot || '').trim();
+      }
+      if (inputEl) {
+        inputEl.focus();
+        if (typeof inputEl.setSelectionRange === 'function') {
+          var len = inputEl.value.length;
+          inputEl.setSelectionRange(len, len);
+        }
+        syncInlineSave();
+        inputEl.addEventListener('input', syncInlineSave);
+        inputEl.addEventListener('keydown', function(ev) {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            cancelActive(true);
+          } else if (ev.key === 'Enter' && (!isTextarea || ev.metaKey || ev.ctrlKey)) {
+            ev.preventDefault();
+            if (!saveBtn || !saveBtn.disabled) {
+              submitField(field, inputEl.value, errSlot, saveBtn);
+            }
+          }
+        });
+      }
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function() {
+          submitField(field, inputEl ? inputEl.value : '', errSlot, saveBtn);
+        });
+      }
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', function() {
+          cancelActive(true);
+        });
+      }
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function() {
+          submitField(field, '', errSlot, saveBtn);
+        });
+      }
     }
 
-    syncEditSave();
+    document.addEventListener('click', function(ev) {
+      var resetEl = ev.target.closest('[data-ie-quick-reset]');
+      if (resetEl && inlineCard.contains(resetEl)) {
+        ev.preventDefault();
+        var rField = resetEl.getAttribute('data-ie-quick-reset');
+        if (rField) submitField(rField, '', null, null);
+        return;
+      }
+      var openEl = ev.target.closest('[data-ie-open]');
+      if (openEl && (inlineCard.contains(openEl) || (titleWrap && titleWrap.contains(openEl)))) {
+        ev.preventDefault();
+        var oField = openEl.getAttribute('data-ie-open');
+        if (oField) openFieldEditor(oField);
+      }
+    });
+
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var openEl = ev.target && ev.target.closest ? ev.target.closest('[data-ie-open]') : null;
+      if (!openEl || openEl.tagName === 'BUTTON') return;
+      if (inlineCard.contains(openEl) || (titleWrap && titleWrap.contains(openEl))) {
+        ev.preventDefault();
+        var oField = openEl.getAttribute('data-ie-open');
+        if (oField) openFieldEditor(oField);
+      }
+    });
   }
+  var drvView = document.getElementById('machine-driver-view');
+  var drvForm = document.getElementById('machine-driver-form');
+  if (drvView && drvForm) {
+    var drvSelect = document.getElementById('m-network-driver');
+    var drvSave = drvForm.querySelector('button[type="submit"]');
+    var drvCancel = drvForm.querySelector('[data-driver-edit-cancel]');
+    var initialDrvVal = drvSelect ? drvSelect.value : '';
+    function syncDrvSave() {
+      if (!drvSave || !drvSelect) return;
+      drvSave.disabled = drvSelect.value === initialDrvVal;
+    }
+    function openDrvEditor() {
+      if (drvSelect) drvSelect.value = initialDrvVal;
+      syncDrvSave();
+      drvView.hidden = true;
+      drvForm.hidden = false;
+      if (drvSelect && typeof drvSelect.focus === 'function') drvSelect.focus();
+    }
+    function closeDrvEditor(restoreFocus) {
+      if (typeof drvForm.reset === 'function') drvForm.reset();
+      syncDrvSave();
+      drvForm.hidden = true;
+      drvView.hidden = false;
+      if (restoreFocus && typeof drvView.focus === 'function') drvView.focus();
+    }
+    if (drvSelect) {
+      drvSelect.addEventListener('change', syncDrvSave);
+    }
+    drvView.addEventListener('click', function(ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('a')) return;
+      ev.preventDefault();
+      openDrvEditor();
+    });
+    drvView.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openDrvEditor();
+      }
+    });
+    if (drvCancel) {
+      drvCancel.addEventListener('click', function() {
+        closeDrvEditor(true);
+      });
+    }
+    drvForm.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeDrvEditor(true);
+      }
+    });
+  }
+
+  var mailDialog = document.getElementById('machine-mail-report-dialog');
+  var mailForm = document.getElementById('machine-mail-report-form');
+  var mailOpenBtn = document.querySelector('[data-machine-mail-open]');
+  if (mailDialog && mailForm && mailOpenBtn) {
+    var mailReportId = document.getElementById('machine-mail-report-id');
+    var mailSub = document.getElementById('machine-mail-report-sub');
+    var mailRes = document.getElementById('machine-mail-report-result');
+    var mailSubmit = document.getElementById('machine-mail-report-submit');
+    mailOpenBtn.addEventListener('click', function() {
+      var panel = document.getElementById('machine-install-report-panel');
+      if (panel && mailReportId) {
+        mailReportId.value = panel.getAttribute('data-current-report-id') || '';
+      }
+      if (panel && mailSub) {
+        var meta = panel.querySelector('[data-report-meta]');
+        mailSub.textContent = meta ? meta.textContent : '';
+      }
+      if (mailRes) {
+        mailRes.hidden = true;
+        mailRes.textContent = '';
+        mailRes.className = 'integration-test-result';
+      }
+      if (typeof mailDialog.showModal === 'function') {
+        mailDialog.showModal();
+      } else {
+        mailDialog.setAttribute('open', '');
+      }
+    });
+    mailForm.addEventListener('submit', function(ev) {
+      ev.preventDefault();
+      if (!mailSubmit || mailSubmit.disabled) return;
+      var origLabel = mailSubmit.textContent;
+      mailSubmit.disabled = true;
+      mailSubmit.textContent = mailSubmit.getAttribute('data-sending-label') || origLabel;
+      var fd = new FormData(mailForm);
+      var body = new URLSearchParams();
+      fd.forEach(function(val, key) { body.append(key, String(val)); });
+      fetch(mailForm.getAttribute('action') || '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() { return { ok: false, detail: 'HTTP ' + resp.status }; });
+      }).then(function(data) {
+        if (mailRes) {
+          mailRes.hidden = false;
+          mailRes.className = data.ok ? 'integration-test-result is-ok' : 'integration-test-result is-error';
+          mailRes.textContent = data.detail || (data.ok ? 'OK' : 'Error');
+        }
+      }).catch(function(err) {
+        if (mailRes) {
+          mailRes.hidden = false;
+          mailRes.className = 'integration-test-result is-error';
+          mailRes.textContent = String(err);
+        }
+      }).finally(function() {
+        mailSubmit.disabled = false;
+        mailSubmit.textContent = origLabel;
+      });
+    });
+  }
+
+  var apiSendBtn = document.getElementById('machine-api-send-btn');
+  var apiSendStatus = document.getElementById('machine-api-send-status');
+  if (apiSendBtn) {
+    apiSendBtn.addEventListener('click', function() {
+      if (apiSendBtn.disabled) return;
+      var url = apiSendBtn.getAttribute('data-url') || '';
+      if (!url) return;
+      var csrf = apiSendBtn.getAttribute('data-csrf') || '';
+      var origLabel = apiSendBtn.textContent;
+      var sendingLabel = apiSendBtn.getAttribute('data-i18n-sending') || origLabel;
+      var sentLabel = apiSendBtn.getAttribute('data-i18n-sent') || 'Sent to API';
+      var queuedLabel = apiSendBtn.getAttribute('data-i18n-queued') || 'Queued for retry';
+      var errLabel = apiSendBtn.getAttribute('data-i18n-error') || 'Send error';
+      var panel = document.getElementById('machine-install-report-panel');
+      var reportId = panel ? (panel.getAttribute('data-current-report-id') || '') : '';
+      var body = new URLSearchParams();
+      if (reportId) body.append('report_id', reportId);
+
+      apiSendBtn.disabled = true;
+      apiSendBtn.textContent = sendingLabel;
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': csrf
+        },
+        body: body.toString(),
+        credentials: 'same-origin'
+      }).then(function(resp) {
+        return resp.json().catch(function() { return { ok: false, detail: 'HTTP ' + resp.status }; });
+      }).then(function(data) {
+        if (!apiSendStatus) return;
+        apiSendStatus.hidden = false;
+        if (data && data.ok) {
+          apiSendStatus.className = 'chip chip-ok';
+          apiSendStatus.textContent = data.detail ? (sentLabel + ' (' + data.detail + ')') : sentLabel;
+        } else if (data && data.queued) {
+          apiSendStatus.className = 'chip chip-accent';
+          apiSendStatus.textContent = data.detail ? (queuedLabel + ': ' + data.detail) : queuedLabel;
+        } else {
+          apiSendStatus.className = 'chip chip-bad';
+          apiSendStatus.textContent = (data && (data.detail || data.error)) || errLabel;
+        }
+      }).catch(function(err) {
+        if (!apiSendStatus) return;
+        apiSendStatus.hidden = false;
+        apiSendStatus.className = 'chip chip-bad';
+        apiSendStatus.textContent = String(err);
+      }).finally(function() {
+        apiSendBtn.disabled = false;
+        apiSendBtn.textContent = origLabel;
+      });
+    });
+  }
+
   var retry = document.querySelector('[data-events-retry]');
   if (retry) {
     retry.addEventListener('click', function() {

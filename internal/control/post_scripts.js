@@ -160,6 +160,28 @@
     var wrapOn = false;
     try { wrapOn = localStorage.getItem(WRAP_KEY) === '1'; } catch (e) {}
     var cm = null;
+    var psInitialSnap = '';
+
+    function currentPSSnap() {
+      return JSON.stringify({
+        name: nameInput.value,
+        desc: descInput.value,
+        os: osSel.value,
+        phase: phaseSel.value,
+        type: typeSel.value,
+        content: cm ? cm.getDoc() : (contentInput ? contentInput.value : '')
+      });
+    }
+
+    function syncPSSave() {
+      if (!saveBtn || saveBtn.hidden) return;
+      var hasName = nameInput.value.trim() !== '';
+      if (idInput.value) {
+        saveBtn.disabled = !hasName || currentPSSnap() === psInitialSnap;
+      } else {
+        saveBtn.disabled = !hasName;
+      }
+    }
 
     function syncWrap() {
       wrapBtn.classList.toggle('is-on', wrapOn);
@@ -211,6 +233,7 @@
 
       if (cm) { cm.destroy(); cm = null; }
       mountEl.replaceChildren();
+      contentInput.value = opts.content || '';
       psDialog.showModal();
       if (window.OMBCodeMirror && typeof window.OMBCodeMirror.createEditor === 'function') {
         cm = window.OMBCodeMirror.createEditor({
@@ -220,13 +243,16 @@
           wrap: wrapOn,
           readOnly: ro,
           onCursor: updateStatus,
+          onChange: function () { syncPSSave(); },
           onApply: function () {
-            if (!ro) form.requestSubmit();
+            if (!ro && !saveBtn.disabled) form.requestSubmit();
           }
         });
         if (!opts.name && !ro) nameInput.focus();
         else cm.focus();
       }
+      psInitialSnap = currentPSSnap();
+      syncPSSave();
     }
 
     function closePSEditor() {
@@ -234,10 +260,14 @@
       if (psDialog.open) psDialog.close();
     }
 
-    osSel.addEventListener('change', syncOSVisibility);
+    osSel.addEventListener('change', function () { syncOSVisibility(); syncPSSave(); });
     typeSel.addEventListener('change', function () {
       if (cm) cm.setLang(currentLang());
+      syncPSSave();
     });
+    phaseSel.addEventListener('change', syncPSSave);
+    nameInput.addEventListener('input', syncPSSave);
+    descInput.addEventListener('input', syncPSSave);
     wrapBtn.addEventListener('click', function () {
       wrapOn = !wrapOn;
       try { localStorage.setItem(WRAP_KEY, wrapOn ? '1' : '0'); } catch (e) {}
@@ -273,6 +303,8 @@
           if (mapped !== 'Sh') typeSel.value = mapped;
           syncOSVisibility();
           if (cm) cm.setDoc(text);
+          else contentInput.value = text;
+          syncPSSave();
         }
       });
     }

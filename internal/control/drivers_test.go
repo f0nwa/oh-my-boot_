@@ -624,11 +624,11 @@ func TestDriverPackageMetadataInInstallationFormAndSearch(t *testing.T) {
 	})
 	html := rec.Body.String()
 	for _, want := range []string{
-		`<span class="choice-title">Realtek USB-C Ethernet</span>`,
-		`<small class="choice-desc">Для док-станций Dell WD19</small>`,
-		`<span class="choice-title">Intel VMD 20.0</span>`,
-		`<small class="choice-desc">Контроллеры NVMe 12-14 Gen</small>`,
-		`<span class="choice-title mono">e1d68x64</span>`,
+		`<span class="winpe-drv-title">Realtek USB-C Ethernet</span>`,
+		`<span class="winpe-drv-desc">Для док-станций Dell WD19</span>`,
+		`<span class="winpe-drv-title">Intel VMD 20.0</span>`,
+		`<span class="winpe-drv-desc">Контроллеры NVMe 12-14 Gen</span>`,
+		`<span class="winpe-drv-title mono">e1d68x64</span>`,
 		`data-search="Realtek USB-C Ethernet Для док-станций Dell WD19 rtux64w10 Net/rtux64w10.inf · Net ` + sha1 + `"`,
 	} {
 		if !strings.Contains(html, want) {

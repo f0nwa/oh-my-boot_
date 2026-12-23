@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"omb/internal/agent"
 	"omb/internal/drivers"
@@ -298,8 +299,7 @@ func TestNewInstallationFormListsChoices(t *testing.T) {
 		`name="boot_profile_id"`, `value="51"`, `/assets/installation-form.js`,
 		`Скрипт установки`,
 		`Добавить скрипт…`,
-		`Без скрипта — по умолчанию`,
-		`Установщик задаёт вопросы на экране машины`,
+		`Без скрипта`,
 		`name="package" value="` + shaA + `"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:NetKVM/netkvm.inf"`,
 		`data-package="` + shaA + `" name="inf" value="` + shaA + `:vioscsi/vioscsi.inf"`,
@@ -325,7 +325,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	if i := strings.Index(body, "<form id=\"installation-form\""); i >= 0 {
 		formBody = body[i:]
 	}
-	for _, searchID := range []string{`id="boot-profile-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
+	for _, searchID := range []string{`id="iso-picker-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
 		if !strings.Contains(formBody, searchID) {
 			t.Fatalf("missing search input %s", searchID)
 		}
@@ -347,7 +347,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	}
 	bodyMany := libraryGet(t, s, "/installations/new?boot_profile_id=50")
 	for _, want := range []string{
-		`data-step-more="boot-profiles"`,
+		`id="iso-picker-filters"`,
 		`data-step-more="windows-drivers"`,
 		`data-step-more="windows-answers"`,
 		`data-step-more="ubuntu-autoinstall"`,
@@ -356,7 +356,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 			t.Fatalf(">5 items form lacks %q", want)
 		}
 	}
-	for _, searchPrefix := range []string{`id="boot-profile-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
+	for _, searchPrefix := range []string{`id="iso-picker-search"`, `id="windows-driver-search"`, `id="windows-answer-search"`, `id="ubuntu-answer-search"`} {
 		idx := strings.Index(bodyMany, searchPrefix)
 		if idx < 0 {
 			t.Fatalf("missing %s", searchPrefix)
@@ -743,8 +743,12 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 	store.bootProfiles = append(store.bootProfiles, BootProfile{ID: 55, Kind: BootProfileWindowsWIM, InstallImageID: 20, Title: "Win11 Corp Gold"})
 	body := libraryGet(t, s, "/installations/new")
 	for _, want := range []string{
+		`class="boot-source-tabs" role="tablist"`,
 		`data-source-mode="iso"`,
 		`data-source-mode="wim"`,
+		`Образ ISO`,
+		`<aside class="new-install-side"><fieldset class="step new-install-menu-fields">`,
+		`class="choices choices-script" data-step-list="windows-answers"`,
 		`id="wim-boot-slot"`,
 		`id="wim-install-slot"`,
 		`id="wim-picker-dialog"`,
@@ -760,10 +764,88 @@ func TestInstallationNewWIMPickerAndModeSwitch(t *testing.T) {
 	}
 	// Starting directly on windows_wim profile activates WIM assembly mode.
 	wimBody := libraryGet(t, s, "/installations/new?boot_profile_id=55")
-	if !strings.Contains(wimBody, "Компоненты сборки Windows") {
-		t.Fatalf("expected WIM assembly heading when boot_profile_id points to windows_wim")
+	if strings.Contains(wimBody, `wim-panel-iso-collapsed" id="windows-wim-components"`) {
+		t.Fatalf("expected #windows-wim-components visible when boot_profile_id points to windows_wim")
+	}
+	if !strings.Contains(wimBody, `id="wim-boot-slot"`) || !strings.Contains(wimBody, `id="wim-install-slot"`) {
+		t.Fatalf("expected WIM assembly slots when boot_profile_id points to windows_wim")
 	}
 	if !strings.Contains(wimBody, `id="iso-source-section" hidden`) {
 		t.Fatalf("expected #iso-source-section hidden when starting in windows_wim mode")
+	}
+}
+
+type staticCatalogImages struct {
+	ImagesAPI
+	catalog images.Catalog
+}
+
+func (c staticCatalogImages) Catalog(context.Context) (images.Catalog, error) {
+	return c.catalog, nil
+}
+
+func TestNewInstallationISOChoicesUniformRowAndRightInspectButton(t *testing.T) {
+	s, store := newInstallServer(t)
+	mod := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	s.Images = staticCatalogImages{
+		catalog: images.Catalog{
+			Storages: []images.Storage{
+				{ID: 7, Name: "NFS", Kind: "nfs", State: "ready", Root: "/mnt/nfs"},
+			},
+			Images: []images.Image{
+				{StorageID: 7, Path: "unverified.iso", Kind: "iso", Size: 100, Present: true, Modified: mod},
+				{StorageID: 7, Path: "unsupported.iso", Kind: "iso", Size: 200, Present: true, Modified: mod},
+			},
+		},
+	}
+	store.inspections = map[string]ImageInspection{
+		imageAuthorKey(7, "unsupported.iso"): {
+			StorageID:   7,
+			StorageRoot: "/mnt/nfs",
+			Path:        "unsupported.iso",
+			Size:        200,
+			Modified:    mod,
+			Kind:        "unsupported",
+		},
+	}
+
+	body := libraryGet(t, s, "/installations/new")
+	for _, want := range []string{
+		`id="iso-picker-filters"`,
+		`class="wim-picker-list iso-inline-list" id="iso-picker-list"`,
+		`class="iso-picker-row choice-off"`,
+		`<span class="wim-picker-title">unverified.iso</span>`,
+		`<span class="iso-picker-storage" title="NFS">NFS</span>`,
+		`<span class="dot dot-error"></span><span>Не поддерживается</span>`,
+		`<button type="submit" class="btn btn-sm iso-inspect-btn" form="inspect-ubuntu-`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected /installations/new to contain %q", want)
+		}
+	}
+	if strings.Contains(body, `>проверить</small>`) {
+		t.Fatalf("expected no duplicate 'проверить' note next to 'Проверить ISO' button")
+	}
+	if strings.Contains(body, `class="secondary" form="inspect-ubuntu-`) {
+		t.Fatalf("expected inspect button to use 'btn btn-sm iso-inspect-btn', not full-width borderless 'secondary'")
+	}
+}
+
+func TestEditInstallationHeaderShowsCurrentTitle(t *testing.T) {
+	s, store := newInstallServer(t)
+	store.installations = []Installation{
+		{ID: 100, BootProfileID: 51, Title: "Windows 11 Pro 24H2", Folder: "Windows"},
+	}
+
+	editBody := libraryGet(t, s, "/installations/100/edit")
+	want := `<h1>Редактировать загрузку <span class="muted">·</span> Windows 11 Pro 24H2</h1>`
+	if !strings.Contains(editBody, want) {
+		t.Fatalf("expected edit header %q in response", want)
+	}
+
+	newBody := libraryGet(t, s, "/installations/new")
+	wantNew := `<h1>Новая загрузка</h1>`
+	if !strings.Contains(newBody, wantNew) {
+		t.Fatalf("expected new header %q in response", wantNew)
 	}
 }

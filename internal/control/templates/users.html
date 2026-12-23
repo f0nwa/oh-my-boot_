@@ -2,7 +2,6 @@
 <div class="page-head">
 <div>
 <h1>{{t "Пользователи"}}</h1>
-<p class="lead">{{t "Кто может входить в админку и что ему разрешено."}}</p>
 </div>
 <div class="page-head-actions">
 <button type="button" class="btn" data-entity-history-open data-eh-scope="users">{{t "История"}}</button>
@@ -14,7 +13,7 @@
 <div class="toolbar">
 <form class="search user-search" onsubmit="return false;">
 <label for="user-search" class="sr-only">{{t "Поиск"}}</label>
-<input id="user-search" type="search" placeholder="{{t "Поиск по имени, ID или роли"}}" autocomplete="off">
+<input id="user-search" type="search" value="{{.Query}}" placeholder="{{t "Поиск по имени, ID или роли"}}" autocomplete="off">
 </form>
 <span id="user-count" class="muted user-counts" data-label-total="{{t "Всего"}}" data-label-active="{{t "активных"}}">{{t "Всего:"}} {{len .Users}}</span>
 </div>
@@ -23,13 +22,13 @@
 <div class="table-wrap"><table class="user-table">
 <thead>
 <tr>
-<th>{{t "Пользователь"}}</th>
-<th>{{t "Источник"}}</th>
-<th>{{t "Роль"}}</th>
-<th>{{t "Статус"}}</th>
-<th>{{t "Пароль"}}</th>
-<th>{{t "2FA"}}</th>
-<th>{{t "SMB / SFTP"}}</th>
+{{template "sortTh" ($.SortCol "username" "Пользователь" "asc")}}
+{{template "sortTh" ($.SortCol "source" "Источник" "asc")}}
+{{template "sortTh" ($.SortCol "role" "Роль" "asc")}}
+{{template "sortTh" ($.SortCol "status" "Статус" "desc")}}
+{{template "sortTh" ($.SortCol "password" "Пароль" "asc")}}
+{{template "sortTh" ($.SortCol "totp" "2FA" "desc")}}
+{{template "sortTh" ($.SortCol "fs" "SMB / SFTP" "desc")}}
 <th class="user-actions-th"><span class="sr-only">{{t "Действия"}}</span></th>
 </tr>
 </thead>
@@ -41,7 +40,7 @@
 <tr data-user-row data-user-id="{{.ID}}" data-user-login="{{.Username}}" data-user-role="{{.Role}}" data-user-enabled="{{if .Enabled}}true{{else}}false{{end}}">
 <td>
 {{if not $self}}<form id="user-change-{{.ID}}" method="post" action="/users/change"><input type="hidden" name="csrf" value="{{$.Info.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if not $local}}<input type="hidden" name="role" value="{{.Role}}">{{end}}</form>{{end}}
-<span class="user-name">{{.Username}}</span> <small class="mono faint">#{{.ID}}</small>{{if $self}} <span class="chip">{{t "вы"}}</span>{{end}}{{if .DisplayName}}<br><small class="muted">{{.DisplayName}}</small>{{end}}
+<span class="user-name" title="#{{.ID}}">{{.Username}}</span>{{if $self}} <span class="chip">{{t "вы"}}</span>{{end}}{{if .DisplayName}}<br><small class="muted">{{.DisplayName}}</small>{{end}}
 </td>
 <td>
 {{if eq .AuthSource "ldap"}}<span class="chip-src chip-src-ldap">LDAP</span>{{else if eq .AuthSource "keycloak"}}<span class="chip-src chip-src-kc">Keycloak</span>{{else}}<span class="chip-src">{{t "Локальный"}}</span>{{end}}
@@ -117,30 +116,43 @@
 </div>
 </section>
 
-<dialog id="password-policy-dialog" class="user-dialog" aria-labelledby="password-policy-title">
-<div class="user-dialog-head"><h2 id="password-policy-title">{{t "Политика безопасности"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<dialog id="password-policy-dialog" class="user-dialog policy-dialog" aria-labelledby="password-policy-title">
+<div class="user-dialog-head policy-dialog-head">
+<div>
+<h2 id="password-policy-title">{{t "Политика безопасности"}}</h2>
 <p class="hint">{{t "Действует для локальных учётных записей. Внешние учётные записи (AD / Keycloak) управляются на стороне провайдера."}}</p>
+</div>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
 <form method="post" action="/users/password-policy" data-initial-max="{{.PasswordPolicy.MaxAgeDays}}" data-initial-warn="{{.PasswordPolicy.WarnDays}}" data-initial-totp="{{if .PasswordPolicy.TOTPPolicy}}{{.PasswordPolicy.TOTPPolicy}}{{else}}off{{end}}">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
+<div class="policy-dialog-body">
 <div class="policy-section">
 <div class="policy-field-title">{{t "Срок действия паролей"}}</div>
-<div class="preset-row">
-<button type="button" class="preset-btn" data-policy-preset="0">{{t "Бессрочно"}}</button>
-<button type="button" class="preset-btn" data-policy-preset="30">{{t "30 дн."}}</button>
-<button type="button" class="preset-btn" data-policy-preset="60">{{t "60 дн."}}</button>
-<button type="button" class="preset-btn" data-policy-preset="90">{{t "90 дн."}}</button>
-<button type="button" class="preset-btn" data-policy-preset="180">{{t "180 дн."}}</button>
+<div class="policy-seg">
+<button type="button" class="policy-seg-btn" data-policy-preset="0">{{t "Бессрочно"}}</button>
+<button type="button" class="policy-seg-btn" data-policy-preset="30">{{t "30 дн."}}</button>
+<button type="button" class="policy-seg-btn" data-policy-preset="60">{{t "60 дн."}}</button>
+<button type="button" class="policy-seg-btn" data-policy-preset="90">{{t "90 дн."}}</button>
+<button type="button" class="policy-seg-btn" data-policy-preset="180">{{t "180 дн."}}</button>
 </div>
-<label>{{t "Срок в днях (0 = бессрочно, до 3650)"}}<input type="number" name="max_age_days" min="0" max="3650" value="{{.PasswordPolicy.MaxAgeDays}}" required></label>
-<label data-policy-warn-wrap>{{t "Предупреждать до истечения, дней (0–90)"}}<input type="number" name="warn_days" min="0" max="90" value="{{.PasswordPolicy.WarnDays}}" required><small>{{t "За столько дней пользователь увидит уведомление в шапке и в личном кабинете (0 — не предупреждать)."}}</small></label>
+<div class="policy-grid-2">
+<label class="policy-field"><span class="policy-field-lbl"><span>{{t "Срок, дней"}}</span><span class="policy-field-range mono">0–3650</span></span><input type="number" name="max_age_days" min="0" max="3650" value="{{.PasswordPolicy.MaxAgeDays}}" required></label>
+<label class="policy-field" data-policy-warn-wrap><span class="policy-field-lbl"><span>{{t "Предупреждать за, дн."}}</span><span class="policy-field-range mono">0–90</span></span><input type="number" name="warn_days" min="0" max="90" value="{{.PasswordPolicy.WarnDays}}" required></label>
 </div>
+<p class="policy-hint">{{t "0 в сроке — бессрочно. Уведомление об истечении показывается в шапке и в личном кабинете (0 — не предупреждать)."}}</p>
+</div>
+<div class="policy-divider"></div>
 <div class="policy-section">
 <div class="policy-field-title">{{t "Двухфакторная аутентификация (2FA)"}}</div>
-<label class="radio-card"><input type="radio" name="totp_policy" value="off"{{if or (eq .PasswordPolicy.TOTPPolicy "") (eq .PasswordPolicy.TOTPPolicy "off")}} checked{{end}}><span><strong>{{t "Не требовать"}}</strong><small>{{t "Пользователи включают 2FA добровольно в личном кабинете."}}</small></span></label>
-<label class="radio-card"><input type="radio" name="totp_policy" value="admins"{{if eq .PasswordPolicy.TOTPPolicy "admins"}} checked{{end}}><span><strong>{{t "Обязательно для администраторов"}}</strong><small>{{t "Локальные администраторы без 2FA перенаправляются на настройку при входе."}}</small></span></label>
-<label class="radio-card"><input type="radio" name="totp_policy" value="all"{{if eq .PasswordPolicy.TOTPPolicy "all"}} checked{{end}}><span><strong>{{t "Обязательно для всех локальных"}}</strong><small>{{t "Все локальные роли обязаны настроить 2FA."}}</small></span></label>
+<div class="policy-radio-list">
+<label class="policy-radio-row"><input type="radio" name="totp_policy" value="off"{{if or (eq .PasswordPolicy.TOTPPolicy "") (eq .PasswordPolicy.TOTPPolicy "off")}} checked{{end}}><span><strong>{{t "Не требовать"}}</strong><small>{{t "Пользователи включают 2FA добровольно в личном кабинете."}}</small></span></label>
+<label class="policy-radio-row"><input type="radio" name="totp_policy" value="admins"{{if eq .PasswordPolicy.TOTPPolicy "admins"}} checked{{end}}><span><strong>{{t "Обязательно для администраторов"}}</strong><small>{{t "Локальные администраторы без 2FA перенаправляются на настройку при входе."}}</small></span></label>
+<label class="policy-radio-row"><input type="radio" name="totp_policy" value="all"{{if eq .PasswordPolicy.TOTPPolicy "all"}} checked{{end}}><span><strong>{{t "Обязательно для всех локальных"}}</strong><small>{{t "Все локальные роли обязаны настроить 2FA."}}</small></span></label>
 </div>
-<div class="user-dialog-actions">
+</div>
+</div>
+<div class="user-dialog-actions policy-dialog-foot">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 <button class="btn btn-primary" disabled>{{t "Сохранить"}}</button>
 </div>

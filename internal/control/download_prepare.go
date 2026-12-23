@@ -51,6 +51,10 @@ func (s *Server) prepareDownloadWithStage(requestCtx context.Context, item Insta
 				}
 				return nil
 			}
+			if source.Kind == BootProfileLinuxISO {
+				report("linux_iso")
+				return s.prepareLinuxDownload(ctx, source, item)
+			}
 			sourceID = source.WindowsProfileID
 		}
 	}

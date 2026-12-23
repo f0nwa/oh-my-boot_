@@ -27,6 +27,8 @@ func applyCatalogStorageStatesToChoices(choices []bootProfileChoice, windows []W
 			storageID = choices[i].UbuntuStorageID
 		case BootProfileMemtestISO:
 			storageID = choices[i].MemtestStorageID
+		case BootProfileLinuxISO:
+			storageID = choices[i].LinuxStorageID
 		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID = w.StorageID
@@ -69,6 +71,8 @@ func applyMaintenanceLocksToChoices(choices []bootProfileChoice, windows []Windo
 			storageID, imgPath = choices[i].UbuntuStorageID, choices[i].UbuntuPath
 		case BootProfileMemtestISO:
 			storageID, imgPath = choices[i].MemtestStorageID, choices[i].MemtestPath
+		case BootProfileLinuxISO:
+			storageID, imgPath = choices[i].LinuxStorageID, choices[i].LinuxPath
 		case BootProfileWindowsISO, BootProfileWinPEISO, BootProfileCustomWinPEISO:
 			if w, ok := windowsByID[choices[i].WindowsProfileID]; ok {
 				storageID, imgPath = w.StorageID, w.Path

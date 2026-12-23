@@ -55,6 +55,7 @@ func sampleTestHardware() *boot.InstallReportHardware {
 		},
 		Battery: &boot.InstallReportBattery{
 			Name:       "5B10W518",
+			Serial:     "4182",
 			HealthPct:  84,
 			FullMWh:    48200,
 			DesignMWh:  57000,
@@ -91,7 +92,7 @@ func TestMachineHardwareSearchAndCSV(t *testing.T) {
 	// 1. Multi-token search on /machines finds by CPU, DDR, RAM, disk, GPU, BIOS, motherboard, OS, TPM, Secure Boot, battery, and NIC.
 	for _, q := range []string{
 		"i7-12700", "DDR5", "32 ГБ", "32 GB", "M425R2GA3BB0-CQKOL", "1234ABCD", "MZVL21T0HCLR", "RTX A2000", "NVMe Samsung",
-		"N3XET55W", "21HM002CRT", "26100.2894", "TPM 2.0", "Secure Boot", "AX211", "aa:bb:cc:dd:ee:ff",
+		"N3XET55W", "21HM002CRT", "26100.2894", "TPM 2.0", "Secure Boot", "4182", "AX211", "aa:bb:cc:dd:ee:ff",
 	} {
 		list := buildMachineList([]MachineInfo{store.machines[mac]}, q, "last", nil, "", 0, 50)
 		if len(list.Rows) != 1 {
@@ -101,7 +102,7 @@ func TestMachineHardwareSearchAndCSV(t *testing.T) {
 
 	// 1b. Global search (⌘K /search) finds machines by BIOS, motherboard, OS build, TPM, and NIC.
 	srv := &Server{Store: store}
-	for _, q := range []string{"N3XET55W", "21HM002CRT", "26100.2894", "AX211"} {
+	for _, q := range []string{"N3XET55W", "21HM002CRT", "26100.2894", "4182", "AX211"} {
 		sreq := httptest.NewRequest(http.MethodGet, "/search?q="+q, nil)
 		sreq.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
 		sres := httptest.NewRecorder()
@@ -208,7 +209,7 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 		"Secure Boot включён",
 		"TPM 2.0 (готов)",
 		"84%",
-		"48.2 / 57.0 Вт·ч · 112 цикл.",
+		"48.2 / 57.0 Вт·ч · 112 цикл. · S/N 4182",
 		"Intel Wi-Fi 6E AX211",
 		"aa:bb:cc:dd:ee:ff",
 	} {
@@ -226,7 +227,7 @@ func TestMachinePageRendersHardwareCardAndReportTab(t *testing.T) {
 		"Hardware", "CPU", "Memory (RAM)", "Storage", "Graphics",
 		"12C / 20T", "32 GB", "12 GB VRAM",
 		"Motherboard", "Security", "Secure Boot enabled", "TPM 2.0 (ready)",
-		"Battery", "84%", "48.2 / 57.0 Wh · 112 cycles", "Network adapters",
+		"Battery", "84%", "48.2 / 57.0 Wh · 112 cycles · S/N 4182", "Network adapters",
 	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("machine page EN missing %q", want)

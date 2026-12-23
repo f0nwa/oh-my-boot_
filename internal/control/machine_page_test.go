@@ -176,29 +176,35 @@ func TestMachinePageHasNoDetails(t *testing.T) {
 		t.Fatalf("machine page must not contain <summary>: %s", body)
 	}
 	for _, want := range []string{
-		`id="machine-edit-dialog"`,
+		`data-machine-inline-edit`,
 		`id="machine-delete-dialog"`,
-		"data-machine-edit-open",
+		`data-ie-open="name"`,
+		`data-ie-open="manufacturer"`,
+		`data-ie-open="product"`,
+		`data-ie-open="note"`,
+		`data-ie-quick-reset="manufacturer"`,
+		`data-ie-quick-reset="product"`,
 		"data-machine-delete-open",
-		"data-machine-edit-save",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("machine page lacks %q: %s", want, body)
 		}
 	}
-	if !strings.Contains(body, `<button class="btn btn-primary" data-machine-edit-save disabled>`) {
-		t.Fatalf("machine page must render disabled save button initially in machine-edit-dialog")
+	for _, forbidden := range []string{`id="machine-edit-dialog"`, "data-machine-edit-open"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("machine page must not contain %q", forbidden)
+		}
 	}
 }
 
-func TestMachinePageDialogScriptHandlesDirtySave(t *testing.T) {
+func TestMachinePageInlineEditScript(t *testing.T) {
 	s := &Server{}
 	js := libraryGet(t, s, "/assets/machine-page.js")
 	for _, want := range []string{
-		"data-machine-edit-save",
-		"syncEditSave",
-		"isDirty",
-		"data-machine-edit-open",
+		"data-machine-inline-edit",
+		"openFieldEditor",
+		"submitField",
+		"data-ie-quick-reset",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("/assets/machine-page.js missing %q", want)
@@ -615,7 +621,8 @@ func TestMachinePageShowsOSHostnameSerialAndUbuntuReport(t *testing.T) {
 
 	body := libraryGet(t, s, "/events/machines/15?tab=reports")
 	for _, want := range []string{
-		`<h1 class="mono-title">ubuntu-lab-02</h1>`,
+		`id="machine-heading" class="mono-title ie-title-editable"`,
+		`><span>ubuntu-lab-02</span>`,
 		`Имя хоста (ОС)`,
 		`S/N VM-LAB-002`,
 		`Первый запуск Ubuntu подтверждён.`,
@@ -986,5 +993,252 @@ func TestMachineMarkSharedAdapterCreatesRuleAndClearsOverride(t *testing.T) {
 	}
 	if st.machines[hwKey].NetworkDriver != "" {
 		t.Fatalf("expected machine personal NetworkDriver to be cleared, got %q", st.machines[hwKey].NetworkDriver)
+	}
+}
+
+type osDriversLinkTestStore struct {
+	*bookStore
+	packs []OSDriverPack
+}
+
+func (s *osDriversLinkTestStore) ListOSDriverPacks(context.Context) ([]OSDriverPack, error) {
+	return s.packs, nil
+}
+func (s *osDriversLinkTestStore) OSDriverPack(_ context.Context, id int64) (OSDriverPack, error) {
+	for _, p := range s.packs {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) UpsertScannedOSDriverPack(context.Context, agent.OSDriverPackScan, string, string) (OSDriverPack, error) {
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) UpdateOSDriverPackMetadata(context.Context, int64, string, string, bool, []string) (OSDriverPack, error) {
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) UpdateOSDriverPackStats(context.Context, int64, agent.OSDriverPackScan) (OSDriverPack, error) {
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) SetOSDriverPackEnabled(context.Context, int64, bool) (OSDriverPack, error) {
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) SetOSDriverPacksEnabled(context.Context, []int64, bool) (int, error) {
+	return 0, nil
+}
+func (s *osDriversLinkTestStore) SetOSDriverPackDisabledEntries(context.Context, int64, []string) (OSDriverPack, error) {
+	return OSDriverPack{}, fmt.Errorf("not found")
+}
+func (s *osDriversLinkTestStore) DeleteOSDriverPack(context.Context, int64) error { return nil }
+func (s *osDriversLinkTestStore) PruneMissingOSDriverPacks(context.Context, []string) (int, error) {
+	return 0, nil
+}
+func (s *osDriversLinkTestStore) KnownMachineModels(context.Context) ([]KnownMachineModel, error) {
+	return nil, nil
+}
+
+func TestMachinePageOSDriversChipsDialogAndLinks(t *testing.T) {
+	mac := "bc:24:11:52:02:88"
+	t0 := time.Date(2026, 12, 21, 8, 42, 0, 0, time.UTC)
+	packs := []OSDriverPack{
+		{ID: 1, Slug: "_common", Title: "Общие драйверы", IsCommon: true},
+		{ID: 12, Slug: "lenovo-t14-g4", Title: "Lenovo ThinkPad T14 Gen 4"},
+	}
+	links := buildOSDriverPackLinkMap(packs)
+	if got := lookupOSDriverPackLink(links, `lenovo-t14-g4\chipset`); got.ID != 12 || got.Title != "Lenovo ThinkPad T14 Gen 4" {
+		t.Fatalf("lookupOSDriverPackLink backslash = %+v", got)
+	}
+	if got := lookupOSDriverPackLink(links, "missing-pack/sub"); got.ID != 0 {
+		t.Fatalf("lookupOSDriverPackLink missing = %+v", got)
+	}
+
+	// 1. Report-backed summary (>3 items + error + missing deleted pack + log)
+	pub, err := boot.NewPublisher(filepath.Join(t.TempDir(), "menu.ipxe"), []byte("#!ipxe\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStore := boot.NewMemoryInstallReportTokenStore()
+	pub.SetInstallReportTokenStore(tokStore)
+	if err := tokStore.SaveInstallReport(t.Context(), boot.InstallReportRecord{
+		MAC:      mac,
+		OSKind:   boot.InstallReportOSWindows,
+		Hostname: "WIN-T14-04",
+		Detail: boot.InstallReportDetail{
+			OSDriverRuns: []boot.InstallReportOSDriverRun{
+				{Pack: "_common", Status: "ok", ExitCode: 0},
+				{Pack: "lenovo-t14-g4/chipset", Status: "ok", ExitCode: 0},
+				{Pack: "lenovo-t14-g4/audio", Status: "error", ExitCode: 50},
+				{Pack: "legacy-removed", Status: "missing", ExitCode: 2},
+			},
+			OSDriversLog: "[OMB] Adding drivers: Y:\\os-drivers\\lenovo-t14-g4\\audio\nDISM exit code: 50",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootClient := testBootClient(t, boot.ControlHandler(pub, nil, nil))
+	st := &osDriversLinkTestStore{
+		bookStore: &bookStore{
+			authOnlyStore: authOnlyStore{user: User{ID: 1, Role: "operator", Enabled: true}},
+			machines: map[string]MachineInfo{
+				"mac:" + mac: {ID: 44, MachineKey: "mac:" + mac, MAC: mac, FirstSeen: t0, LastSeen: t0},
+			},
+		},
+		packs: packs,
+	}
+	s := &Server{Store: st, Boot: bootClient}
+	body := libraryGet(t, s, "/events/machines/44")
+	for _, want := range []string{
+		`machine-os-drivers-row`,
+		`href="/drivers/os/1"`,
+		`href="/drivers/os/12"`,
+		`lenovo-t14-g4/audio`,
+		`data-machine-os-drivers-open`,
+		`Ещё 1 · ошибок: 2`,
+		`id="machine-os-drivers-dialog"`,
+		`пакет не найден в библиотеке`,
+		`data-dialog-drivers-log-pre`,
+		`DISM exit code: 50`,
+		`class="pack-link" href="/drivers/os/12"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("machine page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-dialog-drivers-log-pre`+` hidden`) || strings.Contains(body, `hidden data-dialog-drivers-log-pre`) {
+		t.Fatal("dialog omb-drivers.log must be visible when there are errors")
+	}
+
+	// JSON endpoint must include os_driver_packs map for dynamic report switching
+	repList, err := bootClient.ListInstallReports(t.Context(), "mac:"+mac)
+	if err != nil || len(repList) != 1 {
+		t.Fatalf("ListInstallReports err=%v len=%d", err, len(repList))
+	}
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/events/machines/44/install-reports/%d", repList[0].ID), nil)
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("install report json status=%d body=%s", res.Code, res.Body.String())
+	}
+	var payload machineInstallReportPayload
+	if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal report json: %v", err)
+	}
+	if payload.OSDriverPacks["lenovo-t14-g4"].ID != 12 {
+		t.Fatalf("payload.OSDriverPacks = %+v", payload.OSDriverPacks)
+	}
+
+	// 2. Fallback to latest WinPE events (ignoring older attempt outside bootSessionGap)
+	events := []boot.Event{
+		{At: t0.Add(-2 * time.Hour), Kind: "os_drivers_run", Path: "/boot/os-drivers-report?pack=old-pack&status=ok&code=0"},
+		{At: t0.Add(-1 * time.Minute), Kind: "os_drivers", Path: "/boot/os-drivers?packs=_common,lenovo-t14-g4"},
+		{At: t0, Kind: "os_drivers_run", Path: "/boot/os-drivers-report?pack=_common&status=ok&code=0"},
+		{At: t0.Add(10 * time.Second), Kind: "os_drivers_run", Path: "/boot/os-drivers-report?pack=lenovo-t14-g4&status=error&code=2"},
+	}
+	winpeSum := buildMachineOSDriversSummary(nil, events, links)
+	if winpeSum == nil || winpeSum.Source != "winpe" || winpeSum.Total != 2 || winpeSum.OKCount != 1 || winpeSum.ErrCount != 1 {
+		t.Fatalf("winpe fallback summary = %+v", winpeSum)
+	}
+	if winpeSum.Items[0].Pack != "_common" || winpeSum.Items[1].PackID != 12 || winpeSum.Items[1].ExitCode != 2 {
+		t.Fatalf("winpe fallback items = %+v", winpeSum.Items)
+	}
+
+	// 3. Fallback to os_drivers matched list when no os_drivers_run arrived
+	matchedOnly := buildMachineOSDriversSummary(nil, []boot.Event{
+		{At: t0, Kind: "os_drivers", Path: "/boot/os-drivers?packs=_common,lenovo-t14-g4"},
+	}, links)
+	if matchedOnly == nil || matchedOnly.Total != 2 || matchedOnly.Items[0].Status != "matched" {
+		t.Fatalf("matched-only summary = %+v", matchedOnly)
+	}
+
+	// 4. English render contains no Russian text for the dialog/row
+	enData := samplePageData(langEN)
+	enData.MACFilter = mac
+	enData.Machine = &machineCard{MachineInfo: MachineInfo{ID: 44, MAC: mac, FirstSeen: t0, LastSeen: t0}, Known: true}
+	enData.MachineOSDrivers = winpeSum
+	enBody := renderPage("machine", enData)
+	for _, want := range []string{`OS drivers`, `from WinPE log`, `Applied OS driver packs`, `Details · 2`, `from WinPE log on`} {
+		if !strings.Contains(enBody, want) {
+			t.Fatalf("EN machine page missing %q", want)
+		}
+	}
+}
+
+func TestMachineHeaderSandwichMenuCategories(t *testing.T) {
+	mac := "52:54:00:aa:bb:cc"
+	makeData := func(lang, role string, ignored bool) pageData {
+		d := samplePageData(lang)
+		d.Info.User.Role = role
+		d.MACFilter = mac
+		d.Machine = &machineCard{
+			MachineInfo: MachineInfo{
+				ID:          77,
+				MAC:         mac,
+				Name:        "DESKTOP-TEST",
+				DHCPIgnored: ignored,
+			},
+			Known: true,
+		}
+		return d
+	}
+
+	// Admin (normal): sandwich trigger + Logs & Management categories + Delete (no edit-dialog item)
+	adminBody := renderPage("machine", makeData(langRU, "admin", false))
+	for _, want := range []string{
+		`popovertarget="machine-header-menu"`,
+		`id="machine-header-menu" class="row-menu-popover machine-header-menu" popover role="menu"`,
+		`<div class="row-menu-title">Журналы</div>`,
+		`<div class="row-menu-title">Управление</div>`,
+		`data-entity-history-open`,
+		`href="/events?tab=requests&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
+		`href="/events?tab=dhcp&mac=52%3a54%3a00%3aaa%3abb%3acc"`,
+		`data-machine-dhcp-ignore-open`,
+		`data-machine-delete-open`,
+	} {
+		if !strings.Contains(adminBody, want) {
+			t.Fatalf("admin machine header menu missing %q", want)
+		}
+	}
+	if strings.Contains(adminBody, `data-machine-edit-open`) {
+		t.Fatalf("admin machine header menu must not contain removed edit dialog trigger")
+	}
+
+	// Admin (DHCP ignored): shows Allow in DHCP form inside menu
+	ignoredBody := renderPage("machine", makeData(langRU, "admin", true))
+	if !strings.Contains(ignoredBody, `class="row-menu-form"`) || !strings.Contains(ignoredBody, `>Разрешить в DHCP</button>`) {
+		t.Fatalf("ignored admin machine header menu must render allow-in-DHCP item")
+	}
+
+	// Operator without local-boot: Logs + Management (mark shared adapter) + inline edit, no DHCP ignore, no Delete
+	opBody := renderPage("machine", makeData(langRU, "operator", false))
+	for _, want := range []string{`<div class="row-menu-title">Журналы</div>`, `<div class="row-menu-title">Управление</div>`, `data-machine-mark-adapter-open`, `data-machine-inline-edit`, `data-driver-edit-open`} {
+		if !strings.Contains(opBody, want) {
+			t.Fatalf("operator machine page missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{`data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+		if strings.Contains(opBody, forbidden) {
+			t.Fatalf("operator machine header menu must not contain %q", forbidden)
+		}
+	}
+
+	// Observer: only Logs, no Management category, no inline edit, no Delete
+	obsBody := renderPage("machine", makeData(langRU, "observer", false))
+	if !strings.Contains(obsBody, `<div class="row-menu-title">Журналы</div>`) {
+		t.Fatalf("observer machine header menu missing Logs category")
+	}
+	for _, forbidden := range []string{`<div class="row-menu-title">Управление</div>`, `data-machine-inline-edit`, `data-driver-edit-open`, `data-machine-mark-adapter-open`, `data-machine-edit-open`, `data-machine-dhcp-ignore-open`, `data-machine-delete-open`} {
+		if strings.Contains(obsBody, forbidden) {
+			t.Fatalf("observer machine page must not contain %q", forbidden)
+		}
+	}
+
+	// English translations
+	enBody := renderPage("machine", makeData(langEN, "admin", false))
+	for _, want := range []string{`aria-label="Machine actions"`, `<div class="row-menu-title">Logs</div>`, `<div class="row-menu-title">Management</div>`} {
+		if !strings.Contains(enBody, want) {
+			t.Fatalf("EN machine header menu missing %q", want)
+		}
 	}
 }

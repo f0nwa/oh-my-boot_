@@ -34,7 +34,7 @@ func installationFormScript(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(installationFormJS)
 }
 
-type infChoice struct{ Value, Label string }
+type infChoice struct{ Value, Label, File, Class string }
 
 type installationEditorActions struct {
 	ID                int64
@@ -96,7 +96,7 @@ func packageChoices(packages []DriverPackage) []packageChoice {
 			if inf.Class != "" {
 				label += " · " + inf.Class
 			}
-			choice.INFs = append(choice.INFs, infChoice{Value: pkg.SHA256 + ":" + inf.Path, Label: label})
+			choice.INFs = append(choice.INFs, infChoice{Value: pkg.SHA256 + ":" + inf.Path, Label: label, File: inf.Path, Class: inf.Class})
 		}
 		if len(choice.INFs) == 0 {
 			continue
@@ -158,6 +158,77 @@ func filterISOBootChoices(choices []bootProfileChoice) []bootProfileChoice {
 		}
 	}
 	return out
+}
+
+func isoChoiceCategory(c bootProfileChoice) string {
+	switch c.Kind {
+	case BootProfileWindowsISO:
+		return "windows"
+	case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
+		return "linux"
+	case BootProfileLinuxISO:
+		if strings.HasPrefix(c.LinuxFamily, "live_") {
+			return "tools"
+		}
+		return "linux"
+	default:
+		return "tools"
+	}
+}
+
+func isoChoiceTypeLabel(c bootProfileChoice) string {
+	switch c.Kind {
+	case BootProfileWindowsISO:
+		return "Windows"
+	case BootProfileUbuntuISO, BootProfileUbuntuBuiltin:
+		return "Ubuntu"
+	case BootProfileCustomWinPEISO:
+		return "WinPE · как есть"
+	case BootProfileWinPEISO:
+		return "WinPE"
+	case BootProfileMemtestISO:
+		return "Memtest86+"
+	case BootProfileLinuxISO:
+		switch c.LinuxFamily {
+		case "live_sysrescue":
+			return "SystemRescue · Live"
+		case "live_clonezilla":
+			return "Clonezilla · Live"
+		case "live_gparted":
+			return "GParted · Live"
+		case "live_debian":
+			return "Debian · Live"
+		case "rhel_anaconda":
+			switch c.LinuxDistro {
+			case "redos":
+				return "РЕД ОС · Anaconda"
+			case "rocky":
+				return "Rocky Linux · Anaconda"
+			case "almalinux":
+				return "AlmaLinux · Anaconda"
+			case "fedora":
+				return "Fedora · Anaconda"
+			case "centos":
+				return "CentOS Stream · Anaconda"
+			default:
+				return "RHEL · Anaconda"
+			}
+		case "astra_installer":
+			return "Astra Linux · Preseed"
+		case "alt_propagator":
+			return "ALT Linux · Alterator"
+		default:
+			return "Debian · netboot"
+		}
+	default:
+		if c.State == "unverified" {
+			return "Не проверено"
+		}
+		if c.State == "unsupported" {
+			return "Не поддерживается"
+		}
+		return "ISO"
+	}
 }
 
 func filterWIMBootChoices(choices []bootProfileChoice) []bootProfileChoice {
@@ -329,6 +400,21 @@ func (s *Server) bootProfileChoices(ctx context.Context, shared []BootProfile, w
 					choice.Error = "Образ Memtest86+ недоступен"
 				}
 			}
+		case BootProfileLinuxISO:
+			if !IsLinuxBootableFamily(profile.LinuxFamily) {
+				continue
+			}
+			choice.Path = profile.LinuxPath
+			if profile.LinuxSourceID > 0 && profile.LinuxStorageID > 0 && profile.LinuxPath != "" && ubuntuSourceDigest.MatchString(profile.LinuxSHA256) {
+				switch profile.LinuxState {
+				case "verified", "ready":
+					choice.State, choice.Error = profile.LinuxState, ""
+				case "error":
+					choice.State, choice.Error = "error", profile.LinuxError
+				default:
+					choice.Error = "Образ ещё не проверен"
+				}
+			}
 		case BootProfileUbuntuISO:
 			choice.Path = profile.UbuntuPath
 			if profile.UbuntuSourceID > 0 && profile.UbuntuStorageID > 0 && profile.UbuntuPath != "" && ubuntuSourceDigest.MatchString(profile.UbuntuSHA256) {
@@ -416,7 +502,6 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.WindowsAnswerVariants, data.PackageChoices = answers, packageChoices(packages)
 	data.UbuntuAutoinstalls = sources.Autoinstalls
-	s.loadAnswerChecks(r.Context(), &data)
 	if raw := r.PathValue("id"); raw != "" {
 		data.EditInstallationID, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || data.EditInstallationID <= 0 {
@@ -425,6 +510,16 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Form = pageForm(r)
+	data.LinuxAnswers = sources.LinuxAnswers
+	hasMini := false
+	for _, ls := range sources.LinuxSources {
+		if ls.Family == "debian_repo" {
+			data.LinuxRepoSources = append(data.LinuxRepoSources, ls)
+		} else if ls.Family == "debian_netboot" {
+			hasMini = true
+		}
+	}
+	data.HasDebianRepoNoMini = len(data.LinuxRepoSources) > 0 && !hasMini
 	if data.EditInstallationID > 0 {
 		draft, active, err := s.currentDraft(r.Context())
 		if err != nil {
@@ -466,7 +561,7 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range sources.Installations {
 			if item.ID == data.EditInstallationID {
 				found = true
-				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}, "kernel_cmdline": {item.KernelCmdline}}
+				data.Form = url.Values{"boot_profile_id": {strconv.FormatInt(item.BootProfileID, 10)}, "title": {item.Title}, "folder": {item.Folder}, "answer_id": {strconv.FormatInt(item.AnswerID, 10)}, "autoinstall_id": {strconv.FormatInt(item.AutoinstallID, 10)}, "after_install_server": {item.AfterInstallServer}, "after_install_client": {item.AfterInstallClient}, "os_drivers_mode": {item.OSDriversMode}, "kernel_cmdline": {item.KernelCmdline}, "linux_answer_id": {strconv.FormatInt(item.LinuxAnswerID, 10)}, "linux_repo_mode": {item.LinuxRepoMode}, "linux_repo_source_id": {strconv.FormatInt(item.LinuxRepoSourceID, 10)}, "linux_mirror_url": {item.LinuxMirrorURL}}
 				for _, pid := range item.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
 				}
@@ -532,6 +627,10 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 					"after_install_client": {src.AfterInstallClient},
 					"os_drivers_mode":      {src.OSDriversMode},
 					"kernel_cmdline":       {src.KernelCmdline},
+					"linux_answer_id":      {strconv.FormatInt(src.LinuxAnswerID, 10)},
+					"linux_repo_mode":      {src.LinuxRepoMode},
+					"linux_repo_source_id": {strconv.FormatInt(src.LinuxRepoSourceID, 10)},
+					"linux_mirror_url":     {src.LinuxMirrorURL},
 				}
 				for _, pid := range src.OSDriverPackIDs {
 					data.Form.Add("os_driver_pack_ids", strconv.FormatInt(pid, 10))
@@ -636,6 +735,8 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	imgNames, _ := s.imageNames(r.Context())
 	lang := requestLang(r)
+	data.WindowsBootOptions = []bootWIMOption{}
+	data.WindowsInstallOptions = []installWIMOption{}
 	for _, img := range sources.BootImages {
 		if img.State == "ready" || (selectedBootImgID > 0 && img.ID == selectedBootImgID) {
 			enriched := enrichISOBootImageWIMInfo(img, profiles)
@@ -677,23 +778,36 @@ func (s *Server) installationNewPage(w http.ResponseWriter, r *http.Request) {
 	if swStore := s.softwareStore(); swStore != nil {
 		if pkgs, err := swStore.ListSoftwarePackages(r.Context()); err == nil {
 			data.SoftwarePackages = pkgs
-			byID := make(map[int64]SoftwarePackage, len(pkgs))
+			bundles, _ := swStore.ListSoftwareBundles(r.Context())
+			data.SoftwareBundles = bundles
+			data.SoftwareCatalogJSON = marshalBundleEditorCatalog(data.Info.User.Language, pkgs, bundles)
+			pkgByID := make(map[int64]SoftwarePackage, len(pkgs))
 			for _, p := range pkgs {
-				byID[p.ID] = p
+				pkgByID[p.ID] = p
 			}
-			var selIDs []int64
-			if data.Form != nil && len(data.Form["software_package_ids"]) > 0 {
-				for _, raw := range data.Form["software_package_ids"] {
-					if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
-						selIDs = append(selIDs, pid)
-					}
-				}
+			bundleByID := make(map[int64]SoftwareBundle, len(bundles))
+			for _, b := range bundles {
+				bundleByID[b.ID] = b
+			}
+			var selItems []InstallationSoftwareItem
+			if data.Form != nil && len(data.Form["software_items"]) > 0 {
+				selItems = ParseInstallationSoftwareItemTokens(data.Form["software_items"])
+			} else if data.Form != nil && len(data.Form["software_package_ids"]) > 0 {
+				selItems = ParseInstallationSoftwareItemTokens(data.Form["software_package_ids"])
 			} else if data.EditInstallationID > 0 {
-				selIDs, _ = swStore.ListInstallationSoftwarePackages(r.Context(), data.EditInstallationID)
+				selItems, _ = swStore.ListInstallationSoftwareItems(r.Context(), data.EditInstallationID)
+			} else if data.DuplicateFrom != nil && data.DuplicateFrom.ID > 0 {
+				selItems, _ = swStore.ListInstallationSoftwareItems(r.Context(), data.DuplicateFrom.ID)
 			}
-			for _, pid := range selIDs {
-				if p, ok := byID[pid]; ok {
-					data.SelectedSoftware = append(data.SelectedSoftware, p)
+			for _, it := range selItems {
+				if it.Kind == InstallationSoftwareKindBundle {
+					if _, ok := bundleByID[it.BundleID]; ok {
+						data.SelectedSoftwareItems = append(data.SelectedSoftwareItems, it)
+					}
+				} else if it.Kind == InstallationSoftwareKindPackage {
+					if _, ok := pkgByID[it.PackageID]; ok {
+						data.SelectedSoftwareItems = append(data.SelectedSoftwareItems, it)
+					}
 				}
 			}
 		}
@@ -1090,13 +1204,62 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	kernelCmdline, err := ValidateMemtestCmdline(r.FormValue("kernel_cmdline"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	var kernelCmdline string
+	if shared.Kind == BootProfileLinuxISO {
+		var kerr error
+		kernelCmdline, kerr = ValidateLinuxCmdline(r.FormValue("linux_kernel_cmdline"))
+		if kerr != nil {
+			http.Error(w, kerr.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		var kerr error
+		kernelCmdline, kerr = ValidateMemtestCmdline(r.FormValue("kernel_cmdline"))
+		if kerr != nil {
+			http.Error(w, kerr.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var linuxAnswerID, linuxRepoSourceID int64
+	var linuxRepoMode, linuxMirrorURL string
+	if shared.Kind == BootProfileLinuxISO {
+		if IsLinuxLiveFamily(shared.LinuxFamily) {
+			linuxRepoMode = "none"
+		} else {
+			if raw := strings.TrimSpace(r.FormValue("linux_answer_id")); raw != "" && raw != "0" {
+				v, perr := strconv.ParseInt(raw, 10, 64)
+				if perr != nil || v <= 0 {
+					http.Error(w, "Неверный скрипт Preseed", http.StatusBadRequest)
+					return
+				}
+				linuxAnswerID = v
+			}
+			linuxRepoMode = strings.TrimSpace(r.FormValue("linux_repo_mode"))
+			if linuxRepoMode == "" {
+				linuxRepoMode = "mirror"
+			}
+			if linuxRepoMode == "iso" {
+				if !IsLinuxSelfHostedRepoFamily(shared.LinuxFamily) {
+					raw := strings.TrimSpace(r.FormValue("linux_repo_source_id"))
+					v, perr := strconv.ParseInt(raw, 10, 64)
+					if perr != nil || v <= 0 {
+						http.Error(w, "Выберите локальный ISO репозитория Debian", http.StatusBadRequest)
+						return
+					}
+					linuxRepoSourceID = v
+				}
+			} else if linuxRepoMode == "mirror" {
+				var merr error
+				linuxMirrorURL, merr = ValidateLinuxMirrorURL(r.FormValue("linux_mirror_url"))
+				if merr != nil {
+					http.Error(w, merr.Error(), http.StatusBadRequest)
+					return
+				}
+			}
+		}
 	}
 	var selectedConfig *DriverConfig
-	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs, KernelCmdline: kernelCmdline}
+	item := Installation{BootProfileID: shared.ID, Title: title, Folder: folder, AnswerID: answerID, BootImageID: bootImageID, InstallImageID: installImageID, AutoinstallID: autoinstallID, AfterInstallServer: afterServer, AfterInstallClient: afterClient, OSDriversMode: osDriversMode, OSDriverPackIDs: osDriverPackIDs, KernelCmdline: kernelCmdline, LinuxAnswerID: linuxAnswerID, LinuxRepoMode: linuxRepoMode, LinuxRepoSourceID: linuxRepoSourceID, LinuxMirrorURL: linuxMirrorURL}
 	if len(infs) > 0 {
 		unique := map[string]bool{}
 		values := url.Values{"profile_id": {strconv.FormatInt(profile.ID, 10)}, "answer_id": {strconv.FormatInt(answerID, 10)}, "title": {title}, "folder": {folder}}
@@ -1185,21 +1348,21 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 		item.DriverConfigID = selectedConfig.ID
 	}
 
-	var swIDs []int64
-	hasSwIDs := false
+	var swItems []InstallationSoftwareItem
+	hasSwItems := false
 	if s.softwareStore() != nil {
-		hasSwIDs = true
-		for _, raw := range r.Form["software_package_ids"] {
-			if pid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && pid > 0 {
-				swIDs = append(swIDs, pid)
-			}
+		hasSwItems = true
+		if len(r.Form["software_items"]) > 0 {
+			swItems = ParseInstallationSoftwareItemTokens(r.Form["software_items"])
+		} else if len(r.Form["software_package_ids"]) > 0 {
+			swItems = ParseInstallationSoftwareItemTokens(r.Form["software_package_ids"])
 		}
 	}
 	if hs := s.installationHistoryStore(); hs != nil {
 		opts := InstallationSaveOptions{
 			Actor:               requestInfo(r).User,
-			SoftwarePackageIDs:  swIDs,
-			HasSoftwarePackages: hasSwIDs,
+			SoftwareItems:       swItems,
+			HasSoftwarePackages: hasSwItems,
 		}
 		if editID > 0 {
 			item.ID = editID
@@ -1273,7 +1436,7 @@ func (s *Server) installationCreate(w http.ResponseWriter, r *http.Request) {
 	_ = s.SyncBootAfterInstall(r.Context())
 	_ = s.SyncOSDriversPolicy(r.Context())
 	if swStore := s.softwareStore(); swStore != nil && s.installationHistoryStore() == nil {
-		_ = swStore.SetInstallationSoftwarePackages(r.Context(), item.ID, swIDs)
+		_ = swStore.SetInstallationSoftwareItems(r.Context(), item.ID, swItems)
 	}
 	_ = s.SyncSoftwarePolicy(r.Context())
 	if !addToMenu {

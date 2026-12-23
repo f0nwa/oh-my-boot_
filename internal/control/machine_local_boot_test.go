@@ -216,15 +216,18 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 	}
 	s, markStore := newLocalBootTestEnv(t, cfg, store, nil)
 
-	// 1. No mark -> neutral banner with "Загружать с диска".
+	// 1. No mark -> no idle top strip; "Загружать с диска" lives in the header sandwich menu.
 	body := libraryGet(t, s, "/events/machines/1")
-	for _, want := range []string{"local-boot-strip-muted", "Показывается меню", "Загружать с диска", `name="action" value="set"`} {
+	if strings.Contains(body, `class="local-boot-strip"`) || strings.Contains(body, "Показывается меню") {
+		t.Fatalf("unmarked machine page must not render idle local-boot strip:\n%s", body)
+	}
+	for _, want := range []string{`id="machine-header-menu"`, "Загружать с диска", `name="action" value="set"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("unmarked machine page missing %q", want)
 		}
 	}
 
-	// 2. Active choice mark -> accent banner with installation title, pause mode, client override, "Вернуть меню".
+	// 2. Active choice mark -> accent banner with installation title, pause mode, client override, "Вернуть меню" + menu item "Вернуть меню PXE".
 	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{
 		MAC:            mac,
 		InstallationID: 10,
@@ -240,6 +243,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		"(осталось 47 мин), затем меню.",
 		"Диск первым в UEFI: включено (для этой установки)",
 		"Вернуть меню",
+		"Вернуть меню PXE",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("active choice machine page missing %q:\n%s", want, body)
@@ -270,7 +274,7 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		t.Fatalf("manual mark banner unexpected:\n%s", body)
 	}
 
-	// 4. Suspended by installation_off -> neutral banner with both actions.
+	// 4. Suspended by installation_off -> no top banner; both actions are in the header menu.
 	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{
 		MAC:            mac,
 		InstallationID: 11,
@@ -278,13 +282,16 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		SetAt:          t0,
 	})
 	body = libraryGet(t, s, "/events/machines/1")
-	for _, want := range []string{"local-boot-strip-muted", "Показывается меню", "для загрузки отключена загрузка с диска", "Загружать с диска", "Снять пометку"} {
+	if strings.Contains(body, `class="local-boot-strip"`) {
+		t.Fatalf("suspended(installation_off) must not render top strip:\n%s", body)
+	}
+	for _, want := range []string{"Загружать с диска", "Снять пометку загрузки с диска"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("suspended(installation_off) missing %q:\n%s", want, body)
 		}
 	}
 
-	// 5. Suspended by global_menu -> neutral banner with global_menu explanation.
+	// 5. Suspended by global_menu -> no top banner; clear mark item present in header menu.
 	_ = markStore.SetLocalBootMark(context.Background(), boot.LocalBootMark{
 		MAC:            mac,
 		InstallationID: 10,
@@ -299,8 +306,8 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		SetAt:          t0,
 	})
 	body = libraryGet(t, s2, "/events/machines/1")
-	if !strings.Contains(body, "глобальной настройкой «Показывать меню»") {
-		t.Fatalf("suspended(global_menu) banner unexpected:\n%s", body)
+	if strings.Contains(body, `class="local-boot-strip"`) || !strings.Contains(body, "Снять пометку загрузки с диска") {
+		t.Fatalf("suspended(global_menu) unexpected:\n%s", body)
 	}
 
 	// An expired mark is treated as absent before the next request to Boot.
@@ -310,11 +317,11 @@ func TestMachineLocalBootCardStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	expiredBody := libraryGet(t, s2, "/events/machines/1")
-	if !strings.Contains(expiredBody, "Пометки после установки нет") || strings.Contains(expiredBody, "Снять пометку") {
+	if strings.Contains(expiredBody, `class="local-boot-strip"`) || strings.Contains(expiredBody, "Снять пометку загрузки с диска") || !strings.Contains(expiredBody, "Загружать с диска") {
 		t.Fatal("the machine card must treat an expired mark as absent")
 	}
 
-	// 6. Observer sees banner without action buttons.
+	// 6. Observer sees active banner without action buttons (and no /local-boot forms in menu).
 	bs.user.Role = "observer"
 	obsBody := libraryGet(t, s, "/events/machines/1")
 	if !strings.Contains(obsBody, "Загружается с диска") || strings.Contains(obsBody, "/local-boot") {

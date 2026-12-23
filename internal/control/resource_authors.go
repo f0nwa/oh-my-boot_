@@ -204,12 +204,30 @@ func applyResourceAuthorEvent(authors *ResourceAuthors, action, detail, actor st
 			authors.UbuntuAnswerEdited[id] = ResourceEdit{Actor: actor, At: at}
 		}
 		return
-	case "os_drivers.update", "os_drivers.add_items", "os_drivers.rename_item", "os_drivers.delete_items", "os_drivers.toggle_pack", "os_drivers.toggle_item":
+	case "os_drivers.update", "os_drivers.add_items", "os_drivers.rename_item", "os_drivers.delete_items", "os_drivers.delete_infs", "os_drivers.move_infs", "os_drivers.create_folder", "os_drivers.toggle_pack", "os_drivers.toggle_item":
 		if id, ok := parseAuditResourceID(detail); ok {
 			if authors.OSDriverPackEdited == nil {
 				authors.OSDriverPackEdited = map[int64]ResourceEdit{}
 			}
 			authors.OSDriverPackEdited[id] = ResourceEdit{Actor: actor, At: at}
+		}
+		return
+	case "os_drivers.toggle_batch":
+		for _, field := range strings.Fields(detail) {
+			if !strings.HasPrefix(field, "ids=") {
+				continue
+			}
+			for _, rawID := range strings.Split(strings.TrimPrefix(field, "ids="), ",") {
+				id, err := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
+				if err != nil || id <= 0 {
+					continue
+				}
+				if authors.OSDriverPackEdited == nil {
+					authors.OSDriverPackEdited = map[int64]ResourceEdit{}
+				}
+				authors.OSDriverPackEdited[id] = ResourceEdit{Actor: actor, At: at}
+			}
+			break
 		}
 		return
 	case "driver-package.update":
@@ -318,7 +336,7 @@ func applyResourceAuthorEvent(authors *ResourceAuthors, action, detail, actor st
 func (s Store) ResourceAuthors(ctx context.Context) (ResourceAuthors, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT a.action,a.detail,COALESCE(u.username,''),a.occurred_at
 		FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id
-		WHERE a.result='ok' AND a.action IN ('installation.create','installation.update','windows-answer.create','windows-answer.update','windows-answer.metadata','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','ubuntu-autoinstall.update','ubuntu-autoinstall.metadata','iso.upload','iso.download_url','iso.migrate','driver.import','driver-package.update','driver-config.create','os_drivers.update','os_drivers.add_items','os_drivers.rename_item','os_drivers.delete_items','os_drivers.toggle_pack','os_drivers.toggle_item')
+		WHERE a.result='ok' AND a.action IN ('installation.create','installation.update','windows-answer.create','windows-answer.update','windows-answer.metadata','ubuntu-autoinstall.create','ubuntu-autoinstall.upload','ubuntu-autoinstall.update','ubuntu-autoinstall.metadata','iso.upload','iso.download_url','iso.migrate','driver.import','driver-package.update','driver-config.create','os_drivers.update','os_drivers.add_items','os_drivers.rename_item','os_drivers.delete_items','os_drivers.delete_infs','os_drivers.move_infs','os_drivers.create_folder','os_drivers.toggle_pack','os_drivers.toggle_batch','os_drivers.toggle_item')
 		ORDER BY a.id`)
 	if err != nil {
 		return ResourceAuthors{}, err

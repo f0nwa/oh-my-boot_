@@ -179,9 +179,9 @@ func TestFileServerUI_Users(t *testing.T) {
 		t.Fatalf("users page must not contain <details> or <summary>")
 	}
 
-	// 6th column header
-	if !strings.Contains(body, "<th>SMB / SFTP</th>") {
-		t.Fatalf("users table missing <th>SMB / SFTP</th> column")
+	// 7th column header (sortable link)
+	if !strings.Contains(body, `>SMB / SFTP</a></th>`) {
+		t.Fatalf("users table missing sortable SMB / SFTP column")
 	}
 
 	// Chips

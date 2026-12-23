@@ -213,7 +213,49 @@ func TestMachineTrailSeparatesChoiceFromFileTransfer(t *testing.T) {
 		t.Fatalf("choice trail=%+v", steps)
 	}
 	steps = machineTrail(machineRow{Stage: "files"}, false)
-	if len(steps) != 7 || steps[4].State != "none" || steps[4].Sub != "" || steps[5].State != "done" {
+	if len(steps) != 7 || steps[4].State != "none" || steps[4].Sub != "" || steps[5].State != "done" || steps[6].Label != "Выполнение" {
 		t.Fatalf("file-only trail=%+v", steps)
+	}
+}
+
+func TestNowTrailHeaderAlignmentAndExecutionLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lang     string
+		role     string
+		wantExec string
+		wantWhen string
+		wantMenu bool
+	}{
+		{name: "ru_admin", lang: langRU, role: "admin", wantExec: "<span>Выполнение</span>", wantWhen: `<span class="trail-when">Когда</span>`, wantMenu: true},
+		{name: "ru_observer", lang: langRU, role: "observer", wantExec: "<span>Выполнение</span>", wantWhen: `<span class="trail-when">Когда</span>`, wantMenu: false},
+		{name: "en_admin", lang: langEN, role: "admin", wantExec: "<span>Execution</span>", wantWhen: `<span class="trail-when">When</span>`, wantMenu: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := samplePageData(tc.lang)
+			data.Info.Path = "/"
+			data.Info.User.Role = tc.role
+			data.Now = &nowView{
+				Machines: []nowMachine{{
+					machineRow: machineRow{MAC: "bc:24:11:04:2a:e2", Stage: "files", Choice: "Memtest86+ 9.20"},
+					Trail:      machineTrail(machineRow{Stage: "files", Choice: "Memtest86+ 9.20"}, false),
+					When:       "17.12 09:44",
+				}},
+			}
+			body := renderPage("now", data)
+			if !strings.Contains(body, tc.wantExec) {
+				t.Fatalf("expected %q in rendered page", tc.wantExec)
+			}
+			if strings.Contains(body, "<span>Установка</span>") || strings.Contains(body, "<span>Installation</span>") {
+				t.Fatalf("old Installation column header still present")
+			}
+			if !strings.Contains(body, tc.wantWhen) {
+				t.Fatalf("expected %q in rendered page", tc.wantWhen)
+			}
+			hasMenu := strings.Contains(body, `class="trail-head trail-with-menu"`)
+			if hasMenu != tc.wantMenu {
+				t.Fatalf("trail-with-menu=%v, want %v", hasMenu, tc.wantMenu)
+			}
+		})
 	}
 }

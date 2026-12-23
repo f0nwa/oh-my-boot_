@@ -130,6 +130,7 @@ func main() {
 			WindowsDriverConfigs: driverManager.ConfigRoot,
 			WindowsAnswers:       windows.AnswerRoot,
 			UbuntuSources:        filepath.Join(ubuntu.AssetRoot, "ubuntu-sources"),
+			LinuxSources:         agent.DefaultLinuxAssetRoot,
 			Drivers:              driverManager.Root,
 			Software:             agent.DefaultSoftwareRoot,
 		},
@@ -176,6 +177,14 @@ func main() {
 	}
 	handler := agent.HandlerWithNFS(agent.HandlerWithSMBSessions(agent.HandlerWithDHCPLog(agent.HandlerWithRecovery(applier, smb, windows, driverManager, recovery), agent.NewDHCPLog()), smbSessions), nfs)
 	handler = agent.HandlerWithSystemTime(agent.HandlerWithDiskUsage(agent.HandlerWithUbuntuISO(handler, ubuntu), diskUsage), &agent.SystemTimeManager{})
+	linuxISO := &agent.LinuxISOManager{
+		SourceRoots: []string{"/mnt/omb-smb", "/mnt/omb-nfs", localstorage.LocalMountsRoot},
+		LocalRoot:   agent.LocalISORoot,
+		AssetRoot:   agent.DefaultLinuxAssetRoot,
+		MountRoot:   agent.DefaultLinuxMountRoot,
+		OnMutation:  diskUsage.Invalidate,
+	}
+	handler = agent.HandlerWithLinuxISO(handler, linuxISO)
 	handler = agent.HandlerWithLocalSMB(handler, localSMB)
 	handler = agent.HandlerWithOSDrivers(handler, osDrivers)
 	handler = agent.HandlerWithSoftware(handler, softwareMgr)

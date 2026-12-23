@@ -12,13 +12,19 @@ type answerFileUses struct {
 }
 type answerFileUsage struct {
 	DownloadsKnown, MenuKnown bool
-	Windows, Ubuntu           map[int64]answerFileUses
+	Windows, Ubuntu, Linux    map[int64]answerFileUses
 }
 
 // buildAnswerFileUsage separates saved downloads from frozen published bindings.
 // Windows XML used by a driver configuration belongs to that configuration.
 func buildAnswerFileUsage(items []Installation, configs []DriverConfig, active MenuDraft) answerFileUsage {
-	result := answerFileUsage{DownloadsKnown: true, MenuKnown: true, Windows: map[int64]answerFileUses{}, Ubuntu: map[int64]answerFileUses{}}
+	result := answerFileUsage{
+		DownloadsKnown: true,
+		MenuKnown:      true,
+		Windows:        map[int64]answerFileUses{},
+		Ubuntu:         map[int64]answerFileUses{},
+		Linux:          map[int64]answerFileUses{},
+	}
 	byID := make(map[int64]Installation, len(items))
 	drivers := make(map[int64]int64, len(configs))
 	for _, c := range configs {
@@ -32,7 +38,7 @@ func buildAnswerFileUsage(items []Installation, configs []DriverConfig, active M
 		for _, ref := range []struct {
 			id     int64
 			target map[int64]answerFileUses
-		}{{answerID, result.Windows}, {item.AutoinstallID, result.Ubuntu}} {
+		}{{answerID, result.Windows}, {item.AutoinstallID, result.Ubuntu}, {item.LinuxAnswerID, result.Linux}} {
 			if ref.id <= 0 {
 				continue
 			}

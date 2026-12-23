@@ -387,6 +387,22 @@ func (s *Server) searchAll(r *http.Request, query string) []searchResult {
 					}
 				}
 			}
+			if bundles, err := swStore.ListSoftwareBundles(r.Context()); err == nil {
+				for _, b := range bundles {
+					if matchQueryTokens(query, b.Name, b.Description, b.TargetOS) {
+						sub := softwareOSLabel(b.TargetOS) + fmt.Sprintf(" · %d", len(b.PackageIDs))
+						if b.Description != "" {
+							sub += " · " + b.Description
+						}
+						add(searchResult{
+							Kind:  "Набор ПО",
+							Title: b.Name,
+							Sub:   sub,
+							Href:  "/software?tab=bundles&q=" + url.QueryEscape(b.Name),
+						})
+					}
+				}
+			}
 		}
 		if psStore, ok := s.postScriptStore(); ok {
 			if scripts, err := psStore.ListPostScripts(r.Context(), ""); err == nil {

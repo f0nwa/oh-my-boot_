@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -29,6 +30,10 @@ func (s *Server) entityHistoryStore() (EntityHistoryStore, bool) {
 	return hs, ok
 }
 
+func entityHistoryMatchPattern(entity string) string {
+	return `(^|[^a-zA-Z0-9_-])` + regexp.QuoteMeta(entity) + `([^a-zA-Z0-9_-]|$)`
+}
+
 func (s Store) ListAuditByActions(ctx context.Context, actions []string, entityMatch, query string, beforeID int64, limit int) ([]AuditHistoryRecord, bool, error) {
 	if len(actions) == 0 {
 		return nil, false, nil
@@ -37,6 +42,10 @@ func (s Store) ListAuditByActions(ctx context.Context, actions []string, entityM
 		limit = 50
 	}
 	entityMatch = strings.TrimSpace(entityMatch)
+	entityPattern := ""
+	if entityMatch != "" {
+		entityPattern = entityHistoryMatchPattern(entityMatch)
+	}
 	query = strings.TrimSpace(query)
 
 	rows, err := s.Pool.Query(ctx, `
@@ -45,11 +54,11 @@ func (s Store) ListAuditByActions(ctx context.Context, actions []string, entityM
 		  LEFT JOIN users u ON u.id = a.actor_id
 		 WHERE a.action = ANY($1)
 		   AND ($2 <= 0 OR a.id < $2)
-		   AND ($3 = '' OR a.detail ILIKE '%' || $3 || '%')
+		   AND ($3 = '' OR a.detail ~* $3)
 		   AND ($4 = '' OR a.detail ILIKE '%' || $4 || '%' OR a.action ILIKE '%' || $4 || '%' OR COALESCE(u.username, '') ILIKE '%' || $4 || '%')
 		 ORDER BY a.id DESC
 		 LIMIT $5`,
-		actions, beforeID, entityMatch, query, limit+1,
+		actions, beforeID, entityPattern, query, limit+1,
 	)
 	if err != nil {
 		return nil, false, err

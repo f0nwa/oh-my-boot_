@@ -13,7 +13,7 @@
 - id: os-scenarios
   order: 40
   title: OS Deployment Scenarios
-  description: Windows 10 and 11 via WinPE, answer file editor, drivers, post-scripts, software & files, Strelec, and Ubuntu Desktop.
+  description: Windows 10 and 11 via WinPE, answer file editor, drivers, post-scripts, software & bundles, Strelec, Ubuntu, Debian, RHEL-family, Russian Linux (RED OS, Astra, ALT), service Live Linux, and Memtest86+.
 - id: infra
   order: 50
   title: Secure Boot, Network & Storage
@@ -21,4 +21,4 @@
 - id: operations
   order: 60
   title: Security, Updates & History
-  description: Users, AD/LDAP, Keycloak, 2FA, offline .deb packages, release channels, recovery, and OMB development history.
+  description: Users, AD/LDAP, Keycloak, 2FA, email notifications (EWS / SMTP), device API connector (omb.device.v1), offline .deb packages, release channels, recovery, and OMB development history.

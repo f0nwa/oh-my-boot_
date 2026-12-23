@@ -17,6 +17,8 @@ func imageDownloadsBySource(profiles []WindowsProfile, sources InstallationMenuS
 			bootKeys[profile.ID] = imageAuthorKey(profile.UbuntuStorageID, profile.UbuntuPath)
 		} else if profile.Kind == BootProfileMemtestISO && profile.MemtestStorageID > 0 && profile.MemtestPath != "" {
 			bootKeys[profile.ID] = imageAuthorKey(profile.MemtestStorageID, profile.MemtestPath)
+		} else if profile.Kind == BootProfileLinuxISO && profile.LinuxStorageID > 0 && profile.LinuxPath != "" {
+			bootKeys[profile.ID] = imageAuthorKey(profile.LinuxStorageID, profile.LinuxPath)
 		}
 	}
 	uses := make(map[string][]imageDownload)

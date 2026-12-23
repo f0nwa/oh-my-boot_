@@ -231,7 +231,7 @@ func TestOSDriverManagerInspectAddAndDeleteEntries(t *testing.T) {
 	_ = zf.Close()
 	_ = mw.Close()
 
-	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
+	scan, err := mgr.AddToPackMultipart(ctx, "Lenovo_E14", "", "Audio", multipart.NewReader(&bodyBuf, mw.Boundary()))
 	if err != nil {
 		t.Fatalf("AddToPackMultipart: %v", err)
 	}
@@ -588,5 +588,335 @@ func TestOSDriverManagerEnsureMountRequiresMountsForAndRestartsStaleBindMount(t 
 		if len(c) >= 2 && c[0] == "systemctl" && c[1] == "restart" {
 			t.Fatalf("did not expect systemctl restart when root and target share inode; calls=%v", runner.calls)
 		}
+	}
+}
+
+func TestOSDriverManagerDeletePackINFsAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("qemu/virtio/Balloon/balloon.inf", "[Version]\n")
+	writeFile("qemu/virtio/Balloon/balloon.sys", "SYS1")
+	writeFile("qemu/virtio/Balloon/balloon.cat", "CAT1")
+	writeFile("qemu/virtio/NDIS68/net1.inf", "[Version]\n")
+	writeFile("qemu/virtio/NDIS68/net2.inf", "[Version]\n")
+	writeFile("qemu/virtio/NDIS68/helper.dll", "DLL1")
+	writeFile("qemu/virtio/root.inf", "[Version]\n")
+	writeFile("qemu/top.inf", "[Version]\n")
+
+	contents, err := mgr.InspectPack(ctx, "qemu")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	byPath := map[string]OSDriverINFFile{}
+	for _, e := range contents.Entries {
+		for _, inf := range e.INFs {
+			byPath[inf.Path] = inf
+		}
+	}
+	if b := byPath["virtio/Balloon/balloon.inf"]; b.DeleteKind != "dir" || b.DeleteTarget != "virtio/Balloon" || b.DeleteFileCount != 3 || b.DeleteSizeBytes != int64(len("[Version]\n")+4+4) {
+		t.Fatalf("unexpected delete meta for Balloon/balloon.inf: %+v", b)
+	}
+	if n1 := byPath["virtio/NDIS68/net1.inf"]; n1.DeleteKind != "file" || n1.DeleteTarget != "virtio/NDIS68/net1.inf" || n1.DeleteFileCount != 1 {
+		t.Fatalf("unexpected delete meta for NDIS68/net1.inf: %+v", n1)
+	}
+	if r := byPath["virtio/root.inf"]; r.DeleteKind != "file" || r.DeleteTarget != "virtio/root.inf" || r.DeleteFileCount != 1 {
+		t.Fatalf("unexpected delete meta for virtio/root.inf: %+v", r)
+	}
+	if top := byPath["top.inf"]; top.DeleteKind != "file" || top.DeleteTarget != "top.inf" {
+		t.Fatalf("unexpected delete meta for top.inf: %+v", top)
+	}
+
+	// Reject unsafe paths.
+	for _, bad := range []string{"../escape.inf", "/abs.inf", `virtio\Balloon\balloon.inf`, "virtio/Balloon/balloon.sys", "virtio/.hidden.inf", ""} {
+		if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{bad}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+			t.Fatalf("expected ErrOSDriverUnsafeArchive for %q, got %v", bad, err)
+		}
+	}
+
+	// Symlink traversal must be rejected.
+	if err := os.Symlink(filepath.Join(root, "qemu", "virtio", "Balloon"), filepath.Join(root, "qemu", "virtio", "linkdir")); err == nil {
+		if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/linkdir/balloon.inf"}); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+			t.Fatalf("expected ErrOSDriverUnsafeArchive for symlink segment, got %v", err)
+		}
+		_ = os.Remove(filepath.Join(root, "qemu", "virtio", "linkdir"))
+	}
+
+	// Deleting a single-INF nested folder removes the whole nested folder.
+	scan, deleted, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/Balloon/balloon.inf"})
+	if err != nil {
+		t.Fatalf("DeletePackINFs Balloon: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "virtio/Balloon" {
+		t.Fatalf("expected deleted=[virtio/Balloon], got %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio", "Balloon")); !os.IsNotExist(err) {
+		t.Fatalf("expected Balloon folder to be deleted")
+	}
+	if scan.INFCount != 4 {
+		t.Fatalf("expected 4 INFs remaining, got %+v", scan)
+	}
+
+	// Deleting both sibling INFs from NDIS68 uses pre-delete snapshot: removes only the 2 INF files, keeping NDIS68/helper.dll.
+	scan, deleted, err = mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/NDIS68/net1.inf", "virtio/NDIS68/net2.inf"})
+	if err != nil {
+		t.Fatalf("DeletePackINFs siblings: %v", err)
+	}
+	if len(deleted) != 2 {
+		t.Fatalf("expected 2 deleted files, got %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio", "NDIS68", "helper.dll")); err != nil {
+		t.Fatalf("expected helper.dll in shared folder to survive: %v", err)
+	}
+	if scan.INFCount != 2 {
+		t.Fatalf("expected 2 INFs remaining, got %+v", scan)
+	}
+
+	// Deleting root.inf inside top-level entry dir keeps the top-level entry dir.
+	if _, _, err := mgr.DeletePackINFs(ctx, "qemu", []string{"virtio/root.inf"}); err != nil {
+		t.Fatalf("DeletePackINFs virtio/root.inf: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "virtio")); err != nil {
+		t.Fatalf("expected top-level virtio dir to survive: %v", err)
+	}
+}
+
+func TestOSDriverManagerMovePackINFs(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("qemu/src/Balloon/balloon.inf", "[Version]\n")
+	writeFile("qemu/src/Balloon/balloon.sys", "SYS1")
+	writeFile("qemu/src/viostor/viostor.inf", "[Version]\n")
+	writeFile("qemu/src/viostor/viostor.cat", "CAT1")
+	writeFile("qemu/src/NDIS68/net1.inf", "[Version]\n")
+	writeFile("qemu/src/NDIS68/net2.inf", "[Version]\n")
+	writeFile("qemu/src/root.inf", "[Version]\n")
+	writeFile("qemu/dst/existing/other.inf", "[Version]\n")
+	writeFile("qemu/dst/balloon/dup.inf", "[Version]\n")
+
+	// Reject case-insensitive conflict in target dir (Balloon vs balloon).
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf", "src/Balloon/balloon.inf"}, "dst"); !errors.Is(err, ErrOSDriverEntryExists) {
+		t.Fatalf("expected ErrOSDriverEntryExists for conflict, got %v", err)
+	}
+	// Atomicity: viostor must still be in src/ because the whole batch failed validation.
+	if _, err := os.Stat(filepath.Join(root, "qemu", "src", "viostor", "viostor.inf")); err != nil {
+		t.Fatalf("expected viostor to remain in src after rejected batch: %v", err)
+	}
+
+	// Reject shared-folder INF and root INF.
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/NDIS68/net1.inf"}, "dst"); !errors.Is(err, ErrOSDriverINFNotMovable) {
+		t.Fatalf("expected ErrOSDriverINFNotMovable for shared dir INF, got %v", err)
+	}
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/root.inf"}, "dst"); !errors.Is(err, ErrOSDriverINFNotMovable) {
+		t.Fatalf("expected ErrOSDriverINFNotMovable for root INF, got %v", err)
+	}
+	// Reject moving into the same top-level folder.
+	if _, _, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf"}, "src"); !errors.Is(err, ErrInvalidOSDriverSlug) {
+		t.Fatalf("expected ErrInvalidOSDriverSlug for same-folder move, got %v", err)
+	}
+
+	// Valid move of viostor/ into dst/.
+	scan, moved, err := mgr.MovePackINFs(ctx, "qemu", []string{"src/viostor/viostor.inf"}, "dst")
+	if err != nil {
+		t.Fatalf("MovePackINFs valid: %v", err)
+	}
+	if len(moved) != 1 || moved[0] != "src/viostor -> dst/viostor" {
+		t.Fatalf("unexpected moved: %v", moved)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "dst", "viostor", "viostor.cat")); err != nil {
+		t.Fatalf("expected sibling viostor.cat to move with folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "src", "viostor")); !os.IsNotExist(err) {
+		t.Fatalf("expected src/viostor to be gone")
+	}
+	if scan.INFCount != 7 {
+		t.Fatalf("expected INF count unchanged (7), got %+v", scan)
+	}
+}
+
+func TestOSDriverManagerCreatePackFolder(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	if _, err := mgr.CreateEmptyPack(ctx, "qemu"); err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+
+	// Reject invalid folder names.
+	for _, bad := range []string{"", ".hidden", "..", "a/b", "a\\b", "новая папка", "bad name"} {
+		if _, err := mgr.CreatePackFolder(ctx, "qemu", bad); !errors.Is(err, ErrInvalidOSDriverSlug) {
+			t.Fatalf("CreatePackFolder(%q) = %v; want ErrInvalidOSDriverSlug", bad, err)
+		}
+	}
+
+	// Reject missing pack.
+	if _, err := mgr.CreatePackFolder(ctx, "missing", "storage-extra"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CreatePackFolder missing pack = %v; want os.ErrNotExist", err)
+	}
+
+	// Create valid empty folder.
+	scan, err := mgr.CreatePackFolder(ctx, "qemu", "storage-extra")
+	if err != nil {
+		t.Fatalf("CreatePackFolder valid: %v", err)
+	}
+	if len(scan.DirNames) != 1 || scan.DirNames[0] != "storage-extra" {
+		t.Fatalf("expected DirNames=[storage-extra], got %v", scan.DirNames)
+	}
+
+	// Reject case-insensitive duplicate.
+	if _, err := mgr.CreatePackFolder(ctx, "qemu", "Storage-Extra"); !errors.Is(err, ErrOSDriverEntryExists) {
+		t.Fatalf("CreatePackFolder duplicate = %v; want ErrOSDriverEntryExists", err)
+	}
+
+	// InspectPack must expose the empty folder.
+	contents, err := mgr.InspectPack(ctx, "qemu")
+	if err != nil {
+		t.Fatalf("InspectPack: %v", err)
+	}
+	if len(contents.Entries) != 1 || contents.Entries[0].Name != "storage-extra" || contents.Entries[0].Kind != "dir" || contents.Entries[0].FileCount != 0 {
+		t.Fatalf("unexpected InspectPack entries: %+v", contents.Entries)
+	}
+
+	// Delete the empty folder via DeletePackEntries.
+	if _, err := mgr.DeletePackEntries(ctx, "qemu", []string{"storage-extra"}); err != nil {
+		t.Fatalf("DeletePackEntries: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "qemu", "storage-extra")); !os.IsNotExist(err) {
+		t.Fatalf("expected storage-extra to be removed")
+	}
+}
+
+func TestOSDriverManagerAddRawFilesAndNestedZIPIntoFolder(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	mgr := &OSDriverManager{Root: root}
+
+	if _, err := mgr.CreateEmptyPack(ctx, "latitude"); err != nil {
+		t.Fatalf("CreateEmptyPack: %v", err)
+	}
+	if _, err := mgr.CreatePackFolder(ctx, "latitude", "storage-extra"); err != nil {
+		t.Fatalf("CreatePackFolder: %v", err)
+	}
+
+	makeRawFilesBody := func(files map[string]string) (*bytes.Buffer, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for name, content := range files {
+			fw, err := mw.CreateFormFile("files", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fw.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &buf, mw.Boundary()
+	}
+
+	// 1. Reject uploading only non-INF file into an empty folder.
+	buf, boundary := makeRawFilesBody(map[string]string{"readme.txt": "notes"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverPackEmpty) {
+		t.Fatalf("expected ErrOSDriverPackEmpty for non-INF into empty folder, got %v", err)
+	}
+
+	// 2. Upload multiple loose raw files directly into empty folder (no ZIP).
+	buf, boundary = makeRawFilesBody(map[string]string{
+		"iaStorVD.inf": "[Version]\nSignature=\"$Windows NT$\"\n",
+		"iaStorVD.sys": "sys-payload",
+		"iaStorVD.cat": "cat-payload",
+	})
+	scan, err := mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart raw files: %v", err)
+	}
+	if scan.INFCount != 1 || scan.FileCount != 3 {
+		t.Fatalf("unexpected scan after raw files: %+v", scan)
+	}
+	for _, name := range []string{"iaStorVD.inf", "iaStorVD.sys", "iaStorVD.cat"} {
+		if _, err := os.Stat(filepath.Join(root, "latitude", "storage-extra", name)); err != nil {
+			t.Fatalf("expected %s directly in storage-extra: %v", name, err)
+		}
+	}
+
+	// 3. Upload companion file (including a .zip that must NOT be unpacked in field="files" mode) into folder that already has an INF.
+	buf, boundary = makeRawFilesBody(map[string]string{
+		"extra.dll": "dll-bytes",
+		"keep.zip":  "not-unpacked",
+	})
+	scan, err = mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "", multipart.NewReader(buf, boundary))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart companion files: %v", err)
+	}
+	if scan.INFCount != 1 || scan.FileCount != 5 {
+		t.Fatalf("expected existing files preserved + 2 added, got %+v", scan)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "latitude", "storage-extra", "keep.zip")); err != nil || string(got) != "not-unpacked" {
+		t.Fatalf("expected keep.zip stored verbatim, got %q (err=%v)", string(got), err)
+	}
+
+	// 4. Upload a ZIP into a nested subfolder inside storage-extra without wiping loose files.
+	zip1 := filepath.Join(t.TempDir(), "rst.zip")
+	if err := writeTestZIP(zip1, map[string]string{"rst/rst.inf": "[Version]\n", "rst/rst.sys": "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	var zbuf bytes.Buffer
+	zmw := multipart.NewWriter(&zbuf)
+	fw, _ := zmw.CreateFormFile("archive", "rst.zip")
+	data, _ := os.ReadFile(zip1)
+	_, _ = fw.Write(data)
+	_ = zmw.Close()
+	scan, err = mgr.AddToPackMultipart(ctx, "latitude", "storage-extra", "rst", multipart.NewReader(&zbuf, zmw.Boundary()))
+	if err != nil {
+		t.Fatalf("AddToPackMultipart nested zip: %v", err)
+	}
+	if scan.INFCount != 2 || scan.FileCount != 7 {
+		t.Fatalf("expected nested zip added alongside existing files, got %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "latitude", "storage-extra", "iaStorVD.inf")); err != nil {
+		t.Fatalf("expected existing loose file to survive nested zip upload: %v", err)
+	}
+
+	// 5. Reject missing parent, traversal parent, and file parent.
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "missing", "", multipart.NewReader(buf, boundary)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for missing parent, got %v", err)
+	}
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "../escape", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverUnsafeArchive) {
+		t.Fatalf("expected ErrOSDriverUnsafeArchive for traversal parent, got %v", err)
+	}
+	buf, boundary = makeRawFilesBody(map[string]string{"a.inf": "[Version]\n"})
+	if err := os.WriteFile(filepath.Join(root, "latitude", "plain.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "plain.txt", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverEntryNotDir) {
+		t.Fatalf("expected ErrOSDriverEntryNotDir for file parent, got %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +13,7 @@ import (
 )
 
 func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,''),COALESCE(m.id,0),COALESCE(m.storage_id,0),COALESCE(m.path,''),COALESCE(m.bin_sha256,''),COALESCE(m.version,''),COALESCE(m.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id LEFT JOIN memtest_sources m ON m.boot_profile_id=b.id ORDER BY b.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,''),COALESCE(m.id,0),COALESCE(m.storage_id,0),COALESCE(m.path,''),COALESCE(m.bin_sha256,''),COALESCE(m.version,''),COALESCE(m.state,''),COALESCE(l.id,0),COALESCE(l.storage_id,0),COALESCE(l.path,''),COALESCE(l.iso_sha256,''),COALESCE(l.family,''),COALESCE(l.distro,''),COALESCE(l.version,''),COALESCE(l.codename,''),COALESCE(l.arch,''),COALESCE(l.edition,''),COALESCE(l.state,''),COALESCE(l.error,''),COALESCE(l.meta,'{}'::jsonb) FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id LEFT JOIN memtest_sources m ON m.boot_profile_id=b.id LEFT JOIN linux_sources l ON l.boot_profile_id=b.id ORDER BY b.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -20,8 +21,12 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 	result := []BootProfile{}
 	for rows.Next() {
 		var profile BootProfile
-		if err := rows.Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState, &profile.MemtestSourceID, &profile.MemtestStorageID, &profile.MemtestPath, &profile.MemtestSHA256, &profile.MemtestVersion, &profile.MemtestState); err != nil {
+		var rawMeta []byte
+		if err := rows.Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState, &profile.MemtestSourceID, &profile.MemtestStorageID, &profile.MemtestPath, &profile.MemtestSHA256, &profile.MemtestVersion, &profile.MemtestState, &profile.LinuxSourceID, &profile.LinuxStorageID, &profile.LinuxPath, &profile.LinuxSHA256, &profile.LinuxFamily, &profile.LinuxDistro, &profile.LinuxVersion, &profile.LinuxCodename, &profile.LinuxArch, &profile.LinuxEdition, &profile.LinuxState, &profile.LinuxError, &rawMeta); err != nil {
 			return nil, err
+		}
+		if len(rawMeta) > 0 && profile.LinuxSourceID > 0 {
+			_ = json.Unmarshal(rawMeta, &profile.LinuxMeta)
 		}
 		result = append(result, profile)
 	}
@@ -29,7 +34,7 @@ func (s Store) BootProfiles(ctx context.Context) ([]BootProfile, error) {
 }
 
 func (s Store) Installations(ctx context.Context) ([]Installation, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client,COALESCE(w.os_drivers_mode,''),w.os_driver_pack_ids,COALESCE(mo.kernel_cmdline,'') FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id LEFT JOIN memtest_installation_options mo ON mo.installation_id=i.id ORDER BY i.id`)
+	rows, err := s.Pool.Query(ctx, `SELECT i.id,i.boot_profile_id,i.title,i.folder,COALESCE(w.answer_id,0),COALESCE(w.driver_config_id,0),COALESCE(w.boot_image_id,0),COALESCE(w.install_image_id,0),COALESCE(i.autoinstall_id,0),i.after_install_server,i.after_install_client,COALESCE(w.os_drivers_mode,''),w.os_driver_pack_ids,COALESCE(NULLIF(mo.kernel_cmdline,''),COALESCE(lo.kernel_cmdline,'')),COALESCE(lo.answer_id,0),COALESCE(lo.repo_mode,''),COALESCE(lo.repo_source_id,0),COALESCE(lo.mirror_url,'') FROM installations i LEFT JOIN windows_installation_options w ON w.installation_id=i.id LEFT JOIN memtest_installation_options mo ON mo.installation_id=i.id LEFT JOIN linux_installation_options lo ON lo.installation_id=i.id ORDER BY i.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +43,7 @@ func (s Store) Installations(ctx context.Context) ([]Installation, error) {
 	for rows.Next() {
 		var item Installation
 		var packIDs []int64
-		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient, &item.OSDriversMode, &packIDs, &item.KernelCmdline); err != nil {
+		if err := rows.Scan(&item.ID, &item.BootProfileID, &item.Title, &item.Folder, &item.AnswerID, &item.DriverConfigID, &item.BootImageID, &item.InstallImageID, &item.AutoinstallID, &item.AfterInstallServer, &item.AfterInstallClient, &item.OSDriversMode, &packIDs, &item.KernelCmdline, &item.LinuxAnswerID, &item.LinuxRepoMode, &item.LinuxRepoSourceID, &item.LinuxMirrorURL); err != nil {
 			return nil, err
 		}
 		if len(packIDs) > 0 {
@@ -121,9 +126,13 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 		}
 	}
 	var profile BootProfile
-	err = tx.QueryRow(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,''),COALESCE(m.id,0),COALESCE(m.storage_id,0),COALESCE(m.path,''),COALESCE(m.bin_sha256,''),COALESCE(m.version,''),COALESCE(m.state,'') FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id LEFT JOIN memtest_sources m ON m.boot_profile_id=b.id WHERE b.id=$1 FOR SHARE OF b`, item.BootProfileID).Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState, &profile.MemtestSourceID, &profile.MemtestStorageID, &profile.MemtestPath, &profile.MemtestSHA256, &profile.MemtestVersion, &profile.MemtestState)
+	var rawLinuxMeta []byte
+	err = tx.QueryRow(ctx, `SELECT b.id,b.kind,b.title,COALESCE(w.windows_profile_id,0),COALESCE(wc.boot_image_id,0),COALESCE(wi.install_image_id,0),COALESCE(u.id,0),COALESCE(u.storage_id,0),COALESCE(u.path,''),COALESCE(u.sha256,''),COALESCE(u.state,''),COALESCE(m.id,0),COALESCE(m.storage_id,0),COALESCE(m.path,''),COALESCE(m.bin_sha256,''),COALESCE(m.version,''),COALESCE(m.state,''),COALESCE(l.id,0),COALESCE(l.storage_id,0),COALESCE(l.path,''),COALESCE(l.iso_sha256,''),COALESCE(l.family,''),COALESCE(l.distro,''),COALESCE(l.version,''),COALESCE(l.codename,''),COALESCE(l.arch,''),COALESCE(l.edition,''),COALESCE(l.state,''),COALESCE(l.error,''),COALESCE(l.meta,'{}'::jsonb) FROM boot_profiles b LEFT JOIN windows_boot_profiles w ON w.boot_profile_id=b.id LEFT JOIN windows_custom_winpe_boot_profiles wc ON wc.boot_profile_id=b.id LEFT JOIN windows_install_boot_profiles wi ON wi.boot_profile_id=b.id LEFT JOIN ubuntu_sources u ON u.boot_profile_id=b.id LEFT JOIN memtest_sources m ON m.boot_profile_id=b.id LEFT JOIN linux_sources l ON l.boot_profile_id=b.id WHERE b.id=$1 FOR SHARE OF b`, item.BootProfileID).Scan(&profile.ID, &profile.Kind, &profile.Title, &profile.WindowsProfileID, &profile.BootImageID, &profile.InstallImageID, &profile.UbuntuSourceID, &profile.UbuntuStorageID, &profile.UbuntuPath, &profile.UbuntuSHA256, &profile.UbuntuState, &profile.MemtestSourceID, &profile.MemtestStorageID, &profile.MemtestPath, &profile.MemtestSHA256, &profile.MemtestVersion, &profile.MemtestState, &profile.LinuxSourceID, &profile.LinuxStorageID, &profile.LinuxPath, &profile.LinuxSHA256, &profile.LinuxFamily, &profile.LinuxDistro, &profile.LinuxVersion, &profile.LinuxCodename, &profile.LinuxArch, &profile.LinuxEdition, &profile.LinuxState, &profile.LinuxError, &rawLinuxMeta)
 	if err != nil {
 		return Installation{}, false, err
+	}
+	if len(rawLinuxMeta) > 0 && profile.LinuxSourceID > 0 {
+		_ = json.Unmarshal(rawLinuxMeta, &profile.LinuxMeta)
 	}
 	if profile.UbuntuSourceID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT state FROM ubuntu_sources WHERE id=$1 FOR SHARE`, profile.UbuntuSourceID).Scan(&profile.UbuntuState); err != nil {
@@ -236,24 +245,60 @@ func (s Store) saveInstallation(ctx context.Context, item Installation, update b
 			return Installation{}, false, err
 		}
 	}
-	if opts.HasSoftwarePackages {
-		if _, err := tx.Exec(ctx, `DELETE FROM installation_software_packages WHERE installation_id=$1`, item.ID); err != nil {
+	if profile.Kind == BootProfileLinuxISO {
+		cmdline, err := ValidateLinuxCmdline(item.KernelCmdline)
+		if err != nil {
 			return Installation{}, false, err
 		}
-		seen := make(map[int64]bool, len(opts.SoftwarePackageIDs))
-		order := 0
-		for _, pid := range opts.SoftwarePackageIDs {
-			if pid <= 0 || seen[pid] {
-				continue
+		item.KernelCmdline = cmdline
+		repoMode := item.LinuxRepoMode
+		if IsLinuxLiveFamily(profile.LinuxFamily) {
+			repoMode = "none"
+			item.LinuxAnswerID = 0
+		} else if IsLinuxSelfHostedRepoFamily(profile.LinuxFamily) {
+			if repoMode == "" {
+				repoMode = "iso"
 			}
-			seen[pid] = true
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO installation_software_packages (installation_id, package_id, sort_order) VALUES ($1, $2, $3)`,
-				item.ID, pid, order,
-			); err != nil {
-				return Installation{}, false, err
+			// Self-hosted ISO families (RHEL/RED OS, Astra, ALT) serve packages directly from the same ISO.
+			item.LinuxRepoSourceID = 0
+		} else if repoMode == "" {
+			repoMode = "mirror"
+		}
+		item.LinuxRepoMode = repoMode
+		mirrorURL := ""
+		repoSourceID := int64(0)
+		switch repoMode {
+		case "iso":
+			repoSourceID = item.LinuxRepoSourceID
+		case "mirror":
+			var merr error
+			mirrorURL, merr = ValidateLinuxMirrorURL(item.LinuxMirrorURL)
+			if merr != nil {
+				return Installation{}, false, merr
 			}
-			order++
+		}
+		item.LinuxRepoSourceID = repoSourceID
+		item.LinuxMirrorURL = mirrorURL
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO linux_installation_options(installation_id,answer_id,repo_mode,repo_source_id,mirror_url,kernel_cmdline)
+			 VALUES($1,NULLIF($2,0),$3,NULLIF($4,0),$5,$6)
+			 ON CONFLICT(installation_id) DO UPDATE SET answer_id=EXCLUDED.answer_id,repo_mode=EXCLUDED.repo_mode,repo_source_id=EXCLUDED.repo_source_id,mirror_url=EXCLUDED.mirror_url,kernel_cmdline=EXCLUDED.kernel_cmdline`,
+			item.ID, item.LinuxAnswerID, repoMode, repoSourceID, mirrorURL, cmdline,
+		); err != nil {
+			return Installation{}, false, err
+		}
+	}
+	if opts.HasSoftwarePackages {
+		items := opts.SoftwareItems
+		if len(items) == 0 && len(opts.SoftwarePackageIDs) > 0 {
+			for _, pid := range opts.SoftwarePackageIDs {
+				if pid > 0 {
+					items = append(items, InstallationSoftwareItem{Kind: InstallationSoftwareKindPackage, PackageID: pid})
+				}
+			}
+		}
+		if err := saveInstallationSoftwareItemsTx(ctx, tx, item.ID, items); err != nil {
+			return Installation{}, false, err
 		}
 	}
 	afterSnap, err := loadInstallationSnapshotTx(ctx, tx, item.ID)

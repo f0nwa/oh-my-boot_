@@ -446,3 +446,113 @@ func TestDriverPackageExportConcurrencyLimit(t *testing.T) {
 		t.Fatalf("post-release export status = %d, want 200", recAfter.Code)
 	}
 }
+
+func TestDriversHeaderSandwichMenu(t *testing.T) {
+	sha := strings.Repeat("c", 64)
+	winpePacks := []DriverPackage{
+		{SHA256: sha, Title: "WinPE Pack", Inventory: drivers.Inventory{SHA256: sha, INFs: []drivers.INF{{Path: "net.inf"}}}},
+	}
+	osPacks := []OSDriverPack{
+		{ID: 1, Slug: "ThinkPad_T14", Title: "ThinkPad T14", Enabled: true, INFCount: 2, FileCount: 5, SizeBytes: 1024},
+	}
+
+	for _, tc := range []struct {
+		name string
+		role string
+		tab  string
+		want []string
+		no   []string
+	}{
+		{
+			name: "admin_os_tab",
+			role: "admin",
+			tab:  "os",
+			want: []string{
+				`id="os-driver-open-upload"`,
+				`popovertarget="drivers-header-menu"`,
+				`data-drivers-menu-dup-dot`,
+				`id="drivers-header-menu"`,
+				`data-driver-compare-open`,
+				`data-driver-compare-badge`,
+				`action="/drivers/os/scan"`,
+				`href="/drivers/os/export"`,
+				`data-entity-history-open`,
+			},
+		},
+		{
+			name: "operator_winpe_tab",
+			role: "operator",
+			tab:  "winpe",
+			want: []string{
+				`data-driver-upload-open`,
+				`popovertarget="drivers-header-menu"`,
+				`data-drivers-menu-dup-dot`,
+				`id="drivers-header-menu"`,
+				`data-driver-compare-open`,
+				`data-driver-compare-badge`,
+				`href="/drivers/packages/export"`,
+				`data-entity-history-open`,
+			},
+			no: []string{
+				`action="/drivers/os/scan"`,
+			},
+		},
+		{
+			name: "observer_os_tab",
+			role: "observer",
+			tab:  "os",
+			want: []string{
+				`data-driver-compare-open`,
+				`data-entity-history-open`,
+			},
+			no: []string{
+				`popovertarget="drivers-header-menu"`,
+				`id="drivers-header-menu"`,
+				`id="os-driver-open-upload"`,
+				`action="/drivers/os/scan"`,
+				`href="/drivers/os/export"`,
+			},
+		},
+		{
+			name: "observer_winpe_tab",
+			role: "observer",
+			tab:  "winpe",
+			want: []string{
+				`data-driver-compare-open`,
+				`data-entity-history-open`,
+			},
+			no: []string{
+				`popovertarget="drivers-header-menu"`,
+				`id="drivers-header-menu"`,
+				`data-driver-upload-open`,
+				`href="/drivers/packages/export"`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			render(rec, "drivers", pageData{
+				Info: requestContext{
+					User: User{ID: 1, Username: "u", Role: tc.role, Language: langRU},
+					CSRF: "tok",
+					Path: "/drivers",
+				},
+				ActiveTab:         tc.tab,
+				DriverPackages:    winpePacks,
+				OSDriverPacks:     osPacks,
+				OSDriversHasFiles: true,
+			})
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("missing %q in drivers tab=%s", w, tc.tab)
+				}
+			}
+			for _, n := range tc.no {
+				if strings.Contains(body, n) {
+					t.Errorf("unexpected %q in drivers tab=%s", n, tc.tab)
+				}
+			}
+		})
+	}
+}

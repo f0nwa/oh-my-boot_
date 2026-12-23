@@ -140,6 +140,18 @@
             currentHead.innerHTML = freshHead.innerHTML;
           }
         }
+        const freshMenu = parsed.getElementById('drivers-header-menu');
+        const currentMenu = document.getElementById('drivers-header-menu');
+        if (freshMenu && currentMenu) {
+          if (typeof currentMenu.replaceChildren === 'function') {
+            currentMenu.replaceChildren(...Array.from(freshMenu.childNodes));
+          } else {
+            currentMenu.innerHTML = freshMenu.innerHTML;
+          }
+        }
+        if (freshHead || freshMenu) {
+          document.dispatchEvent(new Event('omb:drivers-header-refreshed'));
+        }
         const fresh = parsed.getElementById('driver-packages-section');
         if (!fresh) return;
         if (typeof current.replaceChildren === 'function') {

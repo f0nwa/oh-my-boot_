@@ -833,18 +833,32 @@
         });
     });
   }
-  var pageBtn = document.querySelector('#driver-page-actions [data-driver-compare-open]');
-  if (pageBtn) {
+  function refreshHeaderCompareBadge() {
+    var pageBtn = document.querySelector('#driver-page-actions [data-driver-compare-open], #drivers-header-menu [data-driver-compare-open]');
+    if (!pageBtn) return;
     var initScope = pageBtn.dataset.compareScope || 'all';
     fetch('/drivers/compare?scope=' + encodeURIComponent(initScope), { headers: { 'Accept': 'application/json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         var cnt = data && data.summary ? (data.summary.total_groups || 0) : 0;
+        var badge = pageBtn.querySelector('[data-driver-compare-badge]');
+        var dot = document.querySelector('#driver-page-actions [data-drivers-menu-dup-dot]');
+        if (badge) {
+          badge.textContent = cnt > 0 ? String(cnt) : '';
+          badge.hidden = cnt <= 0;
+          pageBtn.classList.toggle('row-menu-item-accent', cnt > 0);
+          if (dot) dot.hidden = cnt <= 0;
+          return;
+        }
         if (cnt > 0) {
           pageBtn.classList.add('btn-has-dups');
-          pageBtn.textContent = pageBtn.textContent.trim() + ' · ' + cnt;
+          if (pageBtn.textContent.indexOf(' · ') === -1) {
+            pageBtn.textContent = pageBtn.textContent.trim() + ' · ' + cnt;
+          }
         }
       })
       .catch(function () {});
   }
+  refreshHeaderCompareBadge();
+  document.addEventListener('omb:drivers-header-refreshed', refreshHeaderCompareBadge);
 })();

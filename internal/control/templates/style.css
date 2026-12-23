@@ -1132,6 +1132,8 @@ tr.is-migrating td{background:var(--draft-bg)}
 .row-menu-popover form{margin:0}
 .row-menu-item{display:block;width:100%;box-sizing:border-box;margin:0;padding:7px 10px;min-height:30px;border:0;border-radius:6px;background:transparent;color:var(--text);font:inherit;font-size:13px;font-weight:400;text-align:left;text-decoration:none;cursor:pointer}
 .row-menu-item-icon{display:flex;align-items:center;justify-content:flex-start;gap:8px}
+.row-menu-item-split{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.row-menu-item-accent,.row-menu-item-accent:hover{color:var(--accent-ink);font-weight:500}
 .answers-table .answer-actions .row-menu-item{padding:7px 10px}
 .row-menu-item:hover,.row-menu-item:focus-visible{background:var(--chip)}
 .row-menu-item:disabled,.row-menu-item:disabled:hover{color:var(--muted);background:transparent;opacity:.45;cursor:not-allowed}
@@ -2168,8 +2170,10 @@ tr.is-selected,.driver-package-card.is-selected{background:var(--draft-bg)}
 .omb-switch input:focus-visible+.omb-switch-track{outline:2px solid var(--focus);outline-offset:2px}
 .omb-switch input:disabled+.omb-switch-track{opacity:.45;cursor:not-allowed}
 .os-pack-head-switch{padding:0 6px}
-.page-head .actions .os-pack-menu-btn,.page-head .actions .machine-header-menu-btn{width:32px;height:32px;min-width:32px;min-height:32px;max-width:32px;max-height:32px;padding:0}
+.page-head .actions .os-pack-menu-btn,.page-head .actions .machine-header-menu-btn,.page-head .actions .drivers-header-menu-btn{position:relative;width:32px;height:32px;min-width:32px;min-height:32px;max-width:32px;max-height:32px;padding:0}
 .machine-header-menu{min-width:224px}
+.drivers-header-menu{min-width:220px}
+.drivers-menu-dup-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--panel);pointer-events:none}
 .os-pack-off-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .os-pack-off-banner .btn{margin:0;flex:none}
 .os-contents-row{position:relative;display:flex;align-items:flex-start;gap:6px;border-radius:6px;border:1px solid transparent}

@@ -196,6 +196,7 @@ const sandbox = {
     querySelector() { return null; },
     querySelectorAll() { return []; },
     createElement(tag) { return makeEl(tag); },
+    createTextNode(text) { return { tag: '#text', textContent: String(text || ''), children: [] }; },
     addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
   },
   fetch: null,

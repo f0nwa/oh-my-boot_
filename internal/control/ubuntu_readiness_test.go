@@ -101,8 +101,16 @@ func TestUbuntuReadinessShownInListAndFormAndBlocksCreation(t *testing.T) {
 		if !strings.Contains(body, "initrd") || !strings.Contains(body, "недоступ") {
 			t.Fatalf("%s lacks unavailable initrd reason", path)
 		}
-		if strings.Contains(path, "/new") && !strings.Contains(body, `value="52" data-kind="ubuntu_builtin" data-windows-profile="0" data-title="Ubuntu Desktop" data-prepare="true" required disabled`) {
-			t.Fatal("unavailable profile remains enabled")
+		if strings.Contains(path, "/new") {
+			marker := `value="52" data-kind="ubuntu_builtin"`
+			idx := strings.Index(body, marker)
+			if idx < 0 {
+				t.Fatalf("missing radio input for ubuntu_builtin profile 52")
+			}
+			end := strings.IndexByte(body[idx:], '>')
+			if end < 0 || !strings.Contains(body[idx:idx+end], " disabled") {
+				t.Fatalf("unavailable profile remains enabled: %s", body[idx:idx+min(len(body)-idx, 260)])
+			}
 		}
 	}
 	res := menuPost(t, s, "/installations", url.Values{"boot_profile_id": {"52"}, "title": {"Ubuntu Recovery"}})

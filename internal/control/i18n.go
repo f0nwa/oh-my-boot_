@@ -1357,6 +1357,7 @@ var englishMessages = map[string]string{
 	"Правило":          "Rule",
 	"Комментарий":      "Comment",
 	"Скачать CSV":      "Download CSV",
+	"Действия с CSV":   "CSV actions",
 	"Загрузить CSV":    "Upload CSV",
 	"Импорт CSV":       "Import CSV",
 	"Добавить машину":  "Add machine",

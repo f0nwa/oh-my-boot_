@@ -308,7 +308,7 @@ func TestMachinePageInstallReportCardAndJSONDownload(t *testing.T) {
 		"OS installation report",
 		"Problem devices",
 		"Installed OEM drivers",
-		"Download JSON",
+		"Export JSON",
 	} {
 		if !strings.Contains(bodyEN, want) {
 			t.Fatalf("EN machine page missing %q", want)

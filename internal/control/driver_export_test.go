@@ -292,7 +292,7 @@ func TestDriversPageExportUI(t *testing.T) {
 		if role == "observer" {
 			for _, forbid := range []string{
 				`href="/drivers/packages/export"`,
-				`Скачать все ZIP`,
+				`Экспорт всех ZIP`,
 				`data-bulk-select-all="driver-packages"`,
 				`id="driver-packages-export-form"`,
 				`action="/drivers/packages/export"`,
@@ -308,7 +308,7 @@ func TestDriversPageExportUI(t *testing.T) {
 
 		for _, want := range []string{
 			`href="/drivers/packages/export"`,
-			`Скачать все ZIP`,
+			`Экспорт всех ZIP`,
 			`data-bulk-select-all="driver-packages"`,
 			`data-bulk-bar="driver-packages"`,
 			`id="driver-packages-export-form"`,
@@ -357,7 +357,7 @@ func TestDriversPageExportUI(t *testing.T) {
 	store.user.Role = "admin"
 	store.user.Language = langEN
 	enBody := libraryGet(t, s, "/drivers")
-	for _, want := range []string{"Download all ZIP", "Download ZIP", "Select all"} {
+	for _, want := range []string{"Export all ZIP", "Export ZIP", "Select all"} {
 		if !strings.Contains(enBody, want) {
 			t.Fatalf("EN /drivers missing %q", want)
 		}

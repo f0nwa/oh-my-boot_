@@ -112,7 +112,7 @@ func TestEditorPageForEveryRole(t *testing.T) {
 		s, _, _ := editorServer(role, "ru")
 		res := editorGet(s, "/answers/editor")
 		body := res.Body.String()
-		if res.Code != http.StatusOK || !strings.Contains(body, "Редактор файла ответов") || !strings.Contains(body, "Скачать autounattend.xml") {
+		if res.Code != http.StatusOK || !strings.Contains(body, "Редактор файла ответов") || !strings.Contains(body, "Экспорт autounattend.xml") {
 			t.Fatalf("%s: %d", role, res.Code)
 		}
 		if canSave := strings.Contains(body, `formaction="/answers/editor/save"`); canSave != (role != "observer") {

@@ -308,7 +308,7 @@ var editorMessages = map[string]string{
 	"Сохранить как новый файл":                             "Save as a new file",
 	"Исходный файл и пункт меню с ним не меняются.":        "The original file and its menu item stay unchanged.",
 	"Нет готовых образов: сначала подготовьте ISO.":        "No images are ready: prepare an ISO first.",
-	"Скачать autounattend.xml":                             "Download autounattend.xml",
+	"Экспорт autounattend.xml":                             "Export autounattend.xml",
 	"Скрипт не готов к скачиванию":                         "The script is not ready for download",
 	"Имя компьютера":                                       "Computer name",
 	"Ключ активации":                                       "Activation key",

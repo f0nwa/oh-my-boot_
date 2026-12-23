@@ -40,7 +40,7 @@ func codeEditorI18NJSON(lang string) string {
 		"phase":          t("Когда"),
 		"type":           t("Тип"),
 		"load_file":      t("Загрузить файл"),
-		"download":       t("Скачать"),
+		"download":       t("Экспорт"),
 		"word_wrap":      t("Перенос строк"),
 		"search":         t("Поиск"),
 		"remove":         t("Убрать"),

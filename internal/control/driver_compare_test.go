@@ -1,6 +1,12 @@
 package control
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -150,5 +156,92 @@ func TestCompareDriversPartialFolderOverlapKeepsAllINFsAndFolderDiff(t *testing.
 				}
 			}
 		}
+	}
+}
+
+func TestDriverCompareDeleteAllowsLargeBatchAndReturnsJSONErrors(t *testing.T) {
+	store := &authOnlyStore{user: User{ID: 1, Username: "admin", Role: "admin", Language: "ru", Enabled: true}}
+	handler := (&Server{Store: store}).Handler()
+	csrf := CSRFToken("test-token")
+
+	// Build a batch of 150 items (> 20 KiB) so it exceeds the default 16 KiB form limit.
+	var bodyReq driverCompareDeleteRequest
+	for i := 0; i < 150; i++ {
+		bodyReq.Items = append(bodyReq.Items, struct {
+			Scope      string `json:"scope"`
+			DeleteMode string `json:"delete_mode,omitempty"`
+			PackID     int64  `json:"pack_id,omitempty"`
+			EntryName  string `json:"entry_name,omitempty"`
+			INFPath    string `json:"inf_path,omitempty"`
+			PkgSHA256  string `json:"pkg_sha256,omitempty"`
+		}{
+			Scope:      "os",
+			DeleteMode: "inf",
+			PackID:     0, // skipped after JSON decode so we test middleware + decode without agent
+			EntryName:  fmt.Sprintf("Sys-devices-folder-%03d", i),
+			INFPath:    fmt.Sprintf("Sys-devices-folder-%03d/very_long_driver_subdir_%03d/IntcSdwBus_%03d.inf", i, i, i),
+		})
+	}
+	payload, err := json.Marshal(bodyReq)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if len(payload) <= 16<<10 {
+		t.Fatalf("test payload too small (%d bytes), want > 16 KiB", len(payload))
+	}
+
+	// 1. Large JSON batch with valid X-CSRF-Token must pass middleware and reach handler.
+	req := httptest.NewRequest(http.MethodPost, "/drivers/compare/delete", bytes.NewReader(payload))
+	req.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("large batch status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var delResp driverCompareDeleteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &delResp); err != nil {
+		t.Fatalf("response is not valid JSON: %v (%q)", err, rec.Body.String())
+	}
+
+	// 2. Invalid CSRF with Accept: application/json must return JSON 403, not plain text.
+	badCSRF := httptest.NewRequest(http.MethodPost, "/drivers/compare/delete", bytes.NewReader(payload))
+	badCSRF.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	badCSRF.Header.Set("Content-Type", "application/json")
+	badCSRF.Header.Set("Accept", "application/json")
+	badCSRF.Header.Set("X-CSRF-Token", "wrong-token")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, badCSRF)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bad csrf status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	var errResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("403 response must be valid JSON: %v (%q)", err, rec.Body.String())
+	}
+	detail, _ := errResp["detail"].(string)
+	if !strings.Contains(detail, "токен") {
+		t.Fatalf("unexpected 403 error detail: %v", errResp)
+	}
+
+	// 3. Oversized form (> 1 MiB) must return JSON 413, not 403 CSRF.
+	hugeForm := "csrf=" + csrf + "&items=" + strings.Repeat("a", (1<<20)+1024)
+	hugeReq := httptest.NewRequest(http.MethodPost, "/drivers/compare/delete", strings.NewReader(hugeForm))
+	hugeReq.AddCookie(&http.Cookie{Name: "omb_session", Value: "test-token"})
+	hugeReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	hugeReq.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, hugeReq)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized form status = %d, want 413 (%s)", rec.Code, rec.Body.String())
+	}
+	errResp = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("413 response must be valid JSON: %v (%q)", err, rec.Body.String())
+	}
+	if d, _ := errResp["detail"].(string); !strings.Contains(d, "1 МБ") {
+		t.Fatalf("unexpected 413 error detail: %v", errResp)
 	}
 }

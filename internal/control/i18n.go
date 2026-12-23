@@ -3538,6 +3538,7 @@ var englishMessages = map[string]string{
 	"Сертификат удалён из архива":                     "Certificate deleted from archive",
 	"Сертификат OMB":                                  "OMB certificate",
 	"Запрос больше 256 КиБ":                           "Request exceeds 256 KiB",
+	"Запрос больше 1 МБ":                              "Request exceeds 1 MB",
 	"Заменить сертификат Secure Boot OMB":             "Replace OMB Secure Boot certificate",
 	"Заменить и подписать EFI":                        "Replace and sign EFI",
 	"Внимание: активный сертификат будет заменён":     "Warning: the active certificate will be replaced",

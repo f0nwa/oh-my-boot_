@@ -186,6 +186,18 @@
     }
   }
 
+  function syncCheckboxes() {
+    if (!bodyEl) return;
+    bodyEl.querySelectorAll('input[type="checkbox"][data-dc-key]').forEach(function (cb) {
+      var checked = !!state.selected[cb.dataset.dcKey];
+      cb.checked = checked;
+      var opt = cb.closest('.dc-side-opt');
+      if (opt) opt.classList.toggle('is-picked', checked);
+      var tr = cb.closest('tr');
+      if (tr && !opt) tr.classList.toggle('is-checked', checked);
+    });
+  }
+
   function syncButtons() {
     var keys = Object.keys(state.selected);
     var cnt = keys.length;
@@ -289,9 +301,10 @@
       }
       trEl.appendChild(tdInf);
 
-      function makeSideCell(it) {
+      function makeSideCell(it, otherIt) {
         var td = document.createElement('td');
         var k = itemKey(g, it);
+        var otherK = otherIt ? itemKey(g, otherIt) : '';
         var wrap = document.createElement(canDelete ? 'label' : 'div');
         wrap.className = 'dc-side-opt' + (canDelete ? '' : ' is-readonly') + (state.selected[k] ? ' is-picked' : '');
         var tipLines = [targetDisplayPath(delMode, it)];
@@ -305,13 +318,18 @@
         if (canDelete) {
           var cb = document.createElement('input');
           cb.type = 'checkbox';
+          cb.dataset.dcKey = k;
           cb.disabled = !it.can_delete;
           if (!it.can_delete && it.delete_reason) cb.title = it.delete_reason;
           cb.checked = !!state.selected[k];
           cb.addEventListener('change', function () {
-            if (cb.checked) state.selected[k] = { mode: delMode, item: it };
-            else delete state.selected[k];
-            wrap.classList.toggle('is-picked', cb.checked);
+            if (cb.checked) {
+              state.selected[k] = { mode: delMode, item: it };
+              if (otherK && otherK !== k) delete state.selected[otherK];
+            } else {
+              delete state.selected[k];
+            }
+            syncCheckboxes();
             syncButtons();
           });
           wrap.appendChild(cb);
@@ -352,8 +370,8 @@
         return td;
       }
 
-      trEl.appendChild(makeSideCell(leftIt));
-      trEl.appendChild(makeSideCell(rightIt));
+      trEl.appendChild(makeSideCell(leftIt, rightIt));
+      trEl.appendChild(makeSideCell(rightIt, leftIt));
       tbody.appendChild(trEl);
     });
 
@@ -433,13 +451,14 @@
         tdC.className = 'col-check';
         var cb = document.createElement('input');
         cb.type = 'checkbox';
+        cb.dataset.dcKey = k;
         cb.disabled = !it.can_delete;
         if (!it.can_delete && it.delete_reason) cb.title = it.delete_reason;
         cb.checked = !!state.selected[k];
         cb.addEventListener('change', function () {
           if (cb.checked) state.selected[k] = { mode: delMode, item: it };
           else delete state.selected[k];
-          trEl.classList.toggle('is-checked', cb.checked);
+          syncCheckboxes();
           syncButtons();
         });
         tdC.appendChild(cb);
@@ -777,13 +796,24 @@
   function pickByAge(wantOld) {
     if (!state.data) return;
     state.selected = {};
-    (state.data.groups || []).forEach(function (g) {
+    var groups = state.data.groups || [];
+    groups.forEach(function (g) {
       var delMode = groupDeleteMode(g, g.items && g.items[0]);
       (g.items || []).forEach(function (it) {
         if (!it.can_delete) return;
         var match = wantOld ? (it.age_status === 'older' || it.age_status === 'same') : (it.age_status === 'newest');
         if (match) state.selected[itemKey(g, it)] = { mode: delMode, item: it };
       });
+    });
+    // Never select every copy in a group (e.g. both newer and older sides of a pair):
+    // always keep at least one item unselected in each group.
+    groups.forEach(function (g) {
+      var items = g.items || [];
+      if (items.length < 2) return;
+      var allSelected = items.every(function (it) { return !!state.selected[itemKey(g, it)]; });
+      if (!allSelected) return;
+      var keep = wantOld ? items[0] : items[items.length - 1];
+      delete state.selected[itemKey(g, keep)];
     });
     render();
   }
@@ -807,15 +837,23 @@
       });
       if (!items.length) return;
       delBtn.disabled = true;
-      var body = new URLSearchParams();
-      body.set('csrf', csrf);
-      body.set('items', JSON.stringify(items));
       fetch('/drivers/compare/delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: body.toString()
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-CSRF-Token': csrf
+        },
+        body: JSON.stringify({ items: items })
       })
-        .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); })
+        .then(function (r) {
+          return r.text().then(function (txt) {
+            var d = null;
+            try { d = txt ? JSON.parse(txt) : null; } catch (_) {}
+            if (!r.ok) throw new Error((d && (d.error || d.detail)) || txt.trim() || ('HTTP ' + r.status));
+            return d || {};
+          });
+        })
         .then(function (res) {
           if (res.deleted > 0) state.deletedAny = true;
           if (res.errors && res.errors.length && statusEl) {

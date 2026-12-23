@@ -831,6 +831,21 @@ func (s *Server) protect(action string, next func(http.ResponseWriter, *http.Req
 			} else if r.Pattern == "POST /drivers/packages/export" || r.Pattern == "POST /drivers/os/export" {
 				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				err = r.ParseForm()
+			} else if r.Pattern == "POST /drivers/compare/delete" {
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+				if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+					err = r.ParseForm()
+				}
+				var sizeError *http.MaxBytesError
+				if errors.As(err, &sizeError) {
+					msg := translate(normalizeLanguage(user.Language), "Запрос больше 1 МБ")
+					if requestWantsJSON(r) {
+						writeJSONError(w, http.StatusRequestEntityTooLarge, msg)
+						return
+					}
+					http.Error(w, msg, http.StatusRequestEntityTooLarge)
+					return
+				}
 			} else if r.Pattern == "POST /certificates/secure-boot/import" || r.Pattern == "POST /certificates/secure-boot/csr/complete" {
 				r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 				err = r.ParseMultipartForm(256 << 10)

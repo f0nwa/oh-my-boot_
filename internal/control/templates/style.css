@@ -339,7 +339,6 @@ tr.row-changed td:last-child{font-weight:600;color:var(--text)}
 .choice-body{flex:1;display:flex;flex-direction:column;min-width:0}
 .choice-title{font-weight:500}.choice-note{color:var(--muted)}
 .choice-dense{padding:8px 12px}
-.iso-inline-list{max-height:260px;overflow-y:auto}
 label.iso-picker-row{display:grid;grid-template-columns:16px minmax(0,1fr) 120px 80px auto;align-items:center;gap:12px;min-height:46px;padding:7px 14px;margin:0;font-weight:400;cursor:pointer;position:relative}
 label.iso-picker-row[hidden]{display:none}
 .iso-picker-row:not([hidden])~.iso-picker-row:not([hidden]){border-top:1px solid var(--line)}

@@ -702,7 +702,17 @@ func (c *AgentClient) CleanupOldBackup(ctx context.Context) error {
 	return localCall(ctx, c.http, "POST", "/data-root/cleanup-old", nil, nil)
 }
 
+const (
+	defaultLocalCallResponseLimit       = 1 << 20
+	osDriversScanResponseLimit          = 16 << 20
+	osDriverPackContentsResponseLimit   = 64 << 20
+)
+
 func localCall(ctx context.Context, client *http.Client, method, path string, body []byte, out any) error {
+	return localCallWithLimit(ctx, client, method, path, body, out, defaultLocalCallResponseLimit)
+}
+
+func localCallWithLimit(ctx context.Context, client *http.Client, method, path string, body []byte, out any, maxBytes int64) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -719,7 +729,7 @@ func localCall(ctx context.Context, client *http.Client, method, path string, bo
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out)
+	return json.NewDecoder(io.LimitReader(res.Body, maxBytes)).Decode(out)
 }
 
 // StageAutoinstall sends bounded user-data through Boot's private socket API.
@@ -1470,7 +1480,7 @@ func (c *AgentClient) ScanOSDrivers(ctx context.Context) ([]agent.OSDriverPackSc
 	var res struct {
 		Packs []agent.OSDriverPackScan `json:"packs"`
 	}
-	if err := localCall(ctx, client, http.MethodGet, "/os-drivers/scan", nil, &res); err != nil {
+	if err := localCallWithLimit(ctx, client, http.MethodGet, "/os-drivers/scan", nil, &res, osDriversScanResponseLimit); err != nil {
 		return nil, err
 	}
 	return res.Packs, nil
@@ -1533,7 +1543,7 @@ func (c *AgentClient) InspectOSDriverPack(ctx context.Context, slug string) (age
 	defer cancel()
 	client := &http.Client{Transport: c.http.Transport, Timeout: 2 * time.Minute}
 	var res agent.OSDriverPackContents
-	if err := localCall(ctx, client, http.MethodGet, "/os-drivers/"+url.PathEscape(slug)+"/contents", nil, &res); err != nil {
+	if err := localCallWithLimit(ctx, client, http.MethodGet, "/os-drivers/"+url.PathEscape(slug)+"/contents", nil, &res, osDriverPackContentsResponseLimit); err != nil {
 		return agent.OSDriverPackContents{}, err
 	}
 	return res, nil

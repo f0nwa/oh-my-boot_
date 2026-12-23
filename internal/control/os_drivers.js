@@ -2501,7 +2501,10 @@
           contentsState = data;
           renderContents();
         })
-        .catch(function () {
+        .catch(function (err) {
+          if (typeof console !== 'undefined' && console.error) {
+            console.error('OMB os-drivers contents load failed:', err);
+          }
           if (splitEl) splitEl.hidden = true;
           if (statusEl) {
             statusEl.hidden = false;

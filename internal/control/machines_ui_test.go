@@ -216,8 +216,11 @@ func TestMachinesPageHeaderActionsAndVisualAccents(t *testing.T) {
 	headPart := body[:headEnd]
 	toolbarAndRest := body[headEnd:]
 
-	if !strings.Contains(headPart, `class="btn machine-export"`) {
-		t.Errorf("expected Скачать CSV (.machine-export) inside .page-head actions")
+	if !strings.Contains(headPart, `popovertarget="machines-csv-menu"`) {
+		t.Errorf("expected CSV popover trigger inside .page-head actions")
+	}
+	if !strings.Contains(headPart, `class="row-menu-item row-menu-item-icon machine-export"`) {
+		t.Errorf("expected Скачать CSV (.machine-export) inside #machines-csv-menu")
 	}
 	if strings.Contains(toolbarAndRest, `machine-export`) {
 		t.Errorf("expected Скачать CSV (.machine-export) not to be repeated in .toolbar")

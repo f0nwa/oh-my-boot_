@@ -145,7 +145,7 @@ func TestUbuntuAutoinstallUploadFlowAndReadOnlyView(t *testing.T) {
 		t.Fatalf("view status = %d", viewRec.Code)
 	}
 	viewHTML := viewRec.Body.String()
-	for _, want := range []string{`Загружен из файла`, `Копировать YAML`, `Скачать user-data`, `srv`[:0], `id="autoinstall-yaml"`} {
+	for _, want := range []string{`Загружен из файла`, `Копировать YAML`, `Экспорт user-data`, `srv`[:0], `id="autoinstall-yaml"`} {
 		if want != "" && !strings.Contains(viewHTML, want) {
 			t.Fatalf("view page missing %q", want)
 		}

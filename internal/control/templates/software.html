@@ -324,7 +324,7 @@
               <button type="button" class="secondary row-menu-btn" data-row-menu popovertarget="sw-menu-{{.ID}}" aria-expanded="false" aria-label="{{t "Действия"}}">{{template "row_menu_icon"}}</button>
               <div id="sw-menu-{{.ID}}" class="row-menu-popover" popover>
                 <a class="row-menu-item" href="/software/{{.ID}}" data-close-popover>{{t "Открыть пакет"}}</a>
-                {{if gt .FileCount 0}}<a class="row-menu-item" href="/software/{{.ID}}/export" data-close-popover>{{t "Скачать ZIP"}}</a>{{end}}
+                {{if gt .FileCount 0}}<a class="row-menu-item" href="/software/{{.ID}}/export" data-close-popover>{{t "Экспорт ZIP"}}</a>{{end}}
                 {{if $p.CanDelete}}
                 <hr class="row-menu-sep" role="separator">
                 <button type="button" class="row-menu-item row-menu-danger" data-close-popover data-sw-pkg-delete="{{.ID}}" data-sw-pkg-name="{{.Name}}"{{if not .CanDelete}} disabled title="{{t "Пакет используется в загрузках или наборах ПО — сначала отвяжите его"}}"{{end}}>{{t "Удалить"}}</button>

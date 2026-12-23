@@ -11,7 +11,7 @@
   <div class="actions">
     <a class="btn" href="/answers?tab=linux">{{t "К списку скриптов"}}</a>
     {{if not $ed.IsNew}}
-    <a class="btn" href="/linux-answers/{{$a.ID}}/download">{{if $isKS}}{{t "Скачать .ks"}}{{else if $isAlt}}{{t "Скачать .scm"}}{{else}}{{t "Скачать .cfg"}}{{end}}</a>
+    <a class="btn" href="/linux-answers/{{$a.ID}}/download">{{if $isKS}}{{t "Экспорт .ks"}}{{else if $isAlt}}{{t "Экспорт .scm"}}{{else}}{{t "Экспорт .cfg"}}{{end}}</a>
     <button type="button" class="btn" data-script-history-open data-sh-kind="linux" data-sh-id="{{$a.ID}}">{{t "История версий"}}</button>
     {{end}}
   </div>

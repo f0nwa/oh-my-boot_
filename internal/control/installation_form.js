@@ -938,7 +938,11 @@
     if (!isoPickerList) return;
     var q = isoPickerSearch ? isoPickerSearch.value.trim().toLowerCase() : "";
     var rows = Array.from(isoPickerList.querySelectorAll("[data-iso-item]"));
+    var moreBtn = form.querySelector('[data-step-more="boot-profiles"]');
+    var expanded = !!expandedSteps["boot-profiles"];
     var counts = { all: 0, windows: 0, linux: 0, tools: 0 };
+    var matchedCount = 0;
+    var hiddenCount = 0;
     var shown = 0;
 
     rows.forEach(function (row) {
@@ -949,10 +953,29 @@
         counts.all++;
         if (counts[cat] !== undefined) counts[cat]++;
       }
-      var visible = matchQ && (isoPickerState.filter === "all" || cat === isoPickerState.filter);
-      row.hidden = !visible;
-      if (visible) shown++;
+      var matchCat = matchQ && (isoPickerState.filter === "all" || cat === isoPickerState.filter);
+      if (!matchCat) {
+        row.hidden = true;
+        return;
+      }
+      var isChecked = !!row.querySelector('input[type="radio"]:checked');
+      var show = !!q || expanded || matchedCount < 5 || isChecked;
+      matchedCount++;
+      row.hidden = !show;
+      if (show) shown++;
+      else hiddenCount++;
     });
+
+    if (moreBtn) {
+      if (q || matchedCount <= 5 || (!expanded && hiddenCount === 0)) {
+        moreBtn.hidden = true;
+      } else {
+        moreBtn.hidden = false;
+        moreBtn.textContent = expanded
+          ? (moreBtn.dataset.lessLabel || (en ? "Show fewer" : "Свернуть"))
+          : ((moreBtn.dataset.moreLabel || (en ? "Show more" : "Показать ещё")) + " " + hiddenCount);
+      }
+    }
 
     if (isoPickerFilters) {
       isoPickerFilters.querySelectorAll("[data-iso-cat-cnt]").forEach(function (cntEl) {
@@ -2220,6 +2243,10 @@
       e.preventDefault();
       var stepKey = moreBtn.dataset.stepMore;
       expandedSteps[stepKey] = !expandedSteps[stepKey];
+      if (stepKey === "boot-profiles") {
+        filterIsoList();
+        return;
+      }
       update();
       return;
     }

@@ -348,6 +348,7 @@ func TestNewInstallationFormStepLimitAndSearchActivation(t *testing.T) {
 	bodyMany := libraryGet(t, s, "/installations/new?boot_profile_id=50")
 	for _, want := range []string{
 		`id="iso-picker-filters"`,
+		`data-step-more="boot-profiles"`,
 		`data-step-more="windows-drivers"`,
 		`data-step-more="windows-answers"`,
 		`data-step-more="ubuntu-autoinstall"`,

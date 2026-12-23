@@ -12,7 +12,7 @@
 <h2>{{.Title}}</h2>
 <div class="ai-view-meta"><span class="chip chip-accent">{{t "Загружен из файла"}}</span>{{template "sha_chip" .File.SHA256}}<span aria-hidden="true">·</span><span>{{size .File.Size}}</span></div>
 </div>
-<div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="ubuntu" data-sh-id="{{.File.ID}}">{{t "История версий"}}</button>{{if ne $info.User.Role "observer"}}<button type="button" class="btn" data-answer-metadata-open data-meta-kind="ubuntu" data-meta-id="{{.File.ID}}" data-meta-title="{{.Title}}" data-meta-description="{{.File.Description}}" data-meta-sha="{{.File.SHA256}}" data-meta-return="/ubuntu-autoinstall/{{.File.ID}}">{{t "Название и описание…"}}</button>{{end}}<button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a></div>
+<div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="ubuntu" data-sh-id="{{.File.ID}}">{{t "История версий"}}</button>{{if ne $info.User.Role "observer"}}<button type="button" class="btn" data-answer-metadata-open data-meta-kind="ubuntu" data-meta-id="{{.File.ID}}" data-meta-title="{{.Title}}" data-meta-description="{{.File.Description}}" data-meta-sha="{{.File.SHA256}}" data-meta-return="/ubuntu-autoinstall/{{.File.ID}}">{{t "Название и описание…"}}</button>{{end}}<button type="button" class="btn" data-copy-yaml data-copied="{{t "Скопировано"}}">{{t "Копировать YAML"}}</button><a class="btn btn-primary" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Экспорт user-data"}}</a></div>
 </div>
 {{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}
 <dl class="ai-view-kv">
@@ -32,12 +32,12 @@
 <div class="page-head"><div><h2>{{.Title}}</h2>{{if .File.Description}}<p class="ai-view-desc">{{.File.Description}}</p>{{end}}</div><div class="actions"><button type="button" class="btn" data-script-history-open data-sh-kind="ubuntu" data-sh-id="{{.File.ID}}">{{t "История версий"}}</button></div></div><p>{{t "Сохранённый файл неизменяем. Для изменений создайте копию с новым паролем."}}</p>
 <p class="ai-view-meta">{{template "sha_chip" .File.SHA256}}<span aria-hidden="true">·</span><span>{{t "Проверен конструктором"}}</span></p>
 {{if or .File.Author (not .File.CreatedAt.IsZero) (not .File.UpdatedAt.IsZero)}}<div class="ed-audit-line">{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span>{{t "Создан"}}: <strong>{{if .File.Author}}{{.File.Author}}{{else}}{{t "Неизвестно"}}{{end}}</strong>{{if not .File.CreatedAt.IsZero}} · <time datetime="{{.File.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.CreatedAt.Local.Format "2006-01-02 15:04"}}</time>{{end}}</span>{{end}}{{if not .File.UpdatedAt.IsZero}}{{if or .File.Author (not .File.CreatedAt.IsZero)}}<span aria-hidden="true">·</span>{{end}}<span>{{t "Последнее изменение"}}: <strong>{{if .File.UpdatedBy}}{{.File.UpdatedBy}}{{else}}{{t "Неизвестно"}}{{end}}</strong> · <time datetime="{{.File.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.File.UpdatedAt.Local.Format "2006-01-02 15:04"}}</time></span>{{end}}</div>{{end}}
-<div class="actions"><a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Скачать user-data"}}</a>{{if ne $info.User.Role "observer"}} <a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/copy">{{t "Создать копию"}}</a>{{end}}</div>
+<div class="actions"><a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/download">{{t "Экспорт user-data"}}</a>{{if ne $info.User.Role "observer"}} <a class="btn" href="/ubuntu-autoinstall/{{.File.ID}}/copy">{{t "Создать копию"}}</a>{{end}}</div>
 <dl>{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
 {{range .Issues}}<p class="notice">{{.Message}} {{.Field}}</p>{{end}}
 <pre id="autoinstall-yaml">{{.YAML}}</pre>
 {{else}}
-<form id="ubuntu-editor" class="ed ai-editor" method="post" action="/ubuntu-autoinstall/preview" novalidate data-download="{{t "Скачать user-data"}}" data-checked="{{t "Проверен конструктором"}}" data-stale="{{t "Предпросмотр устарел. Проверяем изменения…"}}" data-invalid="{{t "Исправьте поля на вкладке «Проверка»."}}" data-expired="{{t "Предпросмотр недоступен. Повторите проверку или войдите заново."}}" data-password-accepted="{{t "Пароль принят. В предпросмотре сохранён только хеш, поле очищено."}}">
+<form id="ubuntu-editor" class="ed ai-editor" method="post" action="/ubuntu-autoinstall/preview" novalidate data-download="{{t "Экспорт user-data"}}" data-checked="{{t "Проверен конструктором"}}" data-stale="{{t "Предпросмотр устарел. Проверяем изменения…"}}" data-invalid="{{t "Исправьте поля на вкладке «Проверка»."}}" data-expired="{{t "Предпросмотр недоступен. Повторите проверку или войдите заново."}}" data-password-accepted="{{t "Пароль принят. В предпросмотре сохранён только хеш, поле очищено."}}">
 <input type="hidden" name="csrf" value="{{$info.CSRF}}">
 {{if .EditID}}<input type="hidden" name="edit_id" value="{{.EditID}}">{{end}}
 <input type="hidden" name="active_section" value="{{.Section}}"><input type="hidden" name="active_tab" value="{{.Tab}}">
@@ -129,7 +129,7 @@
 <p class="hint" id="ai-preview-state" aria-live="polite">{{if .CanSave}}{{t "Проверен конструктором"}}{{else}}{{t "Создайте предпросмотр перед сохранением."}}{{end}}</p>
 </div></aside>
 </form>
-<div id="ai-download">{{if .CanSave}}<form id="ai-preview-download" method="post" action="/ubuntu-autoinstall/preview/download"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="preview_token" value="{{.Token}}"><button class="btn">{{t "Скачать user-data"}}</button></form>{{end}}</div>
+<div id="ai-download">{{if .CanSave}}<form id="ai-preview-download" method="post" action="/ubuntu-autoinstall/preview/download"><input type="hidden" name="csrf" value="{{$info.CSRF}}"><input type="hidden" name="preview_token" value="{{.Token}}"><button class="btn">{{t "Экспорт user-data"}}</button></form>{{end}}</div>
 <dialog id="code-editor-dialog" class="code-editor-dialog" data-ce-i18n="{{codeEditorI18N}}"></dialog>
 <dialog id="post-script-picker-dialog" class="user-dialog" aria-labelledby="ps-picker-title">
   <div class="user-dialog-head"><h2 id="ps-picker-title">{{t "Выбрать пост-скрипт Ubuntu"}}</h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>

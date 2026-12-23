@@ -10,7 +10,7 @@
   <div class="page-head-actions">
     <button type="button" class="btn" data-entity-history-open data-eh-scope="software" data-eh-entity="{{$pkg.Slug}}" data-eh-title="{{$pkg.Name}}">{{t "История"}}</button>
     {{if gt $pkg.FileCount 0}}
-      <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Скачать ZIP"}}</a>
+      <a class="btn" href="/software/{{$pkg.ID}}/export">{{t "Экспорт ZIP"}}</a>
     {{end}}
     {{if $d.CanDeleteRole}}
       <button type="button" class="btn btn-danger-outline" data-sw-delete-open{{if not $d.CanDelete}} disabled title="{{t "Пакет используется в загрузках или наборах ПО — сначала отвяжите его"}}"{{end}}>{{t "Удалить пакет"}}</button>

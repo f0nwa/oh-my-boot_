@@ -22,7 +22,7 @@
 </div>
 {{if $sb.IsAdmin}}
 <div class="sb-banner-actions">
-<a class="btn btn-sm" href="/certificates/secure-boot/csr.pem">{{t "Скачать .csr"}}</a>
+<a class="btn btn-sm" href="/certificates/secure-boot/csr.pem">{{t "Экспорт .csr"}}</a>
 <button type="button" class="btn btn-sm" data-sb-open="csr">{{t "Загрузить подписанный .cer/.pem"}}</button>
 <form method="post" action="/certificates/secure-boot/csr/cancel" class="inline-form">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
@@ -72,7 +72,7 @@
 <dd>{{if $sb.Active.ActivatedAt}}{{formatLocalDateTime $sb.Active.ActivatedAt}}{{else}}{{formatLocalDateTime $sb.Active.CreatedAt}}{{end}}{{if $sb.Active.CreatedBy}} · {{$sb.Active.CreatedBy}}{{end}}</dd>
 </dl>
 <div class="sb-dl-group">
-<a class="btn btn-primary btn-sm" href="/certificates/secure-boot/kit.zip">{{t "Скачать комплект (ZIP)"}}</a>
+<a class="btn btn-primary btn-sm" href="/certificates/secure-boot/kit.zip">{{t "Экспорт комплекта (ZIP)"}}</a>
 <a class="btn btn-sm" href="/certificates/secure-boot/cert.cer">omb-secureboot.cer</a>
 <a class="btn btn-sm" href="/certificates/secure-boot/cert.esl">omb-secureboot.esl</a>
 <a class="btn btn-sm" href="/certificates/secure-boot/cert.pem">omb-secureboot.pem</a>
@@ -186,7 +186,7 @@
 {{if $sb.IsAdmin}}
 <button type="button" class="row-menu-item" role="menuitem" data-close-popover data-sb-archive-restore data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-prefix="{{.ConfirmPrefix}}" data-subject="{{.Subject}}">{{t "Откатить (сделать активным)…"}}</button>
 {{end}}
-<a class="row-menu-item" role="menuitem" data-close-popover href="/certificates/secure-boot/archive/{{.ID}}/cert.cer">{{t "Скачать .cer"}}</a>
+<a class="row-menu-item" role="menuitem" data-close-popover href="/certificates/secure-boot/archive/{{.ID}}/cert.cer">{{t "Экспорт .cer"}}</a>
 {{if $sb.IsAdmin}}
 <hr class="row-menu-sep">
 <button type="button" class="row-menu-item row-menu-danger" role="menuitem" data-close-popover data-sb-archive-delete data-id="{{.ID}}" data-sha="{{.ShortSHA}}" data-prefix="{{.ConfirmPrefix}}" data-subject="{{.Subject}}">{{t "Удалить из архива…"}}</button>

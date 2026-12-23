@@ -1903,7 +1903,7 @@
             dlLink.setAttribute('data-close-popover', '');
             dlLink.href = '/drivers/os/' + encodeURIComponent(packID) + '/export?entry=' + encodeURIComponent(cur.name);
             dlLink.setAttribute('download', '');
-            dlLink.textContent = contentsRoot.dataset.txtDownload || 'Download ZIP';
+            dlLink.textContent = contentsRoot.dataset.txtDownload || 'Export ZIP';
             pop.appendChild(dlLink);
           }
           if (canDelete) {

@@ -77,7 +77,15 @@ func FormDefault(t reflect.Type) reflect.Value {
 			PagingFileSettings:  AutomaticPagingFileSettings{},
 		}
 	case reflect.TypeOf(UnattendedPartitionSettings{}):
-		v = UnattendedPartitionSettings{TargetDiskSettings: FixedTargetDiskSettings{Index: 0}, PartitionLayout: "Automatic", RecoveryMode: "Partition", SystemSize: 300, RecoverySize: 1000}
+		v = UnattendedPartitionSettings{
+			TargetDiskSettings: GeneratedTargetDiskSettings{AssertInterfaceType: true, AssertMediaType: true},
+			PartitionLayout:    "Automatic",
+			RecoveryMode:       "Partition",
+			SystemSize:         300,
+			RecoverySize:       1000,
+		}
+	case reflect.TypeOf(GeneratedTargetDiskSettings{}):
+		v = GeneratedTargetDiskSettings{AssertInterfaceType: true, AssertMediaType: true}
 	case reflect.TypeOf(UnattendedEditionSettings{}):
 		v = UnattendedEditionSettings{Edition: "pro"}
 	case reflect.TypeOf(EditionInstallFromSettings{}):

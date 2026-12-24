@@ -357,6 +357,7 @@ var editorMessages = map[string]string{
 	"%d элементов":   "%d elements",
 	"Файл с паролями останется на установленной Windows (C:\\Windows\\Panther). Снимите «Оставить файл ответов на диске», если это не нужно.": "The file with passwords stays on the installed Windows (C:\\Windows\\Panther). Clear “Keep the answer file on disk” if that is not wanted.",
 	"Пароли записаны в файл открытым текстом.": "Passwords are written to the file in plain text.",
+	"Указан жёсткий номер диска %d — при подключённой флешке её номер может совпасть, и она будет стёрта. Рекомендуется «Подобрать по условиям» (не USB).": "A fixed disk index (%d) is set — if a USB drive is attached, its index may match and it will be wiped. Use “Pick by criteria” (not USB) instead.",
 	"изоляция ядра":                                              "core isolation",
 	"Отключает защиту Windows: %s.":                              "Turns off Windows protection: %s.",
 	"Файл ответов не открывается в редакторе: %s":                "The answer file does not open in the editor: %s",

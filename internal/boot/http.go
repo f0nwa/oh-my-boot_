@@ -724,6 +724,7 @@ func NewDynamicHandlerWithDriverConfigs(assetDir, driverConfigsDir string, publi
 			raw, readErr := io.ReadAll(io.LimitReader(file, maxWindowsAnswerInjectSize+1))
 			if readErr == nil && len(raw) <= maxWindowsAnswerInjectSize {
 				body := softenWindowsPEBCDEdit(raw)
+				body = guardWindowsPEDiskZero(body)
 				if needUEFI {
 					body = injectWindowsUEFIBootFirst(body)
 				}

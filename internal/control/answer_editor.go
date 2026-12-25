@@ -657,6 +657,13 @@ func editionName(d *unattend.Data, k string) string {
 func editorWarnings(lang string, c unattend.Config) []editorWarning {
 	t := func(s string) string { return translate(lang, s) }
 	var out []editorWarning
+	if pe, ok := c.PESettings.(unattend.GeneratePESettings); ok {
+		if ps, ok := pe.PartitionSettings.(unattend.UnattendedPartitionSettings); ok {
+			if td, ok := ps.TargetDiskSettings.(unattend.FixedTargetDiskSettings); ok {
+				out = append(out, editorWarning{"disk", fmt.Sprintf(t("Указан жёсткий номер диска %d — при подключённой флешке её номер может совпасть, и она будет стёрта. Рекомендуется «Подобрать по условиям» (не USB)."), td.Index)})
+			}
+		}
+	}
 	if a, ok := c.AccountSettings.(unattend.UnattendedAccountSettings); ok {
 		if c.KeepSensitiveFiles && len(a.Accounts) > 0 {
 			out = append(out, editorWarning{"accounts", t("Файл с паролями останется на установленной Windows (C:\\Windows\\Panther). Снимите «Оставить файл ответов на диске», если это не нужно.")})

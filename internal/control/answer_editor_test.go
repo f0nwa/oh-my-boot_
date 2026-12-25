@@ -219,6 +219,34 @@ func TestEditorRefusesFilesOver1MB(t *testing.T) {
 	}
 }
 
+func TestEditorDiskDefaultsAndFixedIndexWarning(t *testing.T) {
+	s, _, _ := editorServer("operator", "ru")
+	form := unattend.FormValues(unattend.Default())
+	form.Set("PESettings.$type", "GeneratePESettings")
+	form.Set("PESettings.GeneratePESettings.InstallFromSettings.$type", "EditionInstallFromSettings")
+	form.Set("PESettings.GeneratePESettings.InstallFromSettings.EditionInstallFromSettings.Edition", "pro")
+	form.Set("section", "disk")
+
+	// Default target disk for GeneratePESettings must be GeneratedTargetDiskSettings (not USB, fixed media).
+	if got := form.Get("PESettings.GeneratePESettings.PartitionSettings.UnattendedPartitionSettings.TargetDiskSettings.$type"); got != "GeneratedTargetDiskSettings" {
+		t.Fatalf("default TargetDiskSettings.$type = %q, want GeneratedTargetDiskSettings", got)
+	}
+	if form.Get("PESettings.GeneratePESettings.PartitionSettings.UnattendedPartitionSettings.TargetDiskSettings.GeneratedTargetDiskSettings.AssertInterfaceType") != "true" {
+		t.Fatal("expected AssertInterfaceType=true by default")
+	}
+	if form.Get("PESettings.GeneratePESettings.PartitionSettings.UnattendedPartitionSettings.TargetDiskSettings.GeneratedTargetDiskSettings.AssertMediaType") != "true" {
+		t.Fatal("expected AssertMediaType=true by default")
+	}
+
+	// Switching to FixedTargetDiskSettings must emit a disk warning about attached USB drives.
+	form.Set("PESettings.GeneratePESettings.PartitionSettings.UnattendedPartitionSettings.TargetDiskSettings.$type", "FixedTargetDiskSettings")
+	form.Set("PESettings.GeneratePESettings.PartitionSettings.UnattendedPartitionSettings.TargetDiskSettings.FixedTargetDiskSettings.Index", "0")
+	body := editorPost(s, "/answers/editor", form).Body.String()
+	if !strings.Contains(body, "Указан жёсткий номер диска 0") {
+		t.Fatal("expected warning when FixedTargetDiskSettings is selected")
+	}
+}
+
 func TestEditorSectionsRowsAndPreview(t *testing.T) {
 	s, _, _ := editorServer("operator", "ru")
 	form := labForm()

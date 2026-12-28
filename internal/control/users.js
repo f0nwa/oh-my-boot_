@@ -225,7 +225,7 @@
     if (!expiryDialog) return;
     var vals = currentExpiryValues();
     expiryDialog.querySelectorAll('input[name="password_policy_mode"]').forEach(function (radio) {
-      var card = radio.closest ? radio.closest('.radio-card') : null;
+      var card = radio.closest ? radio.closest('.policy-radio-item, .radio-card') : null;
       if (card) card.classList.toggle('is-selected', radio.checked);
     });
     var customWrap = expiryDialog.querySelector('[data-expiry-custom-wrap]');
@@ -533,8 +533,10 @@
       var expDaysInput = expiryDialog.querySelector('input[name="password_max_age_days"]');
       if (expDaysInput) expDaysInput.value = expDays;
 
+      var expMustDivider = expiryDialog.querySelector('[data-expiry-must-change-divider]');
       var expMustWrap = expiryDialog.querySelector('[data-expiry-must-change-wrap]');
       var expMustCheck = expiryDialog.querySelector('input[name="must_change_password"]');
+      if (expMustDivider) expMustDivider.hidden = expSelf;
       if (expMustWrap) expMustWrap.hidden = expSelf;
       if (expMustCheck) expMustCheck.checked = !expSelf && expMust;
 

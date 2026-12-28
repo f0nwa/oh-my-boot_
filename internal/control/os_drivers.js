@@ -1461,24 +1461,10 @@
       }
     }
 
-    function findDuplicateINFPath(sourceInf, kind, targetEntry) {
-      if (!sourceInf || !targetEntry || !targetEntry.infs || !targetEntry.infs.length) return null;
-      if (kind === 'exact' && sourceInf.sha256) {
-        var bySha = targetEntry.infs.find(function (other) { return other.sha256 === sourceInf.sha256; });
-        if (bySha) return bySha.path;
-      }
-      var srcHw = {};
-      (sourceInf.hardware_ids || []).forEach(function (id) { srcHw[id.toUpperCase()] = true; });
-      var byHw = targetEntry.infs.find(function (other) {
-        return (other.hardware_ids || []).some(function (id) { return !!srcHw[id.toUpperCase()]; });
-      });
-      return byHw ? byHw.path : null;
-    }
-
-    function analyzePackDuplicates(entries) {
+    function analyzePackDuplicates(entries, versionGroups) {
       var byContent = {};
       var byInfSha = {};
-      var byHwid = {};
+      var byPath = Object.create(null);
       entries.forEach(function (e) {
         if (e.content_sha256) {
           if (!byContent[e.content_sha256]) byContent[e.content_sha256] = [];
@@ -1489,11 +1475,7 @@
             if (!byInfSha[inf.sha256]) byInfSha[inf.sha256] = [];
             if (byInfSha[inf.sha256].indexOf(e.name) === -1) byInfSha[inf.sha256].push(e.name);
           }
-          (inf.hardware_ids || []).forEach(function (id) {
-            var k = id.toUpperCase();
-            if (!byHwid[k]) byHwid[k] = [];
-            if (byHwid[k].indexOf(e.name) === -1) byHwid[k].push(e.name);
-          });
+          byPath[inf.path] = { name: e.name, path: inf.path, version: inf.driver_version };
         });
       });
       var entryDups = {};
@@ -1526,22 +1508,32 @@
               return;
             }
           }
-          var hwOthers = [];
-          (inf.hardware_ids || []).forEach(function (id) {
-            var list = byHwid[id.toUpperCase()] || [];
-            if (list.length >= 2) {
-              list.forEach(function (x) {
-                if (x !== e.name && hwOthers.indexOf(x) === -1) hwOthers.push(x);
-              });
-              var sig = list.slice().sort().join(',');
-              if (!groupSigs['c:' + sig] && !groupSigs['s:' + sig]) groupSigs['h:' + sig] = true;
-            }
-          });
-          if (hwOthers.length) {
-            infDups[key] = { kind: 'overlap', others: hwOthers };
-            addEntryDup(e.name, 'overlap', hwOthers.concat([e.name]));
-          }
         });
+      });
+      // The server groups related INFs. Only link different versions across folders.
+      (versionGroups || []).forEach(function (paths) {
+        var members = paths.map(function (path) { return byPath[path]; }).filter(Boolean);
+        // Match Go's numeric comparison for padded components and trailing zeros.
+        members.forEach(function (member) {
+          member.version = member.version.split('.').map(Number).join('.').replace(/(\.0)+$/, '');
+        });
+        var folders = new Set();
+        members.forEach(function (source) {
+          var key = source.name + '|' + source.path;
+          if (infDups[key] && infDups[key].kind === 'exact') return;
+          members.forEach(function (target) {
+            if (source.name === target.name || source.version === target.version) return;
+            folders.add(source.name);
+            folders.add(target.name);
+            if (!infDups[key]) infDups[key] = { kind: 'overlap', others: [], targetPath: target.path };
+            if (infDups[key].others.indexOf(target.name) === -1) infDups[key].others.push(target.name);
+            addEntryDup(source.name, 'overlap', [target.name]);
+          });
+        });
+        if (folders.size > 1) {
+          var sig = Array.from(folders).sort().join(',');
+          if (!groupSigs['c:' + sig] && !groupSigs['s:' + sig]) groupSigs['h:' + sig] = true;
+        }
       });
       return { entryDups: entryDups, infDups: infDups, groupCount: Object.keys(groupSigs).length };
     }
@@ -1550,7 +1542,7 @@
       if (!contentsState) return;
       var entries = contentsState.entries || [];
       updateHeaderSummary(contentsState);
-      var dupInfo = analyzePackDuplicates(entries);
+      var dupInfo = analyzePackDuplicates(entries, contentsState.version_groups);
       var cmpBtn = contentsRoot.querySelector('[data-driver-compare-open]');
       var dupBadge = document.getElementById('os-contents-dup-badge');
       if (cmpBtn) {
@@ -2296,7 +2288,11 @@
             dupBtn.addEventListener('click', function () {
               var targetName = infDup.others[0];
               var targetEntry = entries.find(function (e) { return e.name === targetName; });
-              var targetPath = findDuplicateINFPath(inf, infDup.kind, targetEntry);
+              var targetPath = infDup.targetPath;
+              if (infDup.kind === 'exact' && targetEntry) {
+                var exact = (targetEntry.infs || []).find(function (other) { return other.sha256 === inf.sha256; });
+                targetPath = exact && exact.path;
+              }
               if (filterInput && filterInput.value) {
                 var folderHidden = !visible.some(function (e) { return e.name === targetName; });
                 var qTokens = filterInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);

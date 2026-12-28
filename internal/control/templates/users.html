@@ -172,20 +172,34 @@
 </form>
 </dialog>
 
-<dialog id="user-expiry-dialog" class="user-dialog" aria-labelledby="user-expiry-title">
-<div class="user-dialog-head"><h2 id="user-expiry-title">{{t "Срок действия пароля"}} <span id="expiry-modal-user"></span></h2><button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button></div>
+<dialog id="user-expiry-dialog" class="user-dialog policy-dialog" aria-labelledby="user-expiry-title">
+<div class="user-dialog-head policy-dialog-head">
+<div>
+<h2 id="user-expiry-title">{{t "Срок действия пароля"}} <span id="expiry-modal-user"></span></h2>
 <p class="hint">{{t "Пароль изменён:"}} <span id="expiry-modal-changed" class="mono"></span></p>
+</div>
+<button type="button" class="btn btn-ghost" data-close-dialog aria-label="{{t "Закрыть"}}">×</button>
+</div>
 <form method="post" action="/users/user-password-policy">
 <input type="hidden" name="csrf" value="{{.Info.CSRF}}">
 <input type="hidden" name="id" id="expiry-modal-id">
-<label class="radio-card"><input type="radio" name="password_policy_mode" value="policy" checked><span><strong>{{t "По общей политике"}} ({{if gt .PasswordPolicy.MaxAgeDays 0}}{{.PasswordPolicy.MaxAgeDays}} {{t "дн."}}{{else}}{{t "бессрочно"}}{{end}})</strong><small>{{t "Использует общий срок действия, заданный для всех пользователей."}}</small></span></label>
-<label class="radio-card"><input type="radio" name="password_policy_mode" value="never"><span><strong>{{t "Бессрочный пароль"}}</strong><small>{{t "Срок действия никогда не истекает (для аварийных и сервисных учётных записей)."}}</small></span></label>
-<div class="radio-card radio-card-custom">
-<label class="radio-card-head"><input type="radio" name="password_policy_mode" value="custom"><span><strong>{{t "Свой срок (в днях)"}}</strong><small>{{t "Индивидуальный срок действия пароля только для этого пользователя."}}</small></span></label>
-<div class="radio-custom-days" data-expiry-custom-wrap hidden><input type="number" name="password_max_age_days" min="1" max="3650" value="30"><span>{{t "дней (1–3650)"}}</span></div>
+<div class="policy-dialog-body">
+<div class="policy-radio-list">
+<div class="policy-radio-item">
+<label class="policy-radio-row"><input type="radio" name="password_policy_mode" value="policy" checked><span><strong>{{t "По общей политике"}} ({{if gt .PasswordPolicy.MaxAgeDays 0}}{{.PasswordPolicy.MaxAgeDays}} {{t "дн."}}{{else}}{{t "бессрочно"}}{{end}})</strong><small>{{t "Использует общий срок действия, заданный для всех пользователей."}}</small></span></label>
 </div>
-<label class="check-block" data-expiry-must-change-wrap><input type="checkbox" name="must_change_password"><span><strong>{{t "Потребовать смену пароля при следующем входе"}}</strong><small>{{t "При следующем входе или запросе пользователь будет направлен на смену пароля."}}</small></span></label>
-<div class="user-dialog-actions">
+<div class="policy-radio-item">
+<label class="policy-radio-row"><input type="radio" name="password_policy_mode" value="never"><span><strong>{{t "Бессрочный пароль"}}</strong><small>{{t "Срок действия никогда не истекает (для аварийных и сервисных учётных записей)."}}</small></span></label>
+</div>
+<div class="policy-radio-item">
+<label class="policy-radio-row"><input type="radio" name="password_policy_mode" value="custom"><span><strong>{{t "Свой срок (в днях)"}}</strong><small>{{t "Индивидуальный срок действия пароля только для этого пользователя."}}</small></span></label>
+<div class="policy-radio-extra" data-expiry-custom-wrap hidden><input type="number" name="password_max_age_days" min="1" max="3650" value="30"><span>{{t "дней (1–3650)"}}</span></div>
+</div>
+</div>
+<div class="policy-divider" data-expiry-must-change-divider></div>
+<label class="check-block policy-check-row" data-expiry-must-change-wrap><input type="checkbox" name="must_change_password"><span><strong>{{t "Потребовать смену пароля при следующем входе"}}</strong><small>{{t "При следующем входе или запросе пользователь будет направлен на смену пароля."}}</small></span></label>
+</div>
+<div class="user-dialog-actions policy-dialog-foot">
 <button type="button" class="btn" data-close-dialog>{{t "Отмена"}}</button>
 <button class="btn btn-primary" disabled>{{t "Сохранить"}}</button>
 </div>

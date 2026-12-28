@@ -245,3 +245,53 @@ func TestDriverCompareDeleteAllowsLargeBatchAndReturnsJSONErrors(t *testing.T) {
 		t.Fatalf("unexpected 413 error detail: %v", errResp)
 	}
 }
+
+func TestCompareDriversVersionFamilies(t *testing.T) {
+	base := DriverCompareEntry{Scope: "os", EntryName: "gpu", INFPath: "gpu/iigd_dch.inf", INFSHA256: "abc",
+		Class: "Display", Provider: "Intel", DriverVersion: "27.20.100.9664", HardwareIDs: []string{"PCI-A", "PCI-B"}}
+	other := base
+	other.EntryName, other.INFPath, other.INFSHA256 = "extensions", "extensions/iigd_ext.inf", "def"
+	other.HardwareIDs = []string{"pci-b"}
+	other.DriverVersion = "28.0.0.1"
+	const id = "{12345678-1234-4321-8765-123456789ABC}"
+	for _, tc := range []struct {
+		name                                 string
+		class, provider, version, ext1, ext2 string
+		want                                 int
+	}{
+		{"display and extension", "Extension", "Intel", base.DriverVersion, "", id, 0},
+		{"different classes", "System", "Intel", other.DriverVersion, "", "", 0},
+		{"different providers", "Display", "Other", other.DriverVersion, "", "", 0},
+		{"same version", "Display", "Intel", base.DriverVersion, "", "", 0},
+		{"missing version", "Display", "Intel", "", "", "", 0},
+		{"invalid version", "Display", "Intel", "%Missing%", "", "", 0},
+		{"equivalent version", "Display", "Intel", "27.20.0100.9664", "", "", 0},
+		{"same driver", " display ", "INTEL", other.DriverVersion, "", "", 1},
+		{"missing extension id", "Extension", "Intel", other.DriverVersion, id, "", 0},
+		{"different extensions", "Extension", "Intel", other.DriverVersion, id, "{22345678-1234-4321-8765-123456789ABC}", 0},
+		{"same extension", "Extension", "Intel", other.DriverVersion, id, strings.ToLower(id), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := base, other
+			b.DriverDate = "2025-01-01"
+			b.Class, b.Provider, b.DriverVersion = tc.class, tc.provider, tc.version
+			if tc.ext1 != "" {
+				a.Class = "Extension"
+			}
+			a.ExtensionID, b.ExtensionID = tc.ext1, tc.ext2
+			for _, scope := range []string{"os", "winpe"} {
+				a.Scope, b.Scope = scope, scope
+				a.PkgSHA256, b.PkgSHA256 = "pkg1", "pkg2"
+				if got := CompareDrivers([]DriverCompareEntry{a, b}); got.Summary.HWIDGroups != tc.want {
+					t.Fatalf("%s got %d version groups, want %d", scope, got.Summary.HWIDGroups, tc.want)
+				}
+			}
+		})
+	}
+	unrelated := other
+	unrelated.Class, unrelated.INFPath, unrelated.INFSHA256 = "Extension", "extensions/extra.inf", "ghi"
+	got := CompareDrivers([]DriverCompareEntry{base, other, unrelated})
+	if len(got.Groups) != 1 || len(got.Groups[0].Items) != 2 || got.Groups[0].Key != "PCI-B" {
+		t.Fatalf("unexpected mixed groups: %+v", got.Groups)
+	}
+}

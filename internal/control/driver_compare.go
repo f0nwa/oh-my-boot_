@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,24 +17,25 @@ import (
 )
 
 type DriverCompareEntry struct {
-	ID            string    `json:"id"`
-	Scope         string    `json:"scope"` // "os" or "winpe"
-	PackID        int64     `json:"pack_id,omitempty"`
-	PackTitle     string    `json:"pack_title"`
-	PackSlug      string    `json:"pack_slug,omitempty"`
-	IsCommon      bool      `json:"is_common,omitempty"`
-	EntryName     string    `json:"entry_name,omitempty"`
-	PkgSHA256     string    `json:"pkg_sha256,omitempty"`
-	INFPath       string    `json:"inf_path"`
-	INFSHA256     string    `json:"inf_sha256,omitempty"`
-	ContentSHA256 string    `json:"content_sha256,omitempty"`
-	Class         string    `json:"class,omitempty"`
-	Provider      string    `json:"provider,omitempty"`
-	Architecture  string    `json:"architecture,omitempty"`
-	DriverDate    string    `json:"driver_date,omitempty"`
-	DriverVersion string    `json:"driver_version,omitempty"`
-	FileModTime   time.Time `json:"file_mtime,omitempty"`
-	UploadedAt    time.Time `json:"uploaded_at,omitempty"`
+	ID              string    `json:"id"`
+	Scope           string    `json:"scope"` // "os" or "winpe"
+	PackID          int64     `json:"pack_id,omitempty"`
+	PackTitle       string    `json:"pack_title"`
+	PackSlug        string    `json:"pack_slug,omitempty"`
+	IsCommon        bool      `json:"is_common,omitempty"`
+	EntryName       string    `json:"entry_name,omitempty"`
+	PkgSHA256       string    `json:"pkg_sha256,omitempty"`
+	INFPath         string    `json:"inf_path"`
+	INFSHA256       string    `json:"inf_sha256,omitempty"`
+	ContentSHA256   string    `json:"content_sha256,omitempty"`
+	Class           string    `json:"class,omitempty"`
+	Provider        string    `json:"provider,omitempty"`
+	ExtensionID     string    `json:"extension_id,omitempty"`
+	Architecture    string    `json:"architecture,omitempty"`
+	DriverDate      string    `json:"driver_date,omitempty"`
+	DriverVersion   string    `json:"driver_version,omitempty"`
+	FileModTime     time.Time `json:"file_mtime,omitempty"`
+	UploadedAt      time.Time `json:"uploaded_at,omitempty"`
 	SizeBytes       int64     `json:"size_bytes,omitempty"`
 	FolderFileCount int       `json:"folder_file_count,omitempty"`
 	INFCount        int       `json:"inf_count,omitempty"`
@@ -311,6 +313,89 @@ func groupKindOrder(kind string) int {
 	}
 }
 
+type driverVersionGroup struct {
+	scope string
+	hwids []string
+	items []DriverCompareEntry
+}
+
+var driverVersionNumber = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+var extensionGUID = regexp.MustCompile(`^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$`)
+
+// The same device may require a base driver and several independent extensions.
+// Only compare versions within a known class, provider and (for extensions) GUID.
+func driverVersionGroups(entries []DriverCompareEntry) []driverVersionGroup {
+	type key struct{ scope, class, provider, extension, hwid string }
+	byDevice := make(map[key]map[string]*DriverCompareEntry)
+	for i := range entries {
+		e := &entries[i]
+		k := key{
+			scope:    e.Scope,
+			class:    strings.ToUpper(strings.TrimSpace(e.Class)),
+			provider: strings.ToUpper(strings.TrimSpace(e.Provider)),
+		}
+		if k.class == "" || k.provider == "" || strings.HasPrefix(k.class, "%") || strings.HasPrefix(k.provider, "%") {
+			continue
+		}
+		if !driverVersionNumber.MatchString(strings.TrimSpace(e.DriverVersion)) {
+			continue
+		}
+		if k.class == "EXTENSION" {
+			k.extension = strings.ToUpper(strings.TrimSpace(e.ExtensionID))
+			if !extensionGUID.MatchString(k.extension) {
+				continue
+			}
+		}
+		infKey := driverCompareINFKey(*e)
+		for _, hwid := range e.HardwareIDs {
+			k.hwid = strings.ToUpper(strings.TrimSpace(hwid))
+			if k.hwid == "" {
+				continue
+			}
+			if byDevice[k] == nil {
+				byDevice[k] = make(map[string]*DriverCompareEntry)
+			}
+			if prev := byDevice[k][infKey]; prev == nil || compareEntryFreshness(*e, *prev) > 0 {
+				byDevice[k][infKey] = e
+			}
+		}
+	}
+
+	// Collapse Hardware IDs shared by the same set of INF files.
+	clusters := make(map[string]*driverVersionGroup)
+	var signatures []string
+	for k, members := range byDevice {
+		if len(members) < 2 {
+			continue
+		}
+		items := make([]DriverCompareEntry, 0, len(members))
+		different := false
+		for _, e := range members {
+			if len(items) > 0 && drivers.CompareDriverVersions("", items[0].DriverVersion, "", e.DriverVersion) != 0 {
+				different = true
+			}
+			items = append(items, *e)
+		}
+		if !different {
+			continue
+		}
+		sig := memberINFSignature(k.scope, items)
+		if clusters[sig] == nil {
+			clusters[sig] = &driverVersionGroup{scope: k.scope, items: items}
+			signatures = append(signatures, sig)
+		}
+		clusters[sig].hwids = append(clusters[sig].hwids, k.hwid)
+	}
+	sort.Strings(signatures)
+	groups := make([]driverVersionGroup, 0, len(signatures))
+	for _, sig := range signatures {
+		cl := clusters[sig]
+		sort.Strings(cl.hwids)
+		groups = append(groups, *cl)
+	}
+	return groups
+}
+
 // CompareDrivers groups exact folder duplicates, per-INF SHA-256 duplicates, and
 // Hardware ID overlaps across OS driver entries and WinPE driver packages,
 // ranking each group from newest to oldest.
@@ -422,70 +507,11 @@ func CompareDrivers(entries []DriverCompareEntry) DriverCompareResult {
 		res.Summary.SHAGroups++
 	}
 
-	// 2. Hardware ID overlaps (collapse identical INF member sets into one group).
-	byHWID := map[string]map[string]DriverCompareEntry{}
-	for _, e := range entries {
-		infKey := driverCompareINFKey(e)
-		for _, hwid := range e.HardwareIDs {
-			hwid = strings.ToUpper(strings.TrimSpace(hwid))
-			if hwid == "" {
-				continue
-			}
-			k := e.Scope + "|" + hwid
-			if byHWID[k] == nil {
-				byHWID[k] = map[string]DriverCompareEntry{}
-			}
-			prev, exists := byHWID[k][infKey]
-			if !exists || compareEntryFreshness(e, prev) > 0 {
-				byHWID[k][infKey] = e
-			}
-		}
-	}
-
-	type hwidCluster struct {
-		scope string
-		hwids []string
-		items []DriverCompareEntry
-	}
-	clusters := map[string]*hwidCluster{}
-	hwidKeys := make([]string, 0, len(byHWID))
-	for k := range byHWID {
-		hwidKeys = append(hwidKeys, k)
-	}
-	sort.Strings(hwidKeys)
-	for _, k := range hwidKeys {
-		m := byHWID[k]
-		if len(m) < 2 {
+	// 2. Different versions of the same driver, excluding exact duplicates.
+	for _, cl := range driverVersionGroups(entries) {
+		if folderDupSigs[memberFolderSignature(cl.scope, cl.items)] || seenINFSigs[memberINFSignature(cl.scope, cl.items)] {
 			continue
 		}
-		parts := strings.SplitN(k, "|", 2)
-		scope, hwid := parts[0], parts[1]
-		items := make([]DriverCompareEntry, 0, len(m))
-		for _, it := range m {
-			items = append(items, it)
-		}
-		if folderDupSigs[memberFolderSignature(scope, items)] {
-			continue
-		}
-		infSig := memberINFSignature(scope, items)
-		if seenINFSigs[infSig] {
-			continue
-		}
-		cl := clusters[infSig]
-		if cl == nil {
-			cl = &hwidCluster{scope: scope, items: items}
-			clusters[infSig] = cl
-		}
-		cl.hwids = append(cl.hwids, hwid)
-	}
-	clusterSigs := make([]string, 0, len(clusters))
-	for sig := range clusters {
-		clusterSigs = append(clusterSigs, sig)
-	}
-	sort.Strings(clusterSigs)
-	for _, sig := range clusterSigs {
-		cl := clusters[sig]
-		sort.Strings(cl.hwids)
 		ranked := rankCompareGroupItems(cl.items)
 		populateGroupFolderDiff(ranked, "hardware_id")
 		res.Groups = append(res.Groups, DriverCompareGroup{
@@ -604,6 +630,7 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 							ContentSHA256:   entry.ContentSHA256,
 							Class:           inf.Class,
 							Provider:        inf.Provider,
+							ExtensionID:     inf.ExtensionID,
 							Architecture:    inf.Architecture,
 							DriverDate:      inf.DriverDate,
 							DriverVersion:   inf.DriverVersion,
@@ -679,6 +706,7 @@ func (s *Server) collectDriverCompareEntries(ctx context.Context, scope string, 
 					ContentSHA256:   pkg.SHA256,
 					Class:           inf.Class,
 					Provider:        inf.Provider,
+					ExtensionID:     inf.ExtensionID,
 					Architecture:    inf.Architecture,
 					DriverDate:      inf.DriverDate,
 					DriverVersion:   inf.DriverVersion,

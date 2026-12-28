@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -636,10 +637,12 @@ type osDriverPackContentsResponse struct {
 	ActiveDirs    int                     `json:"active_dirs"`
 	TotalDirs     int                     `json:"total_dirs"`
 	Entries       []osDriverPackEntryView `json:"entries"`
+	VersionGroups [][]string              `json:"version_groups,omitempty"`
 }
 
 func decorateOSDriverContents(pack OSDriverPack, contents agent.OSDriverPackContents) osDriverPackContentsResponse {
 	entries := make([]osDriverPackEntryView, 0, len(contents.Entries))
+	var infs []DriverCompareEntry
 	totalDirs := 0
 	activeDirs := 0
 	for _, e := range contents.Entries {
@@ -652,13 +655,31 @@ func decorateOSDriverContents(pack OSDriverPack, contents agent.OSDriverPackCont
 				activeDirs++
 			}
 		}
+		for _, inf := range e.INFs {
+			infs = append(infs, DriverCompareEntry{
+				Scope: "os", PackID: pack.ID, EntryName: e.Name, INFPath: inf.Path,
+				Class: inf.Class, Provider: inf.Provider, ExtensionID: inf.ExtensionID,
+				DriverVersion: inf.DriverVersion, HardwareIDs: inf.HardwareIDs,
+			})
+		}
 		entries = append(entries, osDriverPackEntryView{
 			OSDriverPackEntry: e,
 			Disabled:          disabled,
 		})
 	}
 	packEnabled := pack.Enabled && pack.INFCount > 0
+	// Paths are relative to the pack. Avoid sending full INF metadata twice.
+	var versionGroups [][]string
+	for _, group := range driverVersionGroups(infs) {
+		paths := make([]string, 0, len(group.items))
+		for _, item := range group.items {
+			paths = append(paths, item.INFPath)
+		}
+		sort.Strings(paths)
+		versionGroups = append(versionGroups, paths)
+	}
 	return osDriverPackContentsResponse{
+		VersionGroups: versionGroups,
 		Slug:          contents.Slug,
 		INFCount:      contents.INFCount,
 		FileCount:     contents.FileCount,

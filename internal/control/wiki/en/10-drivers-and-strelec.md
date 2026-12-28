@@ -179,7 +179,7 @@ When indexing WinPE packages and OS driver packs, OMB automatically parses every
 
 Click **“Compare & search”** in the `/drivers` header, or click **“Duplicates”** (with its match counter) on `/drivers/os/{id}`:
 
-- **Duplicate grouping:** groups exact duplicates by `SHA-256` as well as `Hardware ID` overlaps across different versions of the same driver.
+- **Duplicate grouping.** OMB identifies exact copies by SHA-256. To compare different version numbers, it requires a shared hardware ID, matching class and provider, and a matching `ExtensionId` for extensions. When these details are missing, OMB checks only for exact copies.
 - **Side-by-side folder pair comparison:** lists only matching `.inf` files with their `.sha-chip` on a single line, versions and dates, and `● newer` / `● older` badges. Quick buttons **“Select older”**, **“Select newer”**, and **“Clear selection”** mark redundant copies in one click.
 - **Targeted cleanup (`admin`):** remove duplicate `.inf` files, duplicate OS subfolders, or unused WinPE packages directly from the dialog.
 - **Cross-catalog search:** search across all driver packs by `Hardware ID`, `SHA-256`, driver version, or `.inf` filename.

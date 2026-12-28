@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -918,5 +919,26 @@ func TestOSDriverManagerAddRawFilesAndNestedZIPIntoFolder(t *testing.T) {
 	}
 	if _, err := mgr.AddToPackMultipart(ctx, "latitude", "plain.txt", "", multipart.NewReader(buf, boundary)); !errors.Is(err, ErrOSDriverEntryNotDir) {
 		t.Fatalf("expected ErrOSDriverEntryNotDir for file parent, got %v", err)
+	}
+}
+
+func TestInspectPackExtensionID(t *testing.T) {
+	mgr := &OSDriverManager{Root: t.TempDir()}
+	dir := filepath.Join(mgr.Root, "fixture", "extensions")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const guid = "{12345678-1234-4321-8765-123456789ABC}"
+	raw := "[Other]\nExtensionId=ignored\n[Version]\nClass=Extension\nEXTENSIONID = %Id% ; comment\n[Strings]\nid=\"" + guid + "\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "ext.inf"), []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	pack, err := mgr.InspectPack(t.Context(), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(pack.Entries[0].INFs[0])
+	if err != nil || !bytes.Contains(data, []byte(`"extension_id":"`+guid+`"`)) {
+		t.Fatalf("missing ExtensionId in agent response %s (%v)", data, err)
 	}
 }

@@ -42,6 +42,7 @@ type INF struct {
 	Architecture  string    `json:"architecture"`
 	Class         string    `json:"class"`
 	Provider      string    `json:"provider,omitempty"`
+	ExtensionID   string    `json:"extension_id,omitempty"`
 	DriverDate    string    `json:"driver_date,omitempty"`
 	DriverVersion string    `json:"driver_version,omitempty"`
 	SHA256        string    `json:"sha256,omitempty"`
@@ -366,6 +367,7 @@ func ParseINF(name string, raw []byte) (INF, []string) {
 	inStrings := false
 	inVersion := false
 	rawProvider := ""
+	rawExtensionID := ""
 	rawDriverVer := ""
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(strings.SplitN(rawLine, ";", 2)[0])
@@ -395,6 +397,8 @@ func ParseINF(name string, raw []byte) (INF, []string) {
 			if inVersion {
 				if strings.EqualFold(k, "provider") && rawProvider == "" {
 					rawProvider = v
+				} else if strings.EqualFold(k, "extensionid") && rawExtensionID == "" {
+					rawExtensionID = v
 				} else if strings.EqualFold(k, "driverver") && rawDriverVer == "" {
 					rawDriverVer = v
 				}
@@ -408,6 +412,7 @@ func ParseINF(name string, raw []byte) (INF, []string) {
 		}
 	}
 	inf.Provider = expandINFString(rawProvider, strMap)
+	inf.ExtensionID = expandINFString(rawExtensionID, strMap)
 	if rawDriverVer != "" {
 		inf.DriverDate, inf.DriverVersion = parseDriverVer(expandINFString(rawDriverVer, strMap))
 	}

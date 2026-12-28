@@ -1986,7 +1986,9 @@ function findAll(node, pred, out = []) {
 const byId = Object.create(null);
 function reg(id, extra) { const e = makeEl('div', id, extra); byId[id] = e; return e; }
 
-reg('os-pack-contents-root', { dataset: { packId: '1', packSlug: 'qemu-vm', txtFiles: 'файлов' } });
+const cmp = makeEl('button');
+const badge = reg('os-contents-dup-badge');
+reg('os-pack-contents-root', { querySelector: sel => sel === '[data-driver-compare-open]' ? cmp : null, dataset: { packId: '1', packSlug: 'qemu-vm', txtFiles: 'файлов' } });
 reg('os-contents-status');
 reg('os-contents-split', { hidden: true });
 reg('os-contents-list');
@@ -1995,37 +1997,9 @@ reg('os-contents-inf-badge');
 reg('os-contents-summary');
 reg('os-contents-q');
 
-const sharedSha = 'b06919cf00000000000000000000000000000000000000000000000000000000';
-const fetchMock = () => Promise.resolve({
-  ok: true,
-  json: () => Promise.resolve({
-    slug: 'qemu-vm',
-    inf_count: 3,
-    file_count: 6,
-    size_bytes: 3072,
-    entries: [
-      {
-        name: 'qemu-vm-virtio',
-        kind: 'dir',
-        inf_count: 1,
-        file_count: 2,
-        size_bytes: 1024,
-        infs: [{ path: 'qemu-vm-virtio/Balloon/balloon.inf', sha256: sharedSha, size_bytes: 512 }]
-      },
-      {
-        name: 'qemu-vm-qemu-vm-virtio',
-        kind: 'dir',
-        inf_count: 2,
-        file_count: 4,
-        size_bytes: 2048,
-        infs: [
-          { path: 'qemu-vm-qemu-vm-virtio/other/other.inf', sha256: '1111111111111111', size_bytes: 512 },
-          { path: 'qemu-vm-qemu-vm-virtio/Balloon/balloon.inf', sha256: sharedSha, size_bytes: 512 }
-        ]
-      }
-    ]
-  })
-});
+const contents = JSON.parse(process.argv[1]);
+const expected = process.argv[2];
+const fetchMock = () => Promise.resolve({ ok: true, json: () => Promise.resolve(contents) });
 
 vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
   console, setTimeout, clearTimeout, URLSearchParams, encodeURIComponent, Promise, Date, Math, String, Number, Object, Array, RegExp,
@@ -2044,6 +2018,13 @@ vm.runInNewContext(fs.readFileSync('os_drivers.js', 'utf8'), {
 
 setImmediate(() => {
   const dupBtns = findAll(detailEl, n => n.className === 'os-inf-dup-chip');
+  assert.strictEqual(badge.hidden, !expected, 'wrong badge visibility');
+  if (expected) assert.strictEqual(badge.textContent, '1');
+  if (!expected) {
+    assert.strictEqual(dupBtns.length, 0, 'unrelated INF must not get a chip');
+    process.exit(0);
+  }
+  assert.ok(dupBtns[0] && dupBtns[0].textContent.startsWith(expected), 'wrong chip: ' + (dupBtns[0] || {}).textContent);
   assert.strictEqual(dupBtns.length, 1, 'should render dup chip in source folder');
   dupBtns[0].dispatch('click');
 
@@ -2057,9 +2038,30 @@ setImmediate(() => {
   process.exit(0);
 });
 `
-	cmd := exec.Command(node, "-e", script)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	source := agent.OSDriverINFFile{Path: "a/balloon.inf", SHA256: "abc", Class: "Display", Provider: "Intel", DriverVersion: "1.0", HardwareIDs: []string{"PCI-A"}}
+	unrelated := source
+	unrelated.Path, unrelated.SHA256, unrelated.Class, unrelated.DriverVersion = "b/other.inf", "def", "Extension", "2.0"
+	for _, tc := range []struct{ name, sha, version, chip string }{
+		{"exact", "abc", "1.0", "дубликат"},
+		{"other version", "ghi", "2.0", "версия"},
+		{"same version and unrelated extension", "ghi", "1.0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := source
+			target.Path, target.SHA256, target.DriverVersion = "b/balloon.inf", tc.sha, tc.version
+			contents := agent.OSDriverPackContents{Slug: "qemu-vm", INFCount: 3, Entries: []agent.OSDriverPackEntry{
+				{Name: "a", Kind: "dir", INFCount: 1, INFs: []agent.OSDriverINFFile{source}},
+				{Name: "b", Kind: "dir", INFCount: 2, INFs: []agent.OSDriverINFFile{unrelated, target}},
+			}}
+			payload, err := json.Marshal(decorateOSDriverContents(OSDriverPack{}, contents))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(node, "-e", script, string(payload), tc.chip)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("node verification failed: %v\n%s", err, string(out))
+			}
+		})
 	}
 }
 

@@ -259,12 +259,13 @@ type OSDriverINFFile struct {
 	SHA256          string    `json:"sha256,omitempty"`
 	Class           string    `json:"class,omitempty"`
 	Provider        string    `json:"provider,omitempty"`
+	ExtensionID     string    `json:"extension_id,omitempty"`
 	Architecture    string    `json:"architecture,omitempty"`
 	DriverDate      string    `json:"driver_date,omitempty"`
 	DriverVersion   string    `json:"driver_version,omitempty"`
 	HardwareIDs     []string  `json:"hardware_ids,omitempty"`
-	DeleteKind      string    `json:"delete_kind,omitempty"`       // "dir" or "file"
-	DeleteTarget    string    `json:"delete_target,omitempty"`     // relative path inside pack
+	DeleteKind      string    `json:"delete_kind,omitempty"`   // "dir" or "file"
+	DeleteTarget    string    `json:"delete_target,omitempty"` // relative path inside pack
 	DeleteFileCount int       `json:"delete_file_count,omitempty"`
 	DeleteSizeBytes int64     `json:"delete_size_bytes,omitempty"`
 }
@@ -2008,6 +2009,7 @@ func inspectOSDriverINFFile(diskPath, relSlash string, fi fs.FileInfo) OSDriverI
 	out.SHA256 = parsed.SHA256
 	out.Class = parsed.Class
 	out.Provider = parsed.Provider
+	out.ExtensionID = parsed.ExtensionID
 	out.Architecture = parsed.Architecture
 	out.DriverDate = parsed.DriverDate
 	out.DriverVersion = parsed.DriverVersion

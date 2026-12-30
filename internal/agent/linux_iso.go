@@ -75,6 +75,8 @@ type LinuxISOManager struct {
 	LocalRoot   string
 	AssetRoot   string
 	MountRoot   string
+	UnitDir     string
+	Systemctl   SMBSystemctl
 	Mounter     WindowsISOMounter
 	OnMutation  func()
 }
@@ -896,6 +898,90 @@ func (m *LinuxISOManager) mounter() WindowsISOMounter {
 	return CommandWindowsISOMounter{}
 }
 
+func (m *LinuxISOManager) unitDir() string {
+	if m.UnitDir != "" {
+		return m.UnitDir
+	}
+	return "/etc/systemd/system"
+}
+
+func escapeSystemdPercent(s string) string {
+	return strings.ReplaceAll(s, "%", "%%")
+}
+
+func quoteSystemdPath(s string) string {
+	escaped := strings.ReplaceAll(s, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	escaped = escapeSystemdPercent(escaped)
+	return `"` + escaped + `"`
+}
+
+func renderLinuxISOMountUnit(id int64, sourcePath, mountTarget string) string {
+	return fmt.Sprintf(
+		"[Unit]\nDescription=oh my boot_ Linux ISO read-only mount (%d)\nAfter=local-fs.target remote-fs.target\nRequiresMountsFor=%s\n\n[Mount]\nWhat=%s\nWhere=%s\nType=auto\nOptions=loop,ro,nosuid,nodev,noexec\n\n[Install]\nWantedBy=multi-user.target\n",
+		id,
+		quoteSystemdPath(filepath.Dir(sourcePath)),
+		escapeSystemdPercent(sourcePath),
+		escapeSystemdPercent(mountTarget),
+	)
+}
+
+// mountPersistentISO mounts sourcePath read-only onto mountTarget via a systemd .mount unit
+// so the loop mount lives in the host mount namespace (visible to omb-boot) and persists
+// across reboots. When Systemctl is nil (unit tests), it falls back to m.mounter().
+func (m *LinuxISOManager) mountPersistentISO(ctx context.Context, id int64, sourcePath, mountTarget string) error {
+	if err := os.MkdirAll(mountTarget, 0o755); err != nil {
+		return err
+	}
+	if m.Systemctl == nil {
+		mounter := m.mounter()
+		_ = mounter.Unmount(ctx, mountTarget)
+		return mounter.Mount(ctx, sourcePath, mountTarget)
+	}
+	// Clean up any legacy direct mount left inside omb-agent's own mount namespace.
+	_ = m.mounter().Unmount(ctx, mountTarget)
+
+	unitName := systemdMountUnitName(mountTarget)
+	unitPath := filepath.Join(m.unitDir(), unitName)
+	unitBody := renderLinuxISOMountUnit(id, sourcePath, mountTarget)
+
+	if err := os.MkdirAll(m.unitDir(), 0o755); err != nil {
+		return fmt.Errorf("create systemd unit dir: %w", err)
+	}
+	if err := writeAtomic(unitPath, []byte(unitBody), 0o644); err != nil {
+		return fmt.Errorf("write linux mount unit: %w", err)
+	}
+	if err := m.Systemctl.Run(ctx, "daemon-reload"); err != nil {
+		_ = os.Remove(unitPath)
+		return fmt.Errorf("systemctl daemon-reload: %w", err)
+	}
+	if err := m.Systemctl.Run(ctx, "restart", unitName); err != nil {
+		_ = m.Systemctl.Run(ctx, "disable", "--now", unitName)
+		_ = os.Remove(unitPath)
+		_ = m.Systemctl.Run(ctx, "daemon-reload")
+		return fmt.Errorf("start %s: %w", unitName, err)
+	}
+	if err := m.Systemctl.Run(ctx, "enable", unitName); err != nil {
+		return fmt.Errorf("enable %s: %w", unitName, err)
+	}
+	return nil
+}
+
+func (m *LinuxISOManager) unmountPersistentISO(ctx context.Context, mountTarget string) {
+	if m.Systemctl != nil {
+		unitName := systemdMountUnitName(mountTarget)
+		unitPath := filepath.Join(m.unitDir(), unitName)
+		_ = m.Systemctl.Run(ctx, "disable", "--now", unitName)
+		if err := os.Remove(unitPath); err == nil {
+			_ = m.Systemctl.Run(ctx, "daemon-reload")
+		}
+	}
+	if _, err := os.Stat(mountTarget); err == nil {
+		_ = m.mounter().Unmount(ctx, mountTarget)
+		_ = os.Remove(mountTarget)
+	}
+}
+
 // Prepare extracts vmlinuz/initrd/bootx64.efi for debian_netboot or mounts
 // the ISO read-only under /mnt/omb-linux/<id> for debian_repo.
 func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareRequest) error {
@@ -945,14 +1031,10 @@ func (m *LinuxISOManager) Prepare(ctx context.Context, req LinuxISOPrepareReques
 func (m *LinuxISOManager) prepareLive(ctx context.Context, req LinuxISOPrepareRequest, sourcePath string) error {
 	// 1. Mount ISO read-only to /mnt/omb-linux/<id> so /assets/linux-repo/<id>/<sha>/ serves squashfs without copying.
 	mountTarget := filepath.Join(m.mountRoot(), strconv.FormatInt(req.ID, 10))
-	if err := os.MkdirAll(mountTarget, 0o755); err != nil {
-		return err
-	}
-	mounter := m.mounter()
-	_ = mounter.Unmount(ctx, mountTarget)
-	if err := mounter.Mount(ctx, sourcePath, mountTarget); err != nil {
+	if err := m.mountPersistentISO(ctx, req.ID, sourcePath, mountTarget); err != nil {
 		return fmt.Errorf("mount live linux iso: %w", err)
 	}
+	mounter := m.mounter()
 
 	// 2. Extract kernel, initrd, and optional bootx64.efi into /srv/omb/tftp/linux-sources/<id>/<sha>/.
 	sourceDir := filepath.Join(m.assetRoot(), strconv.FormatInt(req.ID, 10))
@@ -1165,13 +1247,7 @@ func (m *LinuxISOManager) prepareNetboot(ctx context.Context, req LinuxISOPrepar
 
 func (m *LinuxISOManager) prepareRepo(ctx context.Context, req LinuxISOPrepareRequest, sourcePath string, iso *os.File) error {
 	mountTarget := filepath.Join(m.mountRoot(), strconv.FormatInt(req.ID, 10))
-	if err := os.MkdirAll(mountTarget, 0o755); err != nil {
-		return err
-	}
-	mounter := m.mounter()
-	// Re-mount cleanly so stale or previous mounts are replaced.
-	_ = mounter.Unmount(ctx, mountTarget)
-	if err := mounter.Mount(ctx, sourcePath, mountTarget); err != nil {
+	if err := m.mountPersistentISO(ctx, req.ID, sourcePath, mountTarget); err != nil {
 		return fmt.Errorf("mount linux repo iso: %w", err)
 	}
 
@@ -1220,10 +1296,7 @@ func (m *LinuxISOManager) Unmount(ctx context.Context, id int64) error {
 	defer m.mu.Unlock()
 
 	mountTarget := filepath.Join(m.mountRoot(), strconv.FormatInt(id, 10))
-	if _, err := os.Stat(mountTarget); err == nil {
-		_ = m.mounter().Unmount(ctx, mountTarget)
-		_ = os.Remove(mountTarget)
-	}
+	m.unmountPersistentISO(ctx, mountTarget)
 	sourceDir := filepath.Join(m.assetRoot(), strconv.FormatInt(id, 10))
 	if err := os.RemoveAll(sourceDir); err != nil {
 		return err

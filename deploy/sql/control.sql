@@ -631,7 +631,7 @@ CREATE TABLE IF NOT EXISTS windows_install_images (
 
 ALTER TABLE boot_profiles DROP CONSTRAINT IF EXISTS boot_profiles_kind_check;
 ALTER TABLE boot_profiles ADD CONSTRAINT boot_profiles_kind_check
-	CHECK (kind IN ('windows_iso', 'winpe_iso', 'custom_winpe_iso', 'custom_winpe_wim', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim'));
+	CHECK (kind IN ('windows_iso', 'winpe_iso', 'custom_winpe_iso', 'custom_winpe_wim', 'ubuntu_builtin', 'ubuntu_iso', 'windows_wim', 'memtest_iso', 'linux_iso'));
 
 CREATE TABLE IF NOT EXISTS windows_install_boot_profiles (
 	boot_profile_id BIGINT PRIMARY KEY REFERENCES boot_profiles(id) ON DELETE CASCADE,

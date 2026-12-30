@@ -1,6 +1,8 @@
 package control
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -291,5 +293,64 @@ func TestBuildMenuFromDraftRussianDistros(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in RU distros menu.ipxe:\n%s", want, text)
 		}
+	}
+}
+
+func TestControlSQLBootProfilesKindCheckAllowsLinuxAndMemtest(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/sql/control.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText := string(raw)
+	const marker = "ADD CONSTRAINT boot_profiles_kind_check"
+	idx := strings.LastIndex(sqlText, marker)
+	if idx < 0 {
+		t.Fatalf("deploy/sql/control.sql missing %q", marker)
+	}
+	stmt := sqlText[idx:]
+	if semi := strings.IndexByte(stmt, ';'); semi >= 0 {
+		stmt = stmt[:semi+1]
+	}
+	for _, want := range []string{"'memtest_iso'", "'linux_iso'", "'windows_wim'", "'windows_iso'", "'ubuntu_iso'"} {
+		if !strings.Contains(stmt, want) {
+			t.Fatalf("last boot_profiles_kind_check in control.sql missing %s:\n%s", want, stmt)
+		}
+	}
+
+	mig, err := os.ReadFile("../../deploy/sql/migrations/omb_control/0045_fix_boot_profiles_kind_check.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	migText := string(mig)
+	for _, want := range []string{"boot_profiles_kind_check", "'memtest_iso'", "'linux_iso'"} {
+		if !strings.Contains(migText, want) {
+			t.Fatalf("migration 0045 missing %s:\n%s", want, migText)
+		}
+	}
+}
+
+func TestCreateLinuxSourceOnControlSQL(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := context.Background()
+
+	mig, err := os.ReadFile("../../deploy/sql/migrations/omb_control/0045_fix_boot_profiles_kind_check.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Pool.Exec(ctx, string(mig)); err != nil {
+		t.Fatalf("apply 0045_fix_boot_profiles_kind_check.sql: %v", err)
+	}
+
+	sha := strings.Repeat("a", 64)
+	profile, err := store.CreateLinuxSource(
+		ctx, 1, "debian-12-mini.iso", sha,
+		"debian_netboot", "debian", "12.8", "bookworm", "amd64", "netboot",
+		"Debian 12.8 (bookworm)", agent.LinuxSourceMeta{KernelPath: "linux", InitrdPath: "initrd.gz"},
+	)
+	if err != nil {
+		t.Fatalf("CreateLinuxSource on fresh control.sql failed: %v", err)
+	}
+	if profile.Kind != BootProfileLinuxISO || profile.LinuxSourceID <= 0 {
+		t.Fatalf("unexpected boot profile: %+v", profile)
 	}
 }

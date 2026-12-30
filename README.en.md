@@ -14,7 +14,7 @@
   <a href="https://github.com/f0nwa/oh-my-boot_/releases"><img src="https://img.shields.io/github/v/release/f0nwa/oh-my-boot_?logo=github&color=F2A93B" alt="Release"></a>
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/f0nwa/oh-my-boot_?logo=go&logoColor=white" alt="Go version"></a>
   <a href="docs/en/installation.md"><img src="https://img.shields.io/badge/platform-Ubuntu%2024.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 / 26.04"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/f0nwa/oh-my-boot_?color=2F81F7" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-2F81F7" alt="MITNC-1.1 License"></a>
   <a href="https://boosty.to/fonwa"><img src="https://img.shields.io/badge/Boosty-Support-F15F2C?logo=boosty&logoColor=white" alt="Support on Boosty"></a>
 </p>
 
@@ -210,4 +210,4 @@ scripts/fetch-ipxe_test.sh
 
 If `oh my boot_` saves you time and helps in your infrastructure, you can support ongoing development on [Boosty](https://boosty.to/fonwa).
 
-The source code is released under the [MIT License](LICENSE). Usage rules for the `oh my boot_` mark are documented in [docs/brand/README.md](docs/brand/README.md).
+The source code is released under the [MITNC-1.1](LICENSE) license (MIT + No Capture, source-available). Usage rules for the `oh my boot_` mark are documented in [docs/brand/README.md](docs/brand/README.md).

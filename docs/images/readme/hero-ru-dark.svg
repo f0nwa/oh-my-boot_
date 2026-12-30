@@ -19,7 +19,7 @@
     <text x="0" y="184" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="28" font-weight="600" fill="#A9B0BA">из единого веб-пульта</text>
     <line x1="0" y1="212" x2="580" y2="212" stroke="#23272E" stroke-width="1"/>
     <text x="0" y="242" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="500" fill="#E6E8EB">Windows · Linux (4 семейства) · WinPE · Memtest86+</text>
-    <text x="0" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#8A929E">Go · Ubuntu 24.04 / 26.04 · MIT</text>
+    <text x="0" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#8A929E">Go · Ubuntu 24.04 / 26.04 · MITNC-1.1</text>
   </g>
   <g id="ipxe-preview" transform="translate(692 38)">
     <rect width="452" height="272" rx="10" fill="#060708" stroke="#23272E" stroke-width="1"/>

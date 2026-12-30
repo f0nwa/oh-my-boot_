@@ -446,6 +446,75 @@ func (c *MigrationCoordinator) ProcessCompletedMigration(ctx context.Context, jo
 		}
 	}
 
+	// 2c. Rebind in agent: Linux ISO persistent mounts (/mnt/omb-linux/<id>)
+	if linuxAPI, ok := c.agent.(interface {
+		PrepareLinuxISO(context.Context, agent.LinuxISOPrepareRequest) error
+	}); ok && !isNilProvider(linuxAPI) && c.store.Pool != nil {
+		rows, err := c.store.Pool.Query(ctx,
+			`SELECT id, iso_sha256, family, meta
+			 FROM linux_sources
+			 WHERE storage_id=$1 AND path=$2 AND state='ready' AND family <> 'debian_netboot'`,
+			job.SourceStorageID, job.Path,
+		)
+		if err != nil {
+			retErr := fmt.Errorf("не удалось прочитать источники Linux ISO: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+		type linuxSourceRebind struct {
+			id      int64
+			sha256  string
+			family  string
+			rawMeta []byte
+		}
+		var linuxSources []linuxSourceRebind
+		for rows.Next() {
+			var ls linuxSourceRebind
+			if err := rows.Scan(&ls.id, &ls.sha256, &ls.family, &ls.rawMeta); err != nil {
+				rows.Close()
+				retErr := fmt.Errorf("не удалось разобрать источник Linux ISO: %w", err)
+				c.markRebindFailed(ctx, jobID, retErr.Error())
+				return retErr
+			}
+			linuxSources = append(linuxSources, ls)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			retErr := fmt.Errorf("ошибка чтения источников Linux ISO: %w", err)
+			c.markRebindFailed(ctx, jobID, retErr.Error())
+			return retErr
+		}
+		rows.Close()
+
+		for _, ls := range linuxSources {
+			reqSize, reqMod := targetSize, targetModified
+			if reqSize <= 0 {
+				reqSize = job.TotalBytes
+			}
+			var meta agent.LinuxSourceMeta
+			if len(ls.rawMeta) > 0 {
+				_ = json.Unmarshal(ls.rawMeta, &meta)
+			}
+			req := agent.LinuxISOPrepareRequest{
+				WindowsISORequest: agent.WindowsISORequest{
+					ID:           ls.id,
+					StorageRoot:  targetRoot,
+					RelativePath: job.Path,
+					Size:         reqSize,
+					Modified:     reqMod,
+				},
+				SHA256: ls.sha256,
+				Family: ls.family,
+				Meta:   meta,
+			}
+			if err := linuxAPI.PrepareLinuxISO(ctx, req); err != nil {
+				retErr := fmt.Errorf("ошибка перепривязки Linux ISO в агенте: %w", err)
+				c.markRebindFailed(ctx, jobID, retErr.Error())
+				return retErr
+			}
+		}
+	}
+
 	// 3. PostgreSQL Transactional Rebind
 	tx, err := c.store.Pool.Begin(ctx)
 	if err != nil {

@@ -999,3 +999,82 @@ func TestImageMigrateRebindAgentErrorFailsJobInsteadOfStuckLoop(t *testing.T) {
 		t.Fatalf("expected failed migration with agent error, got %+v", got)
 	}
 }
+
+type linuxRebindMockAgent struct {
+	migrationMockAgent
+	preparedLinux []agent.LinuxISOPrepareRequest
+}
+
+func (a *linuxRebindMockAgent) PrepareLinuxISO(_ context.Context, req agent.LinuxISOPrepareRequest) error {
+	a.preparedLinux = append(a.preparedLinux, req)
+	return nil
+}
+
+func TestImageMigrateRebindsLinuxISOMount(t *testing.T) {
+	store := installationTestStore(t)
+	ctx := context.Background()
+
+	oldMod := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	newMod := time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC)
+	const isoSize = int64(2 << 30)
+
+	mockImg := &migrationMockImages{
+		fakeImagesAPI: fakeImagesAPI{
+			catalog: images.Catalog{
+				Storages: []images.Storage{
+					{ID: 1, Name: "SMB", Kind: "smb", Root: "/mnt/omb-smb/share", State: "ready", Uploads: true},
+					{ID: 2, Name: "Local", Kind: "local", Root: "/var/lib/omb/images", State: "ready", Uploads: true, Free: 100 << 30},
+				},
+				Images: []images.Image{
+					{StorageID: 1, Path: "astra-1.7.iso", Size: isoSize, Modified: oldMod, Present: true},
+				},
+			},
+		},
+	}
+	linuxAgent := &linuxRebindMockAgent{}
+	coordinator := NewMigrationCoordinator(store, mockImg, linuxAgent, linuxAgent, linuxAgent)
+
+	sha := strings.Repeat("b", 64)
+	bp, err := store.CreateLinuxSource(
+		ctx, 1, "astra-1.7.iso", sha,
+		"astra_installer", "astra", "1.7.5", "orel", "amd64", "SE",
+		"Astra Linux 1.7.5", agent.LinuxSourceMeta{KernelPath: "netinst/linux", InitrdPath: "netinst/initrd.gz"},
+	)
+	if err != nil {
+		t.Fatalf("CreateLinuxSource: %v", err)
+	}
+	if err := store.SetLinuxSourceState(ctx, bp.LinuxSourceID, "ready", ""); err != nil {
+		t.Fatalf("SetLinuxSourceState: %v", err)
+	}
+	if err := store.CreateUser(ctx, "admin_linux_mig", "AdminPass123!", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	users, _ := store.Users(ctx)
+
+	job, err := coordinator.StartMigration(ctx, users[0], 1, "astra-1.7.iso", 2)
+	if err != nil {
+		t.Fatalf("StartMigration: %v", err)
+	}
+	job.State = "ready_to_rebind"
+	mockImg.catalog.Images = append(mockImg.catalog.Images, images.Image{
+		StorageID: 2, Path: "astra-1.7.iso", Size: isoSize, Modified: newMod, Present: true,
+	})
+
+	if err := coordinator.ProcessCompletedMigration(ctx, job.ID); err != nil {
+		t.Fatalf("ProcessCompletedMigration: %v", err)
+	}
+	if len(linuxAgent.preparedLinux) != 1 {
+		t.Fatalf("expected 1 PrepareLinuxISO rebind call, got %d", len(linuxAgent.preparedLinux))
+	}
+	req := linuxAgent.preparedLinux[0]
+	if req.ID != bp.LinuxSourceID || req.StorageRoot != "/var/lib/omb/images" || req.RelativePath != "astra-1.7.iso" || req.Family != "astra_installer" || req.SHA256 != sha {
+		t.Fatalf("unexpected PrepareLinuxISO rebind request: %+v", req)
+	}
+	updated, err := store.LinuxSourceByID(ctx, bp.LinuxSourceID)
+	if err != nil {
+		t.Fatalf("LinuxSourceByID: %v", err)
+	}
+	if updated.StorageID != 2 {
+		t.Fatalf("expected linux_sources.storage_id=2, got %d", updated.StorageID)
+	}
+}

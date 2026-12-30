@@ -92,6 +92,84 @@ func (CommandInstallImageMounter) Unmount(ctx context.Context, target string) er
 	return run(ctx, "umount", target)
 }
 
+// systemdInstallImageMounter manages read-only file bind mounts via systemd .mount units
+// so they live in the host mount namespace (visible to smbd) and persist across reboots.
+type systemdInstallImageMounter struct {
+	unitDir   string
+	systemctl SMBSystemctl
+	fallback  InstallImageMounter
+}
+
+func (m systemdInstallImageMounter) IsMounted(ctx context.Context, target string) (bool, error) {
+	if m.fallback != nil {
+		return m.fallback.IsMounted(ctx, target)
+	}
+	return CommandInstallImageMounter{}.IsMounted(ctx, target)
+}
+
+func renderInstallImageMountUnit(source, target string) string {
+	return fmt.Sprintf(
+		"[Unit]\nDescription=oh my boot_ Windows install image read-only bind-mount\nAfter=local-fs.target remote-fs.target\nRequiresMountsFor=%s\n\n[Mount]\nWhat=%s\nWhere=%s\nType=none\nOptions=bind,ro,nosuid,nodev,noexec\n\n[Install]\nWantedBy=multi-user.target\n",
+		quoteSystemdPath(filepath.Dir(source)),
+		escapeSystemdPercent(source),
+		escapeSystemdPercent(target),
+	)
+}
+
+func (m systemdInstallImageMounter) BindMountRO(ctx context.Context, source, target string) error {
+	dir := m.unitDir
+	if dir == "" {
+		dir = "/etc/systemd/system"
+	}
+	// Detach any legacy direct bind mount left inside omb-agent's own mount namespace.
+	if m.fallback != nil {
+		_ = m.fallback.Unmount(ctx, target)
+	}
+	unitName := systemdMountUnitName(target)
+	unitPath := filepath.Join(dir, unitName)
+	unitBody := renderInstallImageMountUnit(source, target)
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create systemd unit dir: %w", err)
+	}
+	if err := writeAtomic(unitPath, []byte(unitBody), 0o644); err != nil {
+		return fmt.Errorf("write install image mount unit: %w", err)
+	}
+	if err := m.systemctl.Run(ctx, "daemon-reload"); err != nil {
+		_ = os.Remove(unitPath)
+		return fmt.Errorf("systemctl daemon-reload: %w", err)
+	}
+	if err := m.systemctl.Run(ctx, "restart", unitName); err != nil {
+		_ = m.systemctl.Run(ctx, "disable", "--now", unitName)
+		_ = os.Remove(unitPath)
+		_ = m.systemctl.Run(ctx, "daemon-reload")
+		return fmt.Errorf("start %s: %w", unitName, err)
+	}
+	if err := m.systemctl.Run(ctx, "enable", unitName); err != nil {
+		return fmt.Errorf("enable %s: %w", unitName, err)
+	}
+	return nil
+}
+
+func (m systemdInstallImageMounter) Unmount(ctx context.Context, target string) error {
+	dir := m.unitDir
+	if dir == "" {
+		dir = "/etc/systemd/system"
+	}
+	unitName := systemdMountUnitName(target)
+	unitPath := filepath.Join(dir, unitName)
+	_ = m.systemctl.Run(ctx, "disable", "--now", unitName)
+	if err := os.Remove(unitPath); err == nil {
+		_ = m.systemctl.Run(ctx, "daemon-reload")
+	}
+	if m.fallback != nil {
+		if mounted, err := m.fallback.IsMounted(ctx, target); err == nil && mounted {
+			return m.fallback.Unmount(ctx, target)
+		}
+	}
+	return nil
+}
+
 type bootImageMeta struct {
 	Request WindowsBootImageRequest `json:"request"`
 	Result  WindowsBootImageResult  `json:"result"`
@@ -236,6 +314,13 @@ func installImageDirName(id int64) string {
 func (m *WindowsISOManager) installMounter() InstallImageMounter {
 	if m.InstallMounter != nil {
 		return m.InstallMounter
+	}
+	if m.Systemctl != nil {
+		return systemdInstallImageMounter{
+			unitDir:   m.InstallUnitDir,
+			systemctl: m.Systemctl,
+			fallback:  CommandInstallImageMounter{},
+		}
 	}
 	return CommandInstallImageMounter{}
 }

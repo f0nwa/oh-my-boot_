@@ -182,6 +182,7 @@ func main() {
 		LocalRoot:   agent.LocalISORoot,
 		AssetRoot:   agent.DefaultLinuxAssetRoot,
 		MountRoot:   agent.DefaultLinuxMountRoot,
+		Systemctl:   agent.SMBCommandSystemctl{},
 		OnMutation:  diskUsage.Invalidate,
 	}
 	handler = agent.HandlerWithLinuxISO(handler, linuxISO)

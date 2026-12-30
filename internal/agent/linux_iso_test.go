@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -302,3 +303,76 @@ func mustWriteFile(t *testing.T, p string, data []byte) {
 		t.Fatal(err)
 	}
 }
+
+type recordingSystemctl struct {
+	calls [][]string
+}
+
+func (r *recordingSystemctl) Run(_ context.Context, args ...string) error {
+	cp := make([]string, len(args))
+	copy(cp, args)
+	r.calls = append(r.calls, cp)
+	return nil
+}
+
+func TestLinuxISOManagerPersistentSystemdMount(t *testing.T) {
+	root := t.TempDir()
+	mountRoot := filepath.Join(root, "mnt", "omb-linux")
+	unitDir := filepath.Join(root, "systemd")
+	isoPath := filepath.Join(root, "iso", "Astra Linux 1.7.iso")
+	mustWriteFile(t, isoPath, []byte("fake-iso"))
+
+	sc := &recordingSystemctl{}
+	m := &LinuxISOManager{
+		MountRoot: mountRoot,
+		AssetRoot: filepath.Join(root, "assets"),
+		UnitDir:   unitDir,
+		Systemctl: sc,
+		Mounter:   noopMounter{},
+	}
+
+	target := filepath.Join(mountRoot, "42")
+	if err := m.mountPersistentISO(context.Background(), 42, isoPath, target); err != nil {
+		t.Fatalf("mountPersistentISO: %v", err)
+	}
+
+	unitName := systemdMountUnitName(target)
+	unitPath := filepath.Join(unitDir, unitName)
+	raw, err := os.ReadFile(unitPath)
+	if err != nil {
+		t.Fatalf("read mount unit: %v", err)
+	}
+	unitText := string(raw)
+	for _, want := range []string{
+		"What=" + isoPath,
+		"Where=" + target,
+		"Type=auto",
+		"Options=loop,ro,nosuid,nodev,noexec",
+		`RequiresMountsFor="` + filepath.Dir(isoPath) + `"`,
+		"WantedBy=multi-user.target",
+	} {
+		if !strings.Contains(unitText, want) {
+			t.Fatalf("mount unit missing %q:\n%s", want, unitText)
+		}
+	}
+	if len(sc.calls) != 3 || sc.calls[0][0] != "daemon-reload" || sc.calls[1][0] != "restart" || sc.calls[2][0] != "enable" {
+		t.Fatalf("unexpected systemctl calls: %#v", sc.calls)
+	}
+
+	sc.calls = nil
+	if err := m.Unmount(context.Background(), 42); err != nil {
+		t.Fatalf("Unmount: %v", err)
+	}
+	if _, err := os.Stat(unitPath); !os.IsNotExist(err) {
+		t.Fatalf("expected unit file %s to be removed, err=%v", unitPath, err)
+	}
+	if len(sc.calls) != 2 || sc.calls[0][0] != "disable" || sc.calls[1][0] != "daemon-reload" {
+		t.Fatalf("unexpected unmount systemctl calls: %#v", sc.calls)
+	}
+}
+
+type noopMounter struct{}
+
+func (noopMounter) IsMounted(context.Context, string) (bool, error) { return false, nil }
+func (noopMounter) Mount(context.Context, string, string) error     { return nil }
+func (noopMounter) Unmount(context.Context, string) error           { return nil }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -159,6 +160,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer persistCancel()
 		if err := store.SetImageInspection(persistCtx, inspectionRecordFromResult(selected, kind, result)); err != nil {
+			log.Printf("iso inspect: save image inspection failed (storage=%d path=%q kind=%q): %v", storageID, selected.Path, kind, err)
 			return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки ISO")
 		}
 		switch kind {
@@ -202,6 +204,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			if writer, canMemtest := s.Store.(memtestSourceCreator); canMemtest {
 				profile, err := writer.CreateMemtestSource(persistCtx, storageID, selected.Path, result.Memtest.SHA256, result.Version, title, result.Memtest.Binary)
 				if err != nil {
+					log.Printf("iso inspect: save memtest source failed (storage=%d path=%q): %v", storageID, selected.Path, err)
 					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник ISO")
 				}
 				_ = s.Store.Audit(persistCtx, actor.ID, "memtest-source.inspect", "ok", fmt.Sprintf("id=%d", profile.MemtestSourceID))
@@ -226,6 +229,7 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 					title, result.Linux.Meta,
 				)
 				if err != nil {
+					log.Printf("iso inspect: save linux source failed (storage=%d path=%q family=%q): %v", storageID, selected.Path, result.Linux.Family, err)
 					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник Linux ISO")
 				}
 				_ = s.Store.Audit(persistCtx, actor.ID, "linux-source.inspect", "ok", fmt.Sprintf("id=%d family=%s", profile.LinuxSourceID, result.Linux.Family))
@@ -250,10 +254,12 @@ func (s *Server) inspectISO(w http.ResponseWriter, r *http.Request) {
 			if writer, canUbuntu := s.Store.(ubuntuSourceCreator); canUbuntu {
 				profile, err := writer.CreateUbuntuSource(persistCtx, storageID, selected.Path, result.Ubuntu.SHA256, "Ubuntu Desktop")
 				if err != nil {
+					log.Printf("iso inspect: save ubuntu source failed (storage=%d path=%q): %v", storageID, selected.Path, err)
 					return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить источник ISO")
 				}
 				if profile.UbuntuState == "unverified" || profile.UbuntuState == "checking" || profile.UbuntuState == "error" {
 					if err := writer.SetUbuntuSourceState(persistCtx, profile.UbuntuSourceID, "verified", ""); err != nil {
+						log.Printf("iso inspect: set ubuntu source state failed (id=%d): %v", profile.UbuntuSourceID, err)
 						return ImageInspectResult{}, fmt.Errorf("Не удалось сохранить результат проверки ISO")
 					}
 				}

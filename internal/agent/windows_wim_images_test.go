@@ -901,3 +901,77 @@ func TestInspectProfileBootWIMAndHTTPEndpoint(t *testing.T) {
 		t.Fatalf("expected 400 for id=0, got %d", badRec.Code)
 	}
 }
+
+func TestSystemdInstallImageMounterBindAndUnmount(t *testing.T) {
+	root := t.TempDir()
+	unitDir := filepath.Join(root, "systemd")
+	source := filepath.Join(root, "iso", "Win 11", "install.wim")
+	target := filepath.Join(root, "mnt", "omb-iso", "profiles", "install-7", "sources", "install.wim")
+	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("wim"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sc := &recordingSystemctl{}
+	m := &WindowsISOManager{
+		InstallUnitDir: unitDir,
+		Systemctl:      sc,
+	}
+	mounter := m.installMounter()
+	if _, ok := mounter.(systemdInstallImageMounter); !ok {
+		t.Fatalf("expected systemdInstallImageMounter when Systemctl is set, got %T", mounter)
+	}
+	sm := mounter.(systemdInstallImageMounter)
+	sm.fallback = noopInstallImageMounter{}
+
+	if err := sm.BindMountRO(context.Background(), source, target); err != nil {
+		t.Fatalf("BindMountRO: %v", err)
+	}
+	unitName := systemdMountUnitName(target)
+	unitPath := filepath.Join(unitDir, unitName)
+	raw, err := os.ReadFile(unitPath)
+	if err != nil {
+		t.Fatalf("read mount unit: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"What=" + source,
+		"Where=" + target,
+		"Type=none",
+		"Options=bind,ro,nosuid,nodev,noexec",
+		`RequiresMountsFor="` + filepath.Dir(source) + `"`,
+		"WantedBy=multi-user.target",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("mount unit missing %q:\n%s", want, text)
+		}
+	}
+	if len(sc.calls) != 3 || sc.calls[0][0] != "daemon-reload" || sc.calls[1][0] != "restart" || sc.calls[2][0] != "enable" {
+		t.Fatalf("unexpected systemctl calls: %#v", sc.calls)
+	}
+
+	sc.calls = nil
+	if err := sm.Unmount(context.Background(), target); err != nil {
+		t.Fatalf("Unmount: %v", err)
+	}
+	if _, err := os.Stat(unitPath); !os.IsNotExist(err) {
+		t.Fatalf("expected unit file %s to be removed, err=%v", unitPath, err)
+	}
+	if len(sc.calls) != 2 || sc.calls[0][0] != "disable" || sc.calls[1][0] != "daemon-reload" {
+		t.Fatalf("unexpected unmount systemctl calls: %#v", sc.calls)
+	}
+}
+
+type noopInstallImageMounter struct{}
+
+func (noopInstallImageMounter) IsMounted(context.Context, string) (bool, error)   { return false, nil }
+func (noopInstallImageMounter) BindMountRO(context.Context, string, string) error { return nil }
+func (noopInstallImageMounter) Unmount(context.Context, string) error             { return nil }

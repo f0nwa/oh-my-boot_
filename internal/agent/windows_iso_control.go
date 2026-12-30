@@ -27,6 +27,7 @@ type WindowsISOManager struct {
 	InstallAssetRoot  string
 	InstallConfigRoot string
 	InstallMountRoot  string
+	InstallUnitDir    string
 	Template          []byte
 	Winpeshl          []byte
 	Password          string
